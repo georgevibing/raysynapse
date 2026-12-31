@@ -632,6 +632,9 @@
   "engine/device/webgpu/open-sky.hpp": {
     "OpenSkyPass::over": "End SetBindGroup SetViewport"
   },
+  "engine/device/webgpu/page-view.hpp": {
+    "PageView::copy": "CopyTextureToTexture"
+  },
   "engine/device/webgpu/particles.mjs": {
     "createParticleBatch": "beginComputePass createBindGroup createBindGroupLayout createBuffer createCommandEncoder createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups*2 drawIndirect end finish popErrorScope*2 pushErrorScope*2 setBindGroup*2 setPipeline*2 submit writeBuffer*7"
   },
@@ -717,8 +720,8 @@
     "Pipeline::Impl::restoreStock": "PopErrorScope PushErrorScope",
     "Pipeline::Impl::retireUpscaleBytes": "OnSubmittedWorkDone",
     "Pipeline::Impl::stockBytes": "GetHeight GetWidth",
-    "Pipeline::Impl::updatePages": "CopyTextureToTexture End SetBindGroup SetViewport WriteBuffer*2",
     "Pipeline::Impl::uploadAtlas": "WriteTexture",
+    "Pipeline::Impl::writePages": "WriteBuffer*2",
     "passes::warn": "emscripten_log"
   },
   "engine/device/webgpu/upscale-part.cpp": {

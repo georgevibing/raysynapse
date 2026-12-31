@@ -10,7 +10,7 @@
 #include "../passes/deform.hpp"
 #include "../passes/bend.hpp"
 #include "../passes/skinning.hpp"
-#include "../passes/pages.hpp"
+#include "../passes/page-steps.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/diffuse-light.hpp"
 #include "../passes/light-buffer.hpp"
@@ -44,6 +44,7 @@
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
 #include "draws.hpp"
+#include "page-view.hpp"
 #include "scene-view.hpp"
 #include "submission-check.hpp"
 #include "next-window.hpp"
@@ -1281,21 +1282,7 @@ struct Pipeline::Impl final : MapScene {
         solidCasters = pipelines(whole);
     }
 
-    // The depth of `ids` with the triangles of `ranges`, seen through the constants of a shadow page.
-    void drawDepth(const wgpu::RenderPassEncoder& pass, const Packet& packet, std::span<const unsigned> ids, int lobes, std::span<const render::Draw> ranges) {
-        detail::splitShaders(ids, scene, !hosts.empty(), lobes, [&](auto run, int shader) {
-            if (shader >= 0)
-                draw(pass, run, hosts[size_t(shader)].caster, nullptr, painted(shader), ranges);
-            else
-                detail::drawOpaque(
-                    run, packet.instances, casters, std::optional<Sides>{},
-                    [&](auto some, const Sides& states) { draw(pass, some, states, nullptr, {}, ranges); }, nullptr, &solidCasters);
-        });
-    }
-
-    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, const passes::pages::Batch& pages,
-                     float packed, float time, int lobes, unsigned view,
-                     passes::visibility::Rounds& rounds) {
+    void writePages(const Packet& packet, const passes::pages::Batch& pages, float packed, float time) {
         queue.WriteBuffer(pageTable, 0, packet.shadowWords.data(), packet.shadowWords.size_bytes());
         if (pages.empty())
             return;
@@ -1304,39 +1291,6 @@ struct Pipeline::Impl final : MapScene {
             transforms[i] = frameData;
         });
         queue.WriteBuffer(pageMatrices, 0, transforms.data(), packet.changes.size() * sizeof(detail::PageFrame));
-        const auto extent = pageSide;
-        const bool picking = packet.store && packet.picked.active();
-        const auto render = [&](size_t change, const render::shadows::Update& page,
-                                std::span<const unsigned> casting, bool clear) {
-            rounds.page(change, !clear);
-            const wgpu::RenderPassDepthStencilAttachment z{.view = pageLayers.at(page.slot),
-                                                           .depthLoadOp = clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
-                                                           .depthStoreOp = wgpu::StoreOp::Store,
-                                                           .depthClearValue = 0};
-            const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
-            auto pass = beginPass(encoder, desc);
-            const auto side = float(extent);
-            pass.SetViewport(0, 0, side, side, 0, 1);
-            pass.SetBindGroup(0, pageGroups[change]);
-            drawDepth(pass, packet, casting, lobes, page.ranges);
-            pass.End();
-        };
-        const auto copy = [&](const auto& batch) {
-            batch.copies([&](unsigned slot, bool save) {
-                const auto layer = [&](const Image& image) {
-                    return wgpu::TexelCopyTextureInfo{.texture = image.texture, .origin = {0, 0, slot}};
-                };
-                const auto from = layer(save ? pageDepth : pageStill), to = layer(save ? pageStill : pageDepth);
-                const wgpu::Extent3D size{extent, extent, 1};
-                encoder.CopyTextureToTexture(&from, &to, &size);
-            });
-        };
-        pages.turns(picking ? &packet.picked : nullptr, [&](unsigned turn) {
-                        EffectContext::Recorder recorder(encoder);
-                        picks.pick(shared(), recorder, turn);
-                    },
-                    [&](const auto& batch) { batch.record(render, copy); });
-        rounds.leave();
     }
 
     DeviceLimits largest() const noexcept {
@@ -2991,6 +2945,22 @@ struct Pipeline::Impl final : MapScene {
                             });
         static_assert(passes::scene::SceneView<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
+        const detail::Holes casterHoles(packet.instances);
+        PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered}, {pageDepth, pageStill, pageSide},
+                          [&](const rhi::Opening& opening) -> ScenePlace {
+                              return {.depth = pageLayers.at(opening.layer), .group = pageGroups.at(opening.change), .empty = 0};
+                          },
+                          [&](rhi::Look look, const mr::Program& program, std::span<const unsigned>) -> Chosen {
+                              if (program.shader >= 0)
+                                  return {&hosts[size_t(program.shader)].caster, painted(program.shader)};
+                              return {look == rhi::Look::solidPage ? &solidCasters : &casters};
+                          },
+                          [&](const mr::Program& program) { return program.shader < 0 ? &casterHoles : nullptr; },
+                          [&](unsigned turn) {
+                              webgpu::EffectContext::Recorder recorder(encoder);
+                              picks.pick(shared(), recorder, turn);
+                          });
+        static_assert(passes::scene::DrawsPages<decltype(pageView)> && passes::scene::KnowsHoles<decltype(pageView)>);
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -3044,7 +3014,9 @@ struct Pipeline::Impl final : MapScene {
             case fo::pages: {
                 // Shadow pages outlive this view, so they always use the original materials.
                 const FeedScope original(materials, display.monitor, ownFeed);
-                updatePages(encoder, packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram, outputSlot, rounds);
+                writePages(packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w);
+                if (!pageWork.empty())
+                    passes::scene::shadowPages(pageView, shaders, pageWork, packet.store && packet.picked.active() ? &packet.picked : nullptr, &rounds);
                 break;
             }
             case fo::sun:
@@ -3060,7 +3032,9 @@ struct Pipeline::Impl final : MapScene {
                         const auto draws = [&](const webgpu::EffectContext::Marks& marks, const webgpu::EffectContext::Source& page) {
                             marks.pass.SetBindGroup(0, group(pageBindings, {bind(0, page.buffer), bind(1, instances), bind(2, wrap)}));
                             rounds.leave();
-                            drawDepth(marks.pass, packet, above->draws, effects.disableLobes ? -1 : lobeProgram, above->ranges);
+                            const auto from = sources();
+                            SceneRecorder to(marks.pass, from);
+                            passes::scene::casters(pageView, to, shaders, above->draws, above->ranges);
                         };
                         roof = falling->roof(shared(), recorder, outputSlot, *above, opened ? openSky->strike() : detail::FlashHead{}, packet.camera.eye,
                                              {uniforms.temporal.z, uniforms.eyeTime.w}, std::cref(draws));

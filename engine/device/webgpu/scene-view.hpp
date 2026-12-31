@@ -9,7 +9,7 @@
 
 namespace engine::webgpu {
 
-// The images of a place, and group 0 of its programs.
+// The images of a place, and group 0 of its programs. A place without colour has depth alone.
 struct ScenePlace {
     wgpu::TextureView colour, second, depth;
     wgpu::BindGroup group;
@@ -43,7 +43,7 @@ class SceneView {
                                                            .depthLoadOp = opening.depth.before ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
                                                            .depthStoreOp = store(opening.depth.after),
                                                            .depthClearValue = place.empty};
-        pass = beginPass(from.encoder, wgpu::RenderPassDescriptor{.label = opening.label, .colorAttachmentCount = colours.size(),
+        pass = beginPass(from.encoder, wgpu::RenderPassDescriptor{.label = opening.label, .colorAttachmentCount = place.colour ? colours.size() : 0,
                                                                   .colorAttachments = colours.data(), .depthStencilAttachment = &depth});
         pass.SetBindGroup(0, place.group);
         if (opening.size.width)
