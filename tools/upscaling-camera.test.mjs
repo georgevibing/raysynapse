@@ -13,6 +13,9 @@ const base = 'e0e60887', introduced = 'fb513d6b';
 // Include later tiled shadows and grid lighting in both sides. A pinned
 // revision keeps the control independent of the current checkout.
 const lighting = 'e170db0d';
+// Later the coarse half of a position came from a function that all programs
+// share. The control takes that function and the one call, and nothing else.
+const halves = '1870641e';
 const folder = join(root, 'out/upscaling-camera-contracts');
 const skip = !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded'
   : !existsSync(join(root, '.git')) ? 'The pinned base source is available only in a checkout' : false;
@@ -49,6 +52,13 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
     ...['mesh', 'transport', 'sky'].map(name => `engine/device/shaders/${name}.slang`)]);
   assert.match(readFileSync(patch, 'utf8'), /\+#ifdef UPSCALE_CAMERA/);
   run('git', ['apply', '--no-index', '--reverse', '--directory=out/upscaling-camera-contracts/base', patch]);
+  const types = join(pinned, 'engine/device/shaders/types.slang');
+  const [half] = run('git', ['show', `${halves}:engine/device/shaders/types.slang`]).stdout.match(/^float3 halfPart\(float3 value\) \{[^]*?^\}$/m);
+  writeFileSync(types, `${readFileSync(types, 'utf8')}\n${half}\n`);
+  const camera = join(pinned, 'engine/device/shaders/transport.slang'), code = readFileSync(camera, 'utf8');
+  const packed = 'float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));';
+  assert.equal(code.split(packed).length, 2, 'the control packs a position once');
+  writeFileSync(camera, code.replace(packed, 'float3 coarse=halfPart(clamp(i.position,-65000.,65000.));'));
   const rows = [
     { name: 'scene', entry: 'psScene', flags: [] },
     { name: 'pages', entry: 'psScene', flags: ['SHADOW_PAGES', 'CENTER_PAGES'] },

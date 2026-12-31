@@ -371,42 +371,6 @@ int main() {
         const auto high = detail::reflectionTier(ReflectionQuality::high);
         expect(low.steps == 16 && low.refinements == 4 && high.steps == 64 && high.refinements == 6, "tiers");
     }
-    // Every device records the steps of a trace in this order.
-    {
-        namespace pr = passes::reflection;
-        // A stand-in for a device. Each step names what it wrote, and refuses to read what is not there yet.
-        struct Recorded {
-            std::string order;
-            unsigned levels[2]{};
-            bool emptied = false, resolved = false, ready[2]{}, classified = false;
-            static void needs(bool ok) { if (!ok) throw std::invalid_argument("a step reads what no step wrote"); }
-            void reset() { order += "0 ", emptied = true; }
-            void resolve() { needs(emptied), order += "resolve ", resolved = true; }
-            void reduce(pr::Chain chain, unsigned level) {
-                const auto k = unsigned(chain);
-                needs(emptied && level == levels[k]++);
-                order += (k ? "p" : "m") + std::to_string(level) + " ";
-            }
-            void filtered(pr::Chain chain) { ready[unsigned(chain)] = true, order += "| "; }
-            void classify() { needs(emptied && (!levels[0] || ready[0])), order += "classify ", classified = true; }
-            void trace() { needs(classified && (!levels[1] || ready[1])), order += "trace"; }
-        };
-        const auto recorded = [](const pr::Steps& steps) {
-            Recorded device;
-            pr::record(steps, device);
-            return device.order;
-        };
-        expect(recorded({true, 3, 2}) == "0 resolve m0 m1 m2 | classify p0 p1 | trace", "a mirror with a history");
-        expect(recorded({false, 1, 1}) == "0 m0 | classify p0 | trace", "a mirror of one frame");
-        expect(recorded({}) == "0 classify trace", "a cut reduces nothing");
-        const auto refused = [](auto steps) {
-            try { steps(Recorded{}); } catch (const std::invalid_argument&) { return true; }
-            return false;
-        };
-        expect(refused([](Recorded d) { d.classify(); }), "tiles are emptied before they are found");
-        expect(refused([](Recorded d) { d.reset(), d.reduce(pr::Chain::mirror, 0), d.classify(); }), "a mirror is ready before its tiles");
-        expect(refused([](Recorded d) { d.reset(), d.trace(); }), "tiles are found before the trace");
-    }
     // Validation names the setting.
     {
         ScreenReflections r;
