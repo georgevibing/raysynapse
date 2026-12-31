@@ -304,7 +304,7 @@ struct Drawn {
     std::vector<Recorded::Scene::Draw> open, mirror, over;
     int bound = 0; // Tables of the first two.
 };
-constexpr Recorded::Source surfaces(unsigned samples) { return {.id = -5, .texel = rhi::Texel::exact, .samples = samples}; }
+Recorded::Source surfaces(unsigned samples) { return {.id = -5, .texel = rhi::Texel::exact, .samples = samples}; }
 Drawn draw(Player& player, unsigned samples, unsigned view = 0) {
     const bool reversed = player.many = samples == 4;
     player.plan(view);

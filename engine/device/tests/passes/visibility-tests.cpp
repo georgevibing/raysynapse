@@ -1053,7 +1053,7 @@ void pyramids() {
     require(frame(1, wide, second, false, false, true).second.size(), "The pyramid is in use");
     gpu.next();
     constexpr glm::uvec2 larger{3840, 2160};
-    const auto most = 4ull * pyramid::Pyramid(larger).texels;
+    const std::uint64_t most = 4ull * pyramid::Pyramid(larger).texels;
     gpu.world->memory = gpu.bytes() + std::max(most, grown / 8 * 12) + 1024;
     require(farthest.reserve(gpu, 1, larger) == Fit::yes && !gpu.waits && gpu.retired.size() == 1, "The larger pyramid has its memory");
     require(hiding.reserve(gpu, 1, 1024, 32) == Fit::yes && gpu.waits == 1, "What the frame gave up before it recorded stayed in the way");

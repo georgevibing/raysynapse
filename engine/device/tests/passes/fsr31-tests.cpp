@@ -3,6 +3,7 @@
 #include "recorded.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <string_view>
 
 // The programs of FSR 3.1 from an accepted size to the result, without a graphics card. reconstruction-tests.cpp has their plan.

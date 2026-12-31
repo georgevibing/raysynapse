@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <climits>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <stdexcept>
