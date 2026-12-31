@@ -202,19 +202,27 @@ inline bool movesVertices(const std::filesystem::path& directory, const std::str
     return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".dxil"));
 #endif
 }
-// Whether such a shader can also move what Quality::virtualGeometry draws, with or without Quality::bakedLight.
+// Whether such a shader can also move what Quality::virtualGeometry draws, with or without Quality::bakedLight. It takes
+// every program for that, or none: without one of them its surfaces draw from their triangles. `staged(name)` tells of a
+// program without its ending. `layers`: a program of its own gives each cluster a colour.
+template <class Staged>
+bool movesClusters(const std::string& name, bool baked, bool layers, const Staged& staged) {
+    const std::string camera = baked ? "baked-" : "";
+    return staged(camera + materialVertexProgram(name, "cluster-scene")) && staged(materialVertexProgram(name, "cluster-page")) &&
+           (!layers || staged(camera + materialVertexProgram(name, "cluster-layer")));
+}
 inline bool movesClusters(const std::filesystem::path& directory, const std::string& name, bool baked) {
 #ifdef __EMSCRIPTEN__
-    return std::filesystem::exists(directory / ((baked ? "baked-" : "") + materialVertexProgram(name, "cluster-scene") + ".wgsl")) &&
-           std::filesystem::exists(directory / (materialVertexProgram(name, "cluster-page") + ".wgsl"));
+    constexpr auto ending = ".wgsl";
+    constexpr bool layers = false;
 #elif defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
-    return std::filesystem::exists(directory / ((baked ? "baked-" : "") + materialVertexProgram(name, "cluster-scene") + ".spv")) &&
-           std::filesystem::exists(directory / (materialVertexProgram(name, "cluster-page") + ".spv"));
+    constexpr auto ending = ".spv";
+    constexpr bool layers = false;
 #else
-    return std::filesystem::exists(directory / ((baked ? "baked-" : "") + materialVertexProgram(name, "cluster-scene") + ".dxil")) &&
-           std::filesystem::exists(directory / ((baked ? "baked-" : "") + materialVertexProgram(name, "cluster-layer") + ".dxil")) &&
-           std::filesystem::exists(directory / (materialVertexProgram(name, "cluster-page") + ".dxil"));
+    constexpr auto ending = ".dxil";
+    constexpr bool layers = true;
 #endif
+    return movesClusters(name, baked, layers, [&](const std::string& program) { return std::filesystem::exists(directory / (program + ending)); });
 }
 // One entry per Quality::shaders entry, or empty when none moves vertices: 1 when it does and 2 when it
 // also moves clusters. Throws before any

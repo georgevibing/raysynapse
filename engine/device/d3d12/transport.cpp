@@ -267,7 +267,8 @@ struct TransportStates : SceneRoot, ScenePrograms {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        SceneRoot::create(*ctx.gpu.Get(), passes::scene::cameraTable(quality, trace, false), quality.lobes, withClusters, !quality.hostPictures.empty());
+        // What a shader sees behind its surface has a place in every signature here, that of MAPS.
+        SceneRoot::create(*ctx.gpu.Get(), passes::scene::cameraTable(quality, {.rays = trace}), quality.lobes, withClusters, !quality.hostPictures.empty());
         // Files say whether a build has the shorter programs, and those of the experiment for light points.
         ScenePrograms::create(ctx, dir, mesh,
                               {.quality = quality,

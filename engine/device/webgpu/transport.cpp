@@ -540,7 +540,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         if (quality.atmosphere)
             atmosphere = uploadAtlas(quality.atmosphere);
-        lightTable = passes::scene::sunTable(quality), sceneTable = passes::scene::cameraTable(quality, false, !seeing.empty());
+        lightTable = passes::scene::sunTable(quality), sceneTable = passes::scene::cameraTable(quality, {.behind = !seeing.empty()});
         lightLayout = layout(layoutEntries(lightTable)), sceneLayout = layout(layoutEntries(sceneTable));
         lit = quality.photometric;
         wholeAir = detail::wholeAir(quality.openSky, quality.weather);

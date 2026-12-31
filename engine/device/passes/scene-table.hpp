@@ -115,9 +115,13 @@ inline constexpr SceneTable depthTable{Reads::frame, Reads::instances, Reads::wr
 [[nodiscard]] inline SceneTable sunTable(const auto& quality) {
     return quality.atmosphere ? SceneTable{Reads::frame, Reads::instances, Reads::wrap, Reads::atmosphereAtlas} : depthTable;
 }
-// The programs that light a surface. `rays`: they come from the camera. `behind`: a host shader sees what is behind it, see
-// detail::seeingShaders.
-[[nodiscard]] inline SceneTable cameraTable(const auto& quality, bool rays, bool behind) {
+// The programs that light a surface.
+struct Camera {
+    bool rays = false;   // It follows rays.
+    bool behind = false; // A host shader sees what is behind it, see detail::seeingShaders.
+};
+[[nodiscard]] inline SceneTable cameraTable(const auto& quality, Camera camera = {}) {
+    const auto [rays, behind] = camera;
     const auto has = [](bool there, unsigned what) { return there ? what : 0u; };
     return SceneTable(has(!rays, Needs::raster) | has(quality.photometric, Needs::lit) | has(quality.shadowPages != 0, Needs::pages) |
                       has(quality.atmosphere != nullptr, Needs::atmosphere) |

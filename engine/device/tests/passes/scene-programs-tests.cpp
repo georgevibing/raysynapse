@@ -171,6 +171,34 @@ void optionsAddPrograms() {
             "A shadow of clusters has no colours");
     require(!find(all, Look::whole, {1}, {.corners = pr::Corners::clusters}), "A shader that moves vertices needs its own program for clusters");
 
+    // A folder that lacks one of them gives none, and the pipeline asks for no file that is not there.
+    for (const bool layers : {true, false})
+        for (const bool baked : {false, true}) {
+            f.traits.layerVertices = layers, f.quality.bakedLight = baked;
+            const std::string camera = baked ? "baked-material-glow-" : "material-glow-";
+            std::vector<std::string> needed{camera + "cluster-scene-vs", "material-glow-cluster-page-vs"};
+            if (layers)
+                needed.push_back(camera + "cluster-layer-vs");
+            const auto others = f.files;
+            f.files.insert(needed.begin(), needed.end());
+            const auto moved = [&] {
+                std::set<std::string> asked;
+                for (const auto& one : f.list())
+                    if (one.surface.shader == 1 && one.version.corners != pr::Corners::list)
+                        asked.insert(one.vertex);
+                return asked;
+            };
+            require(moved() == std::set<std::string>(needed.begin(), needed.end()), "A shader that moves clusters asks for other programs than it needs");
+            for (const auto& name : needed) {
+                f.files.erase(name);
+                require(moved().empty(), "A shader moves clusters without one of its programs");
+                require(find(f.list(), Look::whole, {1}) && find(f.list(), Look::page, {1}), "It no longer draws from its triangles");
+                f.files.insert(name);
+            }
+            f.files = others;
+        }
+    f.traits.layerVertices = true, f.quality.bakedLight = false;
+
     f.clusters = false;
     f.quality.lobes = true;
     all = f.list();

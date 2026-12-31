@@ -445,7 +445,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         numbers = drawNumbers(ctx, geometry.draws.size());
 
         const auto sunTable = passes::scene::sunTable(quality);
-        table = passes::scene::cameraTable(quality, trace != nullptr, !seeing.empty());
+        table = passes::scene::cameraTable(quality, {.rays = trace != nullptr, .behind = !seeing.empty()});
         temporalFallback = lit && quality.upscale.has_value();
         if (ctx.features.fragmentStoresAndAtomics &&
             (temporalFallback || profile.temporalScale != TemporalScale::off)) {

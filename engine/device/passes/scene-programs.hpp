@@ -15,7 +15,8 @@
 #include <vector>
 
 // Every program that draws the scene or its shadows: which ones a pipeline has, the shader files they are made of and
-// their fixed state. An adapter turns one entry into an object of its API. It knows no rule about names or states.
+// their fixed state. An adapter turns one entry into an object of its API. The rules for names and states are here, but for
+// one: Vulkan leaves equal depths out of a shadow page, see state().
 namespace engine::gpu {
 struct Quality;
 namespace passes::programs {

@@ -36,22 +36,22 @@ void settings() {
     same("The shadow page", depthTable, depth);
     Quality quality;
     same("The sun map", sunTable(quality), depth);
-    same("A plain camera", cameraTable(quality, false, false), depth + sun);
+    same("A plain camera", cameraTable(quality), depth + sun);
     quality.photometric = true;
-    same("A lit camera", cameraTable(quality, false, false), depth + sun + lit + fog + mirror + moved);
-    same("A lit camera of rays", cameraTable(quality, true, false), depth + lit);
-    same("A shader that looks behind its surface", cameraTable(quality, false, true), depth + sun + lit + fog + mirror + copy + moved);
+    same("A lit camera", cameraTable(quality), depth + sun + lit + fog + mirror + moved);
+    same("A lit camera of rays", cameraTable(quality, {.rays = true}), depth + lit);
+    same("A shader that looks behind its surface", cameraTable(quality, {.behind = true}), depth + sun + lit + fog + mirror + copy + moved);
     quality.ambientOcclusion = true;
-    same("Ambient occlusion", cameraTable(quality, false, false), depth + sun + lit + fog + field + mirror + moved);
+    same("Ambient occlusion", cameraTable(quality), depth + sun + lit + fog + field + mirror + moved);
     quality.shadowPages = 4;
-    same("Pages with ambient occlusion", cameraTable(quality, false, false), depth + sun + lit + pages + fog + field + mirror + moved);
+    same("Pages with ambient occlusion", cameraTable(quality), depth + sun + lit + pages + fog + field + mirror + moved);
     quality.ambientOcclusion = false, quality.lobes = true;
-    same("Pages with lobes", cameraTable(quality, false, false), depth + sun + lit + pages + fog + field + mirror + copy + moved);
+    same("Pages with lobes", cameraTable(quality), depth + sun + lit + pages + fog + field + mirror + copy + moved);
     quality.atmosphere = &air, quality.lobes = false; // Together they are refused, see raster-options-tests.cpp.
-    same("Pages in an atmosphere", cameraTable(quality, false, false), depth + sun + lit + pages + ", 11 atmosphereAtlas");
+    same("Pages in an atmosphere", cameraTable(quality), depth + sun + lit + pages + ", 11 atmosphereAtlas");
     quality.shadowPages = 0;
-    same("An atmosphere", cameraTable(quality, false, false), depth + sun + lit + ", 11 atmosphereAtlas");
-    same("Rays in an atmosphere", cameraTable(quality, true, false), depth + lit + ", 11 atmosphereAtlas");
+    same("An atmosphere", cameraTable(quality), depth + sun + lit + ", 11 atmosphereAtlas");
+    same("Rays in an atmosphere", cameraTable(quality, {.rays = true}), depth + lit + ", 11 atmosphereAtlas");
     same("The sun map in an atmosphere", sunTable(quality), depth + ", 11 atmosphereAtlas");
 }
 

@@ -175,7 +175,7 @@ namespace {
 // What the staged files say about a host shader. `staged(name)` answers for a program, or for a note with its ending.
 struct Host {
     bool moves = false;    // Has vertex programs of its own.
-    bool clusters = false; // And those that read the clusters.
+    bool clusters = false; // And all of those that read the clusters.
     bool lobes = false;    // Keeps the lobes of its materials.
     bool cuts = false;     // Has a depth of its own, through what it discards.
     bool holes = false;    // It discards by itself. So its first depth is that one for every material.
@@ -294,7 +294,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         const Surface own{i};
         const auto stem = names.stem(own);
         hosts.push_back({.moves = staged(stem + "scene-vs"),
-                         .clusters = staged((q.bakedLight ? "baked-" : "") + stem + "cluster-scene-vs"),
+                         .clusters = detail::movesClusters(names.host(own), q.bakedLight, of.traits.layerVertices, staged),
                          .lobes = q.lobes && staged(stem + "lobes-scene-ps"),
                          .cuts = staged(names.pixel(Look::cutDepth, own, {})),
                          .holes = of.traits.holes && !staged(stem + "solid.txt")});
