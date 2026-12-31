@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/scene-steps.hpp"
 #include "draw-lists.hpp"
-#include "recorded-scene.hpp"
+#include "recorded-view.hpp"
 #include <iostream>
 
 namespace {
@@ -301,18 +301,32 @@ void cameraDepths() {
     require(run(nothing, {}, {8, 8}) == std::pair(Ahead::none, false) && nothing.view->passes.size() == 1, "A depth that nobody asked for");
 }
 
+// Stands for the effect that spreads the light. The effect itself has tests of its own.
+struct Spread {
+    std::vector<std::string> labels; // Of the card, when it started.
+    void record(test::Recorded& gpu, test::Recorded::Recorder&, unsigned slot, std::span<const glm::vec3> profiles, const glm::mat4&, glm::uvec2 area,
+                const test::Recorded::Lent& motion, const test::Recorded::Target& picture) {
+        require(slot == 2 && profiles.size() == 1 && area == glm::uvec2(8, 6), "The light spreads in another view");
+        require(motion.source == test::RecordedView::source(steps::Image::motion) && picture.id == -7, "The light spreads with other images");
+        labels = gpu.world->labels;
+    }
+};
 void skinPass() {
     Surfaces lists;
     FrameStats::Pass counts;
     const std::array<unsigned, 1> ids{5};
-    auto& view = *lists.view;
+    test::Recorded gpu;
+    const passes::mixed::View camera{.slot = 2, .samples = 1};
+    test::RecordedView view(lists.shaders, {.draws = lists.scene.draws}, gpu, camera);
     (void)view.open({.label = "Opaque", .place = rhi::Place::camera});
-    steps::skin(view, lists.shaders, ids, &counts);
+    Spread spread;
+    steps::skin(view, lists.shaders, ids, &counts, spread, std::array{glm::vec3(1)}, glm::mat4(1), {8, 6}, {.id = -7});
     view.done();
     const auto& pass = view.passes.at(1);
     require(pass.opening.place == rhi::Place::skin && pass.opening.colour.before && pass.opening.depth.before && !pass.on &&
                 Surfaces::drawn(pass) == Drawn{{Look::skin, 5}} && counts.triangles == 10,
             "Skin draws over the solid surfaces, in a pass of its own");
+    require(spread.labels == std::vector<std::string>{"Opaque", "Scattering surfaces"}, "The light spreads before the skin has drawn");
 }
 } // namespace
 

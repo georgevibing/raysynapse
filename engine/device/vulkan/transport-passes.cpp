@@ -1974,14 +1974,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.falling.background({cmd}, p.reversed); });
             break;
         }
-        case fo::skin: {
-            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr);
-            auto& effect = *p.effectContext;
-            EffectContext::Recorder recorder(cmd);
-            p.scatter.record(effect, recorder, view, packet.scatter, frame.vp, {viewport.width, viewport.height},
-                             {effect.source(camera.scene.b)}, camera.picture(p));
+        case fo::skin:
+            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr, p.scatter, packet.scatter, frame.vp,
+                                {viewport.width, viewport.height}, camera.picture(p));
             break;
-        }
         case fo::snapshot:
             if (fsr)
                 sceneView.close();

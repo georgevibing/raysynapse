@@ -2760,16 +2760,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 sceneView.close();
                 break;
             }
-            case fo::skin: {
-                // With light points every one of these has written its depth first.
-                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats);
-                late.skin.clear();
-                EffectContext::Recorder recorder(list, *effectContext);
-                scatter.record(*effectContext, recorder, outputSlot, packet.scatter, frame.vp,
-                               {packet.temporal.width, packet.temporal.height},
-                               {{surface(*raster, MOTION, offscreen).Get()}, DRAWING, READABLE}, {.view = rtv(HDR)});
+            case fo::skin: // With light points every one of these has written its depth first.
+                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats, scatter, packet.scatter, frame.vp,
+                                    {packet.temporal.width, packet.temporal.height}, {.view = rtv(HDR)});
                 break;
-            }
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
                                                        packet.upscale.active == UpscaleActive::dlss));

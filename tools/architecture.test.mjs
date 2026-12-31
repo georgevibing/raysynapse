@@ -517,9 +517,9 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    // The scene draws into the images that the pass owns, and the steps read them.
-    const reserves = source.indexOf('scatter.reserve('), draws = source.search(/passes::scene::skin\(|\.place = rhi::Place::skin/), records = source.indexOf('scatter.record(');
-    assert.ok(reserves > 0 && draws > reserves && records > draws, 'The shared pass records nothing in ' + file);
+    // The scene draws into the images that the pass owns, and one step does both.
+    const reserves = source.indexOf('scatter.reserve('), draws = source.search(/passes::scene::skin\([^;]*\bscatter, /);
+    assert.ok(reserves > 0 && draws > reserves, 'The shared pass records nothing in ' + file);
     if (file !== 'vulkan/transport-passes.cpp') // Its framebuffer holds them.
       assert.match(source, /scatter\.lit\(outputSlot\)[\s\S]*scatter\.pigment\(outputSlot\)/, 'The scene draws somewhere else in ' + file);
     changed.set(path, source + '\n' + legacy);

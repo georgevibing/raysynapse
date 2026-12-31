@@ -2682,16 +2682,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     return false; // Keep the submitted picture until its biased camera programs are ready.
                 break;
             }
-            case fo::skin: {
+            case fo::skin: // With light points every one of these has written its depth first.
                 scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
-                // With light points every one of these has written its depth first.
-                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats);
-                late.skin.clear();
-                webgpu::EffectContext::Recorder recorder(encoder);
-                scatter.record(shared(), recorder, outputSlot, packet.scatter, uniforms.vp, {packet.temporal.width, packet.temporal.height},
-                               {{.view = images.motion.view}}, {.view = images.hdr.view});
+                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats, scatter, packet.scatter, uniforms.vp,
+                                    {packet.temporal.width, packet.temporal.height}, {.view = images.hdr.view});
                 break;
-            }
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections));
                 maskPlan->begin(trace.usable, opened && pictured,
