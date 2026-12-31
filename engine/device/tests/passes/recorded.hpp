@@ -41,6 +41,7 @@ struct Recorded {
         std::vector<std::byte> constants; // Of a block.
         bool buffer = false;              // Not of a block.
         bool indirect = false;            // One that can hold the counts of a dispatch.
+        bool numbers = false;             // One that draws can read numbers from.
         bool fed = false;                 // One that the processor writes.
         long wrote = never;               // The last frame in which it did.
         enum { no, free, recorded, sent } back = no; // Of one that returns.
@@ -564,9 +565,9 @@ struct Recorded {
             throw std::runtime_error("Allocation failed");
         Buffer made(make(desc.bytes), {}, world);
         auto& item = world->items.at(made.id);
-        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect;
+        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect, item.numbers = desc.numbers;
         world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
-        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect), "A buffer that returns is for that alone");
+        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers), "A buffer that returns is for that alone");
         if (desc.returned)
             item.back = Item::free;
         if (item.fed = desc.written; desc.written) // What it writes last counts, so `next` looks whether it did.

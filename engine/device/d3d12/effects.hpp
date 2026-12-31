@@ -24,6 +24,7 @@ class EffectContext {
     static constexpr auto MARKS = DXGI_FORMAT_D24_UNORM_S8_UINT;
     static constexpr auto READABLE =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    static constexpr auto RESTS = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE; // Of a buffer: its bytes can be copied as well.
     struct Heap {
         Descriptors views;
         std::vector<std::pair<UINT, UINT>> free{{0, CAPACITY}}; // First and count, in order.
@@ -84,6 +85,7 @@ class EffectContext {
         Resource resource;
         UINT64 stride = 0; // Of one frame in flight, where the processor writes.
         std::shared_ptr<Return> back; // Where it reads.
+        D3D12_RESOURCE_STATES rest = RESTS;
     };
     struct Request {
         Buffer buffer;
@@ -201,10 +203,7 @@ class EffectContext {
                 // Every buffer is back in the common state when its list ends.
                 const bool common = change.buffer && (change.from == rhi::State::none ||
                                                       (change.from == rhi::State::read && change.to == rhi::State::read));
-                // Its bytes can be copied wherever they can be read.
-                const auto state = [&](rhi::State at) {
-                    return change.buffer && at == rhi::State::read ? READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE : native(at);
-                };
+                const auto state = [&](rhi::State at) { return change.buffer && at == rhi::State::read ? change.buffer->rest : native(at); };
                 const auto from = common ? D3D12_RESOURCE_STATE_COMMON : state(change.from), to = state(change.to);
                 if (change.level == rhi::everyLevel || from == to)
                     move(resource, from, to);
@@ -244,7 +243,6 @@ class EffectContext {
             flush();
         }
         void copy(const Source& from, const Buffer& to, UINT64 bytes) {
-            constexpr auto rest = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE;
             if (!to.back) { // Its first use in this list. See order().
                 move(*to.resource.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
                 flush();
@@ -254,7 +252,7 @@ class EffectContext {
                 to.back->state = Return::recorded;
                 return;
             }
-            move(*to.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, rest);
+            move(*to.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, to.rest);
             flush();
         }
         void borrow(std::span<const Lent* const> loans) {
@@ -544,7 +542,7 @@ class EffectContext {
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
-        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc)};
+        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest};
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
@@ -555,7 +553,7 @@ class EffectContext {
             collect();
             made = make();
         }
-        return {{std::move(made), of.stride, back(desc)}};
+        return {{std::move(made), of.stride, back(desc), of.rest}};
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     // Not before the frame comes round again, so that every run is the same.
@@ -677,6 +675,7 @@ class EffectContext {
         D3D12_RESOURCE_STATES state;
         D3D12_HEAP_TYPE heap;
         D3D12_RESOURCE_FLAGS flags;
+        D3D12_RESOURCE_STATES rest = RESTS;
     };
     [[nodiscard]] static Kind kind(const rhi::BufferDesc& desc) {
         const UINT64 stride = (desc.bytes + 255) & ~UINT64(255);
@@ -684,7 +683,8 @@ class EffectContext {
             return {flights * stride, stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE};
         if (desc.returned)
             return {desc.bytes, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE};
-        return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+        return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                desc.numbers ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS};
     }
     void collect() {
         std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });

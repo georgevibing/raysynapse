@@ -55,6 +55,7 @@ class EffectContext {
     struct Buffer : vk::Buffer {
         VkDeviceSize stride = 0;      // Of one frame in flight, where the processor writes.
         std::shared_ptr<Return> back; // Where it reads.
+        bool numbers = false, indirect = false; // What draws take from it.
         using vk::Buffer::Buffer;
     };
     struct Request {
@@ -200,11 +201,13 @@ class EffectContext {
             };
             between(from.buffer, from.offset, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
             between(to.buffer, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-            ready();
+            before = reading | drawn(to), after = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            flush();
             const VkBufferCopy region{from.offset, 0, bytes};
             vkCmdCopyBuffer(cmd, from.buffer, to.buffer, 1, &region);
             between(to.buffer, 0, VK_ACCESS_TRANSFER_WRITE_BIT, to.back ? VK_ACCESS_HOST_READ_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             before = VK_PIPELINE_STAGE_TRANSFER_BIT, after = to.back ? reading | VK_PIPELINE_STAGE_HOST_BIT : reading;
+            rests(to);
             flush();
             if (to.back)
                 to.back->state = Return::recorded;
@@ -220,7 +223,7 @@ class EffectContext {
                 else if (change.lent)
                     add(change.lent->source.buffer, change.lent->source.offset, change.lent->source.bytes, change.from, change.to);
                 else
-                    add(change.buffer->buffer, 0, VK_WHOLE_SIZE, change.from, change.to);
+                    add(*change.buffer, change.from, change.to);
             flush();
         }
         void borrow(std::span<const Lent* const>) {}
@@ -320,6 +323,22 @@ class EffectContext {
                                    {VK_IMAGE_ASPECT_COLOR_BIT, level == rhi::everyLevel ? 0 : level,
                                     level == rhi::everyLevel ? VK_REMAINING_MIP_LEVELS : 1, 0, VK_REMAINING_ARRAY_LAYERS}};
             stages(from, to);
+        }
+        void add(const Buffer& buffer, rhi::State from, rhi::State to) {
+            add(buffer.buffer, 0, VK_WHOLE_SIZE, from, to);
+            if (from == rhi::State::none || from == rhi::State::read)
+                before |= drawn(buffer);
+            if (to == rhi::State::read)
+                rests(buffer);
+        }
+        // Where the draws of an earlier frame can still read it.
+        [[nodiscard]] static VkPipelineStageFlags drawn(const Buffer& buffer) {
+            return (buffer.numbers ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : 0) | (buffer.indirect ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT : 0);
+        }
+        // Lets the draws of this frame read what the last barrier waits for.
+        void rests(const Buffer& buffer) {
+            if (buffer.numbers)
+                after |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, bufferWork[buffers - 1].dstAccessMask |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
         }
         void add(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize bytes, rhi::State from, rhi::State to) {
             if (buffers == bufferWork.size())
@@ -489,14 +508,18 @@ class EffectContext {
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
         const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                       (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0);
+                                       (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
+                                       (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0);
         if (desc.returned) {
             Buffer made(context, desc.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
             made.back = returns.emplace_back(std::make_shared<Return>());
             return made;
         }
-        if (!desc.written)
-            return Buffer(context, desc.bytes, use, Buffer::Placement::local);
+        if (!desc.written) {
+            Buffer made(context, desc.bytes, use, Buffer::Placement::local);
+            made.numbers = desc.numbers, made.indirect = desc.indirect;
+            return made;
+        }
         const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
         const auto stride = (desc.bytes + step - 1) / step * step;
         Buffer made(context, flights * stride, use);

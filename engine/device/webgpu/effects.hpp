@@ -410,8 +410,9 @@ class EffectContext {
             made.back->buffer = made.buffer;
             return made;
         }
-        const auto counts = desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None;
-        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | counts, desc.bytes);
+        const auto draws = (desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None) |
+                           (desc.numbers ? wgpu::BufferUsage::Vertex : wgpu::BufferUsage::None);
+        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | draws, desc.bytes);
     }
     [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {
         Request made{.answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later)};

@@ -19,6 +19,7 @@ struct BufferDesc {
     const char* label;
     bool zeroed = false;   // As an image.
     bool indirect = false; // A program writes counts there that a dispatch or a draw then takes.
+    bool numbers = false;  // Draws take the numbers of their copies from it.
     bool written = false;  // The processor writes it, and nothing else. Each frame in flight has its own bytes.
     bool returned = false; // The processor reads what a copy left there. Nothing else uses it.
 };
