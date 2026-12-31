@@ -4,15 +4,24 @@
 #include "../passes/effect-set.hpp"
 #include <algorithm>
 #include "clusters.hpp"
+#include "geometry.hpp"
 
 namespace engine::gpu::vk {
 struct SceneEffects : passes::SceneEffects<EffectContext, std::unique_ptr<ClusterPass>> {};
 
-// The vertices of the scene from the tail on, for its skins. Barriers of the frame come before and after the whole pose.
-[[nodiscard]] inline EffectContext::Lent tail(const EffectContext& effects, const Buffer& vertices, VkDeviceSize offset, std::size_t count) {
-    auto source = effects.source(vertices);
-    source.offset = offset, source.bytes = count * sizeof(render::Vertex);
-    return {source};
+// The vertices of the scene for a pose, all or those from the first skinned one on. `direct`: programs write them, and otherwise a
+// copy does. Frames that are on their way can still draw the last pose, copy it or build trees from it.
+[[nodiscard]] inline EffectContext::Lent lentVertices(const Context& context, const Geometry& geometry, bool direct = false) {
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, copies = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const auto& all = geometry.vertices;
+    return {.source = {.buffer = all.buffer, .bytes = all.size, .serial = all.serial},
+            .readers = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | compute | copies | (context.rayQueries ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : 0u),
+            .writer = VkPipelineStageFlags(direct ? compute : copies)};
+}
+[[nodiscard]] inline EffectContext::Lent lentTail(const Context& context, const Geometry& geometry, bool direct) {
+    auto lent = lentVertices(context, geometry, direct);
+    lent.source.offset = geometry.skin.offset(), lent.source.bytes = geometry.skin.bindPose().size() * sizeof(render::Vertex);
+    return lent;
 }
 
 // What a device of Vulkan lets a program use.

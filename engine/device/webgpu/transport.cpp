@@ -37,6 +37,7 @@
 #include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/world-steps.hpp"
 #include "../passes/capture-steps.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
@@ -2509,13 +2510,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::pose:
-                if (posed || bending) {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    if (posed)
-                        skins.record(shared(), recorder, tail);
-                    else
-                        bends.record(shared(), recorder, {.source = {.buffer = vertices}});
-                }
+                (void)passes::scene::pose(sceneView, skins, posed, tail, bends, bending, {.source = {.buffer = vertices}});
                 break;
             case fo::bounce:
                 snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork);

@@ -109,6 +109,8 @@ class EffectContext {
         Source source;
         bool written = false;
         VkImage image{}; // One that programs store into. It rests as they read it, and its content is gone when it is lent.
+        // Of vertices, where earlier frames can still read them, and what writes them now. Everything can read them afterwards.
+        VkPipelineStageFlags readers = 0, writer = 0;
     };
     // The pass starts and ends in the layout where the image rests.
     struct Target {
@@ -345,6 +347,8 @@ class EffectContext {
             for (const auto* lent : loans)
                 if (lent->image)
                     add(lent->image, rhi::State::none, rhi::State::write);
+                else if (lent->writer)
+                    add(lent->source, WRITES, SHADER | VK_ACCESS_TRANSFER_WRITE_BIT, lent->readers, lent->writer);
             flush();
         }
         void again(const Lent& lent) {
@@ -355,6 +359,9 @@ class EffectContext {
             for (const auto* lent : loans)
                 if (lent->written)
                     wait(*lent, rhi::State::read);
+                else if (lent->writer)
+                    add(lent->source, WRITES, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT, lent->writer,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
             flush();
         }
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
@@ -519,6 +526,16 @@ class EffectContext {
             bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, wrote(from), next, VK_QUEUE_FAMILY_IGNORED,
                                      VK_QUEUE_FAMILY_IGNORED, buffer, offset, bytes};
             stages(from, to, indices);
+        }
+        // For vertices, which more than programs read.
+        static constexpr VkAccessFlags SHADER = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                                       WRITES = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        void add(const Source& of, VkAccessFlags from, VkAccessFlags to, VkPipelineStageFlags first, VkPipelineStageFlags then) {
+            if (buffers == bufferWork.size())
+                flush();
+            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, from, to, VK_QUEUE_FAMILY_IGNORED,
+                                     VK_QUEUE_FAMILY_IGNORED, of.buffer, of.offset, of.bytes};
+            before |= first, after |= then;
         }
         void flush() {
             if (images || buffers)

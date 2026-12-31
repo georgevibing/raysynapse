@@ -17,6 +17,7 @@
 #include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/world-steps.hpp"
 #include "../passes/scene-table.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/upscale-bridge.hpp"
@@ -2113,9 +2114,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             hudPass.prepare(shared(), 0, hud, {width, height}, finishing.hdr, hdrScale(), geometry.formats(), [&](auto key) { return hudSource(key); });
         if (overlays.debug)
             debugShapes.prepare(shared(), outputSlot, packet.debug, finishing.hdr, finishing.hdr ? hdrScale() : 0);
-        // The barrier after the pose also follows its copies or dispatches into this.
-        const auto posedState = skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST;
-        const EffectContext::Lent tail{{geometry.vertices, DXGI_FORMAT_UNKNOWN, skin.offset()}, posedState, posedState};
+        constexpr auto drawn = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+        const EffectContext::Lent tail{{geometry.vertices, DXGI_FORMAT_UNKNOWN, skin.offset()}, drawn,
+                                       skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST};
         const bool posed = poseOwner && skins.prepare(shared(), outputSlot, {skinning, packet.pose, poseView.reset, offscreen != nullptr,
                                                                              geometry.vertices->GetDesc().Width - skin.offset()}, tail);
         const bool bending = packet.bend.count;
@@ -2486,16 +2487,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case fo::edits: // Copied before the view.
                 break;
             case fo::pose:
-                deformed = posed || bending;
-                if (deformed) {
-                    EffectContext::Recorder recorder(list, shared());
-                    if (posed)
-                        skins.record(shared(), recorder, tail);
-                    else
-                        bends.record(shared(), recorder, {{geometry.vertices}, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_DEST});
-                    transition(list, *geometry.vertices.Get(), posedState,
-                               D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-                } else if (!skinning.count) // A skipped still pose keeps the resident tail and the current BLAS.
+                deformed = passes::scene::pose(sceneView, skins, posed, tail, bends, bending, {{geometry.vertices}, drawn, D3D12_RESOURCE_STATE_COPY_DEST});
+                if (!deformed && !skinning.count) // A skipped still pose keeps the resident tail and the current BLAS.
                     deformed = slot.updateVertices(list, geometry, streams.skin);
 #ifdef ENGINE_STUDIO_BENCHMARK
                 // The light phase builds the shadow map or updates the DXR hierarchy.

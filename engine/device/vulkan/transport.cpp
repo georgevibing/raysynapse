@@ -476,10 +476,9 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     if (packet.bend.count)
         impl_->bends.prepare(impl_->effects, slot, packet.bend, g.skin.offset(), g.vertices.size);
     if (const auto job = impl_->skins.profile(effects.packedMotion, effects.firstPackedDraw); job.count) {
-        const auto offset = g.skin.offset();
-        const auto tail = vk::tail(impl_->effects, g.vertices, offset, g.skin.bindPose().size());
         if (flightPlan.ownsDeform)
-            (void)impl_->skins.prepare(impl_->effects, slot, {job, packet.pose, pose.reset, !directView, g.vertices.size - offset}, tail);
+            (void)impl_->skins.prepare(impl_->effects, slot, {job, packet.pose, pose.reset, !directView, g.vertices.size - g.skin.offset()},
+                                       vk::lentTail(impl_->context, g, impl_->skins.direct()));
     }
     if (impl_->trace)
         impl_->trace->prepare(g, packet.instances, packet.masks);

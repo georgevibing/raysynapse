@@ -49,6 +49,7 @@
 #include "../passes/front-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/world-steps.hpp"
 #include "../passes/capture-steps.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -1695,7 +1696,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, p.programs.has(Look::cutSamples)};
     // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
     const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaque, p.late.skin}, before); };
-    const bool posing = p.skins.posing(), deforms = posing || packet.bend.count;
+    const bool posing = p.skins.posing(), bending = packet.bend.count;
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
         case fo::sky:
@@ -1738,34 +1739,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             }
             break;
         case fo::pose:
-            if (deforms) {
-                p.timing.pass("Deformation");
-                if (p.context.inFlight()) {
-                    VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-                    ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-                    ready.dstAccessMask =
-                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-                    VkPipelineStageFlags prior = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
-                                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                                 VK_PIPELINE_STAGE_TRANSFER_BIT;
-                    if (p.context.rayQueries)
-                        prior |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-                    vkCmdPipelineBarrier(cmd, prior,
-                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
-                                         &ready, 0, nullptr, 0, nullptr);
-                }
-                EffectContext::Recorder recorder(cmd);
-                if (posing)
-                    p.skins.record(p.shared(), recorder, tail(p.shared(), geometry.vertices, geometry.skin.offset(), geometry.skin.bindPose().size()));
-                else
-                    p.bends.record(p.shared(), recorder, {p.shared().source(geometry.vertices)});
-                // Vertex fetch, ray inputs, the next pose and a scene copy can all read these bytes.
-                VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-                ready.srcAccessMask = p.skins.direct() ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
-                ready.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-                vkCmdPipelineBarrier(cmd, p.skins.direct() ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
-            }
+            (void)passes::scene::pose(sceneView, p.skins, posing, lentTail(p.context, geometry, p.skins.direct()), p.bends, bending,
+                                      lentVertices(p.context, geometry));
             geometry.bindMesh(cmd);
             break;
         case fo::trees:
@@ -2183,7 +2158,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.finishing->submitted(); // Manual views count even without a linear pass.
         if (p.occlusion.ready())
             p.occlusion.submitted(view, occluder);
-        if (deforms)
+        if (posing || bending)
             p.deformSerial = serial;
         passes::deform::submitted(p.posing, view != 0, geometry.skin, flightPlan.ownsDeform && p.skins.active() ? &p.skins : nullptr);
         p.nextFlight = (flight + 1) % State::flights;
