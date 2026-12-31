@@ -174,7 +174,7 @@ class EffectContext {
         // Returns the root parameter after those of the table.
         template<bool draws>
         UINT bind(List& list, const Heap& heap, const Kernel& kernel, const Tables& tables, UINT index) {
-            if (!root) {
+            if (kernel.views && !std::exchange(heaped, true)) {
                 ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
                 list.SetDescriptorHeaps(1, heaps);
             }
@@ -216,6 +216,7 @@ class EffectContext {
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* program = nullptr;
         bool drawing = false; // The root signature is that of draws.
+        bool heaped = false;
     };
 
   public:
@@ -252,7 +253,7 @@ class EffectContext {
 
     class Recorder {
       public:
-        // Sets its own descriptor heap and root signatures. The caller sets its own again afterwards.
+        // Sets its own root signatures, and for programs that see images its descriptor heap. The caller sets its own again afterwards.
         Recorder(List& commands, const EffectContext& owner) : list(commands), effects(owner), heap(*owner.heap) {}
         void patch(const Block& block, UINT64 at, const Lent& from, UINT64 offset, UINT64 bytes) {
             auto& copy = *block.copy.Get();
@@ -496,7 +497,6 @@ class EffectContext {
 
     EffectContext(Context& owner, std::filesystem::path shaders)
         : context(owner), directory(std::move(shaders)), heap(std::make_shared<Heap>()) {
-        heap->views.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, CAPACITY);
         colour.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
         marks.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
         counted = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
@@ -778,8 +778,11 @@ class EffectContext {
         made.constants.resize(std::size_t(budget.tables) * made.words);
         made.addresses.resize(std::size_t(budget.tables) * made.roots);
         made.count = budget.tables;
-        if (made.width)
+        if (made.width) {
+            if (!heap->views.get())
+                heap->views.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, CAPACITY);
             made.first = heap->take(budget.tables * made.width);
+        }
         made.heap = heap;
         return made;
     }
