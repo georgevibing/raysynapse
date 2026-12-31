@@ -248,6 +248,11 @@ struct Program {
     bool over = false;     // Goes over the picture. An upscaler gets its masks from it.
     bool emits = false;    // Of such a one: its emission does not fade with its alpha.
     bool collects = false; // Finds its corners by itself. See ScenePass::Collected.
+    struct { // What is different in the form of this program that does. None without a vertex program.
+        wgpu::PipelineLayout layout;
+        wgpu::ShaderModule vertex;
+        bool blank = false; // Group 2 is empty.
+    } gathers;
     bool behind = false;   // Compiles after the programs of the first picture. Whoever draws with it asks first whether it is there.
     unsigned parts = ~0u;  // What a camera program holds: detail::CameraPart. All by default.
     // Whether it shades surfaces for the camera. The reflection pass records them for itself.
@@ -436,9 +441,10 @@ class ScenePass {
         wgpu::BindGroup corners, none;
         std::array<WGPUBuffer, 3> from{}; // What `corners` binds, and so keeps.
     } collected;
-    // Call before the first program. Each program with the stock camera or page vertex stage then has another one.
-    // Those sleep until wakeCollected() unless `awake`.
-    void enableCollected(const std::filesystem::path& directory, bool awake);
+    // Call before the first program with a form that gathers. Those forms sleep until wakeCollected() unless `awake`.
+    void enableCollected(bool awake);
+    // The layout of a program that finds its corners by itself. They are in group 3. Without a `third` group 2 is empty.
+    [[nodiscard]] wgpu::PipelineLayout gatheringLayout(const wgpu::BindGroupLayout& first, const wgpu::BindGroupLayout& third) const;
     void wakeCollected();
     [[nodiscard]] bool collectedReady() const; // The browser has finished those that were wanted by then.
     void bindCollected(const Corners& of, const wgpu::Buffer& pool, const wgpu::Buffer& indices, const wgpu::Buffer& arguments);
@@ -521,18 +527,8 @@ class ScenePass {
         std::string failure;
     };
     std::unique_ptr<UpscaleCameras> upscaleCameras;
-    struct Twin {
-        wgpu::ShaderModule plain, vertex; // Of a vertex stage.
-    };
-    struct TwinLayout {
-        wgpu::PipelineLayout plain, layout;
-        bool blank;
-    };
-    std::array<wgpu::ShaderModule, 2> collecting; // Camera and page.
     std::shared_ptr<Prepared::Doze> doze;
     wgpu::BindGroupLayout cornerLayout, noneLayout;
-    mutable std::vector<Twin> twins;
-    mutable std::vector<TwinLayout> twinLayouts;
     mutable std::vector<unsigned> own, stand;
     wgpu::Buffer numbers; // 0, 1, 2 and so on, one for each draw at least.
     void number(size_t count);

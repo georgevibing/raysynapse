@@ -221,19 +221,7 @@ ShaderModule ScenePass::shader(const std::filesystem::path& directory, const cha
     constexpr std::string_view position = "@builtin(position)";
     if (const auto at = invariant ? source.find(position) : source.npos; at != source.npos)
         source.insert(at, "@invariant ");
-    auto made = shaderModule(name, source);
-    if (collecting[0]) {
-        for (unsigned page = 0; page < 2; ++page)
-            if (const std::string_view own = name, pass = page ? "page-vs" : "scene-vs", baked = !page && bakedLight ? "baked-" : "";
-                own.starts_with(baked) && own.substr(baked.size()) == pass) {
-                twins.push_back({made, collecting[page]});
-            } else if (own.starts_with(std::string(baked) + "material-") && own.ends_with(pass)) { // A host shader that moves vertices.
-                const auto other = std::string(own.substr(0, own.size() - pass.size())) + "cluster-" + std::string(pass);
-                if (std::filesystem::exists(directory / (other + ".wgsl")))
-                    twins.push_back({made, shader(directory, other.c_str(), invariant)});
-            }
-    }
-    return made;
+    return shaderModule(name, source);
 }
 
 namespace {
@@ -348,15 +336,17 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
 }
 } // namespace
 
-void ScenePass::enableCollected(const std::filesystem::path& directory, bool awake) {
+void ScenePass::enableCollected(bool awake) {
     doze = std::make_shared<Prepared::Doze>(awake);
     const auto corners = [](unsigned id) { return storage(id, ShaderStage::Vertex); };
     cornerLayout = layout({corners(0), corners(1), corners(2)});
     noneLayout = layout({});
     collected.none = group(noneLayout, {});
-    // The depth goes first and the camera program follows it, so both must reach the same place.
-    const auto camera = shader(directory, bakedLight ? "baked-cluster-scene-vs" : "cluster-scene-vs", true), page = shader(directory, "cluster-page-vs");
-    collecting = {camera, page};
+}
+PipelineLayout ScenePass::gatheringLayout(const BindGroupLayout& first, const BindGroupLayout& third) const {
+    const std::array four{first, materialLayout, third ? third : noneLayout, cornerLayout};
+    const PipelineLayoutDescriptor desc{.bindGroupLayoutCount = four.size(), .bindGroupLayouts = four.data()};
+    return gpu.CreatePipelineLayout(&desc);
 }
 void ScenePass::wakeCollected() {
     doze->awake = true;
@@ -610,30 +600,26 @@ void ScenePass::compileNow(const Prepared& program) const {
 
 Prepared ScenePass::pipeline(const Program& program, bool counted, const Prepared* after, bool begin) const {
     auto result = single(program, counted, after, begin);
-    if (!program.over && program.depth && !program.depth->marks && !program.counts()) {
-        const auto vertex = std::ranges::find(twins, program.vertex.Get(), [](const Twin& twin) { return twin.plain.Get(); });
-        const auto shape = std::ranges::find(twinLayouts, program.layout.Get(), [](const TwinLayout& twin) { return twin.plain.Get(); });
-        if (vertex != twins.end() && shape != twinLayouts.end()) {
-            // Both have one pixel stage, so the browser compiles it once.
-            auto other = program;
-            other.layout = shape->layout;
-            other.vertex = vertex->vertex;
-            other.collects = true;
-            const bool awake = doze->awake;
-            result.collects = single(other, counted && awake, counted && awake ? &result : nullptr, begin && awake).state;
-            result.collects->doze = doze;
-            if (begin && !awake) {
-                if (rasterPrograms) {
-                    Prepared deferred;
-                    deferred.state = result.collects;
-                    rasterPrograms->push_back(std::move(deferred));
-                } else {
-                    result.collects->wanted = true;
-                    doze->wanted.push_back(result.collects);
-                }
+    if (program.gathers.vertex) {
+        // Both have one pixel stage, so the browser compiles it once.
+        auto other = program;
+        other.layout = program.gathers.layout;
+        other.vertex = program.gathers.vertex;
+        other.collects = true;
+        const bool awake = doze->awake;
+        result.collects = single(other, counted && awake, counted && awake ? &result : nullptr, begin && awake).state;
+        result.collects->doze = doze;
+        if (begin && !awake) {
+            if (rasterPrograms) {
+                Prepared deferred;
+                deferred.state = result.collects;
+                rasterPrograms->push_back(std::move(deferred));
+            } else {
+                result.collects->wanted = true;
+                doze->wanted.push_back(result.collects);
             }
-            result.blank = shape->blank;
         }
+        result.blank = program.gathers.blank;
     }
     if (upscaleCameras && !upscaleCameras->creating && upscaleCameras->prewarm && counted &&
         program.samples == 1 && program.depth && !program.depth->marks && !program.counts() && result.state) {
@@ -947,16 +933,8 @@ unsigned ScenePass::sampledTextures(const BindGroupLayout& layout) const {
     return found->second;
 }
 PipelineLayout ScenePass::pipelineLayout(std::initializer_list<BindGroupLayout> layouts) const {
-    PipelineLayoutDescriptor d{.bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.begin()};
-    auto made = gpu.CreatePipelineLayout(&d);
-    if (cornerLayout && (layouts.size() == 2 || layouts.size() == 3)) {
-        std::array four{layouts.begin()[0], layouts.begin()[1], noneLayout, cornerLayout};
-        if (layouts.size() == 3)
-            four[2] = layouts.begin()[2];
-        const PipelineLayoutDescriptor more{.bindGroupLayoutCount = four.size(), .bindGroupLayouts = four.data()};
-        twinLayouts.push_back({made, gpu.CreatePipelineLayout(&more), layouts.size() == 2});
-    }
-    return made;
+    const PipelineLayoutDescriptor d{.bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.begin()};
+    return gpu.CreatePipelineLayout(&d);
 }
 BindGroup ScenePass::group(const BindGroupLayout& schema,
                            std::initializer_list<BindGroupEntry> entries) const {

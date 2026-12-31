@@ -500,7 +500,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     askEarly({cfg.width, cfg.height}, quality.temporalScale);
                     createPicks(false);
                 }
-                enableCollected(cfg.shaderDirectory, clustersAwake);
+                enableCollected(clustersAwake);
             }
         }
         // Every object in view draws until the browser has compiled these.
@@ -1616,16 +1616,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (quality.upscale)
                 upscaleDepthSource(holesPixel);
         }
-        // Everything that draws the scene and its shadows, for a sample count of the camera. A browser makes the programs
-        // for clusters and for an upscaler from these when it needs them. See ScenePass::pipeline and startCamera.
+        // Everything that draws the scene and its shadows, for a sample count of the camera.
         const auto listed = [&](unsigned samples) {
             auto own = quality;
             own.sceneSamples = samples;
-            auto all = pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true}, .depth = ahead,
-                                 .thin = widths != nullptr, .marks = quality.outlineSamples != 0},
+            return pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true}, .depth = ahead,
+                                 .thin = widths != nullptr, .clusters = clusterStore.has_value(), .marks = quality.outlineSamples != 0},
                                 [&](const std::string& name) { return std::filesystem::exists(shaderDirectory / (name.ends_with(".txt") ? name : name + ".wgsl")); });
-            std::erase_if(all, [](const pr::Program& of) { return of.version != pr::Version{}; });
-            return all;
         };
         // Each shader file and each layout is made once.
         std::map<std::string, wgpu::ShaderModule> modules;
@@ -1633,14 +1630,22 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             auto& made = modules[name];
             return made ? made : made = shader(shaderDirectory, name.c_str(), invariant);
         };
-        std::map<std::pair<WGPUBindGroupLayout, WGPUBindGroupLayout>, wgpu::PipelineLayout> layouts;
-        const auto groups = [&](const wgpu::BindGroupLayout& first, const wgpu::BindGroupLayout& third) {
+        struct Layouts {
+            wgpu::PipelineLayout plain, gathers;
+        };
+        std::map<std::pair<WGPUBindGroupLayout, WGPUBindGroupLayout>, Layouts> layouts;
+        const auto groups = [&](const wgpu::BindGroupLayout& first, const wgpu::BindGroupLayout& third) -> const Layouts& {
             auto& made = layouts[{first.Get(), third.Get()}];
-            return made ? made : made = third ? pipelineLayout({first, materialLayout, third}) : pipelineLayout({first, materialLayout});
+            if (!made.plain) {
+                made.plain = third ? pipelineLayout({first, materialLayout, third}) : pipelineLayout({first, materialLayout});
+                if (clusterStore)
+                    made.gathers = gatheringLayout(first, third);
+            }
+            return made;
         };
         // What a map of the sun, a shadow page or an outline draws. It does not depend on the samples of a camera.
         const auto casts = [](Look look) { return look == Look::sun || look == Look::page || look == Look::solidPage || look == Look::marks; };
-        const auto described = [&](const pr::Program& of) {
+        const auto described = [&](std::span<const pr::Program> all, const pr::Program& of) {
             const auto [shader, lobes] = of.surface;
             const bool sun = of.look == Look::sun, paged = !sun && casts(of.look),
                        alone = of.look == Look::depth || of.look == Look::cutDepth;
@@ -1650,7 +1655,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 : shader < 0 || alone    ? none
                                 : shader == terrainHost  ? paged ? none : terrainLayers.layout
                                                          : pictures.layout;
-            Program program{.layout = groups(sun ? lightLayout : paged ? pageBindings : sceneLayout, third)};
+            const auto& layout = groups(sun ? lightLayout : paged ? pageBindings : sceneLayout, third);
+            Program program{.layout = layout.plain};
             // Every camera program of a host shader that moves vertices has to reach the same depth.
             program.vertex = module(of.vertex, !sun && !paged && of.vertex.contains("material-"));
             if (alone)
@@ -1658,6 +1664,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             else if (!of.pixel.empty())
                 program.fragment = module(of.pixel);
             webgpu::describe(program, of);
+            // The depth goes first and the camera program follows it, so both must reach the same place.
+            if (const auto form = std::ranges::find_if(all, [&](const pr::Program& other) {
+                    return other.look == of.look && other.surface == of.surface && other.version == pr::Version{.corners = pr::Corners::clusters}; });
+                form != all.end())
+                program.gathers = {layout.gathers, module(form->vertex, !paged), !third};
             return program;
         };
         // The draws of the scene say which programs the first frame can need. The others compile afterwards.
@@ -1687,8 +1698,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     both[m.doubleSided] = true;
             return both;
         };
-        const auto make = [&](webgpu::ScenePrograms& into, const pr::Program& of) {
-            const auto program = described(of);
+        const auto make = [&](webgpu::ScenePrograms& into, std::span<const pr::Program> all, const pr::Program& of) {
+            const auto program = described(all, of);
             const auto counted = needed(of);
             const bool lobed = of.surface.lobes != pr::Lobes::none, stock = of.surface == pr::Surface{};
             // A program with the same shaders waits for this one, so that the browser compiles them once.
@@ -1718,11 +1729,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             view->programs = webgpu::ScenePrograms(quality.shaders.size());
             if (view != &camera && lazyRaster)
                 deferRasterPrograms(&view->deferred);
-            for (const auto& of : listed(view->samples))
-                if (!casts(of.look))
-                    make(view->programs, of);
-                else if (view == &camera)
-                    make(common, of);
+            // A browser makes the other versions of a program from it when it needs them. See `versions` and startCamera.
+            for (const auto all = listed(view->samples); const auto& of : all)
+                if (of.version == pr::Version{} && (!casts(of.look) || view == &camera))
+                    make(casts(of.look) ? common : view->programs, all, of);
             deferRasterPrograms(nullptr);
         }
     }
