@@ -2579,11 +2579,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case fo::smokeLight:
                 passes::scene::smokeLight(sceneView, volumes, smoke);
                 break;
-            case fo::clusters: {
-                EffectContext::Recorder recorder(encoder);
-                picks.pick(shared(), recorder, clusters::PICTURE);
+            case fo::clusters:
+                passes::scene::clusters(sceneView, picks);
                 break;
-            }
             case fo::visibility:
                 passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
                 break;

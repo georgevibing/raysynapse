@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "clusters.hpp"
 #include "scene-view.hpp"
 #include "sky.hpp"
 #include <span>
@@ -73,6 +74,13 @@ void fog(View& view, Fog& volume, const Wanted& wanted, bool sky, Pending& pendi
     const auto work = volume.prepare(view.gpu(), view.slot(), wanted, loans, pending);
     auto recorder = view.recorder();
     volume.record(recorder, work, loans);
+}
+
+// Which clusters this view draws.
+template<RunsEffects View, class Picks>
+void clusters(View& view, Picks& picks) {
+    auto recorder = view.recorder();
+    picks.pick(view.gpu(), recorder, gpu::clusters::PICTURE);
 }
 
 } // namespace engine::gpu::passes::scene

@@ -1864,12 +1864,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 p.studio->mark(cmd, StudioTimer::scene);
 #endif
             break;
-        case fo::clusters: {
-            p.timing.pass("Pick clusters");
-            EffectContext::Recorder recorder(cmd);
-            picks->pick(p.shared(), recorder, gpu::clusters::PICTURE);
+        case fo::clusters:
+            passes::scene::clusters(sceneView, *picks);
             break;
-        }
         case fo::surfaces:
             // Where clusters look again, the first depth has gone before this. See fo::vulkanAgain.
             (void)passes::scene::surfaces(sceneView, shaders, solids, cameraWork, packet, opaque, ranges, p.receivers, rounds,

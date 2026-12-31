@@ -175,6 +175,16 @@ void fog() {
     record({}, true, true);
     record({Image::fogSamples}, false, false); // An open sky that this view does not show gives it no light.
 }
+
+void pickedClusters() {
+    struct Picks {
+        unsigned turn = ~0u;
+        void pick(Recorded&, Recorded::Recorder&, unsigned which) { turn = which; }
+    } picks;
+    TestView view;
+    steps::clusters(view, picks);
+    require(picks.turn == engine::gpu::clusters::PICTURE && view.recorders == 1, "The clusters of another turn");
+}
 } // namespace
 
 int main() try {
@@ -182,6 +192,7 @@ int main() try {
     smoke();
     bounce();
     fog();
+    pickedClusters();
     std::cout << "Effect step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {

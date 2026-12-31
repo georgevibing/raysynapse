@@ -2585,11 +2585,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
                 break;
-            case fo::clusters: {
-                d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                picks.pick(*effectContext, recorder, clusters::PICTURE);
+            case fo::clusters:
+                passes::scene::clusters(sceneView, picks);
                 break;
-            }
             case fo::visibility:
                 passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
                 break;
