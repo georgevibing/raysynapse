@@ -196,7 +196,7 @@ struct Pipeline::Impl {
         if (!quality.hostPictures.empty())
             geometry->pictures = std::make_shared<vk::Pictures>(context, quality.hostPictures);
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
-            geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get());
+            geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get(), config.forceUncompressedTextures);
         if (quality.resolve || quality.field.enabled()) {
             extension = std::make_unique<vk::HostResolve>(context, effects, config, quality);
             quality.resolve = nullptr;

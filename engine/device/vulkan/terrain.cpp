@@ -9,8 +9,10 @@ constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
 } // namespace
 
-TerrainLayers::TerrainLayers(Context& context, EffectContext& effects, const Pictures* host) : device(context.device) {
-    create(effects, support(context));
+TerrainLayers::TerrainLayers(Context& context, EffectContext& effects, const Pictures* host, bool forceUncompressed) : device(context.device) {
+    auto readable = support(context);
+    readable.forceUncompressed = forceUncompressed;
+    create(effects, readable);
     std::vector<vk::Slot> bindings;
     for (unsigned i = 0; i < 4; ++i)
         bindings.push_back({i, texture, fragment});

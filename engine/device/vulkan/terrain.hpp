@@ -11,7 +11,7 @@ class Pictures;
 // at 5..6. Every material uses one layout even when both programs are visible.
 class TerrainLayers : public passes::terrain::Layers<EffectContext> {
   public:
-    TerrainLayers(Context&, EffectContext&, const Pictures*);
+    TerrainLayers(Context&, EffectContext&, const Pictures*, bool forceUncompressed);
     SetLayout layout;
     [[nodiscard]] VkDescriptorSet set(unsigned material) const { return sets[slot(material)]; }
     uint64_t place(EffectContext&, unsigned material, unsigned slot, const detail::TerrainPack&);
