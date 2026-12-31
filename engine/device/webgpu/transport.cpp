@@ -1609,7 +1609,8 @@ struct Pipeline::Impl final : MapScene {
     }
 
     void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, const passes::pages::Batch& pages,
-                     float packed, float time, int lobes, unsigned view) {
+                     float packed, float time, int lobes, unsigned view,
+                     passes::visibility::Rounds& rounds) {
         queue.WriteBuffer(pageTable, 0, packet.shadowWords.data(), packet.shadowWords.size_bytes());
         if (pages.empty())
             return;
@@ -1622,8 +1623,7 @@ struct Pipeline::Impl final : MapScene {
         const bool picking = packet.store && packet.picked.active();
         const auto render = [&](size_t change, const render::shadows::Update& page,
                                 std::span<const unsigned> casting, bool clear) {
-            if (picking)
-                collected.now.enter(packet.picked, clusters::Lists::page(change, !clear), scene.draws.size(), clusters::Current::Rounds::first);
+            rounds.page(change, !clear);
             const wgpu::RenderPassDepthStencilAttachment z{.view = pageLayers.at(page.slot),
                                                            .depthLoadOp = clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
                                                            .depthStoreOp = wgpu::StoreOp::Store,
@@ -1648,7 +1648,7 @@ struct Pipeline::Impl final : MapScene {
         };
         pages.turns(picking ? &packet.picked : nullptr, [&](unsigned turn) { picks.pick(encoder, view, turn, clusterWalk); },
                     [&](const auto& batch) { batch.record(render, copy); });
-        collected.now.leave();
+        rounds.leave();
     }
 
     DeviceLimits largest() const noexcept {
@@ -2918,12 +2918,6 @@ struct Pipeline::Impl final : MapScene {
             packet.hidden.refuse(uncovered[outputSlot].why); // Every object draws.
             culling = false;
         }
-        // Draw every object, for a view without lists of its own.
-        const auto leave = [&] {
-            collected.now.leave();
-            packet.hidden.enter(hidden::NONE);
-        };
-        leave();
         pyramid::Seen seen;
         const bool looks = (picking || culling) && farthest.reserve(shared(), outputSlot, viewSize) == rhi::Fit::yes;
         if (picking || culling)
@@ -2946,14 +2940,8 @@ struct Pipeline::Impl final : MapScene {
         } else if (packet.feed) {
             picks.feed(queue, *packet.feed);
         }
-        // Clusters may stand behind something. A view without such ones, or without any, has one round of them.
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
-        // What the next draws of the camera take from the clusters.
-        const auto view = [&](clusters::Current::Rounds rounds) {
-            if (picking)
-                collected.now.enter(packet.picked, clusters::Lists::CAMERA, scene.draws.size(), recovery.picked(rounds));
-            packet.hidden.enter(recovery.hiddenRound(clusters::Lists::CAMERA, rounds));
-        };
+        passes::visibility::Rounds rounds(collected.now, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
         if (resolvePlan != po::Resolve::stock) {
             if (resolvePlan == po::Resolve::field)
                 field.schedule.check(fieldPlan, field.bindings());
@@ -3044,7 +3032,7 @@ struct Pipeline::Impl final : MapScene {
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         steps(fo::pages);
         if (pageTable)
-            updatePages(encoder, packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram, outputSlot);
+            updatePages(encoder, packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram, outputSlot, rounds);
         // Cached shadow pages above always use the original materials. A target
         // with a material does too and never samples its own attachment.
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
@@ -3097,9 +3085,8 @@ struct Pipeline::Impl final : MapScene {
         if (above)
             falling->shelter(queue, encoder, outputSlot, *above, uniforms.temporal.z, uniforms.eyeTime.w, [&](const wgpu::RenderPassEncoder& cmds) {
                 cmds.SetBindGroup(0, group(pageBindings, {bind(0, falling->constants()), bind(1, instances), bind(2, wrap)}));
-                leave();
+                rounds.leave();
                 drawDepth(cmds, packet, above->draws, effects.disableLobes ? -1 : lobeProgram, above->ranges);
-                view(clusters::Current::Rounds::both);
             });
         if (const auto strike = opened ? openSky->strike() : detail::FlashHead{}; strike.base.w > 0 && above)
             falling->shade(queue, encoder, outputSlot, detail::shadeHead(above->place, packet.camera.eye, strike.base, strike.foot));
@@ -3230,12 +3217,10 @@ struct Pipeline::Impl final : MapScene {
             depthDraws(cmds, opaqueDraws, everyHost);
             cmds.End();
         };
-        const bool rounds = recovery.active();
         steps(fo::clusters);
         if (picking)
             picks.pick(encoder, outputSlot, clusters::PICTURE, clusterWalk);
-        recovery.record(packet.hidden.looks(), [&] {
-            view(clusters::Current::Rounds::first);
+        rounds.recover([&] {
             steps(fo::visibility);
             depthPass(true, true);
         }, [&] {
@@ -3246,12 +3231,10 @@ struct Pipeline::Impl final : MapScene {
         }, [&] {
             hiding.look(encoder, hiddenWork);
         }, [&](bool missing) {
-            view(clusters::Current::Rounds::second);
             if (missing)
                 depthPass(false, true);
             cameraWork.stored(cameraInputs(), mx::Producer::visibility);
         });
-        view(clusters::Current::Rounds::both);
         if (reflections) {
             const auto capture = [&](auto& cmds, std::span<const unsigned> ids) {
                 detail::splitShaders(ids, scene, custom, route,
@@ -3302,9 +3285,9 @@ struct Pipeline::Impl final : MapScene {
             };
             const auto mirror = [&](auto& cmds) {
                 cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
-                leave();
+                rounds.leave();
                 capture(cmds, packet.mirrorDraws);
-                view(clusters::Current::Rounds::both);
+                rounds.camera();
                 if (pictured)
                     drawSky(cmds, true);
             };
@@ -3325,7 +3308,7 @@ struct Pipeline::Impl final : MapScene {
                 const auto coverage = materialPass.covers(canDepth && packet.captureFront(), packet.opaque,
                                                           opaqueDraws, packet.panes);
                 pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view,
-                     [&](auto& cmds) { front(cmds, 0, rounds); }, {0, 0, 0, 0}, coverage.store, rounds);
+                     [&](auto& cmds) { front(cmds, 0, recovery.active()); }, {0, 0, 0, 0}, coverage.store, recovery.active());
                 cameraWork.stored(cameraInputs(), coverage.producer(points, receivers.whole));
                 depthFirst |= cameraWork.hasDepth();
             }
@@ -3768,7 +3751,7 @@ struct Pipeline::Impl final : MapScene {
         });
         overlays.record(
             [&] {
-                leave(); // A shape shows through what hides its object.
+                rounds.leave(); // A shape shows through what hides its object.
                 outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
                 webgpu::EffectContext::Recorder recorder(encoder);
                 outlines.record(

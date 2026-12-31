@@ -6,6 +6,7 @@
 #include "page-order.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/scene-draws.hpp"
+#include "../passes/visibility.hpp"
 #include <exception>
 #include <optional>
 #include <semaphore>
@@ -340,7 +341,7 @@ void Pages::Recording::finish() {
 }
 
 void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Geometry& geometry, bool lobes,
-                   ClusterPass* picks) {
+                   const Clusters* taken) {
     auto& p = *state;
     if (p.batch.empty())
         return;
@@ -354,11 +355,9 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
     const VkClearValue zero{};
     const auto& materials = geometry.current();
     DrawSources sources{.triangles = geometry.indices.buffer};
-    std::optional<passes::GatheredDraws> gathered;
-    if (picks) {
+    auto* const picks = taken ? taken->picks : nullptr;
+    if (picks)
         picks->lend(sources);
-        gathered.emplace(picks->gathered());
-    }
     p.batch.layers([&](size_t changeIndex, const auto& page, const auto& batch) {
         const auto slot = page.slot;
         if (picks)
@@ -382,11 +381,11 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
             const auto ranges =
                 page.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : page.ranges;
             if (picks)
-                picks->page(changeIndex, !clear);
+                taken->rounds.page(changeIndex, !clear);
             else if (p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder)
                 ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
             SceneRecorder<> to(geometry.owner, cmd, sources);
-            passes::record(to, {.draws = ranges, .runs = geometry.runs, .gathered = gathered ? &*gathered : nullptr}, ids,
+            passes::record(to, {.draws = ranges, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr}, ids,
                            [&](unsigned material, bool collected) {
                 return collected ? p.collected.surface(*picks, geometry, materials, material, {p.programs, lobes})
                                  : surface(p.programs, p.layout, geometry, materials, material, lobes);

@@ -42,7 +42,8 @@ struct DrawLists {
         plan.expect(std::array{shown}, bits);
         plan.enter(round);
     }
-    void collect(clusters::Current::Rounds rounds) {
+    // The lists of a view with clusters: those of the camera, and one changed shadow page where 9 stands still and 10 moves.
+    [[nodiscard]] clusters::Lists picked() const {
         auto mesh = std::make_shared<render::clusters::Data>();
         mesh->head.roots = mesh->head.depth = mesh->head.pages = 1;
         mesh->records.resize(3);
@@ -59,7 +60,16 @@ struct DrawLists {
         clusters::Lists lists;
         lists.begin(scene.draws.size(), scene.materials.size());
         auto ids = with();
-        lists.add(store, 100, scene, instances, choices, ids, [](unsigned) { return 0u; });
+        const auto add = [&](std::vector<unsigned>& some) { lists.add(store, 100, scene, instances, choices, some, [](unsigned) { return 0u; }); };
+        add(ids);
+        std::vector<unsigned> still{0, 9}, movers{10};
+        lists.page(0, 10, 1000);
+        add(still);
+        add(movers);
+        return lists;
+    }
+    void collect(clusters::Current::Rounds rounds) {
+        const auto lists = picked();
         now.enter(lists, clusters::Lists::CAMERA, scene.draws.size(), rounds);
         require(now.any() && now.bin(9) == 0 && now.bin(10) == 1, "Two kinds have clusters");
     }

@@ -204,6 +204,8 @@ struct TransportPasses::State {
     using Sides = MaterialPass;
     Sides light, solids, blends;
     ClusterDraw gathered, gatheredDepth, gatheredCut, gatheredPoints, gatheredScatter;
+    gpu::clusters::Current standing;
+    std::vector<unsigned> own, stand; // Memory to sort a list in. See passes::GatheredDraws.
     std::optional<Sides> cutouts, integrated, alternate, invalidated, layers, maskedLayers;
     std::optional<Sides> depth, holes, pointSolids;
     Program resolve;
@@ -1906,6 +1908,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         geometry.terrain->upload(cmd);
     if (overlay)
         overlay->upload(cmd);
+    const bool early = mixed.prepass;
+    const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
+    const bool reuseOpaqueDepth = mr::separateDepth(
+        reuseEarlyDepth && !early && p.afterDepth.value != VK_NULL_HANDLE, inspect, effects.jointFiltering);
+    const passes::visibility::Recovery recovery{picks && picks->again(), test != nullptr,
+                                                reuseEarlyDepth && (early || reuseOpaqueDepth)};
+    passes::visibility::Rounds rounds(p.standing, picks ? &packet.picked : nullptr, *plan, geometry.draws.size(), recovery);
+    const passes::GatheredDraws gathered{p.standing, unsigned(packet.picked.parts[gpu::clusters::PICTURE].bins.size()),
+                                         picks ? picks->argumentBytes() : 0, p.own, p.stand};
     if (p.pages && p.pages->changed()) {
         p.timing.pass("Shadow pages");
         steps(fo::pages);
@@ -1913,18 +1924,17 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             cmd = p.timing.split(middle);
             geometry.bindMesh(cmd);
         } else {
-            p.pages->encode(cmd, frame, geometry, lobes, picks);
+            const Pages::Clusters taken{picks, rounds, gathered};
+            p.pages->encode(cmd, frame, geometry, lobes, picks ? &taken : nullptr);
+            rounds.leave();
         }
     }
-    bool testing = false, copied = false, clustered = false;
+    bool copied = false;
     DrawSources drawSources{.triangles = geometry.indices.buffer};
     if (test)
         test->lend(drawSources);
-    std::optional<passes::GatheredDraws> gathered;
-    if (picks) {
+    if (picks)
         picks->lend(drawSources);
-        gathered.emplace(picks->gathered());
-    }
     using Recorder = SceneRecorder<>;
     const auto drawWith = [&](Recorder& to, std::span<const unsigned> ids, VkPipelineLayout layout, const MaterialPass& programs,
                               FrameStats::Pass* counts, bool prepassed = false, std::span<const render::Draw> split = {}) {
@@ -1932,8 +1942,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         const auto& scatter = fsr ? p.scaled->scatter : p.scatterSurface;
         const auto& probes = fsr ? p.scaled->pointSolids : p.pointSolids;
         const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
-        auto* const clusters = !clustered                          ? nullptr
-                               : &programs == &solids              ? &p.gathered
+        auto* const clusters = &programs == &solids                ? &p.gathered
                                : &programs == &scatter             ? &p.gatheredScatter
                                : probes && &programs == &*probes   ? &p.gatheredPoints
                                : p.depth && &programs == &*p.depth ? &p.gatheredDepth
@@ -1943,7 +1952,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                copied ? camera.copy.get() : nullptr, p.seeing,
                                                fsr && clusters != &p.gatheredDepth};
         passes::record(to, {split.empty() ? std::span<const render::Draw>(ranges) : split, geometry.runs,
-                            testing ? plan : nullptr, counts, clusters ? &*gathered : nullptr}, ids,
+                            test ? plan : nullptr, counts, clusters ? &gathered : nullptr}, ids,
                        [&](unsigned material, bool collected) {
             if (collected)
                 return clusters->surface(*picks, geometry, materials, material, selection);
@@ -2041,8 +2050,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             endCapture();
         }
         // The mirror has an independent draw list. Only the main camera's
-        // opaque list has representatives of the collected clusters.
-        clustered = picks != nullptr;
+        // opaque list has representatives of the collected clusters. The
+        // object test of this view has not run yet.
+        rounds.camera(gpu::clusters::Current::Rounds::first);
+        rounds.untested();
         p.timing.pass("Reflection surfaces");
         beginPass(cmd, p.scenePass, camera.scene.frame, viewport, {}, true, p.reversed ? 0.f : 1.f);
         if (packet.captureFront()) {
@@ -2060,7 +2071,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                             nullptr);
     if (p.trace)
         p.trace->bind(cmd, p.sceneLayout);
-    clustered = picks != nullptr;
     const auto drawDepth = [&](bool load = false) {
         beginDepth(cmd, load ? p.depthLoadPass : p.depthPass, camera.prepass, viewport, p.reversed, load);
         // Thin draws and per-sample cutouts write depth in the full camera pass.
@@ -2077,20 +2087,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                [&](auto ids, const auto& pair) { drawWith(to, ids, p.sceneLayout, pair, nullptr); });
         vkCmdEndRenderPass(cmd);
     };
-    const bool early = mixed.prepass;
-    const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
-    const bool reuseOpaqueDepth = mr::separateDepth(
-        reuseEarlyDepth && !early && p.afterDepth.value != VK_NULL_HANDLE, inspect, effects.jointFiltering);
-    const passes::visibility::Recovery recovery{picks && picks->again(), test != nullptr,
-                                                reuseEarlyDepth && (early || reuseOpaqueDepth)};
-    recovery.record(test && plan->looks(), [&] {
+    rounds.recover([&] {
         p.timing.pass("Visibility depth");
         steps(fo::visibility);
-        if (test) {
-            testing = true;
+        if (test)
             drawSources.numbers = p.numbers.buffer;
-            plan->enter(hidden::FIRST);
-        }
         drawDepth(false);
     }, [&] {
         p.timing.pass("Depth pyramid");
@@ -2104,16 +2105,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.timing.pass("Occlusion culling");
         test->encode(cmd);
     }, [&](bool missing) {
-        if (test) {
-            if (missing) {
-                plan->enter(hidden::SECOND);
-                p.timing.pass("Depth");
-                drawDepth(true);
-            }
-            plan->enter(hidden::BOTH);
-            if (reuseEarlyDepth && (early || reuseOpaqueDepth))
-                cameraWork.stored(cameraInputs(), mx::Producer::visibility);
+        if (missing) {
+            p.timing.pass("Depth");
+            drawDepth(true);
         }
+        if (recovery.reload)
+            cameraWork.stored(cameraInputs(), mx::Producer::visibility);
     });
     const auto drawOcclusion = [&] {
         auto& effect = *p.effectContext;
@@ -2197,9 +2194,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         });
     }
     if (test) {
-        testing = false;
         drawSources.numbers = VK_NULL_HANDLE;
-        plan->enter(hidden::NONE);
+        rounds.untested();
         p.context.bindVertex(cmd, 1, p.numbers.buffer, first, sizeof(uint32_t));
         test->close(*plan);
     }

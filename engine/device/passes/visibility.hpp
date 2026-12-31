@@ -62,34 +62,67 @@ void views(std::array<gpu::clusters::View, gpu::clusters::VIEWS>& rows, const gl
                 rows[view] = {changes[i].matrix, glm::vec2(float(side()))};
 }
 
-// Recovery always uses this frame's depth, of which clusters and objects share
-// one pyramid. Some implementations can reuse the depth attachment only when a
-// later pass can load it.
+// What finds the hidden parts of a view: the kernels that ask the depth of this frame, of which clusters and objects
+// share one pyramid. Some implementations can reuse the depth attachment only when a later pass can load it.
 struct Recovery {
     bool clusters, objects, reload = true;
     [[nodiscard]] bool active() const { return clusters || objects; }
+};
 
+// What the next draws take: the clusters of which list, and the objects of which round. It borrows both for the recording
+// of one view and starts with every object and no clusters, for draws that have no lists of their own.
+class Rounds {
     using Round = gpu::clusters::Current::Rounds;
-    [[nodiscard]] Round picked(Round request) const {
-        return clusters ? request : request == Round::second ? Round::none : Round::first;
+    using Lists = gpu::clusters::Lists;
+    gpu::clusters::Current& standing;
+    const Lists* const picked;
+    hidden::Plan& tested;
+    const std::size_t draws;
+    const Recovery recovery;
+
+  public:
+    // `picked` is null for a view without clusters.
+    Rounds(gpu::clusters::Current& now, const Lists* lists, hidden::Plan& plan, std::size_t count, const Recovery& work)
+        : standing(now), picked(lists), tested(plan), draws(count), recovery(work) { leave(); }
+    Rounds(const Rounds&) = delete;
+    Rounds& operator=(const Rounds&) = delete;
+
+    void leave() {
+        standing.leave();
+        untested();
     }
-    [[nodiscard]] static hidden::Round hiddenRound(unsigned view, Round request) {
-        if (view != gpu::clusters::Lists::CAMERA || request == Round::none)
-            return hidden::NONE;
-        return request == Round::first ? hidden::FIRST : request == Round::second ? hidden::SECOND : hidden::BOTH;
+    // Every object, also where the view tests them. Its clusters stay.
+    void untested() { tested.enter(hidden::NONE); }
+    // One side of a shadow page. Nothing hides a caster.
+    void page(std::size_t change, bool movers) {
+        if (picked)
+            standing.enter(*picked, Lists::page(change, movers), draws, Round::first);
+        untested();
+    }
+    // Clusters may stand behind something. A view without such ones has one round of them.
+    void camera(Round round = Round::both) {
+        if (picked)
+            standing.enter(*picked, Lists::CAMERA, draws,
+                           recovery.clusters ? round : round == Round::second ? Round::none : Round::first);
+        tested.enter(round == Round::first ? hidden::FIRST : round == Round::second ? hidden::SECOND : hidden::BOTH);
     }
 
+    // `predict` draws the depth of what should stand in front, and `pick` and `test` find in it what does. `finish` gets
+    // whether the depth of the rest still has to draw. After that the camera draws both rounds, also without a recovery.
     template<class Predict, class Pyramid, class Pick, class Test, class Finish>
-    void record(bool missing, Predict predict, Pyramid pyramid, Pick pick, Test test, Finish finish) const {
-        if (!active())
-            return;
-        predict();
-        pyramid();
-        if (clusters)
-            pick();
-        if (objects)
-            test();
-        finish(reload && (clusters || (objects && missing)));
+    void recover(Predict predict, Pyramid pyramid, Pick pick, Test test, Finish finish) {
+        if (recovery.active()) {
+            camera(Round::first);
+            predict();
+            pyramid();
+            if (recovery.clusters)
+                pick();
+            if (recovery.objects)
+                test();
+            camera(Round::second);
+            finish(recovery.reload && (recovery.clusters || (recovery.objects && tested.looks())));
+        }
+        camera();
     }
 };
 

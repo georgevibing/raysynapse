@@ -42,10 +42,9 @@ class ClusterPass {
     void prepare(unsigned view, const clusters::Lists&, const Geometry&, const glm::mat4& vp, uint64_t plain,
                  unsigned samples, bool reversed, const pyramid::Seen&, const Buffer& pyramid, bool test);
     void shadow(VkCommandBuffer, size_t change);
-    void page(size_t change, bool movers);
     void camera(VkCommandBuffer);
-    // Those of the view that page() or camera() began, and the buffers that they read.
-    [[nodiscard]] passes::GatheredDraws gathered() const;
+    // The commands for the collected triangles, and the buffers that the draws read.
+    [[nodiscard]] uint64_t argumentBytes() const;
     void lend(DrawSources&) const;
     [[nodiscard]] bool again() const;
     void recover(VkCommandBuffer); // With the pyramid of what the first round drew.

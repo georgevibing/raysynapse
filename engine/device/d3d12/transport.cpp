@@ -3249,20 +3249,8 @@ struct Pipeline::Impl {
             list.SetGraphicsRootShaderResourceView(states.clusterRoot + 2, picks.treeAddress());
         };
         bindClusters();
-        // Clusters may stand behind something. A view without such ones, or without any, has one round of them.
         const passes::visibility::Recovery recovery{picking && picks.again(outputSlot, flightIndex), culling};
-        // What the next draws take from the clusters. Without a view the lists hold ordinary draws alone.
-        const auto view = [&](unsigned index, clusters::Current::Rounds rounds = clusters::Current::Rounds::both) {
-            if (picking)
-                standing.enter(packet.picked, index, scene.draws.size(), recovery.picked(rounds));
-            packet.hidden.enter(recovery.hiddenRound(index, rounds));
-        };
-        // Draw every object, for a view without lists of its own.
-        const auto leave = [&] {
-            standing.leave();
-            packet.hidden.enter(hidden::NONE);
-        };
-        leave();
+        passes::visibility::Rounds rounds(standing, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
         if (localData) {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
@@ -3391,7 +3379,7 @@ struct Pipeline::Impl {
                 const auto render = [&](size_t change, const render::shadows::Update& update,
                                         std::span<const unsigned> casting, bool clear) {
                     const TimedPass pass(list, "Shadow page");
-                    view(clusters::Lists::page(change, !clear), clusters::Current::Rounds::first);
+                    rounds.page(change, !clear);
                     const auto layer = dsv.cpu(2 + update.slot);
                     list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
                     if (clear)
@@ -3425,7 +3413,7 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
                 if (offscreen)
                     select(active);
-                leave();
+                rounds.leave();
             }
             list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +
                                                                    render::lights::MAX_BYTES);
@@ -3512,7 +3500,7 @@ struct Pipeline::Impl {
             // The map of what keeps rain away. Its draws are those of a shadow page.
             const bool drawn = falling.shelter(context, list, outputSlot, *above, frame.temporal.z, frame.eyeTime.w, &slot, [&](List&, GpuAddress constants) {
                 list.SetGraphicsRootConstantBufferView(FRAME, constants);
-                leave();
+                rounds.leave();
                 detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
                     drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges);
                 });
@@ -3587,13 +3575,12 @@ struct Pipeline::Impl {
             steps(fo::clusters);
             picks.pick(list, outputSlot, flightIndex, clusters::PICTURE, instances, clusterWalk);
         }
-        recovery.record(packet.hidden.looks(), [&] {
+        rounds.recover([&] {
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             TimedPass nearest(list, "Depth");
             steps(fo::visibility);
             list.OMSetRenderTargets(0, nullptr, FALSE, &z);
             list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
-            view(clusters::Lists::CAMERA, clusters::Current::Rounds::first);
             depthFirst(opaqueDraws, true);
         }, [&] {
             auto& image = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
@@ -3608,14 +3595,12 @@ struct Pipeline::Impl {
             hiding.look(list, hiddenWork);
         }, [&](bool missing) {
             restore(false);
-            view(clusters::Lists::CAMERA, clusters::Current::Rounds::second);
             if (missing) {
                 const TimedPass pass(list, "Depth");
                 depthFirst(opaqueDraws, true);
             }
             cameraWork.stored(cameraInputs(), mx::Producer::visibility);
         });
-        view(clusters::Lists::CAMERA);
         if (reflecting) {
             const auto& previous = reflect.history(outputSlot);
             auto cfg = trace.constants(previous, packet.camera, effects.screenReflections, {packet.temporal.width, packet.temporal.height},
@@ -3661,9 +3646,9 @@ struct Pipeline::Impl {
                     FRAME, address + ReflectionPass::STRIDE);
                 viewport(list, packet.mirror.size.x, packet.mirror.size.y);
                 targetMirror.begin(list, reverse);
-                leave();
+                rounds.leave();
                 capture(packet.mirrorDraws, true);
-                view(clusters::Lists::CAMERA);
+                rounds.camera();
                 if (pictured)
                     drawSky(address + ReflectionPass::STRIDE, true);
                 targetMirror.end(list);
@@ -4348,7 +4333,7 @@ struct Pipeline::Impl {
                         list.SetDescriptorHeaps(1, heaps);
                         bindMesh();
                         list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
-                        leave(); // A shape shows through what hides its object.
+                        rounds.leave(); // A shape shows through what hides its object.
                     },
                     [&](auto&, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.

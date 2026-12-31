@@ -2,6 +2,13 @@
 #pragma once
 #include "geometry.hpp"
 
+namespace engine::gpu::passes {
+struct GatheredDraws;
+namespace visibility {
+class Rounds;
+}
+} // namespace engine::gpu::passes
+
 namespace engine::gpu::vk {
 // Retain a layer per page across frames. The shared CPU scheduler selects
 // the changed layers and the static and moving caster lists for each.
@@ -20,7 +27,13 @@ class Pages {
     void rebind(const Buffer& instances, unsigned flight) noexcept;
     void prepare(std::span<const uint32_t>, std::span<const render::shadows::Update>, unsigned flight = 0);
     [[nodiscard]] bool changed() const;
-    void encode(VkCommandBuffer, const detail::Constants&, const Geometry&, bool lobes, ClusterPass* picks);
+    // For a view with clusters, borrowed for the call. It leaves the rounds at the last page.
+    struct Clusters {
+        ClusterPass* picks;
+        passes::visibility::Rounds& rounds;
+        const passes::GatheredDraws& gathered;
+    };
+    void encode(VkCommandBuffer, const detail::Constants&, const Geometry&, bool lobes, const Clusters*);
 
     // The packet and its material tables are borrowed only until finish(),
     // or the guard's destructor if camera recording throws.

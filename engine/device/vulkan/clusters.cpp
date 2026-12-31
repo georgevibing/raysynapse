@@ -103,7 +103,7 @@ struct ClusterPass::State {
     passes::visibility::MemoryWait poolWait, listWait; // For a longer pool and longer lists.
     Room room{0};
     unsigned wanted{}, slot{};
-    size_t crowd{}, drawCount{};
+    size_t crowd{};
     VkDeviceSize askBytes{};
     bool pending{}, both{}, looked{}, enlarged{};
     unsigned recorded{};
@@ -113,9 +113,7 @@ struct ClusterPass::State {
     pyramid::Seen seen;
     clusters::Constants all;
     glm::vec4 screen{};
-    Current current;
     const Lists* lists{};
-    std::vector<unsigned> own, stand;
 
     State(Context& ctx, const std::filesystem::path& directory, const Store& store)
         : context(ctx), descriptors(descriptorPool(ctx.device, 3 * TURNS + 1, {{uniform, 3 * TURNS}, {storage, 17 * TURNS + 3}})),
@@ -244,8 +242,6 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
     if (seen.cut)
         eye.second.forget();
     eye.second.sees(plain, uint64_t(pixels.x) * pixels.y);
-    current.leave();
-    drawCount = geometry.draws.size();
     passes::visibility::views(all.views, vp, pixels, lists->changes, [&] { return lists->side; });
     all.mips = seen.mips;
     all.before = seen.before;
@@ -447,18 +443,11 @@ void ClusterPass::shadow(VkCommandBuffer cmd, size_t change) {
         if (p.lists->changed(turn).data() == &p.lists->changes.at(change) && p.lists->parts[turn].active())
             p.run(cmd, turn);
 }
-void ClusterPass::page(size_t change, bool movers) {
-    auto& p = *state;
-    p.current.enter(*p.lists, Lists::page(change, movers), p.drawCount, Current::Rounds::first);
-}
 void ClusterPass::camera(VkCommandBuffer cmd) {
-    auto& p = *state;
-    p.run(cmd, PICTURE);
-    p.current.enter(*p.lists, Lists::CAMERA, p.drawCount, Current::Rounds::first);
+    state->run(cmd, PICTURE);
 }
-passes::GatheredDraws ClusterPass::gathered() const {
-    auto& p = *state;
-    return {p.current, unsigned(p.lists->parts[PICTURE].bins.size()), p.args.size, p.own, p.stand};
+uint64_t ClusterPass::argumentBytes() const {
+    return state->args.size;
 }
 void ClusterPass::lend(DrawSources& sources) const {
     sources.collected = state->triangles.buffer;
@@ -471,14 +460,12 @@ bool ClusterPass::again() const {
 void ClusterPass::recover(VkCommandBuffer cmd) {
     auto& p = *state;
     p.run(cmd, PICTURE, true);
-    p.current.rounds = Current::Rounds::both;
 }
 void ClusterPass::submitted() noexcept {
     auto& p = *state;
     auto& eye = p.eyes[p.slot];
     eye.pixels = glm::uvec2(p.screen);
     p.pending = true;
-    p.current.leave();
     p.lists = nullptr;
 }
 

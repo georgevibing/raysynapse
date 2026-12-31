@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/cluster-walk.hpp"
+#include "draw-lists.hpp"
 #include "recorded.hpp"
 #include <iostream>
 
@@ -147,27 +148,62 @@ void fullCard() {
 }
 
 void rounds() {
-    auto trace = [](vis::Recovery plan, bool missing) {
-        std::string order;
-        plan.record(missing, [&] { order += 'D'; }, [&] { order += 'P'; }, [&] { order += 'C'; },
-                    [&] { order += 'H'; }, [&](bool repeat) { order += repeat ? "2" : "-"; });
+    test::DrawLists scene;
+    const auto lists = scene.picked();
+    // What the draws of a step take: the round of the clusters, if there are any, and that of the objects. The last frame
+    // showed object 0 and not object 1.
+    const auto takes = [&] {
+        using enum hidden::Plan::Way;
+        using enum clusters::Current::Rounds;
+        const auto way = [&](unsigned id) { return scene.plan.ask(id, 1, 0, 3).way; };
+        const char objects = way(0) == nothing ? '2' : way(1) == nothing ? '1' : way(1) == direct ? 'a' : 'b';
+        const auto now = scene.now.rounds;
+        return std::string{!scene.now.any() ? '-' : now == first ? '1' : now == second ? '2' : now == both ? 'b' : '0', objects};
+    };
+    const auto view = [&](vis::Recovery plan, bool picking) {
+        scene.collect(clusters::Current::Rounds::both); // What the last view left behind.
+        scene.test(hidden::BOTH, 1);
+        if (!plan.objects)
+            scene.plan.refuse("No test");
+        return std::make_unique<vis::Rounds>(scene.now, picking ? &lists : nullptr, scene.plan, scene.scene.draws.size(), plan);
+    };
+    const auto trace = [&](vis::Recovery plan, bool picking, bool shown = false) {
+        const auto rounds = view(plan, picking);
+        if (shown)
+            scene.test(hidden::NONE, ~0u); // The last frame showed all of them.
+        auto order = takes();
+        const auto step = [&](const char* name) { order += name + takes(); };
+        rounds->recover([&] { step(" D"); }, [&] { order += " P"; }, [&] { order += " C"; }, [&] { order += " H"; },
+                        [&](bool again) { step(again ? " R" : " S"); });
+        step(" O");
         return order;
     };
-    require(trace({false, false}, true).empty(), "Empty view");
-    require(trace({true, false}, false) == "DPC2", "Recover clusters only");
-    require(trace({false, true}, false) == "DPH-", "All tested objects were predicted");
-    require(trace({false, true}, true) == "DPH2", "Moving occluder");
-    require(trace({true, true}, false) == "DPCH2", "Shared pyramid");
-    require(trace({true, true, false}, true) == "DPCH-", "No depth load");
-    using enum clusters::Current::Rounds;
-    const vis::Recovery view{false, true};
-    require(view.picked(both) == first && view.picked(second) == none, "No repeated ordinary clusters");
-    require(view.hiddenRound(clusters::Lists::CAMERA, first) == hidden::FIRST &&
-                view.hiddenRound(clusters::Lists::CAMERA, second) == hidden::SECOND &&
-                view.hiddenRound(clusters::Lists::CAMERA, both) == hidden::BOTH &&
-                view.hiddenRound(clusters::Lists::page(0, true), first) == hidden::NONE &&
-                view.hiddenRound(clusters::Lists::CAMERA, none) == hidden::NONE,
-            "Shadow and unfiltered views draw all objects");
+    // The order, and what each depth and the camera draw. An object that showed needs no second round.
+    for (const auto& [order, wanted] : {
+             std::pair{trace({false, false}, false), "-a O-a"},
+             {trace({false, false}, true), "-a O1a"}, // Nothing can hide these clusters.
+             {trace({true, false}, true), "-a D1a P C R2a Oba"},
+             {trace({false, true}, false), "-a D-1 P H R-2 O-b"},
+             {trace({false, true}, false, true), "-a D-a P H S-2 O-a"},
+             {trace({false, true}, true), "-a D11 P H R02 O1b"},
+             {trace({true, true}, true), "-a D11 P C H R22 Obb"},
+             {trace({true, true, false}, true), "-a D11 P C H S22 Obb"}}) // No pass can load this depth.
+        require(order == wanted, order.c_str());
+    // A shadow page has clusters of its own, and nothing hides a caster.
+    {
+        const auto rounds = view({true, true}, true);
+        rounds->camera();
+        for (const bool movers : {false, true}) {
+            rounds->page(0, movers);
+            require(takes() == "1a" && (scene.now.bin(9) == clusters::NONE) == movers && (scene.now.bin(10) == clusters::NONE) != movers,
+                    "A shadow page takes the draws of another view");
+        }
+        rounds->camera();
+        rounds->untested();
+        require(takes() == "ba", "The end of the object test takes the clusters away");
+        rounds->leave();
+        require(takes() == "-a", "A view without lists of its own keeps those of the camera");
+    }
     struct Change { glm::mat4 matrix; };
     const std::array pages{Change{glm::mat4(2)}, Change{glm::mat4(3)}};
     std::array<clusters::View, clusters::VIEWS> rows;
