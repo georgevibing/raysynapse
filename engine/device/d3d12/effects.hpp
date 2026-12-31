@@ -165,6 +165,8 @@ class EffectContext {
             list.CopyBufferRegion(&copy, at, from.source.resource.Get(), from.source.offset + offset, bytes);
             transition(list, copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         }
+        void zero(const Image&) {} // The memory of a new resource holds zeros.
+        void zero(const Buffer&) {}
         void begin(const char* label) {
             pass.emplace(list, label);
             forget();

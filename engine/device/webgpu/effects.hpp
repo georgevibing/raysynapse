@@ -154,6 +154,8 @@ class EffectContext {
         void patch(const Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
             encoder.CopyBufferToBuffer(from.source.buffer, offset, block.turns[block.last].buffer.buffer, at, bytes);
         }
+        void zero(const Image&) {} // A browser clears what it makes.
+        void zero(const Buffer&) {}
         void begin(const char* name) { label = name; }
         // Dispatches see the writes of those before them.
         void order(std::span<const gpu::rhi::Change<EffectContext>>) {}

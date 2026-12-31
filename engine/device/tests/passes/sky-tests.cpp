@@ -415,6 +415,74 @@ void levels() {
     refused("a level that is not there", [&] { (void)gpu.source(noise, 3); }, "level that is not there");
     refused("more levels than halvings", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Deep", .levels = 5}); }, "that many levels");
 }
+// Maps that change in turns read a level before a program wrote it. Such images start as zeros.
+void zeros() {
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    using State = engine::gpu::rhi::State;
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    Recorded gpu;
+    constexpr auto half = engine::gpu::rhi::Format::rgba16f;
+    constexpr std::array slots{Slot{.number = 0, .access = sample}, Slot{.number = 1, .access = storageRead}, Slot{.number = 2, .access = storageWrite}};
+    const auto read = gpu.kernel({"read", "cs", "Read", slots});
+    const auto map = gpu.image({.size = {8, 8}, .format = half, .label = "Map", .levels = 4, .zeroed = true});
+    const auto counts = gpu.buffer({.bytes = 64, .label = "Counts", .zeroed = true}), sum = gpu.buffer({64, "Sum"});
+    auto tables = gpu.tables({1, slots});
+    gpu.fill(tables, 0, read, std::array{gpu.source(map), gpu.source(counts), gpu.source(sum)});
+    Recorded::Recorder recorder(gpu);
+    const auto turn = [&](State from, State to) { recorder.order(std::array{Change{.buffer = &sum, .from = from, .to = to}}); };
+    const auto step = [&] {
+        recorder.begin("Zeros");
+        turn(State::none, State::write);
+        recorder.dispatch(read, tables, 0, {1, 1, 1});
+    };
+    refused("an image that nobody cleared", step, "what nothing wrote");
+    refused("a clear inside a scope", [&] { recorder.zero(map); }, "inside a scope");
+    turn(State::write, State::read);
+    recorder.end();
+    recorder.zero(map);
+    refused("a buffer that nobody cleared", step, "what nothing wrote");
+    turn(State::write, State::read);
+    recorder.end();
+    recorder.zero(counts);
+    step();
+    turn(State::write, State::read);
+    recorder.end();
+    recorder.done();
+    refused("a clear of an ordinary buffer", [&] { recorder.zero(sum); }, "not made for it");
+    // The list was submitted, so the next frame reads them as they are. One that is abandoned takes its clears back.
+    gpu.next();
+    step();
+    turn(State::write, State::read);
+    recorder.end();
+    gpu.abandon();
+    const auto late = gpu.image({.size = {8, 8}, .format = half, .label = "Late", .zeroed = true});
+    auto again = gpu.tables({1, slots});
+    gpu.fill(again, 0, read, std::array{gpu.source(late), gpu.source(counts), gpu.source(sum)});
+    const auto second = [&] {
+        recorder.begin("Zeros");
+        turn(State::none, State::write);
+        recorder.dispatch(read, again, 0, {1, 1, 1});
+    };
+    recorder.zero(late);
+    gpu.abandon();
+    refused("a clear that was lost with its list", second, "what nothing wrote");
+    turn(State::write, State::read);
+    recorder.end();
+    recorder.zero(late);
+    second();
+    turn(State::write, State::read);
+    recorder.end();
+    gpu.next();
+    // Direct3D 12 turns a buffer readable when a program reads it, so a later write in that list cannot start from nothing.
+    refused("a write after a read that did not open the buffer", [&] {
+        recorder.begin("Zeros");
+        turn(State::none, State::write);
+        recorder.dispatch(read, again, 0, {1, 1, 1});
+        recorder.order(std::array{Change{.buffer = &counts, .from = State::none, .to = State::write}});
+    }, "did not open");
+}
 } // namespace
 
 int main() {
@@ -429,6 +497,7 @@ int main() {
         behindTheScene();
         ownShapes();
         levels();
+        zeros();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

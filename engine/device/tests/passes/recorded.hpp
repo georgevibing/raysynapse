@@ -22,10 +22,12 @@ struct Recorded {
         rhi::State state = rhi::State::read;
         bool written = false; // Holds content.
         std::string dirty{};  // The program that wrote it since the last order.
+        bool kept = false;    // Holds content even if the list of this frame is abandoned.
     };
     struct Item {
         std::vector<Part> parts{1};
         bool drawn = false;   // By draws. Otherwise programs store into it.
+        bool zeroed = false;  // `zero` may fill it.
         rhi::Format format = rhi::Format::none;
         unsigned samples = 1;
         rhi::Shape shape = rhi::Shape::flat;
@@ -44,6 +46,11 @@ struct Recorded {
         void write(bool full) {
             for (auto& part : parts)
                 part.written = full;
+        }
+        // The processor did, or a list that was submitted.
+        void keep() {
+            for (auto& part : parts)
+                part.kept = part.written;
         }
     };
     static constexpr long never = -1000;
@@ -215,6 +222,13 @@ struct Recorded {
             item.write(true);
             work.push_back({.kernel = "patch", .reads = {from.source.id}, .writes = {block.current}});
         }
+        void zero(const Own& own) {
+            auto& item = world.items.at(own.id);
+            world.require(!open, "A clear inside a scope");
+            world.require(item.alive && item.zeroed && item.rests(), "A clear of what was not made for it");
+            item.write(true), item.used = world.frame;
+            work.push_back({.kernel = "zero", .writes = {own.id}});
+        }
         void end() {
             world.require(open && !marking, "A scope ended twice, or around marks that did not end");
             open = false;
@@ -237,11 +251,12 @@ struct Recorded {
                 if (item.buffer && opens)
                     world.require(item.opened != world.frame && item.used != world.frame, "A frame opens a buffer once, before it uses it");
                 else if (item.buffer)
-                    world.require(change.from == rhi::State::none || item.opened == world.frame, "A frame writes on in a buffer that it did not open");
+                    world.require(item.opened == world.frame || (change.from == rhi::State::none && item.used != world.frame),
+                                  "A frame writes on in a buffer that it did not open");
                 item.opened = world.frame;
                 for (auto& part : item.of(change.level)) {
                     world.require((change.from == rhi::State::none ? rhi::State::read : change.from) == part.state, "A change starts from another state");
-                    part = {change.to, change.from != rhi::State::none && part.written};
+                    part = {change.to, change.from != rhi::State::none && part.written, {}, part.kept};
                 }
             }
         }
@@ -396,6 +411,7 @@ struct Recorded {
         world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
+        world->require(!desc.zeroed || !(marks || desc.drawn), "Only an image that programs store into starts as zeros");
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
                            (desc.levels == 1 || !(marks || desc.drawn)), "An image cannot have that many levels");
@@ -406,7 +422,7 @@ struct Recorded {
         Image made(make(texels * texelBytes(desc.format, desc.samples) * desc.samples), desc.size, world);
         auto& item = world->items.at(made.id);
         item.parts.resize(desc.levels);
-        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.shape = desc.shape, item.size = desc.size;
+        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
     // As an adapter without the smaller format.
@@ -418,7 +434,7 @@ struct Recorded {
             bytes += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) * rhi::texelBytes(desc.format);
         world->require(bytes && texels.size() == bytes, "A picture needs all its texels");
         Image made(make(bytes), desc.size, world);
-        world->items.at(made.id).write(true);
+        world->items.at(made.id).write(true), world->items.at(made.id).keep();
         return made;
     }
     Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {
@@ -428,7 +444,7 @@ struct Recorded {
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
     Buffer buffer(const rhi::BufferDesc& desc) {
         Buffer made(make(desc.bytes), {}, world);
-        world->items.at(made.id).buffer = true;
+        world->items.at(made.id).buffer = true, world->items.at(made.id).zeroed = desc.zeroed;
         return made;
     }
     Request request(const rhi::BufferDesc& desc) {
@@ -452,7 +468,7 @@ struct Recorded {
         world->require(bytes.size() <= item.bytes, "The constants do not fit their block");
         item.constants.assign(bytes.begin(), bytes.end());
         block.patched = patched;
-        item.write(!patched);
+        item.write(!patched), item.keep();
         return {block.current};
     }
     Source source(const Own& own) const { return {own.id, world->items.at(own.id).shape}; }
@@ -502,9 +518,16 @@ struct Recorded {
     }
     // Submit the frame and start the next one.
     void next() {
-        world->require(true, "");
-        ++world->frame;
-        std::erase_if(retired, [&](const auto& old) { return !world->busy(world->items.at(old.id).used); });
+        for (auto& [id, item] : world->items)
+            item.keep();
+        turn();
+    }
+    // Give up its list, with all that the graphics card would have written.
+    void abandon() {
+        for (auto& [id, item] : world->items)
+            for (auto& part : item.parts)
+                part = {.written = part.kept, .kept = part.kept};
+        turn();
     }
     [[nodiscard]] long alive() const {
         return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.alive; }));
@@ -515,6 +538,11 @@ struct Recorded {
     int fills = 0, waits = 0, kernels = 0, requests = 0;
 
   private:
+    void turn() {
+        world->require(true, "");
+        ++world->frame;
+        std::erase_if(retired, [&](const auto& old) { return !world->busy(world->items.at(old.id).used); });
+    }
     int make(std::uint64_t bytes) {
         world->items[++world->made] = {.bytes = bytes};
         return world->made;

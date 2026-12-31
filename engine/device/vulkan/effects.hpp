@@ -111,6 +111,25 @@ class EffectContext {
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 1, &ready, 0, nullptr,
                                  0, nullptr);
         }
+        void zero(const Image& image) {
+            constexpr auto target = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            constexpr VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+            VkImageMemoryBarrier turn{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, target,
+                                      VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image.image, all};
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &turn);
+            const VkClearColorValue nothing{};
+            vkCmdClearColorImage(cmd, image.image, target, &nothing, 1, &all);
+            turn.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, turn.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            turn.oldLayout = target, turn.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 0, nullptr, 1, &turn);
+        }
+        void zero(const Buffer& buffer) {
+            vkCmdFillBuffer(cmd, buffer.buffer, 0, VK_WHOLE_SIZE, 0);
+            const VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_QUEUE_FAMILY_IGNORED,
+                                              VK_QUEUE_FAMILY_IGNORED, buffer.buffer, 0, VK_WHOLE_SIZE};
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 1, &ready, 0, nullptr);
+        }
         void begin(const char*) {}
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
@@ -263,7 +282,8 @@ class EffectContext {
         }
         if (!desc.drawn) {
             const bool volume = desc.shape == rhi::Shape::volume;
-            Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+            const VkImageUsageFlags cleared = desc.zeroed ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
+            Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | cleared, VK_IMAGE_ASPECT_COLOR_BIT,
                                  desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
             const auto part = [&](std::uint32_t first, std::uint32_t count) {
                 VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};

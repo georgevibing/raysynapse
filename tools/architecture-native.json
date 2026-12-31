@@ -561,6 +561,7 @@
     "EffectContext::Recorder::marked": "vkCmdEndRenderPass",
     "EffectContext::Recorder::open": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "EffectContext::Recorder::patch": "vkCmdCopyBuffer vkCmdPipelineBarrier",
+    "EffectContext::Recorder::zero": "vkCmdClearColorImage vkCmdFillBuffer vkCmdPipelineBarrier*3",
     "EffectContext::Scene::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
     "EffectContext::comparison": "ref.vkCreateSampler",
     "EffectContext::image": "ref.vkCreateImageView*2",

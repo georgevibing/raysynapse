@@ -495,7 +495,7 @@ struct FogView {
         recorder.done();
         if (submitted)
             pending.submitted();
-        gpu.next();
+        submitted ? gpu.next() : gpu.abandon();
         std::string steps;
         for (auto i = first; i < recorder.work.size(); ++i)
             steps += (steps.empty() ? "" : " ") + recorder.work[i].kernel;

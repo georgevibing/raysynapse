@@ -86,10 +86,12 @@ struct ImageDesc {
     unsigned samples = 1; // Of a depth and stencil image.
     Shape shape = Shape::flat; // Only programs that store write the other shapes.
     unsigned depth = 1;        // Their layers or slices.
+    bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
 };
 struct BufferDesc {
     std::uint64_t bytes;
     const char* label;
+    bool zeroed = false; // As an image.
 };
 
 // A program that draws a triangle over a rectangle of one target. It has no depth.
@@ -191,6 +193,10 @@ concept EffectDevice =
         // Outside of a scope: bytes of a lent buffer that rests ready for copies go over this part of a block. Name the
         // place in the block, the buffer, the place there and how many bytes, all in steps of four. Once a frame for a block.
         recorder.patch(block, 0u, lent, 0u, 0u);
+        // Also outside of a scope: what was made `zeroed` holds zeros, before anything uses it, and rests in `read`. A list
+        // that is abandoned takes it back, so repeat it until one was submitted. Only Vulkan has something to do here.
+        recorder.zero(image);
+        recorder.zero(buffer);
         recorder.begin(label);
         recorder.order(changes);
         // What another part of the renderer owns. It says how the resource rests and what the effect does with it.
