@@ -43,7 +43,9 @@ test('FSR shares immutable programs and keeps history private', () => {
     const source = clean(read(backend, 'transport.cpp'));
     assert.match(source, /UpscalePart::SharedPrograms upscalePrograms;/);
     assert.doesNotMatch(body(source, 'struct UpscaleView'), /SharedPrograms/);
-    assert.match(body(source, 'view.part->create(', '()'), /upscalePrograms\s*$/);
+    // The part of a view and the one for its next size come from one place, which gives both the same programs.
+    assert.equal(source.match(/webgpu::makeUpscale\(\)/g).length, 1);
+    assert.match(body(source, ' part->create(', '()'), /upscalePrograms\s*$/);
     assert.match(source, /upscalePrograms = view\.part->sharedPrograms\(\);/);
   });
   test(`${backend}: bridge reuse never recompiles for another view`, () => {

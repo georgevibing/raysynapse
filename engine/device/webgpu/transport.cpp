@@ -369,6 +369,11 @@ struct Pipeline::Impl final : MapScene {
             std::uint64_t bytes = 0, requestedBytes = 0;
         } stock;
         passes::temporal::Sample sample;
+        struct {
+            UpscaleMode mode{};
+            bool snapshot = false;
+            std::uint64_t room = 0;
+        } asked; // Of the part, by the last picture.
         wgpu::Texture inputColor, inputReflection;
         std::array<std::array<SceneColour::Binding, 3>, 2> foregroundShading;
     };
@@ -1493,10 +1498,14 @@ struct Pipeline::Impl final : MapScene {
             upscaleTier = gpu.HasFeature(wgpu::FeatureName::TextureFormatsTier1)
                 ? UpscaleFormatTier::narrow : UpscaleFormatTier::wide;
         if (!view.part && webgpu::makeUpscale && !view.policy.refuses(2)) {
-            view.part = webgpu::makeUpscale();
-            view.part->create(gpu, shared(), upscaleTier, photometric, shaderDirectory / "upscaling", upscalePrograms);
+            view.part = makeUpscalePart(photometric);
             upscalePrograms = view.part->sharedPrograms();
         }
+    }
+    std::unique_ptr<webgpu::UpscalePart> makeUpscalePart(bool photometric) {
+        auto part = webgpu::makeUpscale();
+        part->create(gpu, shared(), upscaleTier, photometric, shaderDirectory / "upscaling", upscalePrograms);
+        return part;
     }
 
     using ScenePass::hasUpscaleCameras;
@@ -1577,7 +1586,8 @@ struct Pipeline::Impl final : MapScene {
             const auto answer = !nextWindow.grant.asked()    ? leaving ? Late::Answer::later : Late::Answer::none
                                 : nextWindow.grant.pending() ? Late::Answer::later
                                 : nextWindow.grant.refused() ? Late::Answer::no
-                                                             : Late::Answer::yes;
+                                : nextUpscale()              ? Late::Answer::yes
+                                                             : Late::Answer::later;
             if (answer == Late::Answer::none && !view)
                 return taken;
             switch (lateImages.next(shape(), wanted, answer)) {
@@ -1609,6 +1619,37 @@ struct Pipeline::Impl final : MapScene {
                 break;
             }
         }
+    }
+    // Whether the upscaler can draw the next images in the frame that takes them. Until then the one in use goes on.
+    bool nextUpscale() {
+        using State = webgpu::UpscalePart::Status::State;
+        auto& next = nextWindow;
+        if (!std::exchange(next.askedUpscale, true)) {
+            if (!next.sized || upscales.empty() || !upscales[0].part || upscales[0].part->status().state != State::ready || camera.samples != 1)
+                return true;
+            const auto& view = upscales[0];
+            const upscaling::Extent output{next.shape.width, next.shape.height};
+            next.upscale = makeUpscalePart(lit);
+            next.upscale->prepareSpatial(upscaleInputs(next.window));
+            next.upscale->prepare(upscaling::renderSize(output, view.asked.mode), output, view.asked.room, view.asked.snapshot);
+        }
+        if (!next.upscale)
+            return true;
+        next.upscale->progress(upscales[0].asked.room);
+        const auto state = next.upscale->status().state;
+        if (state == State::failed)
+            dropUpscale(next.upscale); // The view asks again at its new size, and names what it is told.
+        return state != State::preparing;
+    }
+    static webgpu::UpscalePart::Inputs upscaleInputs(const ViewImages& images) {
+        return {images.hdr.texture, images.motion.texture, images.depth.texture, images.reflected()};
+    }
+    void dropUpscale(std::unique_ptr<webgpu::UpscalePart>& part) {
+        if (!part)
+            return;
+        part->release();
+        retireUpscaleBytes(part->status().bytes);
+        part.reset();
     }
     void refuseNext() {
         const auto pixels = [](unsigned w, unsigned h) { return std::to_string(w) + " x " + std::to_string(h); };
@@ -1694,8 +1735,10 @@ struct Pipeline::Impl final : MapScene {
         retire(nextWindow.spare, nextWindow.sized);
         for (auto& images : nextWindow.targets)
             retire(images, false);
+        dropUpscale(nextWindow.upscale);
         nextWindow = {};
     }
+    std::uint64_t nextUpscaleBytes() const { return nextWindow.upscale ? nextWindow.upscale->status().bytes : 0; }
     std::uint64_t nextBytes() const {
         const auto count = [&](const ViewImages& images, bool whole) {
             ViewImages added;
@@ -1705,11 +1748,11 @@ struct Pipeline::Impl final : MapScene {
         auto bytes = earlier.bytes() + count(nextWindow.window, nextWindow.sized) + count(nextWindow.spare, nextWindow.sized) - nextWindow.spare.temporal.bytes;
         for (const auto& images : nextWindow.targets)
             bytes += count(images, false);
-        return bytes;
+        return bytes + nextUpscaleBytes();
     }
 
     void takeNext() {
-        const auto made = std::exchange(nextWindow, {});
+        auto made = std::exchange(nextWindow, {});
         profile = made.shape.views;
         const auto replace = [](ViewImages& images, const ViewImages& other) {
             const auto reflections = std::exchange(images.reflect, other.reflect);
@@ -1735,8 +1778,14 @@ struct Pipeline::Impl final : MapScene {
         size = {made.shape.width, made.shape.height, 1};
         discardRasterCandidate();
         if (!upscales.empty()) {
-            discardStock(upscales[0]);
-            if (upscales[0].part) upscales[0].part->release();
+            auto& view = upscales[0];
+            discardStock(view);
+            if (made.upscale) {
+                dropUpscale(view.part);
+                view.part = std::move(made.upscale);
+            } else if (view.part) {
+                view.part->release();
+            }
         }
         camera.window.temporal.destroy();
         if (camera.window.reflect)
@@ -3757,7 +3806,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 view.foregroundShading = {};
                 p.discardStock(view);
                 if (view.part && p.camera.samples == 1)
-                    view.part->prepareSpatial({images.hdr.texture, images.motion.texture, images.depth.texture, images.reflected()});
+                    view.part->prepareSpatial(Impl::upscaleInputs(images));
                 view.inputColor = images.hdr.texture;
                 view.inputReflection = images.reflected();
             }
@@ -3779,7 +3828,9 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 total += item.stock.bytes;
                 if (item.part) total += item.part->status().bytes;
             }
-            return {.live = total, .own = Impl::stockBytes(images) + view.stock.bytes + status.bytes, .released = status.bytes};
+            const auto next = p.nextUpscaleBytes();
+            return {.live = total + next, .own = Impl::stockBytes(images) + view.stock.bytes + status.bytes + (slot ? 0 : next),
+                    .released = status.bytes};
         }
         std::optional<std::uint64_t> headroom() override { return std::nullopt; } // A browser does not tell.
 
@@ -3804,6 +3855,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         }
         Answer attempt(upscaling::Choice& choice, const upscaling::PlanInput& input) override {
             if (!view.part) return {Answer::State::refused, UpscaleReason::notBuilt, {}};
+            view.asked = {input.request->mode, input.compositeSnapshot, input.availableBytes};
             view.part->prepare(choice.render, choice.output, input.availableBytes, input.compositeSnapshot);
             if (auto answer = advance(input.availableBytes, true); answer.state != Answer::State::ready) return answer;
             if (status.state != Status::State::ready || status.render != choice.render || status.output != choice.output)

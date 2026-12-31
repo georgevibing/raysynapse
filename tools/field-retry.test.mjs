@@ -189,12 +189,18 @@ test('WebGPU notices a refusal of every image that another window size or view p
     assert.match(body('case Late::Step::drop:'), /if \(answer == Late::Answer::no\)\s*refuseNext\(\);\s*else\s*leaving\.begin\(queue\);\s*discardNext\(\);/, 'No refusal without a reason');
     assert.match(text, /!nextWindow\.grant\.asked\(\)\s*\? leaving \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
     assert.match(body('case Late::Step::take:'), /^case Late::Step::take:\s*leaving\.begin\(queue\);/);
+    // A canvas is empty after it changed its size. An upscaler that starts again there would leave it empty.
+    assert.match(text, /nextWindow\.grant\.refused\(\)\s*\? Late::Answer::no\s*: nextUpscale\(\)\s*\? Late::Answer::yes\s*: Late::Answer::later/, 'The upscaler of the new size comes with its images');
+    assert.match(body('void takeNext() {'), /if \(made\.upscale\) \{\s*dropUpscale\(view\.part\);\s*view\.part = std::move\(made\.upscale\);/);
+    assert.match(body('void discardNext() {'), /dropUpscale\(nextWindow\.upscale\);/);
   }
   check(source);
   assert.throws(() => check(source.replace('nextWindow.grant.ask(gpu, [&] { makeNext(true); });', 'makeNext(true);')));
   assert.throws(() => check(source.replace('refuseNext();\n', '')));
   assert.throws(() => check(source.replace('leaving ? Late::Answer::later : ', '')));
   assert.throws(() => check(source.replace('take:\n                leaving.begin(queue);', 'take:')));
+  assert.throws(() => check(source.replace(/: nextUpscale\(\)\s*\? Late::Answer::yes\s*: Late::Answer::later/, ': Late::Answer::yes')));
+  assert.throws(() => check(source.replace('view.part = std::move(made.upscale);', '')));
   assert.throws(() => check(source.replace(/windowImages\.check\([^;]+;/, '')));
   assert.throws(() => check(source.replace('wanted = {w, h, first', 'fillViewImages(camera);\n        wanted = {w, h, first')));
 });
