@@ -128,6 +128,7 @@ void underClouds(const gpu::Config& config, const fs::path& output) {
     gpu::Pipeline pipeline(scene, config,
                            {.shadowResolution = 128,
                             .photometric = true,
+                            .shadowPages = 1, // Light points need them on Direct3D 12 and Vulkan.
                             .virtualGeometry = 0,
                             .occlusionCulling = false,
                             .openSky = true,
