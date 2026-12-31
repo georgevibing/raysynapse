@@ -187,6 +187,8 @@ concept EffectDevice =
         // a table of this frame binds. With `patched` the graphics card then writes a part of them.
         { gpu.block(BufferDesc{}) } -> std::same_as<typename Gpu::Block>;
         { gpu.write(block, bytes, true) } -> std::same_as<typename Gpu::Source>;
+        // Some of the bytes of such a source, or of a buffer. They start at a multiple of 256.
+        { gpu.part(gpu.source(buffer), 0u, 0u) } -> std::same_as<typename Gpu::Source>;
         // How many frames the graphics card may still read, and which of them this one is.
         { std::integral_constant<unsigned, Gpu::flights>{} };
         { gpu.flight() } -> std::same_as<unsigned>;

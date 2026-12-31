@@ -104,8 +104,9 @@ class EffectContext {
     struct Source {
         wgpu::TextureView view;
         wgpu::Buffer buffer;
+        std::uint64_t offset = 0, bytes = wgpu::kWholeSize; // Of the buffer.
         bool operator==(const Source& other) const {
-            return view.Get() == other.view.Get() && buffer.Get() == other.buffer.Get();
+            return view.Get() == other.view.Get() && buffer.Get() == other.buffer.Get() && offset == other.offset && bytes == other.bytes;
         }
     };
     struct Lent {
@@ -376,6 +377,10 @@ class EffectContext {
             turn.sent.clear();
         return {.buffer = turn.buffer.buffer};
     }
+    [[nodiscard]] static Source part(Source whole, std::uint64_t at, std::uint64_t bytes) {
+        whole.offset += at, whole.bytes = bytes;
+        return whole;
+    }
     [[nodiscard]] Source source(const Image& image) const { return {.view = image.view}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {.buffer = buffer.buffer}; }
     [[nodiscard]] Source source(const Image& image, unsigned level) const {
@@ -405,11 +410,14 @@ class EffectContext {
         if (index >= tables.groups.size() || sources.size() != gpu::rhi::resources(kernel.slots) ||
             (kernel.constantBytes && !tables.constants.buffer))
             throw std::invalid_argument("A binding table does not match its kernel");
+        const auto stretch = [](unsigned number, const Source& of) {
+            return wgpu::BindGroupEntry{.binding = number, .buffer = of.buffer, .offset = of.offset, .size = of.bytes};
+        };
         std::vector<wgpu::BindGroupEntry> entries;
         auto source = sources.begin();
         for (const auto& slot : kernel.slots) {
             if (slot.block)
-                entries.push_back(bind(slot.number, (source++)->buffer));
+                entries.push_back(stretch(slot.number, *source++));
             else if (slot.access == uniform) {
                 auto slice = bind(slot.number, tables.constants.buffer);
                 slice.offset = std::uint64_t(index) * STRIDE;
@@ -420,7 +428,7 @@ class EffectContext {
             else if (slot.access == sample || slot.access == store)
                 entries.push_back(bind(slot.number, (source++)->view));
             else
-                entries.push_back(bind(slot.number, (source++)->buffer));
+                entries.push_back(stretch(slot.number, *source++));
         }
         const wgpu::BindGroupDescriptor desc{.layout = kernel.bindings, .entryCount = entries.size(), .entries = entries.data()};
         tables.groups[index] = device.CreateBindGroup(&desc);

@@ -130,6 +130,7 @@ struct Recorded {
         rhi::Texel texel = rhi::Texel::filtered; // Integer for a stencil and exact for the depth beside it.
         unsigned samples = 1;
         unsigned level = rhi::everyLevel;
+        std::uint64_t at = 0, bytes = ~0ull; // Of a buffer or a block.
         bool operator==(const Source&) const = default;
     };
     struct Lent {
@@ -140,7 +141,7 @@ struct Recorded {
         struct Table {
             std::vector<rhi::Slot> slots;
             std::vector<int> bound;
-            std::vector<unsigned> levels; // Of what is bound.
+            std::vector<Source> sources; // The same, with what a program sees of each.
             std::vector<std::byte> constants;
             long used = never;
         };
@@ -295,7 +296,7 @@ struct Recorded {
             auto& next = step(kernel, tables, index);
             const auto& table = tables.tables[index];
             for (std::size_t i = 0; i < table.bound.size(); ++i)
-                world.require(table.bound[i] != target.id || (table.levels[i] != rhi::everyLevel && table.levels[i] != target.level),
+                world.require(table.bound[i] != target.id || (table.sources[i].level != rhi::everyLevel && table.sources[i].level != target.level),
                               "A draw reads its own target");
             next.area = area, next.level = target.level;
             next.writes.push_back(target.id);
@@ -344,9 +345,9 @@ struct Recorded {
             Work next{.kernel = kernel.file, .constants = table.constants};
             const auto first = std::ranges::find_if(kernel.slots, [](const rhi::Slot& slot) { return slot.resource() && !slot.block; });
             if (first != kernel.slots.end())
-                next.from = table.levels[rhi::resources({kernel.slots.begin(), first})];
+                next.from = table.sources[rhi::resources({kernel.slots.begin(), first})].level;
             auto id = table.bound.begin();
-            auto level = table.levels.begin();
+            auto source = table.sources.begin();
             for (const auto& slot : kernel.slots) {
                 if (!slot.resource())
                     continue;
@@ -357,9 +358,13 @@ struct Recorded {
                     next.reads.push_back(*id);
                 if (writes)
                     next.writes.push_back(*id);
-                if (slot.block && *id > 0)
-                    next.constants = world.items.at(*id).constants;
-                use(*id++, *level++, reads, writes, kernel.file);
+                if (slot.block && *id > 0) {
+                    const auto held = std::span(world.items.at(*id).constants);
+                    world.require(!source->at || source->at < held.size(), "A program reads constants that nobody wrote");
+                    const auto seen = held.subspan(source->at).first(std::min<std::uint64_t>(source->bytes, held.size() - source->at));
+                    next.constants.assign(seen.begin(), seen.end());
+                }
+                use(*id++, (source++)->level, reads, writes, kernel.file);
             }
             table.used = world.frame;
             work.push_back(std::move(next));
@@ -498,6 +503,12 @@ struct Recorded {
         item.write(!patched), item.keep();
         return {block.current};
     }
+    Source part(Source whole, std::uint64_t at, std::uint64_t bytes) const {
+        world->require(at % 256 == 0 && bytes, "A part of a buffer is empty or starts between two steps");
+        world->require(whole.id > 0 && whole.at + at + bytes <= world->items.at(whole.id).bytes, "A part reaches past its buffer");
+        whole.at += at, whole.bytes = bytes;
+        return whole;
+    }
     Source source(const Own& own) const { return {own.id, world->items.at(own.id).shape}; }
     Source source(const Image& image, unsigned level) const {
         const auto& item = world->items.at(image.id);
@@ -518,7 +529,7 @@ struct Recorded {
         world->require(sources.size() == rhi::resources(kernel.slots) && sources.size() <= tables.width &&
                            kernel.constantBytes <= tables.constantBytes, "A table does not match its kernel");
         table.slots = kernel.slots;
-        table.bound.clear(), table.levels.clear();
+        table.bound.clear(), table.sources.clear();
         auto source = sources.begin();
         for (const auto& slot : kernel.slots)
             if (slot.resource()) {
@@ -526,7 +537,7 @@ struct Recorded {
                 world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&
                                    (source->texel != rhi::Texel::exact || slot.texel == rhi::Texel::exact) &&
                                    (source->samples == 1 || slot.multisampled), "A program reads texels of another kind");
-                table.levels.push_back(source->level);
+                table.sources.push_back(*source);
                 table.bound.push_back((source++)->id);
             }
         ++fills;

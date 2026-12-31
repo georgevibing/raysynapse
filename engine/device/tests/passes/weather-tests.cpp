@@ -314,6 +314,52 @@ void abandonedAtmosphere() {
     check(sky.invalidations == 1 && shelter.invalidations == 2, "wrong weather cache invalidated");
 }
 
+// The passes of a list keep their constants in one block, and each reads its own part.
+void constantParts() {
+    using engine::gpu::test::Recorded;
+    namespace rhi = engine::gpu::rhi;
+    using enum rhi::BindingAccess;
+    constexpr std::array slots{rhi::Slot{.number = 0, .access = uniform, .block = true}, rhi::Slot{1, storageWrite}};
+    Recorded gpu;
+    auto block = gpu.block({512, "List"});
+    const auto out = gpu.buffer({64, "Out"});
+    const auto kernel = gpu.kernel({"pass", "pass", "Pass", slots});
+    rhi::LiveTables<Recorded> tables;
+    tables.create(gpu, 1, 2, slots, 0);
+    Recorded::Recorder recorder(gpu);
+    for (unsigned frame = 0; frame < 7; ++frame) {
+        std::array<float, 65> list{}; // The second part starts after 64 of them.
+        list[0] = float(frame), list[64] = 100.f + float(frame);
+        const auto whole = gpu.write(block, std::as_bytes(std::span(list)), false);
+        const auto first = gpu.part(whole, 0, 4), second = gpu.part(whole, 256, 256); // A program may bind more than the list wrote.
+        check(first != second && first != whole, "two parts of a block are one source");
+        const std::array steps{tables.bind(gpu, 0, 0, kernel, {}, std::array{first, gpu.source(out)}),
+                               tables.bind(gpu, 0, 1, kernel, {}, std::array{second, gpu.source(out)})};
+        recorder.begin("List");
+        for (unsigned step = 0; step < 2; ++step) {
+            recorder.order(std::array{rhi::Change<Recorded>{.buffer = &out, .from = step ? rhi::State::write : rhi::State::none, .to = rhi::State::write}});
+            recorder.dispatch(kernel, tables.tables, steps[step], {1});
+            check(recorder.work.back().block<float>() == list[64 * step], "a pass read the constants of another");
+        }
+        recorder.order(std::array{rhi::Change<Recorded>{.buffer = &out, .from = rhi::State::write, .to = rhi::State::read}});
+        recorder.end();
+        recorder.done();
+        gpu.next();
+    }
+    check(gpu.fills == 2 * int(Recorded::flights), "a steady list bound its parts again");
+    const auto refuse = [&](std::string_view reason, std::uint64_t at, std::uint64_t bytes) {
+        try {
+            (void)gpu.part(gpu.source(out), at, bytes);
+        } catch (const std::logic_error& issue) {
+            return check(issue.what() == reason, issue.what());
+        }
+        check(false, "a wrong part passed");
+    };
+    refuse("A part of a buffer is empty or starts between two steps", 16, 16);
+    refuse("A part of a buffer is empty or starts between two steps", 0, 0);
+    refuse("A part reaches past its buffer", 0, 65);
+}
+
 // Two steps read one block of constants, larger than a table holds. The graphics card alone knows a part of them.
 void sharedConstants() {
     using engine::gpu::test::Recorded;
@@ -580,6 +626,7 @@ int main() {
     try {
         aroundLight();
         sharedConstants();
+        constantParts();
         shadowReader();
         lentScratch();
         sharedFog();

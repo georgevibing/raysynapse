@@ -415,6 +415,10 @@ class EffectContext {
         block.buffer.write(bytes.data(), bytes.size(), std::size_t(block.place));
         return {.buffer = block.buffer.buffer, .offset = block.place, .bytes = block.stride, .serial = block.buffer.serial};
     }
+    [[nodiscard]] static Source part(Source whole, VkDeviceSize at, VkDeviceSize bytes) {
+        whole.offset += at, whole.bytes = bytes;
+        return whole;
+    }
     [[nodiscard]] Source source(const vk::Image& image) const { return {.view = image.view, .serial = image.serial}; }
     [[nodiscard]] Source source(const Image& image) const {
         return {.view = image.array.value ? image.array.value : image.view, .serial = image.serial};

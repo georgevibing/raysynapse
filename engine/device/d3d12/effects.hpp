@@ -455,6 +455,10 @@ class EffectContext {
             block.copy = context.buffer(block.stride, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Patched constants of an effect");
         return {block.copy};
     }
+    [[nodiscard]] static Source part(Source whole, UINT64 at, UINT64) {
+        whole.offset += at;
+        return whole;
+    }
     [[nodiscard]] Source source(const Image& image) const { return {image.resource}; }
     [[nodiscard]] Source source(const Image& image, UINT level) const { return {image.resource, DXGI_FORMAT_UNKNOWN, 0, level}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource}; }
