@@ -72,6 +72,7 @@ const owners = new Map([
   ['engine/device/passes/light-buffer.hpp', 'Diffuse lighting'],
   ['engine/device/passes/occlusion.hpp', 'Ambient occlusion'],
   ['engine/device/passes/rays.hpp', 'Ray tracing'],
+  ['engine/device/passes/ray-trees.hpp', 'Ray tracing'],
   ['engine/device/passes/material.hpp', 'Camera materials'],
   ['engine/device/passes/reflection.hpp', 'Screen and planar reflections'],
   ['engine/device/passes/reflection-trace.hpp', 'Screen and planar reflections'],

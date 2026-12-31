@@ -164,7 +164,6 @@
     "RayScene::build": "BuildRaytracingAccelerationStructure CopyResource GetGPUVirtualAddress*3",
     "RayScene::bytes": "GetDesc",
     "RayScene::cutAddress": "GetGPUVirtualAddress",
-    "RayScene::forget": "Reset",
     "RayScene::need": "GetRaytracingAccelerationStructurePrebuildInfo",
     "RayScene::order": "ResourceBarrier",
     "RayScene::pose": "BuildRaytracingAccelerationStructure GetGPUVirtualAddress",

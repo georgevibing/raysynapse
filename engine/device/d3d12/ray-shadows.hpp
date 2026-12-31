@@ -4,7 +4,7 @@
 // and its colour, like contact-shadows.hpp, and the shade lies in the same words. See shaders/ray-shadows.slang.
 
 #include "../lost-device.hpp"
-#include "../passes/rays.hpp"
+#include "../passes/ray-trees.hpp"
 #include "../passes/visibility.hpp"
 #include "../output.hpp"
 #include "../../render/shadow-pages.hpp"
@@ -16,7 +16,6 @@
 #include <cstring>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <utility>
 
 namespace engine::gpu::d3d12 {
@@ -28,8 +27,6 @@ class RayScene {
     static constexpr auto UAV = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     static constexpr auto LOCAL = D3D12_HEAP_TYPE_DEFAULT;
     static constexpr UINT64 UNSENT = UINT64_MAX; // Recorded in the open frame.
-    static constexpr unsigned NONE = UINT32_MAX;
-    static constexpr std::uint64_t BODY = 1ull << 63;
 
     static void order(List& list, ID3D12Resource* resource) {
         D3D12_RESOURCE_BARRIER barrier{};
@@ -42,18 +39,13 @@ class RayScene {
         return (bytes + mask) & ~mask;
     }
 
-    struct Mesh {
-        std::uint64_t key = 0;
-        std::uint32_t first = 0, count = 0, uses = 0; // Its triangles in Scene::indices, and how many draws have it.
-        std::uint32_t from = 0, size = 0;             // Those that its tree has: all of them, or a simpler version of a body.
-        std::uint32_t low = 0, high = 0;              // Its first and last vertex when the tree was built.
-        GpuAddress tree = 0;                          // None until a frame has built it.
-        Resource home;                                // Where the tree lies, with others of its batch.
-        UINT64 bytes = 0, refit = 0;                  // Of the memory for the tree, and of that to follow a pose.
-        unsigned version = 0;
-        bool body = false, wanted = false, behind = false;
-        bool renew = false; // Its tree still has another version than `from`. pose() builds it anew in the same place.
+    struct Home {
+        GpuAddress tree = 0;
+        Resource memory;             // Where the tree lies, with others of its batch.
+        UINT64 bytes = 0, refit = 0; // Of the memory for the tree, and of that to follow a pose.
     };
+    using Trees = passes::rays::Trees<Home>;
+    using Mesh = Trees::Mesh;
     // Trees as they were built, until the card has said how small they can be.
     struct Batch {
         struct Part {
@@ -93,20 +85,17 @@ class RayScene {
         bool operator==(const Cut&) const = default;
     };
 
-    std::unordered_map<std::uint64_t, unsigned> known;
-    std::vector<Mesh> meshes;
-    std::vector<unsigned> spare, meshOf, wanted, bodies;
+    Trees trees;
     std::vector<Batch> batches;
     std::vector<Old> old;
     std::vector<D3D12_RAYTRACING_INSTANCE_DESC> objects, held;
     std::vector<Cut> cuts, heldCuts;
-    std::vector<unsigned> owners; // The mesh of every object.
     Resource top, scratch, refits;
     std::vector<Sheet> sheets; // As many as frames and views need, so that none waits for the card.
-    std::size_t cursor = 0, next = 0, room = 0, turn = 0;
+    std::size_t cursor = 0, next = 0, room = 0;
     Plan plan;
     passes::visibility::MemoryWait wait, packing; // For rays at all, and to pack trees.
-    bool remap = true, holes = false, wrote = false;
+    bool holes = false, wrote = false;
     bool sent = true;   // Nothing has been recorded since submitted().
     bool fresh = false; // A tree changed since the one over all objects was built. A new one can lie where an old one did.
 
@@ -114,11 +103,10 @@ class RayScene {
         if (memory)
             old.push_back({UNSENT, std::move(memory)});
     }
-    void forget(Mesh& mesh) {
-        drop(std::move(mesh.home));
-        mesh.home.Reset();
-        mesh.tree = 0, mesh.bytes = 0, mesh.renew = false;
-        ++mesh.version;
+    // The frames on their way still read them.
+    void retire() {
+        for (auto& one : trees.dropped())
+            drop(std::move(one.memory));
     }
     // The count of vertices has to stay the same while a tree follows a pose, whatever else the scene takes in.
     D3D12_RAYTRACING_GEOMETRY_DESC shape(const Geometry& geometry, const Mesh& mesh, bool whole = false) const {
@@ -157,65 +145,13 @@ class RayScene {
     static UINT64 staging(const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& info) {
         return aligned((std::max)(info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes));
     }
-    // The version of a body that this frame traces.
-    void take(Context& context, const Geometry& geometry, Mesh& mesh, const render::Draw& version) {
-        if (mesh.from == version.firstIndex && mesh.size == version.indexCount)
-            return;
-        mesh.from = version.firstIndex, mesh.size = version.indexCount;
-        if (!mesh.tree)
-            return;
-        const auto info = need(context, geometry, mesh);
-        if (info.ResultDataMaxSizeInBytes > mesh.bytes) // A version that is larger than its mesh.
-            return forget(mesh);
-        mesh.refit = staging(info), mesh.renew = true;
-    }
-
-    void follow(const render::Scene& scene) {
-        for (auto& mesh : meshes)
-            mesh.uses = 0;
-        meshOf.assign(scene.draws.size(), NONE);
-        for (unsigned id = 0; id < scene.draws.size(); ++id) {
-            const auto& draw = scene.draws[id];
-            if (!draw.indexCount || draw.indexCount % 3)
-                continue;
-            const bool body = id >= scene.deform.firstDraw;
-            const auto key = body ? BODY | id : std::uint64_t(draw.firstIndex) << 32 | draw.indexCount;
-            auto [place, added] = known.try_emplace(key, 0);
-            if (added) {
-                if (spare.empty())
-                    spare.push_back(unsigned(meshes.size())), meshes.emplace_back();
-                place->second = spare.back();
-                spare.pop_back();
-                const auto version = meshes[place->second].version;
-                meshes[place->second] = {.key = key, .first = draw.firstIndex, .count = draw.indexCount, .from = draw.firstIndex, .size = draw.indexCount, .version = version, .body = body};
-            }
-            auto& mesh = meshes[place->second];
-            if (mesh.first != draw.firstIndex || mesh.count != draw.indexCount) { // An animated draw that shows something else.
-                forget(mesh);
-                mesh.first = mesh.from = draw.firstIndex, mesh.count = mesh.size = draw.indexCount;
-            }
-            ++mesh.uses;
-            meshOf[id] = place->second;
-        }
-        for (unsigned i = 0; i < meshes.size(); ++i)
-            if (auto& mesh = meshes[i]; !mesh.uses && mesh.count) {
-                known.erase(mesh.key);
-                forget(mesh);
-                mesh.count = 0;
-                spare.push_back(i);
-            }
-        remap = false;
-    }
-
-    void lay(Context& context, const render::Scene& scene, const Geometry& geometry, Lot& lot) {
+    void lay(Context& context, const Geometry& geometry, Lot& lot) {
         if (lot.some.empty())
             return;
         UINT64 result = 0;
         passes::rays::Scratch space(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
         for (const auto i : lot.some) {
-            auto& mesh = meshes[i];
-            const auto [low, high] = std::ranges::minmax(std::span(scene.indices).subspan(mesh.first, mesh.count));
-            mesh.low = low, mesh.high = high;
+            auto& mesh = trees.at(i);
             lot.shapes.push_back(shape(geometry, mesh));
             const auto info = need(context, geometry, mesh);
             const auto offset = space.place(aligned(info.ScratchDataSizeInBytes));
@@ -227,12 +163,12 @@ class RayScene {
             const auto most = mesh.size == mesh.count ? info.ResultDataMaxSizeInBytes
                                                       : (std::max)(info.ResultDataMaxSizeInBytes, need(context, geometry, mesh, true).ResultDataMaxSizeInBytes);
             result += aligned(most);
-            mesh.refit = staging(info);
+            mesh.memory.refit = staging(info);
         }
         lot.places.push_back(result);
         lot.loose = context.buffer(result, TREE, LOCAL, L"New ray trees", UAV);
         lot.space = context.buffer(space.peak(), D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree staging", UAV);
-        if (meshes[lot.some.front()].body)
+        if (trees.at(lot.some.front()).body)
             return;
         const auto bytes = lot.some.size() * 8;
         lot.sizes = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree sizes", UAV);
@@ -250,7 +186,7 @@ class RayScene {
             }
             UINT64 bytes = 0;
             for (std::size_t i = 0; i < plan.sizes.size(); ++i)
-                if (meshes[batch.parts[i].mesh].version == batch.parts[i].version)
+                if (trees.at(batch.parts[i].mesh).version == batch.parts[i].version)
                     bytes += aligned(plan.sizes[i]);
             try {
                 if (bytes)
@@ -262,22 +198,14 @@ class RayScene {
                 packing.refuse();
             }
         }
-        // Without the first one a mesh with more than a frame affords would never come.
-        UINT64 sum = 0;
-        for (const auto i : wanted) {
-            const auto count = meshes[i].size / 3;
-            if (!passes::rays::admit(sum, count))
-                continue;
-            sum += count;
-            (meshes[i].body ? plan.animated : plan.still).some.push_back(i);
-        }
-        lay(context, scene, geometry, plan.still);
-        lay(context, scene, geometry, plan.animated);
+        (void)trees.share(scene, plan.still.some, plan.animated.some);
+        lay(context, geometry, plan.still);
+        lay(context, geometry, plan.animated);
         if (!traces)
             return;
         UINT64 space = 0;
-        for (const auto i : bodies)
-            space += meshes[i].tree ? meshes[i].refit : 0;
+        for (const auto i : trees.posed())
+            space += trees.at(i).built ? trees.at(i).memory.refit : 0;
         if (space && (!refits || refits->GetDesc().Width < space)) {
             auto more = context.buffer(space + space / 4, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray trees that follow", UAV);
             drop(std::exchange(refits, std::move(more)));
@@ -325,12 +253,13 @@ class RayScene {
         if (plan.tight) {
             UINT64 at = plan.tight->GetGPUVirtualAddress();
             for (std::size_t i = 0; i < plan.sizes.size(); ++i) {
-                auto& mesh = meshes[batch.parts[i].mesh];
+                auto& mesh = trees.at(batch.parts[i].mesh);
                 if (mesh.version != batch.parts[i].version)
                     continue;
-                list.CopyRaytracingAccelerationStructure(at, mesh.tree, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
-                mesh.tree = at, mesh.home = plan.tight, mesh.bytes = aligned(plan.sizes[i]);
-                at += mesh.bytes;
+                auto& home = mesh.memory;
+                list.CopyRaytracingAccelerationStructure(at, home.tree, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+                home.tree = at, home.memory = plan.tight, home.bytes = aligned(plan.sizes[i]);
+                at += home.bytes;
             }
             order(list, plan.tight.Get());
             fresh = true;
@@ -344,16 +273,16 @@ class RayScene {
         Batch batch;
         const bool still = lot.sizes != nullptr;
         for (std::size_t i = 0; i < lot.some.size(); ++i) {
-            auto& mesh = meshes[lot.some[i]];
+            auto& mesh = trees.build(lot.some[i]);
+            auto& home = mesh.memory;
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
             desc.Inputs = inputs(mesh, lot.shapes[i]);
-            desc.DestAccelerationStructureData = mesh.tree = lot.loose->GetGPUVirtualAddress() + lot.places[i];
+            desc.DestAccelerationStructureData = home.tree = lot.loose->GetGPUVirtualAddress() + lot.places[i];
             desc.ScratchAccelerationStructureData = lot.space->GetGPUVirtualAddress() + lot.rooms[i];
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC ask{
                 still ? lot.sizes->GetGPUVirtualAddress() + 8 * i : 0, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE};
             list.BuildRaytracingAccelerationStructure(&desc, still, still ? &ask : nullptr);
-            mesh.home = lot.loose, mesh.bytes = lot.places[i + 1] - lot.places[i], mesh.behind = mesh.renew = false;
-            ++mesh.version;
+            home.memory = lot.loose, home.bytes = lot.places[i + 1] - lot.places[i];
             batch.parts.push_back({lot.some[i], mesh.version, lot.places[i]});
         }
         order(list, lot.loose.Get());
@@ -367,26 +296,22 @@ class RayScene {
         batches.push_back(std::move(batch));
     }
 
-    // Trees of animated draws follow the pose. A tree that only follows gets slower, so one a frame is built again. So is
-    // every tree that takes another version.
-    void pose(List& list, const Geometry& geometry, UINT count) {
-        ++turn;
+    // Trees of animated draws follow the pose.
+    void pose(List& list, const Geometry& geometry) {
         UINT64 at = refits->GetGPUVirtualAddress();
-        for (std::size_t i = 0; i < count; ++i) {
-            auto& mesh = meshes[bodies[i]];
+        trees.pose([&](const Mesh& mesh, bool follows) {
             const auto triangles = shape(geometry, mesh);
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
             desc.Inputs = inputs(mesh, triangles);
-            desc.DestAccelerationStructureData = mesh.tree;
+            desc.DestAccelerationStructureData = mesh.memory.tree;
             desc.ScratchAccelerationStructureData = at;
-            if (i != turn % count && !mesh.renew) {
+            if (follows) {
                 desc.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-                desc.SourceAccelerationStructureData = mesh.tree;
+                desc.SourceAccelerationStructureData = mesh.memory.tree;
             }
             list.BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
-            at += mesh.refit;
-            mesh.behind = mesh.renew = false;
-        }
+            at += mesh.memory.refit;
+        });
     }
 
   public:
@@ -400,48 +325,25 @@ class RayScene {
     };
     // After every edit, with the size of the scene before it.
     void edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
-        remap = true, wait.retry(), packing.retry();
-        const auto touches = [](std::span<const render::SceneEdit::Range> ranges, std::uint64_t first, std::uint64_t end) {
-            for (const auto& r : ranges)
-                if (r.first < end && std::uint64_t(r.first) + r.count > first)
-                    return true;
-            return false;
-        };
-        const bool moved = touches(change.vertices, 0, vertices), other = touches(change.indices, 0, indices);
-        if (!moved && !other && scene.vertices.size() >= vertices)
-            return;
-        for (auto& mesh : meshes) {
-            const bool shaped = moved && touches(change.vertices, mesh.low, std::uint64_t(mesh.high) + 1);
-            if (mesh.tree && ((other && (touches(change.indices, mesh.first, std::uint64_t(mesh.first) + mesh.count) ||
-                                         touches(change.indices, mesh.from, std::uint64_t(mesh.from) + mesh.size))) ||
-                              (shaped && !mesh.body) || mesh.high >= scene.vertices.size()))
-                forget(mesh);
-            mesh.behind |= mesh.body && shaped;
-        }
+        wait.retry(), packing.retry();
+        trees.edited(change, vertices, indices, scene);
+        retire();
     }
     // The card has too little memory for a view: the maps draw for a few seconds.
     void pause() { wait.refuse(); }
     [[nodiscard]] bool resting() const { return wait.rests(); }
     // The animated vertices changed, whether or not this view traces.
-    void posed() {
-        for (auto& mesh : meshes)
-            mesh.behind |= mesh.body;
-    }
+    void posed() { trees.moved(); }
     [[nodiscard]] GpuAddress address() const { return top->GetGPUVirtualAddress(); }
     [[nodiscard]] GpuAddress cutAddress() const { return sheets[cursor].memory->GetGPUVirtualAddress() + room * sizeof(D3D12_RAYTRACING_INSTANCE_DESC); }
     [[nodiscard]] bool cutouts() const { return holes; }
     [[nodiscard]] UINT64 bytes() const {
         UINT64 all = top ? top->GetDesc().Width : 0;
-        for (const auto& mesh : meshes)
-            all += mesh.bytes;
+        for (const auto& mesh : trees.all())
+            all += mesh.memory.bytes;
         return all;
     }
-    [[nodiscard]] UINT64 triangles() const {
-        UINT64 all = 0;
-        for (const auto& mesh : meshes)
-            all += mesh.tree ? mesh.size / 3 : 0;
-        return all;
-    }
+    [[nodiscard]] UINT64 triangles() const { return trees.triangles(); }
 
     // What throws shadows in this view, and the memory for it. Before the frame opens its list. `kind` gives the
     // passes::rays::Caster of a draw, which says who holds its shadow.
@@ -449,57 +351,41 @@ class RayScene {
     // asked only while trees are missing.
     Look look(Context& context, const render::Scene& scene, const Geometry& geometry, std::span<const render::Instance> instances,
               std::span<const render::shadows::State> casters, std::span<const std::uint8_t> levels, unsigned packed, const auto& kind, const auto& memory) {
-        if (remap)
-            follow(scene);
+        trees.begin(scene);
+        retire();
         plan = {};
-        objects.clear(), cuts.clear(), owners.clear(), wanted.clear(), bodies.clear();
+        objects.clear(), cuts.clear();
         if (wait.next())
             return {.full = true};
-        for (auto& mesh : meshes)
-            mesh.wanted = false;
         holes = false;
-        Look result;
-        UINT64 missing = 0, whole = 0; // Triangles to build, and what their memory is for.
-        for (unsigned id = 0; id < meshOf.size(); ++id) {
-            if (meshOf[id] == NONE || !casters[id].visible || !casters[id].castsShadow)
-                continue;
-            const auto& material = scene.materials[scene.draws[id].material];
-            const auto& inst = instances[id];
-            const passes::rays::Caster chosen = kind(id, material, inst);
-            if (chosen.holder != passes::rays::Holder::rays) {
-                result.mapped |= chosen.holder == passes::rays::Holder::maps;
-                continue;
-            }
-            const bool cut = chosen.cut;
-            auto& mesh = meshes[meshOf[id]];
-            if (!mesh.wanted) {
-                mesh.wanted = true;
-                if (mesh.body) {
-                    bodies.push_back(meshOf[id]);
-                    take(context, geometry, mesh, detail::rayDraw(scene, casters[id], levels, id));
-                }
-                if (!mesh.tree)
-                    wanted.push_back(meshOf[id]), missing += mesh.size / 3, whole += mesh.count / 3;
-            }
-            owners.push_back(meshOf[id]);
-            cuts.push_back(cut ? Cut{mesh.from, geometry.materialOffset[scene.draws[id].material], inst.surface.w / inst.base.a, id >= packed} : Cut{});
-            holes |= cut;
-            auto& o = objects.emplace_back();
-            o = {};
-            passes::rays::transform(o.Transform, inst.world);
-            o.InstanceID = id;
-            o.InstanceMask = 1;
-            // Rays tell the two sides of a triangle apart only where they start inside a body. ray-shadows.slang, blocked.
-            // They go by the order of the corners before the object is placed, and a mirrored copy has it the other way round.
-            o.Flags = (cut ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE) |
-                      (chosen.mirrored ? D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE : 0);
-        }
+        const auto fits = [&](Mesh& mesh) {
+            const auto info = need(context, geometry, mesh);
+            mesh.memory.refit = staging(info);
+            return info.ResultDataMaxSizeInBytes <= mesh.memory.bytes;
+        };
+        const auto [mapped, missing, whole] = trees.find(scene, instances, casters, levels, kind, fits,
+            [&](unsigned id, const Mesh& mesh, passes::rays::Caster chosen, const render::Instance& inst) {
+                const bool cut = chosen.cut;
+                cuts.push_back(cut ? Cut{mesh.from, geometry.materialOffset[scene.draws[id].material], inst.surface.w / inst.base.a, id >= packed} : Cut{});
+                holes |= cut;
+                auto& o = objects.emplace_back();
+                o = {};
+                passes::rays::transform(o.Transform, inst.world);
+                o.InstanceID = id;
+                o.InstanceMask = 1;
+                // Rays tell the two sides of a triangle apart only where they start inside a body. ray-shadows.slang, blocked.
+                // They go by the order of the corners before the object is placed, and a mirrored copy has it the other way round.
+                o.Flags = (cut ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE) |
+                          (chosen.mirrored ? D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE : 0);
+            });
+        retire();
+        Look result{.mapped = mapped};
         // A packed triangle takes about 64 bytes. A new one takes 160 more until the card has packed it. Both
         // sides shrink as trees arrive, the left one faster, so a scene that fits at first fits to the end.
         if (missing)
             if (const std::optional<std::uint64_t> free = memory(); free && whole * 64 + (std::min)(missing, BUDGET) * 160 > *free / 2) {
                 pause(); // As after a failed allocation.
-                result.full = true, wanted.clear();
+                result.full = true, trees.refuse();
             }
         result.empty = objects.empty();
         result.ready = missing <= BUDGET && !result.full && !result.empty;
@@ -518,7 +404,7 @@ class RayScene {
     // Into the open frame, after look() and once the pose lies in the vertex buffer.
     void update(List& list, const Geometry& geometry, bool traces) {
         if (traces && (!top || !scratch || next >= sheets.size() || !sheets[next].memory ||
-                       objects.size() > room || owners.size() != objects.size() || cuts.size() != objects.size()))
+                       objects.size() > room || trees.objects().size() != objects.size() || cuts.size() != objects.size()))
             throw std::logic_error("Missing or incomplete DXR shadow scene reservation");
         sent = false;
         settle(list);
@@ -527,16 +413,11 @@ class RayScene {
         plan = {};
         if (!traces)
             return;
-        // Only the old trees can still be behind the current pose. Reuse
-        // this view's selection storage instead of allocating a second list.
-        std::erase_if(bodies, [&](unsigned i) {
-            const auto& mesh = meshes[i];
-            return !mesh.tree || (!mesh.behind && !mesh.renew);
-        });
+        const auto late = trees.late();
         for (std::size_t i = 0; i < objects.size(); ++i)
-            objects[i].AccelerationStructure = meshes[owners[i]].tree;
-        const bool changed = passes::rays::rebuild(fresh || !bodies.empty() || cuts != heldCuts, objects, held);
-        const passes::rays::Builds builds(bodies.size(), changed, passes::rays::Reader::compute);
+            objects[i].AccelerationStructure = trees.at(trees.objects()[i]).memory.tree;
+        const bool changed = passes::rays::rebuild(fresh || late || cuts != heldCuts, objects, held);
+        const passes::rays::Builds builds(late, changed, passes::rays::Reader::compute);
         if (!builds.pending())
             return;
 
@@ -555,14 +436,14 @@ class RayScene {
             using enum passes::rays::Dependency;
             if (edge == sceneToQueries)
                 order(list, top.Get());
-            else if (!bodies.empty())
+            else if (late)
                 order(list, nullptr); // Posed trees may share several earlier batches.
             else {
                 order(list, top.Get());
                 order(list, scratch.Get());
             }
         };
-        builds.record(barrier, [&](UINT count) { pose(list, geometry, count); }, [&] {
+        builds.record(barrier, [&](UINT) { pose(list, geometry); }, [&] {
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
             desc.Inputs = over();
             desc.Inputs.NumDescs = UINT(objects.size());
@@ -579,9 +460,8 @@ class RayScene {
     void lost() {
         if (std::exchange(sent, true))
             return;
-        for (auto& mesh : meshes)
-            if (mesh.tree)
-                forget(mesh);
+        trees.lost();
+        retire();
         batches.clear(), old.clear(), held.clear(), heldCuts.clear();
         fresh = true, wrote = false;
     }
