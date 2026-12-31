@@ -502,7 +502,7 @@
     "ThinForeground::prepare": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/thin.hpp": {
-    "ThinGeometry::draw": "vkCmdBindIndexBuffer*2"
+    "ThinGeometry::bind": "vkCmdBindIndexBuffer"
   },
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::Camera": "ref.vkCreateImageView",

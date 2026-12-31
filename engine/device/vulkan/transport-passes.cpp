@@ -45,6 +45,7 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/front-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/capture-steps.hpp"
@@ -1388,8 +1389,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     auto opaque = p.thin.draws.partition(packet.opaque, inspect, p.thin.scene);
     p.scattering = scatterMode;
     const bool lobes = route.stock >= 0, copy = copies.first, blur = scatterMode == ScatterMode::blur;
-    const auto behind = [&](const render::Material& m) { return detail::seesBehind(p.seeing, m.shader); };
-    const auto glass = [&](const render::Material& m) { return lobes && detail::transmissive(m, route); };
     // A view without visible glass or a behind-reading surface needs no
     // scene pyramid. Keep it once requested, including across material edits.
     if (copy && !camera.copy) {
@@ -1603,7 +1602,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     passes::visibility::Rounds rounds(p.standing, picks ? &packet.picked : nullptr, *plan, geometry.draws.size(), recovery);
     const passes::GatheredDraws gathered{p.standing, unsigned(packet.picked.parts[gpu::clusters::PICTURE].bins.size()),
                                          picks ? picks->args.bytes() : 0, p.own, p.stand};
-    bool copied = false;
+    passes::scene::Behind behind; // What the next draws read of the scene behind them.
     DrawSources drawSources{.triangles = geometry.indices.buffer};
     if (test) {
         const auto [listed, objects, commands] = p.hiding.drawn(*p.effectContext, view);
@@ -1617,23 +1616,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto corners = effects.finish.debug == int(PictureLayer::clusters) ? passes::programs::Corners::clusterLayer : passes::programs::Corners::clusters;
     // The programs of a look for this view. An upscaler has some of its own.
     const auto as = [&](Look look, bool points = false, bool prepassed = false) {
-        return SceneLook{&p.programs, look, {.points = points, .scaled = fsr, .corners = corners}, lobes, prepassed};
-    };
-    const auto drawWith = [&](Recorder& to, std::span<const unsigned> ids, const SceneLook& look, FrameStats::Pass* counts,
-                              std::span<const render::Draw> split = {}) {
-        passes::record(to, {split.empty() ? std::span<const render::Draw>(ranges) : split, geometry.runs,
-                            test ? plan : nullptr, counts, look.from->gathers(look.look) ? &gathered : nullptr}, ids,
-                       [&](unsigned material, bool collected, auto& bound) {
-            surface(bound, look, geometry, materials, material, collected);
-            const auto& m = source.materials.at(material);
-            if (copied)
-                bound.table.scene = camera.copy->set(glass(m), behind(m));
-        });
-    };
-    // A list with a recorder of its own, for a pass that has no other.
-    const auto draw = [&](std::span<const unsigned> ids, Look look, FrameStats::Pass* counts, std::span<const render::Draw> split = {}) {
-        Recorder to(p.context, cmd, drawSources);
-        drawWith(to, ids, as(look), counts, split);
+        return SceneLook{&p.programs, look, {.points = points, .scaled = fsr, .corners = corners}, lobes, prepassed,
+                         behind.light ? camera.copy->set(behind.glass, behind.distance) : VK_NULL_HANDLE};
     };
 
     const auto drawSky = [&](bool mirrored = false) {
@@ -1645,14 +1629,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             EffectContext::Scene behind{cmd};
             p.sky.draw(behind, p.reversed);
         }
-    };
-    const auto drawThin = [&](bool marked) {
-        p.thin.draw(cmd, geometry, marked, [&](auto ids, auto splitRanges) {
-            draw(ids, marked ? Look::thin : Look::whole, stats ? &stats->opaque : nullptr, splitRanges);
-        });
-    };
-    const auto blended = [&](std::span<const unsigned> ids, Look look) {
-        draw(ids, look, stats ? &stats->transparent : nullptr);
     };
     const auto shading = [&]([[maybe_unused]] bool ends) {
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1723,7 +1699,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                         [&](Look look) { return look == Look::behind ? as(Look::whole, points.probes, true) : as(look); },
                         passes::scene::Lends{p.shared(), mixed.view, cameraConstants, cameraInputs, contactBinding, lend});
     static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
-    const passes::scene::Shaders shaders{source, false, {}}; // ScenePrograms holds those of all shaders.
+    const passes::scene::Shaders shaders{source, false, route}; // ScenePrograms holds those of all shaders.
+    const auto strips = [&](bool on) { p.thin.bind(cmd, geometry, on); };
+    // With a recorder of its own, where no step has one.
+    const auto blended = [&](std::span<const unsigned> ids, Look look) {
+        Recorder to(p.context, cmd, drawSources);
+        passes::scene::draw(sceneView, to, look, {-1, -1, false}, ids, stats ? &stats->transparent : nullptr);
+    };
     constexpr rhi::Keep stays{.before = true};
     passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, p.programs.has(Look::cutSamples)};
     // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
@@ -1959,7 +1941,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                         p.hiding.close(*p.effectContext, *plan);
                     }
                 },
-                drawThin,
+                [&](bool marked) {
+                    Recorder next(p.context, cmd, drawSources);
+                    auto parts = sceneView.draws();
+                    parts.counts = stats ? &stats->opaque : nullptr;
+                    passes::scene::thin(sceneView, next, marked ? Look::thin : Look::whole, p.thin.draws, parts, strips);
+                },
                 [&] {
                     drawSky();
                     if (inspect && !packet.transparent.empty())
@@ -1996,78 +1983,51 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             opened->over(cmd, sceneSet);
             break;
         case fo::front: {
-            if (copy)
-                sceneView.close();
-            const auto front = [&](const char* label, rhi::Place place) {
-                sceneView.open({.label = label, .place = place, .colour = stays, .depth = {true, depthStays}});
-            };
-            const auto distance = [&](unsigned id) {
-                return detail::drawDistance(source, packet.instances, packet.camera, id);
-            };
-            const auto drawGas = [&](size_t from, size_t to) {
-                p.timing.pass("Smoke over the scene");
-                auto& effect = p.shared();
-                const decltype(p.volumes)::Scene over{
-                    .frame = effect.source(p.constants[flight]),
-                    .air = p.air.lit() ? std::optional(effect.source(p.air.buffer())) : std::nullopt,
-                    .colour = {effect.source(camera.scene.a)}, .depth = {effect.source(camera.scene.depth)}, .target = camera.picture(p)};
-                EffectContext::Recorder recorder(cmd);
-                p.volumes.draw(effect, recorder, view, from, to, over);
-            };
-            const auto transparent = [&](std::span<const unsigned> ids) {
-                if (ids.empty())
-                    return;
-                front("Transparent", fsr ? rhi::Place::masks : rhi::Place::camera);
-                Recorder to(p.context, cmd, drawSources);
-                const auto emitBlend = [&](std::span<const unsigned> part, Look look) {
-                    drawWith(to, part, as(look), stats ? &stats->transparent : nullptr);
-                };
-                materialPass.blended(ids, std::span(std::as_const(packet.instances)), !p.apartPass && p.programs.has(Look::emitter),
-                                     [&](auto part) { emitBlend(part, Look::emitter); }, [&](auto part, mr::Program) { emitBlend(part, Look::blended); });
-                if (halves)
-                    emitBlend(ids, Look::coverage);
-            };
-            const auto currentCopy = [&] {
-                return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->picture.colour),
-                                   imageId(camera.copy->picture.distance)};
-            };
-            const auto copyScene = [&](tx::Version version, bool measured) {
-                sceneView.close();
-                if (version == tx::Version::opaque)
-                    p.timing.pass("Opaque copy");
-                auto& effect = p.shared();
-                const auto& picture = camera.copy->picture;
-                decltype(p.sceneCopy)::Loans lent{.frame = effect.source(p.constants[flight]), .colour = {effect.source(camera.scene.a)},
-                                             .motion = {effect.source(camera.scene.b)}, .depth = {effect.source(camera.scene.depth)}};
-                if (camera.copy->paired()) {
-                    const auto& travel = camera.history[camera.write];
-                    lent.travel = {effect.source(travel)}, lent.beside = effect.second(travel);
-                }
-                EffectContext::Recorder recorder(cmd);
-                p.sceneCopy.record(effect, recorder, view, unsigned(p.samples), picture,
-                              tx::Pyramid(picture.size, {viewport.width, viewport.height}, picture.levels,
-                                          lent.travel ? picture.size : rhi::Extent{}),
-                              lent, measured);
-                copied = true;
-            };
-            const auto transmit = [&](tx::Draws ids, tx::Version) {
-                front("Transmission", rhi::Place::camera);
-                draw(ids, Look::whole, stats ? &stats->opaque : nullptr);
-            };
-            const bool layered = inspect && !smoke; // solids() has drawn the blended surfaces.
-            // Smoke must sample opaque depth. End the scene pass for each layer,
-            // then reload the scene only when another blended surface follows.
-            tx::Sequence(copies, p.late).layers(mixed, {source, packet.instances, frame.vp, {viewport.width, viewport.height}},
-                layered ? tx::Draws{} : tx::Draws(packet.transparent), smoke ? &p.smoke : nullptr, p.seeing, route, distance,
-                currentCopy, copyScene, transmit, transmit, transparent,
-                [&](size_t from, size_t to) { sceneView.close(), drawGas(from, to); }, [&] { p.volumes.depthChanged(); },
-                [&] {
-                    if (!fsr)
-                        return;
-                    front("Transparent", rhi::Place::masks); // The masks begin here, also without a blended surface.
-                    if (maskPlan.volumes)
-                        reactiveGas(cmd, p.smoke, viewport);
-                });
+            // Finish::layers has counted the blended surfaces with the solid ones.
+            passes::scene::front(sceneView,
+                      {.camera = mixed, .shaders = shaders, .sight = {source, packet.instances, frame.vp, {viewport.width, viewport.height}},
+                       .eye = packet.camera, .blended = inspect ? passes::scene::Draws() : packet.transparent, .smoke = smoke ? &p.smoke : nullptr,
+                       .seeing = p.seeing, .copies = copies, .held = p.late, .place = fsr ? rhi::Place::masks : rhi::Place::camera,
+                       .keepsDepth = depthStays, .how = {.emitters = !p.apartPass && p.programs.has(Look::emitter), .halves = halves},
+                       .counts = stats},
+                      [&](const passes::scene::Behind& next) { behind = next; },
+                      [&] {
+                          return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->picture.colour), imageId(camera.copy->picture.distance)};
+                      },
+                      [&](tx::Version version, bool distance) {
+                          if (version == tx::Version::opaque)
+                              p.timing.pass("Opaque copy");
+                          auto& effect = p.shared();
+                          const auto& picture = camera.copy->picture;
+                          decltype(p.sceneCopy)::Loans lent{.frame = effect.source(p.constants[flight]), .colour = {effect.source(camera.scene.a)},
+                                                       .motion = {effect.source(camera.scene.b)}, .depth = {effect.source(camera.scene.depth)}};
+                          if (camera.copy->paired()) {
+                              const auto& travel = camera.history[camera.write];
+                              lent.travel = {effect.source(travel)}, lent.beside = effect.second(travel);
+                          }
+                          EffectContext::Recorder recorder(cmd);
+                          p.sceneCopy.record(effect, recorder, view, unsigned(p.samples), picture,
+                                             tx::Pyramid(picture.size, {viewport.width, viewport.height}, picture.levels,
+                                                         lent.travel ? picture.size : rhi::Extent{}),
+                                             lent, distance);
+                      },
+                      [&](size_t from, size_t to) {
+                          p.timing.pass("Smoke over the scene");
+                          auto& effect = p.shared();
+                          const decltype(p.volumes)::Scene over{
+                              .frame = effect.source(p.constants[flight]),
+                              .air = p.air.lit() ? std::optional(effect.source(p.air.buffer())) : std::nullopt,
+                              .colour = {effect.source(camera.scene.a)}, .depth = {effect.source(camera.scene.depth)}, .target = camera.picture(p)};
+                          EffectContext::Recorder recorder(cmd);
+                          p.volumes.draw(effect, recorder, view, from, to, over);
+                      },
+                      [&] { p.volumes.depthChanged(); });
+            behind = {};
+            if (fsr) { // The masks begin here, also without a blended surface.
+                sceneView.open({.label = "Transparent", .place = rhi::Place::masks, .colour = stays, .depth = {true, depthStays}});
+                if (maskPlan.volumes)
+                    reactiveGas(cmd, p.smoke, viewport);
+            }
             sceneView.close();
             if (lost) {
                 // The zero/zero blend keeps the depth lane and drops the stale velocity.
@@ -2083,7 +2043,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                           });
                 vkCmdEndRenderPass(cmd);
             }
-            copied = false;
             break;
         }
         case fo::masks:
@@ -2173,9 +2132,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     };
     const auto drawForeground = [&] {
         // Reuse the two camera attachments at display size.
-        sceneView.open({.label = "Thin foreground", .place = rhi::Place::foreground, .depth = {.after = false}});
-        drawThin(true);
-        sceneView.close();
+        passes::scene::foreground(sceneView, p.thin.draws, stats ? &stats->opaque : nullptr, strips);
         p.timing.pass("Depth-tested foreground");
         EffectContext::Recorder recorder(cmd);
         p.post.foreground(*p.effectContext, recorder, view, camera.write, into,

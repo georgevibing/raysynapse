@@ -573,7 +573,7 @@ test('ARC-02/07: all three devices resolve the camera with the shared pass', () 
     const source = files.get(path);
     assert.match(source, holder, 'Missing shared pass in ' + file);
     // A thin foreground goes over the resolved picture, after the scene has drawn it.
-    const resolves = source.search(/\bpost(?:\.|->)record\(/), draws = source.indexOf('drawThin(', resolves), lays = source.search(/\bpost(?:\.|->)foreground\(/);
+    const resolves = source.search(/\bpost(?:\.|->)record\(/), draws = resolves + source.slice(resolves).search(/\b(?:drawThin|passes::scene::foreground)\(/), lays = source.search(/\bpost(?:\.|->)foreground\(/);
     assert.ok(resolves > 0 && draws > resolves && lays > draws, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);

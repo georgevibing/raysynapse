@@ -17,18 +17,12 @@ struct ThinGeometry {
 
     ThinGeometry(Context&, const render::Scene&, const Quality&);
 
-    template <class Emit>
-    void draw(VkCommandBuffer cmd, const Geometry& geometry, bool features, Emit emit) const {
+    // Binds the triangles of both parts and the widths, or those of the scene again.
+    void bind(VkCommandBuffer cmd, const Geometry& geometry, bool on) const {
         if (indices.buffer)
-            vkCmdBindIndexBuffer(cmd, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-        if (features) {
-            const auto slot = geometry.lamps.buffer ? 4u : geometry.baked.buffer ? 3u : 2u;
-            geometry.owner.bindVertex(cmd, slot, widths.buffer, 0, sizeof(render::ThinFeature));
-        }
-        emit(std::span(features ? draws.features : draws.remainders),
-             std::span(features ? draws.foreground : draws.background));
-        if (indices.buffer)
-            vkCmdBindIndexBuffer(cmd, geometry.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdBindIndexBuffer(cmd, on ? indices.buffer : geometry.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        if (on)
+            geometry.owner.bindVertex(cmd, geometry.lamps.buffer ? 4 : geometry.baked.buffer ? 3 : 2, widths.buffer, 0, sizeof(render::ThinFeature));
     }
 };
 

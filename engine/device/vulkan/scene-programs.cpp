@@ -272,6 +272,7 @@ void surface(rhi::Surface<SceneRecorder<>>& bound, const SceneLook& with, const 
     program.pipeline = form.get(m.doubleSided);
     program.layout = form.place.sets;
     program.writes = !form.place.setsDepth ? DepthWrite::fixed : with.prepassed ? DepthWrite::off : DepthWrite::on;
+    table.scene = with.scene;
     if (form.maps)
         table.maps = maps[material];
     if (form.lobes)
