@@ -3824,12 +3824,16 @@ struct Pipeline::Impl {
             },
             [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background(list, DRAW, reverse); });
         solids.end();
+        const auto cameraDepth = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+        const auto bindCamera = [&] {
+            const auto first = rtv(HDR);
+            list.OMSetRenderTargets(2, &first, TRUE, &cameraDepth);
+        };
         if (blurs) {
             const TimedPass pass(list, "Scattered light");
-            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             scatter.record(list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor),
                            {sceneImage(HDR), sceneImage(MOTION), reinterpret_cast<std::uintptr_t>(&depth)}, rtv(HDR),
-                           *surface(*raster, MOTION, offscreen).Get(), rtv(MOTION), z, packet.scatter, frame.vp,
+                           *surface(*raster, MOTION, offscreen).Get(), rtv(MOTION), cameraDepth, packet.scatter, frame.vp,
                            {packet.temporal.width, packet.temporal.height}, active, FRAME, MATERIAL,
                            [&] {
                                // With light points every one of these has written its depth first.
@@ -3838,8 +3842,7 @@ struct Pipeline::Impl {
                                setPoints(0u);
                            });
             late.skin.clear();
-            const auto first = rtv(HDR);
-            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            bindCamera();
             list.SetGraphicsRootConstantBufferView(FRAME, base);
         }
         const bool cloudy = opened && pictured && openSky.marched();
@@ -3847,9 +3850,7 @@ struct Pipeline::Impl {
                                                packet.upscale.active == UpscaleActive::dlss);
         const auto resumeCamera = [&] {
             rebind();
-            const auto first = rtv(HDR);
-            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            bindCamera();
             viewport(list, packet.temporal.width, packet.temporal.height);
         };
         maskPlan.begin(reflectionHistoryValid, opened && pictured,
@@ -3861,19 +3862,13 @@ struct Pipeline::Impl {
                          {offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), {rtv(HDR), rtv(MOTION)}, base,
                           air.address(), samples, reverse}, &slot);
             rebind();
-            const auto first = rtv(HDR);
-            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            bindCamera();
         }
         VolumePass::Scene behind;
         const auto drawGas = [&](std::size_t begin, std::size_t end) {
             const TimedPass pass(list, "Smoke over the scene");
             volumes.draw(list, begin, end, gas, behind);
-            rebind();
-            const auto first = rtv(HDR);
-            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-            list.OMSetRenderTargets(2, &first, TRUE, &z);
-            viewport(list, packet.temporal.width, packet.temporal.height);
+            resumeCamera();
         };
         const auto blendedRun = [&](std::span<const unsigned> run, mr::Program program) {
             if (program.shader >= 0) {
@@ -3908,8 +3903,7 @@ struct Pipeline::Impl {
             const TimedPass pass(list, "Transparent");
             if (fsr) {
                 const std::array targets{rtv(HDR), rtv(MOTION), upPart->maskView()};
-                const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-                list.OMSetRenderTargets(UINT(targets.size()), targets.data(), FALSE, &z);
+                list.OMSetRenderTargets(UINT(targets.size()), targets.data(), FALSE, &cameraDepth);
             }
             materialPass.blended(some, std::span(std::as_const(packet.instances)), states.emitters && !inspect,
                                  [&](auto ids) { draw(ids, *states.emitters, transparentStats); }, blendedRun);
@@ -3956,11 +3950,7 @@ struct Pipeline::Impl {
                 EffectContext::Recorder recorder(list, *effectContext);
                 colour->copy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
                 pass.emplace(list, "Transmissive");
-                rebind();
-                const auto first = rtv(HDR);
-                const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-                list.OMSetRenderTargets(2, &first, TRUE, &z);
-                viewport(list, packet.temporal.width, packet.temporal.height);
+                resumeCamera();
             };
             const auto measure = [&](bool on) {
                 measured = on;
