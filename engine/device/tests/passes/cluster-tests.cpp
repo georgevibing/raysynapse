@@ -274,15 +274,15 @@ struct Picking {
         return picks.reserve(gpu, farthest, view, store, size, 1000, seeds, early);
     }
     // The picture and this many shadow pages, each in a turn of its own as long as there is one. Some objects cast nothing.
-    void collect(unsigned pages, unsigned shown = OBJECTS) {
+    void collect(unsigned pages, unsigned shown = OBJECTS, unsigned places = UINT_MAX) {
         lists.begin(OBJECTS, 2);
         lists.changes.assign(pages, {});
         lists.side = 128;
         const auto add = [&](unsigned count) {
             std::vector<unsigned> ids(count);
             for (unsigned id = 0; id < count; ++id)
-                ids[id] = id;
-            lists.add(store, picks.room().queue, scene, instances, choices, ids, [](unsigned) { return 0; });
+                ids[id] = id % OBJECTS; // The same ones again, for a crowd.
+            lists.add(store, std::min(places, picks.room().queue), scene, instances, choices, ids, [](unsigned) { return 0; });
         };
         add(shown);
         for (unsigned page = 0; page < pages; ++page) {
@@ -658,6 +658,38 @@ void refusals() {
     require(picks.reserve(gpu, farthest, 1, store, wide, 1000, 10) == Fit::no && picks.missing(1) == Short::depth, "Another view has none");
 }
 
+// A card that stays full, while the objects in view and the turns change from frame to frame. A browser may need a few frames for
+// each answer. Views ask for a list of each length once, and not again before they have rested.
+void crowds() {
+    constexpr unsigned pause = passes::visibility::MemoryWait::pause;
+    for (const long late : {0l, 1l, 2l, 5l}) {
+        Picking all({.bytes = 128 << 20, .answers = !late}, late != 0);
+        auto& [gpu, picks, farthest, store, scene, instances, choices, lists, vp, work, objects, depth, looks, cut, blind] = all;
+        gpu.world->late = late;
+        blind = true;
+        while (all.reserve() != Fit::yes)
+            gpu.next();
+        all.frame(1);
+        gpu.world->room = 1000; // Of a request.
+        std::vector<unsigned> asks; // The views in which somebody asked.
+        for (unsigned view = 0; view < 2 * pause; ++view) {
+            const auto before = gpu.requests;
+            require(all.reserve() == Fit::yes, "Views go on with the lists that they have");
+            // The camera sees more than the lists hold. It takes as many as fit, which alone would want a longer list, but a shorter one.
+            const auto seen = 9000 + 700 * (view % 7);
+            all.collect(view % 3, seen, picks.holds(gpu, seen, 4));
+            const auto wants = lists.parts[clusters::PICTURE].wants();
+            require(wants > 4000 && wants <= 4096, "The view takes as many objects as its lists hold");
+            all.begin(), all.record(), all.send();
+            asks.insert(asks.end(), std::size_t(gpu.requests - before), view);
+        }
+        require(picks.isShort() && picks.missing(0) == Short::lists, "A full card, in play");
+        // Three lists for the picture, and two lengths of what the turns begin with. Then the same once more after the rest.
+        require(asks.size() == 10 && asks[4] <= unsigned(late) && asks[5] >= pause && asks[5] <= pause + unsigned(late) + 1 && asks[9] <= asks[5] + unsigned(late),
+                "A card that stays full is asked again and again");
+    }
+}
+
 // A frame that finds no memory for what it uploads is lost. The next ones rest and then draw all that it should have.
 void unsent() {
     for (const bool answers : {true, false})
@@ -759,6 +791,7 @@ int main() try {
     growth();
     together();
     refusals();
+    crowds();
     unsent();
     answers();
     early();

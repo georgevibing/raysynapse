@@ -358,6 +358,27 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
         std::printf("Clusters: %u times no to the first buffers, %u times to longer ones\n", times[0], times[1]);
         require(times[0] >= 16 && times[1] >= 6, "Some buffers were never refused");
     });
+    // The card stays full while the panels with clusters and the light change in each frame. The views ask for each length once.
+    play("Clusters, a full card in play", [&](gpu::Pipeline& pipeline, const auto& draw, const auto&, const auto&) {
+        require(whole(draw(few), few), "Some panels do not draw from clusters");
+        full = Full::all;
+        const unsigned before = refusals;
+        unsigned last = 0;
+        for (unsigned view = 1; view < pause; ++view) {
+            step = "Clusters, a full card in play, view " + std::to_string(view);
+            const unsigned asked = refusals;
+            Wall wall;
+            wall.clustered = all - 700 * (view % 7);
+            const glm::vec3 sun = glm::normalize(glm::vec3(.3f + .05f * float(view % 5), 1, .4f));
+            pipeline.draw(gpu::test::camera(config), {.clear = {0, 0, 0, 1}, .direction = sun}, {.feedback = 0, .reflections = 0}, wall);
+            const auto g = pipeline.virtualGeometry();
+            require(less(g, wall.clustered), "A full card has another result. " + std::to_string(g.draws) + " draws. " + g.reason);
+            if (refusals != asked)
+                last = view;
+        }
+        std::printf("Clusters: %u times no in %u views on a full card in play, the last in view %u\n", unsigned(refusals) - before, pause - 1, last);
+        require(last && last <= 8, "A card that stays full is asked again and again");
+    });
     play("Clusters, after the rest", [&](gpu::Pipeline&, const auto& draw, const auto&, const auto& picture) {
         for (const unsigned draws : {few, all}) {
             step = "Clusters, " + std::to_string(draws) + " panels, the rest";

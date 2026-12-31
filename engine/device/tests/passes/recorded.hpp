@@ -114,7 +114,9 @@ struct Recorded {
         int reopened = 0; // Buffers that went on from `none` in the frame that had opened them. In one list Direct3D 12 takes that for a wrong state.
         std::uint64_t room = UINT64_MAX; // The largest request that there is memory for.
         std::uint64_t memory = UINT64_MAX; // What everything together can take.
-        bool slow = false;               // The answer comes a frame later, as in a browser.
+        bool slow = false;               // The answer comes some frames later, as in a browser.
+        long late = 1;                   // So many.
+        [[nodiscard]] bool owes(long asked) const { return slow && frame < asked + late; }
         bool narrow = false;             // Programs can store into the smaller formats.
         void require(bool ok, const char* message) const {
             if (!ok || !fault.empty())
@@ -181,7 +183,7 @@ struct Recorded {
         std::shared_ptr<World> world;
         long asked = 0;
         [[nodiscard]] rhi::Fit state() const {
-            return world->slow && world->frame == asked ? rhi::Fit::later : buffer.id ? rhi::Fit::yes : rhi::Fit::no;
+            return world->owes(asked) ? rhi::Fit::later : buffer.id ? rhi::Fit::yes : rhi::Fit::no;
         }
     };
     struct Set {
@@ -190,7 +192,7 @@ struct Recorded {
         std::shared_ptr<World> world;
         long asked = never;
         bool fits = false;
-        rhi::Fit state() const { return world->slow && world->frame == asked ? rhi::Fit::later : fits ? rhi::Fit::yes : rhi::Fit::no; }
+        rhi::Fit state() const { return world->owes(asked) ? rhi::Fit::later : fits ? rhi::Fit::yes : rhi::Fit::no; }
     };
     // One buffer for each frame in flight.
     struct Block {

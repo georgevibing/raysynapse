@@ -460,7 +460,7 @@ class ClusterPass {
             seedsWanted = std::max(seedsWanted, count);
     }
     // Brings in longer lists for what frames asked for. One size at a time, so that a browser that answers later is not asked again
-    // for each step of a scene that grows.
+    // for each step of a scene that grows. And a longer list that it has refused does not take back the question for a shorter one.
     void lengthen(Gpu& gpu) {
         const auto places = std::exchange(crowd, 0);
         const auto longer = [&](unsigned triangles) {
@@ -482,13 +482,16 @@ class ClusterPass {
             if (fit != rhi::Fit::later)
                 asking = 0;
         }
-        if (seedsWanted > seedRoom) {
-            const auto fit = rhi::fits(gpu, CLUSTERS, {{waiting, waitingBytes(seedsWanted)}});
+        if (!seedsAsking && seedsWanted > seedRoom)
+            seedsAsking = seedsWanted;
+        seedsWanted = 0;
+        if (seedsAsking) {
+            const auto fit = rhi::fits(gpu, CLUSTERS, {{waiting, waitingBytes(seedsAsking)}});
             if (fit == rhi::Fit::yes)
-                seedRoom = seedsWanted, wider |= std::exchange(left, false);
+                seedRoom = seedsAsking, wider |= std::exchange(left, false);
             cramped |= fit == rhi::Fit::no;
             if (fit != rhi::Fit::later)
-                seedsWanted = 0;
+                seedsAsking = 0;
         }
     }
 
@@ -602,8 +605,8 @@ class ClusterPass {
     clusters::Growth growth;
     clusters::Room size{0};
     // Triangles that the last readings want, and those that memory was asked for. Objects that a turn has room for in `waiting`,
-    // and those that it should have. Places in a queue that a turn did not find.
-    unsigned wanted = 0, asking = 0, seedRoom = 0, seedsWanted = 0;
+    // those that it should have, and those that memory was asked for. Places in a queue that a turn did not find.
+    unsigned wanted = 0, asking = 0, seedRoom = 0, seedsWanted = 0, seedsAsking = 0;
     std::size_t crowd = 0;
     bool whole = false;               // All of the first buffers are there.
     bool left = false, wider = false;  // See widened().
