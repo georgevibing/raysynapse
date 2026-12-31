@@ -35,6 +35,7 @@ struct Recorded {
         bool zeroed = false;  // `zero` may fill it.
         bool copied = false;  // A copy may use it.
         bool stored = false;  // Programs may store into it.
+        float alpha = 0;      // What draws find there first.
         unsigned depth = 1;   // Layers or slices.
         rhi::Format format = rhi::Format::none;
         unsigned samples = 1;
@@ -208,6 +209,7 @@ struct Recorded {
         unsigned samples = 1;                   // Likewise.
         bool clears = false;                    // Likewise.
         bool keeps = false;                     // Likewise.
+        bool through = false;                   // Likewise.
         bool corners = false;                   // Likewise.
         bool strip = false;                     // Likewise.
         bool later = false, needed = false;
@@ -245,7 +247,7 @@ struct Recorded {
         int id = 0;
         rhi::Format format = rhi::Format::none;
         unsigned level = 0;
-        int second = 0; // Another that an adapter lends.
+        int second = 0; // Another that an adapter lends, or a second own one.
         rhi::Format beside = rhi::Format::none;
         unsigned samples = 1; // Of one that an adapter lends.
     };
@@ -332,6 +334,7 @@ struct Recorded {
             rhi::Area area{};                // Of a draw.
             rhi::Vertices vertices{};        // Likewise.
             bool cleared = false;            // Likewise, with zeros around what it leaves.
+            float alpha = 0;                 // Of those.
             unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
             std::vector<unsigned> numbers{}; // Of marks.
             int counts = 0;                  // The buffer that says how many groups there are.
@@ -616,17 +619,21 @@ struct Recorded {
             draws(kernel, tables, index, target, area).cleared = kernel.clears;
             replace(target, {area.left + area.width, area.top + area.height});
         }
-        // Several draws into one target. An own one starts with zeros, so they may blend.
+        // Several draws into one target, or into two. An own one starts with zeros, so they may blend.
         void open(const Target& target, rhi::Extent size) {
             world.require(inside && !drawing() && target.id, "Draws need a scope, and one target at a time");
             world.require(size.width && size.height, "An empty target");
             replace(target, size);
             canvas = target, reach = size;
-            work.push_back({.kernel = "open", .writes = {target.id}, .area = {0, 0, size.width, size.height}, .cleared = target.id > 0});
+            work.push_back({.kernel = "open", .writes = {target.id}, .area = {0, 0, size.width, size.height}, .cleared = target.id > 0,
+                            .alpha = target.id > 0 ? world.items.at(target.id).alpha : 0});
+            if (target.second > 0)
+                work.back().writes.push_back(target.second);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, const rhi::Area& part) {
             world.require(canvas.has_value() && !marking, "A draw without an open target");
             world.require(!kernel.clears, "Zeros would replace what the draws before it left");
+            world.require(!kernel.through || (canvas->second > 0 && world.items.at(canvas->id).alpha == 1), "Nothing is behind the first light, so its target starts clear");
             world.require(vertices.each >= 3 && (kernel.strip || vertices.each % 3 == 0) && vertices.many, "A draw of nothing, or of a part of a triangle");
             world.require(part.left < reach.width && part.width <= reach.width - part.left && part.top < reach.height &&
                               part.height <= reach.height - part.top, "A draw reaches past its target");
@@ -709,7 +716,7 @@ struct Recorded {
             return next;
         }
         void replace(const Target& target, rhi::Extent size) {
-            if (target.second) {
+            if (target.second < 0) {
                 const auto loan = loans.find(target.second);
                 world.require(loan != loans.end() && loan->second.written, "A draw needs its second target for itself");
             }
@@ -717,6 +724,8 @@ struct Recorded {
                 return;
             world.require(world.items.at(target.id).samples == 1, "Only the scene draws several samples of an effect's own image");
             replace(target.id, size, 1, target.level);
+            if (target.second > 0)
+                replace(target.second, size, 1, 0);
         }
         void replace(int id, rhi::Extent size, unsigned samples, unsigned level) {
             auto& item = world.items.at(id);
@@ -834,8 +843,10 @@ struct Recorded {
         world->require(!desc.from || 4 * *desc.from + 4 <= desc.constantBytes, "The number of the first small thing has no word");
         world->require(desc.samples == 1 || made.over, "Only a target that an adapter lends has several samples");
         world->require(!made.clears || !(made.over || made.keeps), "Zeros would replace the content that a program blends over");
+        made.through = desc.blend == rhi::Blend::through;
         world->require(!(made.keeps && made.over), "A blend keeps what is there by itself");
-        world->require(made.second == rhi::Format::none || !(made.over || made.keeps), "A program with two targets replaces both");
+        world->require(made.through ? made.second != rhi::Format::none && desc.samples == 1 : made.second == rhi::Format::none || !(made.over || made.keeps),
+                       "A program with two targets replaces both, or adds up in the second one");
         return made;
     }
     Image image(const rhi::ImageDesc& desc) {
@@ -853,7 +864,8 @@ struct Recorded {
                            (desc.levels == 1 || !marks), "An image cannot have that many levels");
         Image made(make(bytesOf(desc)), desc.size, world);
         auto& item = world->items.at(made.id);
-        item.parts.resize(desc.levels);
+        world->require(!desc.alpha || ((desc.drawn || desc.either) && !marks), "Only draws find something in a new image");
+        item.parts.resize(desc.levels), item.alpha = desc.alpha;
         item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || desc.either || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.stored = desc.stored && !(desc.drawn || marks), item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
@@ -873,6 +885,12 @@ struct Recorded {
         world->require(level < world->items.at(image.id).parts.size() && second.id <= 0,
                        "A target names a level that is not there, or two own images");
         return {image.id, world->items.at(image.id).format, level, second.id, second.format};
+    }
+    Target target(const Image& image, const Image& other) const {
+        const auto &one = world->items.at(image.id), &two = world->items.at(other.id);
+        world->require(image.id != other.id && one.size.width == two.size.width && one.size.height == two.size.height && one.parts.size() == 1 &&
+                           two.parts.size() == 1 && !two.alpha, "Two own targets have one size and one level, and zeros fill the second one");
+        return {image.id, one.format, 0, other.id, two.format};
     }
     Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
         if (refuse && !--refuse)

@@ -73,6 +73,7 @@ class EffectContext {
         wgpu::TextureView view;
         std::array<wgpu::TextureView, 2> planes; // Of a depth and stencil image.
         std::vector<wgpu::TextureView> levels;   // Of an image with several, and of a cube.
+        float alpha = 0;                         // What draws find there first.
         Image() = default;
         Image(Image&& other) noexcept { swap(other); }
         Image& operator=(Image&& other) noexcept {
@@ -90,6 +91,7 @@ class EffectContext {
             std::swap(view, other.view);
             std::swap(planes, other.planes);
             std::swap(levels, other.levels);
+            std::swap(alpha, other.alpha);
         }
     };
     // A copy on its way to the processor. It may arrive after its buffer is gone.
@@ -147,7 +149,7 @@ class EffectContext {
         wgpu::TextureView view;
         bool keeps = true; // What is there.
         wgpu::TextureView second{};
-        wgpu::Color background{}; // Of one that is lent and does not keep it.
+        wgpu::Color background{}; // Of one that does not keep it.
     };
     struct Marks {
         wgpu::RenderPassEncoder pass;
@@ -413,7 +415,7 @@ class EffectContext {
         Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
         using enum gpu::rhi::Blend;
         program.layer = desc.blend == layer, program.stack = desc.blend == stack;
-        program.most = desc.blend == most, program.light = desc.blend == light;
+        program.most = desc.blend == most, program.light = desc.blend == light, program.through = desc.blend == through;
         program.strip = desc.strip, program.behind = desc.behind;
         program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
         made.drawn = screens(program, desc.blend != none && desc.blend != light, desc.later);
@@ -438,6 +440,7 @@ class EffectContext {
         const wgpu::TextureViewDescriptor whole{.dimension = dimension(wanted.shape)};
         const auto each = wanted.shape == gpu::rhi::Shape::cube ? wgpu::TextureViewDimension::e2DArray : whole.dimension;
         Image made;
+        made.alpha = wanted.alpha;
         made.texture = device.CreateTexture(&desc);
         made.view = made.texture.CreateView(&whole);
         for (unsigned level = 0; (wanted.levels > 1 || each != whole.dimension) && level < wanted.levels; ++level) {
@@ -634,8 +637,9 @@ class EffectContext {
     [[nodiscard]] Source source(const Image& image, gpu::rhi::Plane plane) const { return {.view = image.planes[unsigned(plane)]}; }
     [[nodiscard]] Target target(const Image& image, unsigned level = 0) const { return target(image, level, Target()); }
     [[nodiscard]] Target target(const Image& image, unsigned level, const Target& second) const {
-        return {image.levels.empty() ? image.view : image.levels.at(level), false, second.view};
+        return {image.levels.empty() ? image.view : image.levels.at(level), false, second.view, {0, 0, 0, image.alpha}};
     }
+    [[nodiscard]] Target target(const Image& image, const Image& other) const { return target(image, 0, {.view = other.view}); }
     [[nodiscard]] static constexpr unsigned texelBytes(gpu::rhi::Format format, unsigned) {
         return format == gpu::rhi::Format::rg16fStored ? 8 : gpu::rhi::texelBytes(format);
     }

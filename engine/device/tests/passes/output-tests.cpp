@@ -329,6 +329,23 @@ void severalDraws() {
         throw std::runtime_error("A number without a word was accepted");
     } catch (const std::logic_error&) {
     }
+    // Layers over each other, which keep what is left of the light behind all of them. A second image of the effect adds up.
+    desc = {.vertex = "vs", .pixel = "layers", .slots = slots, .target = rhi::Format::rgba16f, .blend = rhi::Blend::through,
+            .second = rhi::Format::rg16f, .corners = true};
+    const auto layers = gpu.screen(desc);
+    const auto clear = gpu.image({.size = {64, 32}, .format = rhi::Format::rgba16f, .label = "Layers", .drawn = true, .alpha = 1});
+    const auto sum = gpu.image({.size = {64, 32}, .format = rhi::Format::rg16f, .label = "Sum of layers", .drawn = true});
+    const auto both = record([&](auto& recorder) {
+        const auto pair = gpu.target(clear, sum);
+        recorder.open(pair, {60, 30});
+        recorder.draw(layers, tables, 0, rhi::Vertices{}, {0, 0, 8, 8}), recorder.draw(layers, tables, 1, rhi::Vertices{}, {4, 4, 8, 8});
+        recorder.close(pair);
+    });
+    require(both.size() == 3 && both[0].cleared && both[0].alpha == 1 && both[2].writes == std::vector<int>{clear.id, sum.id} && !work[0].alpha,
+            "Two images of an effect take the same draws");
+    refuse([&](auto& recorder) { recorder.open(gpu.target(sum, image), {64, 32}), recorder.draw(layers, tables, 0, rhi::Vertices{}, {0, 0, 8, 8}); }); // Dark.
+    refuse([&](auto& recorder) { recorder.open(gpu.target(clear), {64, 32}), recorder.draw(layers, tables, 0, rhi::Vertices{}, {0, 0, 8, 8}); });      // Alone.
+    refuse([&](auto&) { (void)gpu.target(sum, clear); }); // Zeros fill the second one.
     refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(small, tables, 0, four, {0, 0, 8, 8}); });    // Half a triangle.
     refuse([&](auto& recorder) { recorder.draw(small, tables, 0, quads, {0, 0, 8, 8}); });                                    // Not open.
     refuse([&](auto& recorder) { recorder.open(target, {65, 32}); });                                                         // Too large.

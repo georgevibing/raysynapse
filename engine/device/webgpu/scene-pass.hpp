@@ -239,6 +239,7 @@ struct Program {
     bool most = false;       // Of a blended one: the larger number of each channel stays.
     bool light = false;      // Replaces the colour alone. The alpha of the target stays.
     bool stack = false;      // As `layer`, and the target adds up the alpha.
+    bool through = false;    // Of a blended one: its alpha is what it leaves of both, and a second target adds up.
     bool behind = false;     // Compiles after the programs of the first picture. Whoever draws with it asks first whether it is there.
 };
 

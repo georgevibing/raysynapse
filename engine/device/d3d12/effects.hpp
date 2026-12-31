@@ -81,6 +81,7 @@ class EffectContext {
         Resource resource;
         UINT levels = 1, layers = 1;
         DXGI_FORMAT read = DXGI_FORMAT_UNKNOWN; // Of a depth, for programs.
+        float alpha = 0;                        // What draws find there first.
     };
     // A copy on its way to the processor.
     struct Return {
@@ -120,12 +121,15 @@ class EffectContext {
         }
     };
     [[nodiscard]] static Source depth(ID3D12Resource& image) { return {&image, DXGI_FORMAT_R32_FLOAT}; }
-    // A level of an image of an effect, or a view that is a render target already. The second is always such a view.
+    // A level of an image of an effect, or a view that is a render target already. The second is such a view as well, or the
+    // `other` image.
     struct Target {
         ID3D12Resource* own = nullptr;
         D3D12_CPU_DESCRIPTOR_HANDLE view{}, second{};
         UINT level = 0;
         const glm::vec4* background = nullptr; // Goes over all of a view that is lent, first.
+        ID3D12Resource* other = nullptr;
+        float alpha = 0; // What `own` starts with.
     };
     struct Marks {
         List& list;
@@ -445,6 +449,8 @@ class EffectContext {
             if (!target.own)
                 return;
             move(*target.own, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE, target.level);
+            if (target.other)
+                move(*target.other, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE);
             flush();
         }
         Marks mark(const Image& image, rhi::Extent size) {
@@ -479,16 +485,23 @@ class EffectContext {
             std::array views{target.view, target.second};
             if (target.own) {
                 move(*target.own, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET, target.level);
+                if (target.other)
+                    move(*target.other, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 flush();
                 views[0] = effects.colour.cpu(0); // The list copies the view when it records it.
                 D3D12_RENDER_TARGET_VIEW_DESC one{.Format = target.own->GetDesc().Format, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
                 one.Texture2D.MipSlice = target.level;
                 effects.context.gpu->CreateRenderTargetView(target.own, &one, views[0]);
+                if (target.other)
+                    effects.context.gpu->CreateRenderTargetView(target.other, nullptr, views[1] = effects.colour.cpu(1));
             }
-            if (constexpr glm::vec4 zeros{}; clears || target.background)
-                list.ClearRenderTargetView(views[0], &(target.background ? target.background : &zeros)->x, 0, nullptr);
+            constexpr glm::vec4 zeros{};
+            if (const glm::vec4 start{0, 0, 0, target.alpha}; clears || target.background)
+                list.ClearRenderTargetView(views[0], &(target.background ? target.background : &start)->x, 0, nullptr);
+            if (clears && target.other)
+                list.ClearRenderTargetView(views[1], &zeros.x, 0, nullptr);
             frame(area);
-            list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
+            list.OMSetRenderTargets(views[1].ptr ? 2 : 1, views.data(), FALSE, nullptr);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         void frame(const rhi::Area& area) {
@@ -543,7 +556,7 @@ class EffectContext {
 
     EffectContext(Context& owner, std::filesystem::path shaders)
         : context(owner), directory(std::move(shaders)), heap(std::make_shared<Heap>()) {
-        colour.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+        colour.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2);
         marks.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
         counted = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
     }
@@ -608,6 +621,13 @@ class EffectContext {
             over.BlendOp = over.BlendOpAlpha = most ? D3D12_BLEND_OP_MAX : D3D12_BLEND_OP_ADD;
             if (layer || light)
                 over.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+            if (desc.blend == rhi::Blend::through) {
+                over.DestBlend = over.DestBlendAlpha = D3D12_BLEND_SRC_ALPHA;
+                over.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                drawn.BlendState.IndependentBlendEnable = TRUE;
+                auto& sum = drawn.BlendState.RenderTarget[1] = over;
+                sum.DestBlend = sum.SrcBlendAlpha = sum.DestBlendAlpha = D3D12_BLEND_ONE;
+            }
         }
         drawn.SampleDesc.Count = desc.samples;
         drawn.RasterizerState.MultisampleEnable = desc.samples > 1;
@@ -821,7 +841,10 @@ class EffectContext {
     }
     [[nodiscard]] Target target(const Image& image, UINT level = 0) const { return target(image, level, Target()); }
     [[nodiscard]] Target target(const Image& image, UINT level, const Target& second) const {
-        return {.own = image.resource.Get(), .second = second.view, .level = level};
+        return {.own = image.resource.Get(), .second = second.view, .level = level, .alpha = image.alpha};
+    }
+    [[nodiscard]] Target target(const Image& image, const Image& other) const {
+        return {.own = image.resource.Get(), .other = other.resource.Get(), .alpha = image.alpha};
     }
     [[nodiscard]] static constexpr unsigned texelBytes(rhi::Format format, unsigned) { return rhi::texelBytes(format); }
     [[nodiscard]] Tables tables(const rhi::TableBudget& budget) {
@@ -879,9 +902,11 @@ class EffectContext {
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc, decltype(&Context::create) make) {
         const bool alone = desc.format == rhi::Format::depth;
-        const D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
+        D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
+        if (!rhi::deep(desc.format))
+            clear.Color[3] = desc.alpha;
         return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn || desc.either ? &clear : nullptr),
-                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN};
+                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN, desc.alpha};
     }
     // Or nothing.
     [[nodiscard]] Set all(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
@@ -1131,7 +1156,7 @@ class EffectContext {
     std::filesystem::path directory;
     rhi::Worker compiler; // The device serves every thread, and Windows keeps what the driver compiles.
     std::shared_ptr<Heap> heap;
-    Descriptors colour, marks; // One view each, for the draws that a recorder begins.
+    Descriptors colour, marks; // Two views and one, for the draws that a recorder begins.
     ComPtr<ID3D12CommandSignature> counted; // One dispatch.
     std::vector<Shape> shapes;
     unsigned current = 0;

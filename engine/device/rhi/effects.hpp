@@ -160,6 +160,7 @@ struct ImageDesc {
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
     bool copied = false;       // Gives texels to a copy, or takes them.
     bool stored = true;        // Programs may store into it. Otherwise copies alone fill it.
+    float alpha = 0;           // Of one that draws write: what stands there where an open target or a draw fills it with zeros.
 };
 // A box of texels that goes over a part of an image.
 struct Copy {
@@ -179,9 +180,10 @@ struct Copy {
 // A program that draws a triangle over a rectangle of one target. It has no depth.
 // `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target. `stack`
 // is a layer that adds up there as well. `most` keeps the larger number of each channel. `light` replaces the colour alone,
-// and leaves the alpha of the target. The last two leave it as well, for draws in the scene: light on top of what is there,
-// or light and how much of what is there stays.
-enum class Blend : std::uint8_t { none, over, layer, stack, most, light, add, fade };
+// and leaves the alpha of the target. `add` and `fade` leave it as well, for draws in the scene: light on top of what is there,
+// or light and how much of what is there stays. `through` is that for an own target, which starts with an alpha of one and
+// keeps what is left of what was behind all of them. It needs a second one, where the draws add up.
+enum class Blend : std::uint8_t { none, over, layer, stack, most, light, add, fade, through };
 struct ScreenDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;
@@ -193,7 +195,7 @@ struct ScreenDesc {
     Filter filter = Filter::linear;
     bool later = false, behind = false; // As those of a kernel.
     bool needed = false; // A picture cannot do without it. A draw may come before it is ready, and holds the page until then.
-    Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends.
+    Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends, but for `through`.
     unsigned samples = 1; // Of a target that an adapter lends.
     // For a program that leaves texels out: zeros fill the whole level of its own target first, beyond the area as well.
     bool clears = false;
@@ -557,6 +559,8 @@ concept EffectDevice =
         // One level of it, alone or with a second target that an adapter lends. That one is as large as the level at least.
         { gpu.target(image, 0u) } -> std::same_as<typename Gpu::Target>;
         { gpu.target(image, 0u, target) } -> std::same_as<typename Gpu::Target>;
+        // Or two of the effect that have the same size and one level. Both rest in `read` afterwards.
+        { gpu.target(image, image) } -> std::same_as<typename Gpu::Target>;
         recorder.draw(kernel, tables, 0u, target, Area{});
         // Several draws into a target that stays open, inside of a scope and with nothing else in between. They cover its upper
         // left corner, and each one a part of that. Zeros fill an own target first, all of it. So these draws can blend, and

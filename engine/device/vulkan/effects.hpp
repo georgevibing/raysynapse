@@ -49,6 +49,7 @@ class EffectContext {
         mutable std::array<Pair, 2> pairs;
         mutable unsigned oldest = 0;
         bool volume = false;
+        float alpha = 0; // What draws find there first.
     };
     // A copy on its way to the processor.
     struct Return {
@@ -100,6 +101,7 @@ class EffectContext {
         VkRenderPass pass{};
         VkFramebuffer frame{};
         VkExtent2D whole{}; // Of the effect's own.
+        float alpha = 0;    // Likewise, what it starts with.
         // Of one that is lent as the second target of a draw, instead of both.
         VkImageView view{};
         VkFormat format{};
@@ -344,11 +346,11 @@ class EffectContext {
             vkCmdDispatchIndirect(cmd, counts.buffer, counts.offset + offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
-            open(target.pass, target.frame, area, kernel.clears ? target.whole : VkExtent2D{});
+            open(target.pass, target.frame, area, kernel.clears ? target.whole : VkExtent2D{}, target.alpha);
             draw(kernel, tables, index, rhi::Vertices{}, area);
             close(target);
         }
-        void open(const Target& target, rhi::Extent size) { open(target.pass, target.frame, {0, 0, size.width, size.height}, target.whole); }
+        void open(const Target& target, rhi::Extent size) { open(target.pass, target.frame, {0, 0, size.width, size.height}, target.whole, target.alpha); }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, const rhi::Area& part) {
             cut(part);
             if (std::exchange(program, VkPipeline(kernel.program)) != kernel.program)
@@ -367,8 +369,8 @@ class EffectContext {
 
       private:
         // Vulkan's Y points down, so the height is negative.
-        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole) {
-            constexpr std::array<VkClearValue, 2> clear{};
+        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole, float alpha = 0) {
+            const std::array<VkClearValue, 2> clear{VkClearValue{.color = {{0, 0, 0, alpha}}}};
             VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             pass.renderPass = target;
             pass.framebuffer = frame;
@@ -542,13 +544,16 @@ class EffectContext {
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT | (desc.corners ? VK_SHADER_STAGE_VERTEX_BIT : 0));
         const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer, light = desc.blend == rhi::Blend::light;
+        const bool through = desc.blend == rhi::Blend::through; // Its targets are the effect's own.
+        if (through && !context.features.independentBlend)
+            throw std::invalid_argument("Two targets of a Vulkan program that blend apart need independentBlend");
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         const bool two = desc.second != rhi::Format::none;
         const auto samples = VkSampleCountFlagBits(desc.samples);
         if (desc.target == rhi::Format::none)
             throw std::invalid_argument("A Vulkan program draws into its first target");
         made.clears = desc.clears;
-        made.program = graphics(context, {.pass = pass(native(desc.target), over || desc.keeps, two ? native(desc.second) : VK_FORMAT_UNDEFINED, samples),
+        made.program = graphics(context, {.pass = pass(native(desc.target), (over && !through) || desc.keeps, two ? native(desc.second) : VK_FORMAT_UNDEFINED, samples),
                                           .layout = made.layout,
                                           .vs = vs,
                                           .ps = ps,
@@ -556,10 +561,11 @@ class EffectContext {
                                           .twoSided = true,
                                           .depth = false,
                                           .blended = over && !light,
-                                          .premultiplied = layer || desc.blend == rhi::Blend::stack,
+                                          .premultiplied = layer || through || desc.blend == rhi::Blend::stack,
                                           .dual = two,
                                           .samples = samples,
                                           .preserveAlpha = layer || light,
+                                          .volumeMarch = through,
                                           .strip = desc.strip,
                                           .maskMaximum = desc.blend == rhi::Blend::most});
         return made;
@@ -610,6 +616,7 @@ class EffectContext {
             made.levels.push_back(part(level, 1));
         if (!(desc.drawn || desc.either) || desc.samples > 1)
             return made;
+        made.alpha = desc.alpha;
         made.pass = pass(native(desc.format), false);
         if (made.levels.empty())
             made.frame = framebuffer(context.device, made.pass, size, std::array{made.view});
@@ -621,7 +628,7 @@ class EffectContext {
         return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, desc.depth, native(desc.format), texels, desc.label)};
     }
     [[nodiscard]] Target target(const Image& image, unsigned level = 0) const {
-        return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level), extent(image, level)};
+        return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level), extent(image, level), image.alpha};
     }
     [[nodiscard]] Target target(const Image& image, unsigned level, const Target& second) {
         const auto both = pass(image.format, false, second.format);
@@ -635,8 +642,9 @@ class EffectContext {
             known->frame = framebuffer(context.device, both, extent(image, level), std::array{first, second.view});
             known->second = second.serial, known->level = level;
         }
-        return {both, known->frame, extent(image, level)};
+        return {both, known->frame, extent(image, level), image.alpha};
     }
+    [[nodiscard]] Target target(const Image& image, const Image& other) { return target(image, 0, second(other)); }
     // The pass of a colour that an adapter lends to a screen that blends, for the framebuffer around it.
     [[nodiscard]] VkRenderPass over(VkFormat format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
         return pass(format, true, VK_FORMAT_UNDEFINED, samples);

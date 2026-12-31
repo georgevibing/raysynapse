@@ -304,6 +304,10 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
                                 .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::One}};
     const BlendState masks{.color = {BlendOperation::Max, BlendFactor::One, BlendFactor::One},
                            .alpha = {BlendOperation::Max, BlendFactor::One, BlendFactor::One}};
+    const BlendState front{.color = {BlendOperation::Add, BlendFactor::One, BlendFactor::SrcAlpha},
+                           .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::SrcAlpha}};
+    const BlendState sum{.color = {BlendOperation::Add, BlendFactor::One, BlendFactor::One},
+                         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::One}};
     std::array<ColorTargetState, 8> colors{};
     if (program.colors.size() > colors.size() || program.colors.size() > maxColorAttachments)
         throw std::invalid_argument("Too many color attachments");
@@ -317,6 +321,10 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
             colors[i].writeMask = i == 0 ? ColorWriteMask::Red : ColorWriteMask::None;
             if (i == 0)
                 colors[i].blend = &addition;
+            continue;
+        }
+        if (program.through) {
+            colors[i].blend = i ? &sum : &front;
             continue;
         }
         if ((transparent || program.thin) && i == 0)
@@ -428,17 +436,17 @@ struct Recipe {
     unsigned mask;
     bool countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth;
     unsigned parts;
-    bool bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, transparent, bothSides;
+    bool bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, through, transparent, bothSides;
     Recipe(const Program& of, bool transparent, bool bothSides)
         : layout(of.layout), vertex(of.vertex), fragment(of.fragment), colors(of.colors.begin(), of.colors.end()), vs(of.vs),
           ps(of.ps), fullscreen(of.fullscreen), bias(of.bias), invalidateMotion(of.invalidateMotion), samples(of.samples),
           reversed(of.reversed), mask(of.mask), countLayers(of.countLayers), emitterPass(of.emitterPass), thin(of.thin),
           splitCoverage(of.splitCoverage), depthFirst(of.depthFirst), afterDepth(of.afterDepth), parts(of.parts),
           bakedLight(of.bakedLight), marks(of.marks), collects(of.collects), upscaleBlend(of.upscaleBlend), layer(of.layer), strip(of.strip),
-          most(of.most), light(of.light), stack(of.stack), transparent(transparent), bothSides(bothSides) {}
+          most(of.most), light(of.light), stack(of.stack), through(of.through), transparent(transparent), bothSides(bothSides) {}
     [[nodiscard]] Program program(unsigned with) const {
         return {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidateMotion, samples, reversed, mask,
-                countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack};
+                countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, through};
     }
     // Whether it shades surfaces for the camera. The reflection pass records them for itself.
     [[nodiscard]] bool camera() const {
