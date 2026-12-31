@@ -3191,7 +3191,7 @@ struct Pipeline::Impl final : MapScene {
                     emit(part, &*camera.depth, cut);
                 }
             };
-            materialPass.depth(meshBinding(), list, cutOut, marks, [](auto) { return true; }, select,
+            materialPass.depth(meshBinding(), list, cutOut, marks, select,
                                [&](auto ids, const auto& pipeline) { draw(cmds, ids, pipeline); });
         };
         auto& reflection = images.reflect;

@@ -72,9 +72,8 @@ class Surfaces {
 
     // Select can split a run into texture layers or decline an unavailable
     // host depth program. Receiver discovery uses the same decisions as drawing.
-    template<class Allow, class Select, class Draw>
-    void depth(Binding live, Draws ids, const auto& masked, std::vector<std::uint8_t>* ahead,
-               Allow&& allowed, Select&& select, Draw&& draw) const {
+    template<class Select, class Draw>
+    void depth(Binding live, Draws ids, const auto& masked, std::vector<std::uint8_t>* ahead, Select&& select, Draw&& draw) const {
         if (ahead && ahead->size() != scene.draws.size())
             throw std::invalid_argument("Invalid depth receiver table");
         const auto mark = [&](Draws part) {
@@ -82,8 +81,6 @@ class Surfaces {
                 ahead->at(id) = 1;
         };
         runs(live, ids, false, [&](Draws run, Program program) {
-            if (!allowed(program))
-                return;
             const auto selectRange = [&](Draws part) {
                 select(part, program, [&](Draws range, const auto* solid, auto cut) {
                     detail::splitCoverage(range, masked, solid, std::optional<decltype(solid)>(cut),

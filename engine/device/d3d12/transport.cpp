@@ -3307,24 +3307,25 @@ struct Pipeline::Impl {
         const bool cutsFirst = states.cutDepth && !states.masked;
         const auto depthFirst = [&](std::span<const unsigned> visible, bool solids, bool mirror = false,
                                     std::vector<std::uint8_t>* marks = nullptr) {
-            const auto allowed = [&](mr::Program program) {
-                return program.host < 0 ? bool(states.paged) : bool(states.hosts[size_t(program.host)].cutDepth);
-            };
             const auto select = [&](auto ids, mr::Program program, auto emit) {
                 using Choice = const TransportStates::Sides*;
                 // The mirror's clipping plane applies even to whole surfaces.
                 if (program.host < 0) {
+                    if (!states.paged)
+                        return;
                     const Choice whole = effects.jointFiltering ? nullptr : mirror ? &*states.cutDepth :
                                          solids ? &*states.solidDepth : nullptr;
                     return emit(ids, whole, cutsFirst ? &*states.cutDepth : nullptr);
                 }
                 const auto& host = states.hosts[size_t(program.host)];
+                if (!host.cutDepth)
+                    return;
                 layered(list, active, ids, program.shader, [&](auto part) {
                     emit(part, mirror ? &*host.cutDepth : solids ? &*host.solidDepth : nullptr, &*host.cutDepth);
                 });
             };
-            materialPass.depth(meshBinding(), visible, detail::Holes(packet.instances, frame), marks, allowed,
-                               select, [&](auto ids, const auto& pipeline) { draw(ids, pipeline); });
+            materialPass.depth(meshBinding(), visible, detail::Holes(packet.instances, frame), marks, select,
+                               [&](auto ids, const auto& pipeline) { draw(ids, pipeline); });
         };
         bool pointsDrawn = false; // The probe light of this view is at its light points.
         // The colour of a host surface, behind that depth where it went first.

@@ -2083,7 +2083,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // Skin shades in a pass of its own, but its surface belongs to this
         // depth. Shadow masks, light points and occlusion all read it.
         for (const std::span<const unsigned> surfaces : {opaque, std::span<const unsigned>(p.late.skin)})
-            materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, [](auto) { return true; }, select,
+            materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, select,
                                [&](auto ids, const auto& pair) { drawWith(to, ids, p.sceneLayout, pair, nullptr); });
         vkCmdEndRenderPass(cmd);
     };
