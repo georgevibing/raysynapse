@@ -337,6 +337,59 @@ void growth(const gpu::Config& config) {
     require(added > 0 && added < std::int64_t(2 * more), "The old light buffer stays after a larger one took its place");
 }
 
+// Fog, rain and smoke read the shadow pages and then rest, so no view binds others for them. The pool gets another size, and all
+// memory of the old one has to go.
+void pagePool(const gpu::Config& config) {
+    auto scene = gpu::test::receiverAndBlocker();
+    constexpr unsigned pages = 4, side = 1024, smaller = 256;
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .shadowPages = pages,
+                            .pageSize = side,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .weather = true,
+                            .outputPass = true,
+                            .fogTile = 16,
+                            .volumes = 1,
+                            .volumeCells = 16384,
+                            .sunCache = false});
+    pipeline.setSunCascades(1, 5);
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .15f, .65f}, .radiance = glm::vec3(4)};
+    const gpu::VolumeSource source{
+        .a = {-.18f, -.21f, .6f}, .b = {.18f, -.21f, .6f}, .radius = .2f, .strength = 2, .fuel = 0, .heat = .6f, .soot = 1};
+    const gpu::Volume smoke{.id = 3, .lower = {-.4f, -.48f, .2f}, .upper = {.4f, 1.12f, 1}, .sources = std::span(&source, 1), .steady = true};
+    const auto frames = [&](bool air) {
+        gpu::Effects effects{.extent = 5, .indirect = 0, .reflections = 0};
+        if (air) {
+            effects.fog = {.extinction = .05f, .distance = 12};
+            effects.weather = {.precipitation = 18, .seconds = 2};
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            pipeline.setVolumes(std::span(&smoke, air), 1. / 60);
+            pipeline.draw(view, light, effects);
+        }
+        const auto drops = pipeline.weatherState().drops, drawn = pipeline.volumeState().drawn;
+        require(air ? drops && drawn == 1 : !drops && !drawn,
+                "The view has " + std::to_string(drops) + " drops and " + std::to_string(drawn) + " volumes. " + pipeline.weatherState().reason +
+                    ' ' + std::string(pipeline.volumeState().reason));
+    };
+    step = "Shadow pages, fog, rain and smoke";
+    frames(true);
+    step = "Shadow pages, clear air";
+    frames(false);
+    const std::uint64_t before = taken, old = 4ull * pages * side * side;
+    step = "Shadow pages, a smaller pool";
+    pipeline.selectRaster(pipeline.rasterProfile(), 1, 5, smaller);
+    frames(false);
+    const auto freed = std::int64_t(before - taken);
+    std::printf("Pool of shadow pages: %.2f MB before, %.2f MB given back by one with %.2f MB\n", double(old) / 1e6, double(freed) / 1e6,
+                4. * pages * smaller * smaller / 1e6);
+    require(freed > std::int64_t(old / 2), "The old shadow pages stay after a smaller pool took their place");
+}
+
 // An upscaler ends after the bloom pyramid, the exposure and the display have read its picture. All of its memory has to go.
 void upscaler(const gpu::Config& config) {
     auto scene = gpu::test::receiverAndBlocker();
@@ -401,6 +454,7 @@ int main(int argc, char** argv) try {
         full = Full::no;
     };
     check([&] { growth(config); });
+    check([&] { pagePool(config); });
     check([&] { upscaler(config); });
     check([&] { clusters(config); });
     check([&] { culling(config); });
