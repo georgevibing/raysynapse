@@ -11,29 +11,9 @@
 namespace engine::gpu::vk {
 namespace particle = engine::device::particles;
 
-// A cell-centred float4 velocity field, X varying fastest. The batch holds
-// the buffer until its submission finishes. Keep its contents unchanged on
-// that queue until then. As with other Vulkan resources, Context outlives it.
-struct ParticleFlow {
-    std::shared_ptr<const Buffer> buffer;
-    std::array<unsigned, 3> grid{};
-    std::array<float, 3> origin{};
-    float spacing = 0;
-};
-
-struct ParticleInput {
-    unsigned steps = 1;
-    std::optional<unsigned> active;
-    unsigned seed = 0;
-    float rate = 0;
-    particle::PointSource source;
-    particle::Motion motion;
-    bool floorContact = false;
-    std::optional<ParticleFlow> flow;
-    std::array<float, 3> eye{}, forward{0, 0, 1};
-    float nearDepth = 0, farDepth = 0;
-    unsigned vertices = 6;
-};
+// As with other Vulkan resources, Context outlives the buffer.
+using ParticleFlow = particle::FlowField<std::shared_ptr<const Buffer>>;
+using ParticleInput = particle::BatchInput<std::shared_ptr<const Buffer>>;
 
 // Blocking diagnostics only. Order contains one (key, slot) pair per particle,
 // including the inactive suffix. When present, one uint4 of counters per slot

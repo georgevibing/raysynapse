@@ -44,6 +44,8 @@ class Batch {
     Batch(Gpu& gpu, const Pool& of, auto&& program) : pool(of), sizes(fx::layout(of.count, true)) {
         if (!std::isnormal(pool.step) || pool.step <= 0 || pool.step > 1)
             throw std::invalid_argument("Particle step must be positive and at most one second");
+        if (pool.moving && !pool.contacts)
+            throw std::invalid_argument("Moving contacts require particleInteract");
         const auto records = fx::InteractionPlan::recordLimit(pool.triangles, pool.moving);
         const std::uint64_t slots = std::max(1u, pool.count);
         particles = gpu.buffer({.bytes = slots * sizeof(fx::Particle), .label = "Particle pool", .zeroed = true, .corners = true});
@@ -119,6 +121,12 @@ class Batch {
         recorded = Work::load;
     }
 
+    // For `readable` below. `same` tells whether a buffer of the pool is the one that a flow names.
+    void refuseOwn(auto&& same) const {
+        for (const Buffer* own : {&particles, &keys, &counts, &hits, &rules})
+            if (same(*own))
+                throw std::invalid_argument("Particle flow cannot alias batch buffers");
+    }
     // False when there is nothing to do: without slots, or for a pause before the first tick. `readable` says how many cells
     // the program can read of a flow, and refuses one that it cannot.
     template<class Input>

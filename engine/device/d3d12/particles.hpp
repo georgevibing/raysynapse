@@ -9,26 +9,8 @@ namespace engine::gpu::d3d12 {
 
 namespace particle = engine::device::particles;
 
-struct ParticleFlow {
-    Resource buffer;
-    std::array<unsigned, 3> grid{};
-    std::array<float, 3> origin{};
-    float spacing = 0;
-};
-
-struct ParticleInput {
-    unsigned steps = 1;
-    std::optional<unsigned> active;
-    unsigned seed = 0;
-    float rate = 0;
-    particle::PointSource source;
-    particle::Motion motion;
-    bool floorContact = false;
-    std::optional<ParticleFlow> flow;
-    std::array<float, 3> eye{}, forward{0, 0, 1};
-    float nearDepth = 0, farDepth = 0;
-    unsigned vertices = 6;
-};
+using ParticleFlow = particle::FlowField<Resource>;
+using ParticleInput = particle::BatchInput<Resource>;
 
 // Owns a sorted particle pool on one Context queue. Use on one thread. The
 // Context must outlive the batch. Submit all consumers before the next run,

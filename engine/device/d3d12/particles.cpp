@@ -58,9 +58,7 @@ struct ParticleBatch::State {
     [[nodiscard]] UINT64 readable(const ParticleFlow& flow) const {
         if (!flow.buffer)
             throw std::invalid_argument("Particle flow requires a buffer");
-        for (const auto* own : {&batch.particles, &batch.keys, &batch.counts, &batch.hits, &batch.rules})
-            if (flow.buffer == own->resource)
-                throw std::invalid_argument("Particle velocity cannot alias batch buffers");
+        batch.refuseOwn([&](const auto& own) { return flow.buffer == own.resource; });
         ComPtr<ID3D12Device> device;
         ComPtr<IUnknown> owner, expected;
         D3D12_HEAP_PROPERTIES heap{};
@@ -79,8 +77,6 @@ struct ParticleBatch::State {
 
 ParticleBatch::ParticleBatch(Context& device, const Shaders& shaders, unsigned capacity, float dt,
                              std::span<const std::byte> interactionShader, unsigned maxTriangles, bool moving) {
-    if (moving && interactionShader.empty())
-        throw std::invalid_argument("Moving contacts require particleInteract.dxil");
     for (auto bytes : shaders)
         if (bytes.empty())
             throw std::invalid_argument("Missing particle shader");

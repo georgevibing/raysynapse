@@ -24,21 +24,8 @@ void reject(std::string_view reason, auto test) {
     throw std::runtime_error("Expected a refusal: " + std::string(reason));
 }
 
-struct Flow {
-    std::array<unsigned, 3> grid{2, 2, 2};
-    std::array<float, 3> origin{};
-    float spacing = 1;
-};
-struct Input {
-    unsigned steps = 1, seed = 42, vertices = 6;
-    std::optional<unsigned> active;
-    float rate = 4, nearDepth = .125f, farDepth = 100;
-    fx::PointSource source;
-    fx::Motion motion;
-    bool floorContact = true;
-    std::optional<Flow> flow;
-    std::array<float, 3> eye{1, 2, 4}, forward{0, 0, 2};
-};
+using Flow = fx::FlowField<int>; // The number of a buffer.
+using Input = fx::BatchInput<int>;
 constexpr fx::Triangle FLOOR{{-1, 0, -1}, {1, 0, -1}, {0, 0, 1}};
 constexpr float DT = .125f;
 
@@ -59,11 +46,11 @@ struct Host {
             gpu.next(), batch.submitted();
         return std::move(recorder.work);
     }
-    std::vector<Work> run(const Input& input = {}, bool lost = false, int flow = -1) {
+    std::vector<Work> run(const Input& input = {}, bool lost = false) {
         if (!batch.prepare(input, [](const Flow&) { return 8u; }))
             return {};
         return send([&](auto& recorder) {
-            batch.record(gpu, recorder, input.flow ? std::optional(Recorded::Source{.id = flow}) : std::nullopt);
+            batch.record(gpu, recorder, input.flow ? std::optional(Recorded::Source{.id = input.flow->buffer}) : std::nullopt);
             require(gpu.world->items.at(batch.counts.id).parts[0].state == rhi::State::arguments, "The draw cannot take its arguments");
         }, lost);
     }
@@ -115,16 +102,25 @@ void flows() {
     const auto reads = [](const std::vector<Work>& work, int id) {
         return std::ranges::all_of(work, [&](const Work& one) { return one.kernel == "zero" || std::ranges::contains(one.reads, id); });
     };
-    Input input{.flow = Flow{}};
+    Input input{.flow = Flow{-1, {2, 2, 2}, {}, 1}};
     for (int i = 0; i < 4; ++i)
-        for (const int flow : {-1, -2})
-            require(reads(host.run(input, false, flow), flow), "The programs read another flow");
+        for (const int flow : {-1, -2}) {
+            input.flow->buffer = flow;
+            require(reads(host.run(input), flow), "The programs read another flow");
+        }
     require(!reads(host.run(), -2), "A run without a flow still reads one");
     const auto tick = host.batch.tick();
     input.flow->grid[2] = 3; // Twelve cells of eight.
     reject("flow", [&] { host.run(input); });
     reject("steps", [&] { host.run({.steps = 9}); });
     require(host.batch.tick() == tick && host.batch.ready() && !host.run().empty(), "A refused input changed the batch");
+
+    // A run writes into the pool, so none of its buffers can be the flow.
+    const Host contacts({64, DT, 1, true, false});
+    const auto& own = contacts.batch;
+    for (const int id : {own.particles.id, own.keys.id, own.counts.id, own.hits.id, own.rules.id})
+        reject("alias", [&] { own.refuseOwn([&](const Recorded::Buffer& buffer) { return buffer.id == id; }); });
+    own.refuseOwn([](const Recorded::Buffer& buffer) { return buffer.id == -1; });
 }
 
 // What a host edits goes with the next list, once.
@@ -178,6 +174,7 @@ void edits() {
     Host still({130, DT, 1, false, false});
     reject("particleInteract", [&] { still.batch.interact(std::span(&FLOOR, 1), {}, 0); });
     reject("Particle step", [] { Host({1, 0, 1, false, false}); });
+    reject("Moving contacts require", [] { Host({1, DT, 1, false, true}); });
 }
 
 void records() {

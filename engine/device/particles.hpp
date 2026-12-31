@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -133,6 +134,31 @@ inline constexpr BatchUpdate batchUpdate(unsigned count, unsigned tick, unsigned
         throw std::invalid_argument("Check particle clock and steps");
     return {count ? tick + steps : 0, count && steps};
 }
+
+// Air that moves the particles: a velocity of four floats in the middle of each cell, X varying fastest. The batch
+// holds the buffer until its submission is over. Keep its contents unchanged on that queue until then.
+template<class Buffer>
+struct FlowField {
+    Buffer buffer;
+    std::array<unsigned, 3> grid{};
+    std::array<float, 3> origin{};
+    float spacing = 0;
+};
+// One run of a batch: fixed steps, and the camera that sorts and draws what is there after them.
+template<class Buffer>
+struct BatchInput {
+    unsigned steps = 1;
+    std::optional<unsigned> active;
+    unsigned seed = 0;
+    float rate = 0;
+    PointSource source;
+    Motion motion;
+    bool floorContact = false;
+    std::optional<FlowField<Buffer>> flow;
+    std::array<float, 3> eye{}, forward{0, 0, 1};
+    float nearDepth = 0, farDepth = 0;
+    unsigned vertices = 6;
+};
 
 // Native batches own different resource types. A caller supplies the number
 // of readable float4 cells only after checking ownership, aliasing and limits.

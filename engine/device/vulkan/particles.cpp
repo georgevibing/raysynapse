@@ -32,8 +32,6 @@ struct ParticleBatch::State {
 
     // Refuses a device before anything is made for it.
     static const passes::particles::Pool& fits(const Context& ctx, const passes::particles::Pool& pool) {
-        if (pool.moving && !pool.contacts)
-            throw std::invalid_argument("Moving contacts require particleInteract");
         const auto& limits = ctx.properties.limits;
         const unsigned stores = pool.contacts ? 6 : 4;
         if (pool.count &&
@@ -49,9 +47,7 @@ struct ParticleBatch::State {
     [[nodiscard]] VkDeviceSize readable(const ParticleFlow& flow) const {
         if (!flow.buffer || !flow.buffer->storageOn(context))
             throw std::invalid_argument("Particle flow requires a storage buffer on this device");
-        for (const vk::Buffer* own : {&batch.particles, &batch.keys, &batch.counts, &batch.hits, &batch.rules})
-            if (flow.buffer->buffer == own->buffer)
-                throw std::invalid_argument("Particle flow cannot alias batch buffers");
+        batch.refuseOwn([&](const vk::Buffer& own) { return flow.buffer->buffer == own.buffer; });
         return (std::min)(flow.buffer->size, VkDeviceSize(context.properties.limits.maxStorageBufferRange)) / sizeof(particle::Vec4);
     }
 
