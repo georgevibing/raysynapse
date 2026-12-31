@@ -133,6 +133,22 @@ class Surfaces {
         });
     }
 
+    // The runs of a list whose depth goes ahead, with the glass of a lobed shader apart: emit(run, program, glass).
+    template<class Emit>
+    void parts(Binding live, Draws ids, Emit&& emit) const {
+        runs(live, ids, false, [&](Draws run, const Program& program) {
+            split(run, program, [&](Draws part, bool glass) { emit(part, program, glass); });
+        });
+    }
+    // The same for one run: emit(part, glass).
+    template<class Emit>
+    void split(Draws run, const Program& program, Emit&& emit) const {
+        if (program.lobed)
+            detail::splitGlass(run, scene, emit);
+        else
+            emit(run, false);
+    }
+
     // Packed dispatchers have already partitioned the draw list. Run-based
     // dispatchers retain readers, glass and scattering draws as they go.
     template<class Draw>
