@@ -42,7 +42,7 @@ function keepsWork(record) {
   const step = body(recording, 'const auto recordStep = [&](fo::Step step)');
   assert.doesNotMatch(recording.replace(given, '').replace(step, ''), /return false/);
   assert.match(recording, /fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\)/);
-  assert.match(recording, /cameraPending\(\)\)\s*return sendUnseen\(\)/);
+  assert.match(step, /cameraPending\(\)\)\s*return false;/);
 }
 test('a browser frame that waits hands over what it renewed for later frames', () => {
   const record = body(clean(read('webgpu/transport.cpp')), 'bool record(');

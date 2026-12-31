@@ -12,7 +12,7 @@ The [resource table](../../engine/device/rhi/storage.hpp) can reuse a logical sl
 
 The [graph compiler](../../engine/device/graph/plan.cpp) handles ordering separately. A version identifies the contents a pass expects. A range identifies the portion of a buffer or texture it uses. Two views of overlapping storage can conflict even when their logical names differ. A pass that loads an attachment reads its previous version before writing the new one. A discarded attachment cannot feed a later reader. The compiler checks the whole batch before the encoder sees it, then reports the dependency scopes and the earliest and latest uses. Physical retirement still requires a completion signal.
 
-**The steps of a view.** The [step order](../../engine/device/passes/frame-order.hpp) is one list of the steps from the light of the sky to the solid surfaces, with the rules that bind them and the reason for each. A shared recording walks that list and leaves out what a view does not have. The adapter of each API says what a step does. What still differs has a reason:
+**The steps of a view.** The [step order](../../engine/device/passes/frame-order.hpp) is one list of the steps from the light of the sky to the finished scene, with the rules that bind them and the reason for each. A shared recording walks that list and leaves out what a view does not have. The adapter of each API says what a step does. What still differs has a reason:
 
 | Difference | Why |
 | --- | --- |

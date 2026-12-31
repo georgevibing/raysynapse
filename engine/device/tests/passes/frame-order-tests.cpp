@@ -23,7 +23,8 @@ std::string name(Step step) {
 }
 
 constexpr std::array options{&fo::Has::sky, &fo::Has::lights, &fo::Has::bounce, &fo::Has::pages, &fo::Has::sun, &fo::Has::clusters,
-                             &fo::Has::reflections, &fo::Has::contacts, &fo::Has::rays, &fo::Has::points, &fo::Has::ambient};
+                             &fo::Has::reflections, &fo::Has::skin, &fo::Has::clouds, &fo::Has::contacts, &fo::Has::rays, &fo::Has::points,
+                             &fo::Has::ambient, &fo::Has::nextAmbient};
 static_assert(sizeof(fo::Has) == options.size(), "A new option needs its combinations here");
 constexpr unsigned views = 1u << options.size();
 fo::Has view(unsigned bits) {
@@ -40,8 +41,8 @@ template <fo::Api api> std::string complaint(std::span<const Step> steps) {
         std::uint32_t done = 0;
         std::string wrong;
         const bool whole = fo::record<api>(has, [&](Step step) {
-            if (done >> unsigned(fo::opaque) & 1)
-                wrong = name(step) + " after the solid surfaces";
+            if (step < fo::opaque ? done >> unsigned(fo::opaque) & 1 : step > fo::opaque && !(done >> unsigned(fo::opaque) & 1))
+                wrong = name(step) + " on the wrong side of the solid surfaces";
             if (done >> unsigned(step) & 1)
                 wrong = name(step) + " twice";
             for (const auto& rule : fo::rules)
@@ -79,10 +80,14 @@ template <fo::Api api> void order(const char* api_name) {
         require(!fo::broken(wrong, api).empty(), "The build accepts " + name(rule.before) + " after " + name(rule.after));
         refused(wrong, name(rule.before) + " after " + name(rule.after));
     }
-    std::vector<Step> late(right.begin(), right.end()), twice = late, less = late;
-    std::swap(late[late.size() - 2], late.back());
-    refused(late, "a step after the solid surfaces");
-    require(!fo::broken(late, api).empty(), "The build accepts a step after the solid surfaces");
+    std::vector<Step> twice(right.begin(), right.end()), less = twice;
+    for (const int side : {-1, 1}) {
+        std::vector wrong(right.begin(), right.end());
+        const auto solid = std::ranges::find(wrong, fo::opaque);
+        std::iter_swap(solid, solid + side);
+        refused(wrong, "a step on the wrong side of the solid surfaces");
+        require(!fo::broken(wrong, api).empty(), "The build accepts a step on the wrong side of the solid surfaces");
+    }
     twice.insert(twice.begin(), fo::fog);
     refused(twice, "a step that comes twice");
     std::erase(less, fo::depth);
@@ -113,7 +118,7 @@ void camera() {
         std::string all;
         const mx::Camera camera(settings, {1, 2, 3, {4, 5}}, contact, 1u << 20);
         require(fo::record<fo::d3d12>({}, camera, [&](Step step) {
-            if (step == fo::contacts || step == fo::rays || step == fo::points || step == fo::ambient)
+            if (step == fo::contacts || step == fo::rays || step == fo::points || step == fo::ambient || step == fo::nextAmbient)
                 all += name(step) + ' ';
             return true;
         }), "A view ended early");
@@ -126,7 +131,7 @@ void camera() {
     expect(steps({.traced = true}, nullptr), name(fo::rays) + ' ');
     expect(steps({.points = true}, nullptr), name(fo::points) + ' ');
     expect(steps({.points = true, .occlusion = true, .current = true}, nullptr), name(fo::points) + ' ' + name(fo::ambient) + ' ');
-    expect(steps({.occlusion = true}, nullptr), ""); // The next view reads it, so it follows the solid surfaces.
+    expect(steps({.occlusion = true}, nullptr), name(fo::nextAmbient) + ' ');
 }
 } // namespace
 

@@ -9,8 +9,8 @@ const read = name => readFileSync(new URL(`../engine/device/${name}`, import.met
 // Every adapter draws skin in a pass after the solid surfaces. The masks of
 // the upscaler read that picture, and clouds lie over all of it.
 const steps = {
-  'd3d12/transport.cpp': ['draw(late.skin,', 'maskPlan.begin(', 'openSky.over('],
-  'webgpu/transport.cpp': ['draw(cmds, late.skin,', 'maskPlan.begin(', 'openSky->over('],
+  'd3d12/transport.cpp': ['draw(late.skin,', 'maskPlan->begin(', 'openSky.over('],
+  'webgpu/transport.cpp': ['draw(cmds, late.skin,', 'maskPlan->begin(', 'openSky->over('],
   'vulkan/transport-passes.cpp': ['draw(p.late.skin,', 'maskPlan.begin(', 'opened->over('],
 };
 

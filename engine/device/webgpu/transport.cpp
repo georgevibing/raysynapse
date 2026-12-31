@@ -3115,6 +3115,7 @@ struct Pipeline::Impl final : MapScene {
         webgpu::VolumePass::Inputs gas;
         const bool cloudy = opened && pictured && openSky->marched();
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
+        std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -3403,8 +3404,169 @@ struct Pipeline::Impl final : MapScene {
                              blendedSurfaces(cmds, packet.transparent);
                      },
                      {0, 0, 0, 0}, opaqueDepth.store == graph::Store::store, opaqueDepth.load == graph::Load::load);
+                if (cameraPending())
+                    return false; // Keep the submitted picture until its biased camera programs are ready.
                 break;
             }
+            case fo::skin: {
+                scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
+                const std::array targets{attachment(images.hdr.view, true), attachment(images.motion.view, true),
+                                         attachment(scatter.lit(outputSlot).view), attachment(scatter.pigment(outputSlot).view)};
+                const wgpu::RenderPassDepthStencilAttachment z{.view = images.depth.view, .depthLoadOp = wgpu::LoadOp::Load,
+                                                               .depthStoreOp = wgpu::StoreOp::Store, .depthClearValue = 0};
+                const wgpu::RenderPassDescriptor surfaces{.label = "Scattering surfaces", .colorAttachmentCount = targets.size(),
+                                                          .colorAttachments = targets.data(), .depthStencilAttachment = &z};
+                auto cmds = beginPass(encoder, surfaces);
+                cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+                cmds.SetBindGroup(0, shading);
+                // With light points every one of these has written its depth first.
+                const auto* const front = points ? scatteringFront->ready(frontParts, sidesOf(late.skin)) : nullptr;
+                standsIn(!front);
+                draw(cmds, late.skin, front ? *front : scattering, opaqueStats, true);
+                cmds.End();
+                late.skin.clear();
+                webgpu::EffectContext::Recorder recorder(encoder);
+                scatter.record(shared(), recorder, outputSlot, packet.scatter, uniforms.vp, {packet.temporal.width, packet.temporal.height},
+                               {{.view = images.motion.view}}, {.view = images.hdr.view});
+                break;
+            }
+            case fo::snapshot:
+                maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections));
+                maskPlan->begin(reflectionHistoryValid, opened && pictured,
+                               [&] { upPart->reflectionMask(encoder, images.write); },
+                               [&] { upPart->clouds(encoder, packet.view.reset); },
+                               [&] { upPart->snapshot(encoder, images.write); });
+                break;
+            case fo::clouds:
+                openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
+                break;
+            case fo::front: {
+                webgpu::VolumePass::Scene behind;
+                const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
+                if (smoke.any()) {
+                    behind = {&images.hdr, &images.depth, air.lit() ? air.buffer() : wgpu::Buffer{},
+                              {packet.temporal.width, packet.temporal.height}};
+                    volumes.open(smoke, behind);
+                }
+                if (split) {
+                    // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
+                    if (needColour && !images.colour)
+                        throw std::logic_error("Missing scene copy for a background reader");
+                    auto bindings = shading;
+                    wgpu::RenderPassEncoder cmds;
+                    bool masked = false;
+                    tx::Sequence transmission(copies, late);
+                    const auto resume = [&](bool blend = false) {
+                        const bool wantsMask = fsr && blend;
+                        if (cmds && masked != wantsMask) { cmds.End(); cmds = nullptr; }
+                        if (cmds)
+                            return;
+                        masked = wantsMask;
+                        std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true),
+                            masked ? attachment(upPart->maskView(), true) : wgpu::RenderPassColorAttachment{}};
+                        // Smoke, ambient occlusion and a second copy read depth after this pass.
+                        const auto depthStore = mixed.opaque(true, smoke.any() || transmission.twice).store;
+                        const wgpu::RenderPassDepthStencilAttachment depthTarget{
+                            .view = images.depth.view, .depthLoadOp = wgpu::LoadOp::Load,
+                            .depthStoreOp = depthStore == graph::Store::store ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard,
+                            .depthClearValue = 0}; // Unused, but must be finite.
+                        const wgpu::RenderPassDescriptor desc{.label = needColour ? "Transmissive and transparent" : "Transparent",
+                                                              .colorAttachmentCount = masked ? 3u : 2u,
+                                                              .colorAttachments = colors.data(),
+                                                              .depthStencilAttachment = &depthTarget};
+                        cmds = beginPass(encoder, desc);
+                        viewport(cmds);
+                        cmds.SetBindGroup(0, bindings);
+                    };
+                    const auto pause = [&] {
+                        if (cmds)
+                            cmds.End();
+                        cmds = nullptr;
+                    };
+                    const auto blendRun = [&](tx::Draws ids) {
+                        resume(true);
+                        blendedSurfaces(cmds, ids);
+                    };
+                    const auto smokeRun = [&](std::size_t from, std::size_t to) {
+                        pause();
+                        volumes.draw(encoder, from, to, gas, behind);
+                    };
+                    // The copy is a scene input. Keep the same AO read field as the opaque pass.
+                    const auto currentCopy = [&] {
+                        return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(images.colour->picture.colour.texture),
+                                           imageId(images.colour->picture.distance.texture)};
+                    };
+                    const auto copyScene = [&](tx::Version, bool distance) {
+                        pause();
+                        const auto& picture = images.colour->picture;
+                        const bool travels = reflections && sceneCopy.pairs();
+                        const tx::Pyramid chain(picture.size, picture.size, picture.levels, travels ? picture.size : rhi::Extent{});
+                        decltype(sceneCopy)::Loans lent{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}},
+                                                        .motion = {{.view = images.motion.view}}, .depth = {{.view = images.depth.view}}};
+                        if (travels) {
+                            lent.beside.view = fsr ? upPart->resultView() : images.history[images.write].view;
+                            lent.travel = {{.view = lent.beside.view}};
+                        }
+                        webgpu::EffectContext::Recorder recorder(encoder);
+                        sceneCopy.record(*effectContext, recorder, outputSlot, camera.samples, picture, chain, lent, distance);
+                    };
+                    const auto seeingGroup = [&] {
+                        const auto& picture = images.colour->picture;
+                        return cachedGroup(images.colour->seen[readIndex], picture.colour.view, reflections ? reflection->trace.result.view : wgpu::TextureView{},
+                                           picture.distance.view);
+                    };
+                    const auto readers = [&](tx::Draws ids, tx::Version) {
+                        bindings = seeingGroup();
+                        resume();
+                        detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                            auto& host = camera.surfaces[size_t(shader)];
+                            const auto& chosen = inspect ? hosts[size_t(shader)].layers.value() : plain(host, host.opaque, run);
+                            layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, route.lobed(shader)); });
+                        });
+                    };
+                    const auto glass = [&](tx::Draws ids, tx::Version) {
+                        const auto& picture = images.colour->picture;
+                        const auto travelled = reflections ? (fsr ? upPart->resultView() : images.history[images.write].view) : wgpu::TextureView{};
+                        bindings = sees ? cachedGroup(images.colour->glassSeen[images.write][readIndex], picture.colour.view, travelled, picture.distance.view)
+                                   : reflections ? cachedGroup(images.colour->travel[images.write][readIndex], picture.colour.view, travelled)
+                                                 : cachedGroup(images.colour->samples[readIndex], picture.colour.view, {});
+                        if (cmds)
+                            cmds.SetBindGroup(0, bindings);
+                        resume();
+                        detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                            draw(cmds, run, inspect ? hosts[size_t(shader)].layers.value() : camera.surfaces[size_t(shader)].opaque,
+                                 opaqueStats, true);
+                        });
+                    };
+                    transmission.layers(mixed, {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}},
+                        packet.transparent, smoke.any() ? &smoke : nullptr, seeing, route, depthOf, currentCopy, copyScene, readers, glass,
+                        blendRun, smokeRun, [&] { volumes.depthChanged(); },
+                        [&] {
+                            if (!needColour || packet.transparent.empty())
+                                return;
+                            const auto& copy = images.colour->picture.colour.view;
+                            bindings = sees          ? seeingGroup()
+                                       : reflections ? cachedGroup(reflection->samples[1][readIndex], copy, reflection->trace.result.view)
+                                                     : cachedGroup(images.colour->samples[readIndex], copy, {});
+                            if (cmds)
+                                cmds.SetBindGroup(0, bindings);
+                        });
+                    pause();
+                }
+                if (fsr && cameraPending())
+                    return false;
+                break;
+            }
+            case fo::masks:
+                maskPlan->finish([&] { upPart->composite(encoder, images.write); },
+                                [&] { upPart->reflectionSnapshot(encoder, images.write); }, [] {});
+                if (maskPlan->volumes)
+                    passes::bridge::reactive(smoke, viewSize, passes::bridge::Coverage::draw,
+                                             [&](auto rect) { upPart->reactive(encoder, rect); });
+                break;
+            case fo::nextAmbient:
+                drawOcclusion();
+                break;
             case fo::edits: // Copied before the view. A browser traces no rays.
             case fo::trees:
             case fo::rays:
@@ -3413,158 +3575,9 @@ struct Pipeline::Impl final : MapScene {
             return true;
         };
         if (!fo::record<fo::webgpu>({.sky = opened, .lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = bool(pageTable),
-                                      .sun = true, .clusters = picking, .reflections = reflections}, mixed, recordStep))
+                                      .sun = true, .clusters = picking, .reflections = reflections,
+                                      .skin = blurs, .clouds = cloudy}, mixed, recordStep))
             return sendUnseen();
-        if (cameraPending())
-            return sendUnseen(); // Keep the submitted picture until its biased camera programs are ready.
-        if (blurs) {
-            scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
-            const std::array targets{attachment(images.hdr.view, true), attachment(images.motion.view, true),
-                                     attachment(scatter.lit(outputSlot).view), attachment(scatter.pigment(outputSlot).view)};
-            const wgpu::RenderPassDepthStencilAttachment z{.view = images.depth.view, .depthLoadOp = wgpu::LoadOp::Load,
-                                                           .depthStoreOp = wgpu::StoreOp::Store, .depthClearValue = 0};
-            const wgpu::RenderPassDescriptor surfaces{.label = "Scattering surfaces", .colorAttachmentCount = targets.size(),
-                                                      .colorAttachments = targets.data(), .depthStencilAttachment = &z};
-            auto cmds = beginPass(encoder, surfaces);
-            cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-            cmds.SetBindGroup(0, shading);
-            // With light points every one of these has written its depth first.
-            const auto* const front = points ? scatteringFront->ready(frontParts, sidesOf(late.skin)) : nullptr;
-            standsIn(!front);
-            draw(cmds, late.skin, front ? *front : scattering, opaqueStats, true);
-            cmds.End();
-            late.skin.clear();
-            webgpu::EffectContext::Recorder recorder(encoder);
-            scatter.record(shared(), recorder, outputSlot, packet.scatter, uniforms.vp, {packet.temporal.width, packet.temporal.height},
-                           {{.view = images.motion.view}}, {.view = images.hdr.view});
-        }
-        auto maskPlan = passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections);
-        maskPlan.begin(reflectionHistoryValid, opened && pictured,
-                       [&] { upPart->reflectionMask(encoder, images.write); },
-                       [&] { upPart->clouds(encoder, packet.view.reset); },
-                       [&] { upPart->snapshot(encoder, images.write); });
-        if (cloudy) // Glass, blended surfaces and smoke come after it, in front of all clouds.
-            openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
-        webgpu::VolumePass::Scene behind;
-        const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
-        if (smoke.any()) {
-            behind = {&images.hdr, &images.depth, air.lit() ? air.buffer() : wgpu::Buffer{},
-                      {packet.temporal.width, packet.temporal.height}};
-            volumes.open(smoke, behind);
-        }
-        if (split) {
-            // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
-            if (needColour && !images.colour)
-                throw std::logic_error("Missing scene copy for a background reader");
-            auto bindings = shading;
-            wgpu::RenderPassEncoder cmds;
-            bool masked = false;
-            tx::Sequence transmission(copies, late);
-            const auto resume = [&](bool blend = false) {
-                const bool wantsMask = fsr && blend;
-                if (cmds && masked != wantsMask) { cmds.End(); cmds = nullptr; }
-                if (cmds)
-                    return;
-                masked = wantsMask;
-                std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true),
-                    masked ? attachment(upPart->maskView(), true) : wgpu::RenderPassColorAttachment{}};
-                // Smoke, ambient occlusion and a second copy read depth after this pass.
-                const auto depthStore = mixed.opaque(true, smoke.any() || transmission.twice).store;
-                const wgpu::RenderPassDepthStencilAttachment depthTarget{
-                    .view = images.depth.view, .depthLoadOp = wgpu::LoadOp::Load,
-                    .depthStoreOp = depthStore == graph::Store::store ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard,
-                    .depthClearValue = 0}; // Unused, but must be finite.
-                const wgpu::RenderPassDescriptor desc{.label = needColour ? "Transmissive and transparent" : "Transparent",
-                                                      .colorAttachmentCount = masked ? 3u : 2u,
-                                                      .colorAttachments = colors.data(),
-                                                      .depthStencilAttachment = &depthTarget};
-                cmds = beginPass(encoder, desc);
-                viewport(cmds);
-                cmds.SetBindGroup(0, bindings);
-            };
-            const auto pause = [&] {
-                if (cmds)
-                    cmds.End();
-                cmds = nullptr;
-            };
-            const auto blendRun = [&](tx::Draws ids) {
-                resume(true);
-                blendedSurfaces(cmds, ids);
-            };
-            const auto smokeRun = [&](std::size_t from, std::size_t to) {
-                pause();
-                volumes.draw(encoder, from, to, gas, behind);
-            };
-            // The copy is a scene input. Keep the same AO read field as the opaque pass.
-            const auto currentCopy = [&] {
-                return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(images.colour->picture.colour.texture),
-                                   imageId(images.colour->picture.distance.texture)};
-            };
-            const auto copyScene = [&](tx::Version, bool distance) {
-                pause();
-                const auto& picture = images.colour->picture;
-                const bool travels = reflections && sceneCopy.pairs();
-                const tx::Pyramid chain(picture.size, picture.size, picture.levels, travels ? picture.size : rhi::Extent{});
-                decltype(sceneCopy)::Loans lent{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}},
-                                                .motion = {{.view = images.motion.view}}, .depth = {{.view = images.depth.view}}};
-                if (travels) {
-                    lent.beside.view = fsr ? upPart->resultView() : images.history[images.write].view;
-                    lent.travel = {{.view = lent.beside.view}};
-                }
-                webgpu::EffectContext::Recorder recorder(encoder);
-                sceneCopy.record(*effectContext, recorder, outputSlot, camera.samples, picture, chain, lent, distance);
-            };
-            const auto seeingGroup = [&] {
-                const auto& picture = images.colour->picture;
-                return cachedGroup(images.colour->seen[readIndex], picture.colour.view, reflections ? reflection->trace.result.view : wgpu::TextureView{},
-                                   picture.distance.view);
-            };
-            const auto readers = [&](tx::Draws ids, tx::Version) {
-                bindings = seeingGroup();
-                resume();
-                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                    auto& host = camera.surfaces[size_t(shader)];
-                    const auto& chosen = inspect ? hosts[size_t(shader)].layers.value() : plain(host, host.opaque, run);
-                    layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, route.lobed(shader)); });
-                });
-            };
-            const auto glass = [&](tx::Draws ids, tx::Version) {
-                const auto& picture = images.colour->picture;
-                const auto travelled = reflections ? (fsr ? upPart->resultView() : images.history[images.write].view) : wgpu::TextureView{};
-                bindings = sees ? cachedGroup(images.colour->glassSeen[images.write][readIndex], picture.colour.view, travelled, picture.distance.view)
-                           : reflections ? cachedGroup(images.colour->travel[images.write][readIndex], picture.colour.view, travelled)
-                                         : cachedGroup(images.colour->samples[readIndex], picture.colour.view, {});
-                if (cmds)
-                    cmds.SetBindGroup(0, bindings);
-                resume();
-                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                    draw(cmds, run, inspect ? hosts[size_t(shader)].layers.value() : camera.surfaces[size_t(shader)].opaque,
-                         opaqueStats, true);
-                });
-            };
-            transmission.layers(mixed, {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}},
-                packet.transparent, smoke.any() ? &smoke : nullptr, seeing, route, depthOf, currentCopy, copyScene, readers, glass,
-                blendRun, smokeRun, [&] { volumes.depthChanged(); },
-                [&] {
-                    if (!needColour || packet.transparent.empty())
-                        return;
-                    const auto& copy = images.colour->picture.colour.view;
-                    bindings = sees          ? seeingGroup()
-                               : reflections ? cachedGroup(reflection->samples[1][readIndex], copy, reflection->trace.result.view)
-                                             : cachedGroup(images.colour->samples[readIndex], copy, {});
-                    if (cmds)
-                        cmds.SetBindGroup(0, bindings);
-                });
-            pause();
-        }
-        if (fsr && cameraPending()) return sendUnseen();
-        maskPlan.finish([&] { upPart->composite(encoder, images.write); },
-                        [&] { upPart->reflectionSnapshot(encoder, images.write); }, [] {});
-        if (maskPlan.volumes)
-            passes::bridge::reactive(smoke, viewSize, passes::bridge::Coverage::draw,
-                                     [&](auto rect) { upPart->reactive(encoder, rect); });
-        if (mixed.ambient == mx::Occlusion::next)
-            drawOcclusion();
         // FSR can retire both stock histories. A subsequent spatial draw
         // samples the current HDR scene without restoring either one.
         const auto [feedback, feedbackTexture] = mx::feedback(

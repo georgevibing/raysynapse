@@ -8,9 +8,10 @@
 #include <span>
 #include <string_view>
 
-// The steps of one view, from its first command to its solid surfaces, and what must come before what. record() walks
+// The steps of one view, from its first command to the finished scene, and what must come before what. record() walks
 // them in the one order that all APIs share, and an adapter says what a step is. A new step gets its name, its rules and
-// its place in the order here first, then its case in every adapter.
+// its place in the order here first, then its case in every adapter. What makes a picture of the scene, from the resolve
+// to the last pass, has its order in output.hpp.
 namespace engine::gpu::passes::frame {
 
 enum class Step : std::uint8_t {
@@ -32,15 +33,22 @@ enum class Step : std::uint8_t {
     reflections, // The trace from those surfaces.
     depth,       // The camera depth, where nothing has left a whole one.
     points,      // Light points.
-    ambient,     // Occlusion of this view. That of the next view follows the scene.
+    ambient,     // Occlusion of this view.
     rays,        // Traced shadows.
     contacts,    // Contact shadows.
-    opaque       // The solid surfaces. They show what every step before has made, so none may follow.
+    opaque,      // The solid surfaces. They show what every step above has made. Every step below adds to them.
+    skin,        // Skin whose light scatters.
+    snapshot,    // The solid picture and its reflections, as an upscaler compares them later.
+    clouds,      // Clouds that hang in front of something solid.
+    front,       // Glass, blended surfaces and smoke, from far to near.
+    masks,       // What an upscaler has to know about the steps since the snapshot.
+    nextAmbient  // Occlusion that the next view reads.
 };
-inline constexpr std::array<std::string_view, 22> names{
+inline constexpr std::array<std::string_view, 28> names{
     "sky",   "lights",     "smoke",    "bounce",     "edits",    "pose",        "trees", "pages",  "sun",     "air",  "fog",
-    "smokeLight", "clusters", "visibility", "surfaces", "reflections", "depth", "points", "ambient", "rays", "contacts", "opaque"};
-static_assert(names.size() == std::size_t(Step::opaque) + 1 && names.back() == "opaque");
+    "smokeLight", "clusters", "visibility", "surfaces", "reflections", "depth", "points", "ambient", "rays", "contacts", "opaque",
+    "skin", "snapshot", "clouds", "front", "masks", "nextAmbient"};
+static_assert(names.size() == std::size_t(Step::nextAmbient) + 1 && names[std::size_t(Step::opaque)] == "opaque" && names.back() == "nextAmbient");
 
 enum Api : std::uint8_t { d3d12 = 1, webgpu = 2, vulkan = 4, every = 7 };
 
@@ -106,14 +114,22 @@ inline constexpr std::array rules{
     Rule{depth, contacts, every, "Contact shadows march over the camera depth"},
     // Points, traced shadows and contact shadows are free among themselves. Each writes its own part of one buffer.
     Rule{points, ambient, every, "Occlusion of the same view is read at its light points"},
+    Rule{skin, snapshot, every, "Skin is a part of the solid picture"},
+    Rule{skin, clouds, every, "Clouds hang in front of skin too"},
+    Rule{skin, front, every, "Glass shows the skin behind it"},
+    Rule{snapshot, clouds, every, "The masks count clouds as something in front"},
+    Rule{snapshot, front, every, "The masks compare the picture with one that has nothing in front"},
+    Rule{clouds, front, every, "Glass, blended surfaces and smoke come in front of all clouds"},
+    Rule{front, masks, every, "The masks show what these cover"},
+    Rule{front, nextAmbient, every, "Glass can write into the depth that occlusion reads"},
 };
 
 // The first rule that these steps break. Empty when they keep all.
 constexpr std::string_view broken(std::span<const Step> steps, Api api) {
     for (std::size_t i = 0; i < steps.size(); ++i)
         for (const auto step : steps.subspan(i + 1)) {
-            if (steps[i] == opaque)
-                return "The solid surfaces show what the steps before them have made";
+            if (steps[i] >= opaque && step <= opaque)
+                return "The solid surfaces show what some steps have made, and the others add to them";
             for (const auto& rule : rules)
                 if (rule.on & api && rule.after == steps[i] && rule.before == step)
                     return rule.reason;
@@ -122,7 +138,8 @@ constexpr std::string_view broken(std::span<const Step> steps, Api api) {
 }
 
 inline constexpr std::array shared{sky, lights, smoke, edits, pose, trees, bounce, pages, sun, air, fog, smokeLight, clusters,
-                                   visibility, surfaces, reflections, depth, contacts, rays, points, ambient, opaque};
+                                   visibility, surfaces, reflections, depth, contacts, rays, points, ambient, opaque,
+                                   skin, snapshot, clouds, front, masks, nextAmbient};
 template <Api api> inline constexpr auto order = [] {
     auto steps = shared;
     if (api & captureLeads) {
@@ -137,7 +154,8 @@ static_assert(shared.size() == names.size() && broken(order<d3d12>, d3d12).empty
 // What a view has. A step that is not here comes in every view, and its adapter knows whether there is work.
 struct Has {
     bool sky = false, lights = false, bounce = false, pages = false, sun = false, clusters = false, reflections = false;
-    bool contacts = false, rays = false, points = false, ambient = false; // As the camera has them.
+    bool skin = false, clouds = false;
+    bool contacts = false, rays = false, points = false, ambient = false, nextAmbient = false; // As the camera has them.
 
     constexpr bool operator()(Step step) const {
         switch (step) {
@@ -153,6 +171,9 @@ struct Has {
         case Step::rays: return rays;
         case Step::points: return points;
         case Step::ambient: return ambient;
+        case Step::skin: return skin;
+        case Step::clouds: return clouds;
+        case Step::nextAmbient: return nextAmbient;
         default: return true;
         }
     }
@@ -166,6 +187,7 @@ template <Api api, class Act> bool record(Has has, const mixed::Camera& camera, 
     has.rays = camera.view.traced;
     has.points = camera.view.points;
     has.ambient = camera.ambient == mixed::Occlusion::current;
+    has.nextAmbient = camera.ambient == mixed::Occlusion::next;
     return record<api>(has, act);
 }
 

@@ -129,7 +129,7 @@ test('both transports run cloud masks after opaque+sky and before snapshot/over/
   const dComp = nativeTransport.indexOf('upPart->composite(list, base)');
   assert.ok(dPrep > 0 && dPrep < dClouds && dClouds < dSnap && dSnap < dOver && dOver < dComp, 'd3d12 cloud pass order');
   for (const text of [nativeTransport, webTransport])
-    assert.match(text, /maskPlan\.begin\(reflectionHistoryValid, opened && pictured,/);
+    assert.match(text, /maskPlan->begin\(reflectionHistoryValid, opened && pictured,/);
   assert.match(nativeTransport, /if \(upPart->clouds\(list, flightIndex, packet\.view\.reset\)\) resumeCamera\(\);/);
   assert.match(nativeTransport, /const auto resumeCamera = \[&\] \{\s*given = Given::nothing;\s*bindScene\(\);/);
 

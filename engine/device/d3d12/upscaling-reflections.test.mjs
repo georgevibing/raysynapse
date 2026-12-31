@@ -117,7 +117,7 @@ test('reflection masks reuse the composite snapshot and restore native states', 
     assert.match(make, /CreateRenderTargetView\(next->snapshot\.Get\(\), nullptr, next->rtvs\.cpu\(2\)\)/);
     assert.match(body(bridge, 'void reflectionMask('), /maskDraw\(list, shared->reflectionMaskProgram\.Get\(\), 10, frame/);
     assert.match(body(bridge, 'void reflectionSnapshot('), /maskDraw\(list, shared->reflectionSnapshotProgram\.Get\(\), 13, frame,[^;]+true\)/);
-    assert.match(record, /maskPlan = passes::bridge::masks\(fsr, needColour, cloudy, smoke.any\(\), reflecting,/);
+    assert.match(record, /maskPlan.emplace\(passes::bridge::masks\(fsr, needColour, cloudy, smoke.any\(\), reflecting,/);
     const masks = read('../passes/upscale-bridge.hpp');
     assert.match(masks, /snapshot\(reconstruct && \(compare \|\| save\)\)/);
     assert.match(masks, /!biasHint && \(copies \|\| cloudy \|\| smoke\), !biasHint && reflecting/);
@@ -133,12 +133,12 @@ test('cold, cut and renderer-reset frames cannot sample the previous reflection 
     assert.match(plan, /reflectionConstants\(previous.source, usable,/);
     assert.match(record, /reflectionHistoryValid = trace.usable/);
     assert.match(record, /mirrorConstants\(frame, packet.mirror, kept.trace.past.source, reflectionCut\)/);
-    assert.match(record, /maskPlan.begin\(reflectionHistoryValid, opened && pictured,\s*\[&\] \{ upPart->reflectionMask\(list, base\)/);
+    assert.match(record, /maskPlan->begin\(reflectionHistoryValid, opened && pictured,\s*\[&\] \{ upPart->reflectionMask\(list, base\)/);
     const mask = record.indexOf('upPart->reflectionMask('), opaque = record.indexOf('solids.end()');
     const snapshot = record.indexOf('upPart->snapshot('), compare = record.indexOf('upPart->composite(');
     const store = record.indexOf('upPart->reflectionSnapshot('), encode = record.indexOf('upPart->encode(');
     assert.ok(opaque < mask && mask < snapshot && snapshot < compare && compare < store && store < encode);
-    assert.match(record, /maskPlan.finish\([^;]*upPart->composite\(list, base\); \},\s*\[&\] \{ upPart->reflectionSnapshot\(list, base\)/);
+    assert.match(record, /maskPlan->finish\([^;]*upPart->composite\(list, base\); \},\s*\[&\] \{ upPart->reflectionSnapshot\(list, base\)/);
     const submit = record.indexOf('context.submit(list)');
     assert.ok(submit > encode && submit < record.indexOf('reflect.submitted(reflectionView(outputSlot).trace, trace)'));
     assert.match(body(reflect, 'static void submitted('), /attempt.submitted\(view.past\)/);
