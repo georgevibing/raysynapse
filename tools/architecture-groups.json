@@ -175,23 +175,21 @@
   {
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/display.hpp", "engine/device/passes/focus.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp", "engine/device/passes/reflection-trace.hpp", "engine/device/passes/diffuse-light.hpp", "engine/device/passes/hidden-objects.hpp", "engine/device/passes/skinning.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/skinning-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/tests/graph/display.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/vulkan/hidden-tests.cpp"],
+    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/display.hpp", "engine/device/passes/focus.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp", "engine/device/passes/scatter.hpp", "engine/device/passes/reflection-trace.hpp", "engine/device/passes/diffuse-light.hpp", "engine/device/passes/hidden-objects.hpp", "engine/device/passes/skinning.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/skinning-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/tests/graph/display.cpp", "engine/device/tests/passes/scatter-tests.cpp", "engine/device/tests/graph/scatter.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/vulkan/hidden-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"
     ]
   },
   {
-    "name": "Scattering and marks of outlines",
-    "native": "Image states of the scattering steps, and the programs and bindings that draw the shapes of outlines.",
-    "owner": ["engine/device/passes/output.hpp", "engine/device/passes/outline.hpp", "engine/device/outline.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/vulkan/scatter-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp"],
-    "review": "Another level, copy or full-screen pass.",
+    "name": "Scattering surfaces and marks of outlines",
+    "native": "The render pass in which Vulkan draws scattering surfaces, and the programs and bindings that draw the shapes of outlines.",
+    "owner": ["engine/device/passes/scatter.hpp", "engine/device/passes/outline.hpp", "engine/device/outline.hpp"],
+    "tests": ["engine/device/tests/passes/scatter-tests.cpp", "engine/device/vulkan/scatter-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp"],
+    "review": "Another image that the scene draws for the skin light, or another way to mark a shape.",
     "files": [
-      "d3d12/scatter.hpp",
-      "vulkan/scatter.cpp", "vulkan/outline.cpp",
-      "webgpu/scatter.hpp"
+      "vulkan/scatter.cpp", "vulkan/outline.cpp"
     ]
   },
   {

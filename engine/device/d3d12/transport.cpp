@@ -23,6 +23,7 @@
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/focus.hpp"
+#include "../passes/scatter.hpp"
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
@@ -57,7 +58,6 @@
 #include "../passes/cluster-walk.hpp"
 #include "ray-shadows.hpp"
 #include "lobes.hpp"
-#include "scatter.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include "timing.hpp"
@@ -937,7 +937,7 @@ struct TransportStates {
                     desc.InputLayout = cameraLayout;
                     desc.NumRenderTargets = 4;
                     desc.RTVFormats[0] = desc.RTVFormats[1] = desc.RTVFormats[2] = HDR_FORMAT;
-                    desc.RTVFormats[3] = ScatterPass::PIGMENT;
+                    desc.RTVFormats[3] = DXGI_FORMAT_R8G8B8A8_UNORM; // The colour of the surface.
                     desc.SampleDesc.Count = samples;
                     if (quality.reversedDepth)
                         desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
@@ -1121,7 +1121,8 @@ struct Pipeline::Impl {
     unsigned lastContactLamps = 0;
     d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on a card that can trace.
     RayShadowState lastRays;
-    d3d12::ScatterPass scatter; // Quality::scatterBlur.
+    passes::scatter::ScatterPass<d3d12::EffectContext> scatter; // Quality::scatterBlur.
+    d3d12::Descriptors apart; // Where the scene draws its two images.
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
@@ -1380,10 +1381,6 @@ struct Pipeline::Impl {
             colour->seeing = !seeing.empty();
             firstMaterial += d3d12::SceneColour::VIEWS;
         }
-        if (quality.scatterBlur) {
-            scatter.srv = firstMaterial;
-            firstMaterial += d3d12::ScatterPass::VIEWS;
-        }
         if (quality.screenReflections) {
             reflectBase = firstMaterial;
             firstMaterial += 2;
@@ -1543,8 +1540,10 @@ struct Pipeline::Impl {
             if (quality.lobes)
                 lobeProgram = int(quality.shaders.size());
         }
-        if (quality.scatterBlur)
-            scatter.create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
+        if (quality.scatterBlur) {
+            scatter.create(shared(), po::viewSlots, quality.sceneSamples);
+            apart.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2);
+        }
         dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 * profiles + pageCapacity);
         if (quality.shadowPages)
             allocatePages(quality.shadowPages, quality.pageSize, quality.movingShadows);
@@ -1847,12 +1846,6 @@ struct Pipeline::Impl {
         if (pictures)
             pictures.views(*context.gpu.Get(), table);
     }
-    // Quality::alternateRaster and lobes exclude each other, so the window has one motion image.
-    void scatterViews(UINT slot, d3d12::TargetView* offscreen) {
-        if (scatter.ready())
-            scatter.views(context, slot, *surface(primary, d3d12::MOTION, offscreen).Get(),
-                          offscreen ? offscreen->heap : heap);
-    }
     // The blur of a render target counts against what all of them may hold. Without room it draws the edge.
     bool scatterFits(UINT slot, UINT w, UINT h) const {
         return passes::scatter::fits(slot, scatter.fits(slot, w, h), {w, h}, primary.profile.sceneSamples,
@@ -1909,7 +1902,6 @@ struct Pipeline::Impl {
         bound = geometry.maps;
         if (result.heapReplaced) {
             reservedViews(heap);
-            scatterViews(0, nullptr);
             if (alternate) {
                 for (UINT i = 0; i < COUNT; ++i)
                     if (surface(*alternate, i, nullptr))
@@ -1932,7 +1924,6 @@ struct Pipeline::Impl {
                 geometry.retired.push_back({serial, {}, std::move(target.heap), UINT32_MAX, 0});
                 target.heap = std::move(next);
                 reservedViews(target.heap, &target);
-                scatterViews(1 + UINT(&target - views->targets.data()), &target);
                 targetTables(target, all);
             }
         }
@@ -2929,11 +2920,8 @@ struct Pipeline::Impl {
              .upscale = fsr, .spatial = spatial, .linear = linear},
             cameraInputs(), contact ? &contactPlan : nullptr, contactCapacity);
         mx::Recording cameraWork(cameraOrder, mixed, contactBinding());
-        if (blurs && !scatter.fits(outputSlot, viewWidth, viewHeight)) {
-            context.drain();
-            scatter.allocate(context, outputSlot, viewWidth, viewHeight);
-            scatterViews(outputSlot, offscreen);
-        }
+        if (blurs)
+            scatter.reserve(*effectContext, outputSlot, {viewWidth, viewHeight});
         const bool reflectionCut = passes::reflection::cut(packet.effectCut, fsr, packet.view.reset);
         const bool preparedTrace = reflect.ready() && profile.screenReflections;
         const auto trace = preparedTrace
@@ -3765,31 +3753,43 @@ struct Pipeline::Impl {
             const auto first = rtv(HDR);
             list.OMSetRenderTargets(2, &first, TRUE, &cameraDepth);
         };
-        if (blurs) {
-            const TimedPass pass(list, "Scattered light");
-            scatter.record(list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor),
-                           {sceneImage(HDR), sceneImage(MOTION), reinterpret_cast<std::uintptr_t>(&depth)}, rtv(HDR),
-                           *surface(*raster, MOTION, offscreen).Get(), rtv(MOTION), cameraDepth, packet.scatter, frame.vp,
-                           {packet.temporal.width, packet.temporal.height}, active, FRAME, MATERIAL,
-                           [&] {
-                               // With light points every one of these has written its depth first.
-                               setPoints(pointsDrawn ? 1u : 0u);
-                               draw(late.skin, *states.scattering, opaqueStats);
-                               setPoints(0u);
-                           });
-            late.skin.clear();
-            bindCamera();
-            list.SetGraphicsRootConstantBufferView(FRAME, base);
-        }
-        const bool cloudy = opened && pictured && openSky.marched();
-        auto maskPlan = passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
-                                               packet.upscale.active == UpscaleActive::dlss);
         const auto resumeCamera = [&] {
             given = Given::nothing;
             bindScene();
             bindCamera();
             viewport(list, packet.temporal.width, packet.temporal.height);
         };
+        constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
+        if (blurs) {
+            {
+                const TimedPass pass(list, "Scattering surfaces");
+                const std::array images{scatter.lit(outputSlot).resource.Get(), scatter.pigment(outputSlot).resource.Get()};
+                const std::array colours{rtv(HDR), rtv(MOTION), apart.cpu(0), apart.cpu(1)};
+                constexpr float nothing[4]{};
+                for (UINT i = 0; i < images.size(); ++i) {
+                    transition(list, *images[i], READABLE, DRAWING);
+                    context.gpu->CreateRenderTargetView(images[i], nullptr, colours[2 + i]); // The list copies the view.
+                    list.ClearRenderTargetView(colours[2 + i], nothing, 0, nullptr);
+                }
+                list.OMSetRenderTargets(UINT(colours.size()), colours.data(), FALSE, &cameraDepth);
+                viewport(list, packet.temporal.width, packet.temporal.height);
+                // With light points every one of these has written its depth first.
+                setPoints(pointsDrawn ? 1u : 0u);
+                draw(late.skin, *states.scattering, opaqueStats);
+                setPoints(0u);
+                for (auto* image : images)
+                    transition(list, *image, DRAWING, READABLE);
+            }
+            late.skin.clear();
+            EffectContext::Recorder recorder(list, *effectContext);
+            scatter.record(*effectContext, recorder, outputSlot, packet.scatter, frame.vp,
+                           {packet.temporal.width, packet.temporal.height},
+                           {{surface(*raster, MOTION, offscreen).Get()}, DRAWING, READABLE}, {.view = rtv(HDR)});
+            resumeCamera();
+        }
+        const bool cloudy = opened && pictured && openSky.marched();
+        auto maskPlan = passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
+                                               packet.upscale.active == UpscaleActive::dlss);
         maskPlan.begin(reflectionHistoryValid, opened && pictured,
                        [&] { upPart->reflectionMask(list, base); resumeCamera(); },
                        [&] { if (upPart->clouds(list, flightIndex, packet.view.reset)) resumeCamera(); },
@@ -4026,7 +4026,6 @@ struct Pipeline::Impl {
             reinterpret_cast<std::uintptr_t>(linearImage), {thinOverlay, raining, defocused, delivery.linear});
         transition(list, target, idle, DRAWING);
         const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
-        constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
         D3D12_GPU_VIRTUAL_ADDRESS gain = 0; // Of the exposure that the resolve reads.
         if (delivery.linear) {
             EffectContext::Recorder recorder(list, *effectContext);

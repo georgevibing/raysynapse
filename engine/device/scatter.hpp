@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
-#include <stdexcept>
 
 namespace engine::gpu::detail {
 inline constexpr unsigned scatterMaxLevels = 7;
@@ -73,101 +72,3 @@ constexpr std::uint64_t scatterBytes(std::uint64_t width, std::uint64_t height, 
     return bytes;
 }
 } // namespace engine::gpu::detail
-
-namespace engine::gpu::passes::scatter {
-
-// Each target shares a budget with every other target. A replacement
-// charges its new scratch once. The window has its own reservation.
-template<class Resident>
-[[nodiscard]] bool fits(unsigned slot, bool resident, glm::uvec2 size, unsigned samples,
-                        std::size_t targets, std::uint64_t room, Resident&& bytes) {
-    if (slot > targets || targets > UINT32_MAX)
-        throw std::invalid_argument("Unknown scattering target");
-    if (!slot || resident)
-        return true;
-    for (unsigned index = 0; index < targets; ++index) {
-        const auto used = bytes(index, index + 1 == slot);
-        if (used > room)
-            return false;
-        room -= used;
-    }
-    return detail::scatterBytes(size.x, size.y, samples) <= room;
-}
-
-enum class Kernel : unsigned { gather, across, along, halve };
-struct Program {
-    const char* name;
-    const char* entry;
-    bool perSample, additive;
-};
-inline constexpr std::array programs{
-    Program{"scatter-gather", "psGather", true, false},
-    Program{"scatter-across", "psAcross", true, false},
-    Program{"scatter-along", "psAlong", true, true},
-    Program{"scatter-halve", "psHalve", false, false},
-};
-
-struct Camera {
-    std::uint64_t color, motion, depth;
-    bool operator==(const Camera&) const = default;
-    void check(Camera current) const {
-        if (current != *this)
-            throw std::invalid_argument("Scattering camera attachments changed");
-    }
-};
-struct Image {
-    std::uint64_t id;
-    glm::uvec2 size;
-    unsigned samples, levels;
-};
-struct Storage {
-    Image lit, pigment;
-    std::array<Image, 2> light;
-};
-struct Step {
-    Kernel kernel;
-    unsigned axis, level;
-    glm::uvec2 viewport;
-};
-
-// Surface draws load the three existing camera attachments and clear lit
-// and pigment. The two reductions each read only the preceding mip. Across
-// samples the first chain and Along adds both chains back to camera colour.
-class Schedule {
-  public:
-    Schedule(Camera camera, const Storage& storage, glm::uvec2 allocation, glm::uvec2 raster, unsigned samples)
-        : area(raster), levels(detail::scatterLevels(allocation)) {
-        if (!area.x || !area.y || area.x > allocation.x || area.y > allocation.y ||
-            (samples != 1 && samples != 4))
-            throw std::invalid_argument("Invalid scattering raster or sample count");
-        const std::array names{camera.color, camera.motion, camera.depth, storage.lit.id, storage.pigment.id,
-                               storage.light[0].id, storage.light[1].id};
-        for (std::size_t i = 0; i < names.size(); ++i)
-            if (!names[i] || std::find(names.begin(), names.begin() + i, names[i]) != names.begin() + i)
-                throw std::invalid_argument("Missing or overlapping scattering image");
-        for (const auto& target : {storage.lit, storage.pigment})
-            if (target.size != allocation || target.samples != samples || target.levels != 1)
-                throw std::invalid_argument("Scattering surface must match the camera");
-        const glm::uvec2 padded{detail::scatterPadded(allocation.x, allocation),
-                                detail::scatterPadded(allocation.y, allocation)};
-        for (const auto& chain : storage.light)
-            if (chain.size != padded || padded.x < area.x || padded.y < area.y ||
-                chain.samples != 1 || chain.levels != levels)
-                throw std::invalid_argument("Invalid scattering mip storage");
-    }
-
-    template<class Emit>
-    void record(Emit&& emit) const {
-        for (unsigned axis = 0; axis < 2; ++axis) {
-            emit(Step{axis ? Kernel::across : Kernel::gather, axis, 0, area});
-            for (unsigned i = 1; i < levels; ++i)
-                emit(Step{Kernel::halve, axis, i, {detail::scatterSide(area.x, i), detail::scatterSide(area.y, i)}});
-        }
-        emit(Step{Kernel::along, 0, 0, area});
-    }
-
-  private:
-    const glm::uvec2 area;
-    const unsigned levels;
-};
-} // namespace engine::gpu::passes::scatter

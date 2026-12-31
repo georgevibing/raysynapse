@@ -6,6 +6,7 @@
 namespace tests {
 void focusTests(Suite&);
 void displayTests(Suite&);
+void scatterTests(Suite&);
 namespace {
 Batch pair() {
     return {{buffer(0)}, {pass(1, {access(0, 1, write)}), pass(2, {access(0, 1, read)})}};
@@ -678,6 +679,7 @@ void exercise(Suite& t) {
     run("Boundaries", boundaries);
     run("Focus", focusTests);
     run("Display", displayTests);
+    run("Skin light", scatterTests);
     run("Alias scopes", aliasScopes);
     run("Boundary scopes", boundaryScopes);
     run("Reader frontiers", readerFrontiers);

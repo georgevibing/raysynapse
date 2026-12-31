@@ -27,6 +27,7 @@
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
+#include "../passes/scatter.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
 #include "../lobe-packing.hpp"
@@ -49,7 +50,6 @@
 #include "parts.hpp"
 #include "upscale-part.hpp"
 #include "targets.hpp"
-#include "scatter.hpp"
 #include "reflections.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
@@ -409,7 +409,9 @@ struct Pipeline::Impl final : MapScene {
     LightPointState lastPoints;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
-    webgpu::ScatterPass scatter; // Quality::scatterBlur.
+    passes::scatter::ScatterPass<webgpu::EffectContext> scatter; // Quality::scatterBlur.
+    // What the scene draws for it: the picture, its motion, the light and the colour of the surface.
+    static constexpr std::array scatterTargets{webgpu::HDR, webgpu::HDR, webgpu::HDR, wgpu::TextureFormat::RGBA8Unorm};
     Sides scattering;            // Lobed surfaces that keep their light apart. For packed maps only.
     std::optional<Versions> scatteringFront; // The same without what a frame does not use.
     ScatterMode lastScatter = ScatterMode::none;
@@ -2152,7 +2154,7 @@ struct Pipeline::Impl final : MapScene {
                              samples = of.samples, reversed = of.reversed, baked = of.bakedLight](unsigned parts, Versions::Drawn drawn) {
                 static constexpr std::array two{HDR, HDR};
                 const std::span<const wgpu::TextureFormat> colours =
-                    shades ? std::span<const wgpu::TextureFormat>(two) : webgpu::ScatterPass::TARGETS;
+                    shades ? std::span<const wgpu::TextureFormat>(two) : scatterTargets;
                 Program version{layout, vertex, pixel, colours, "vsScene", "psScene"};
                 version.samples = samples;
                 version.reversed = reversed;
@@ -2217,13 +2219,13 @@ struct Pipeline::Impl final : MapScene {
         if (quality.scatterBlur) {
             const auto shaders = pipelineLayout({sceneLayout, materialLayout, lobeLayout});
             const auto surface = scenePixel(quality, "lobes-packed-scatter-" + pass + "-ps");
-            Program apart{shaders, vs, surface, webgpu::ScatterPass::TARGETS, "vsScene", "psScene"};
+            Program apart{shaders, vs, surface, scatterTargets, "vsScene", "psScene"};
             apart.bakedLight = bakedLight;
             apart.reversed = reverse;
             apart.samples = camera.samples;
             scattering = pipelines(apart);
             scatteringFront.emplace(behindDepth(apart, false));
-            scatter.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, camera.samples);
+            scatter.create(shared(), po::viewSlots, camera.samples);
         }
         bindLobes();
     }
@@ -3394,18 +3396,25 @@ struct Pipeline::Impl final : MapScene {
         if (cameraPending())
             return sendUnseen(); // Keep the submitted picture until its biased camera programs are ready.
         if (blurs) {
-            scatter.reserve(outputSlot, {viewWidth, viewHeight, 1}, [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned levels, unsigned samples) {
-                return image(extent, format, ATTACH, "Skin light", levels, samples);
-            });
-            scatter.encode(queue, encoder, outputSlot, images.hdr, images.motion, images.depth, packet.scatter,
-                           uniforms.vp, {packet.temporal.width, packet.temporal.height}, [&](auto& cmds) {
-                               cmds.SetBindGroup(0, shading);
-                               // With light points every one of these has written its depth first.
-                               const auto* const front = points ? scatteringFront->ready(frontParts, sidesOf(late.skin)) : nullptr;
-                               standsIn(!front);
-                               draw(cmds, late.skin, front ? *front : scattering, opaqueStats, true);
-                           });
+            scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
+            const std::array targets{attachment(images.hdr.view, true), attachment(images.motion.view, true),
+                                     attachment(scatter.lit(outputSlot).view), attachment(scatter.pigment(outputSlot).view)};
+            const wgpu::RenderPassDepthStencilAttachment z{.view = images.depth.view, .depthLoadOp = wgpu::LoadOp::Load,
+                                                           .depthStoreOp = wgpu::StoreOp::Store, .depthClearValue = 0};
+            const wgpu::RenderPassDescriptor surfaces{.label = "Scattering surfaces", .colorAttachmentCount = targets.size(),
+                                                      .colorAttachments = targets.data(), .depthStencilAttachment = &z};
+            auto cmds = beginPass(encoder, surfaces);
+            cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+            cmds.SetBindGroup(0, shading);
+            // With light points every one of these has written its depth first.
+            const auto* const front = points ? scatteringFront->ready(frontParts, sidesOf(late.skin)) : nullptr;
+            standsIn(!front);
+            draw(cmds, late.skin, front ? *front : scattering, opaqueStats, true);
+            cmds.End();
             late.skin.clear();
+            webgpu::EffectContext::Recorder recorder(encoder);
+            scatter.record(shared(), recorder, outputSlot, packet.scatter, uniforms.vp, {packet.temporal.width, packet.temporal.height},
+                           {{.view = images.motion.view}}, {.view = images.hdr.view});
         }
         auto maskPlan = passes::bridge::masks(fsr, needColour, cloudy, smoky, reflections);
         maskPlan.begin(reflectionHistoryValid, opened && pictured,

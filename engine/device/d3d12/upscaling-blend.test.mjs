@@ -108,5 +108,5 @@ test('transmission and gas masks surround their existing draws with conservative
   assert.match(masks, /beforeWrite\.Store[^\n]+sceneMotion\.Load[^\n]+\.w/);
   assert.match(masks, /float coverage=sceneMotion\.Load[^\n]+\.w!=before\.a/);
   assert.match(masks, /return float2\(\.9,1\.\)/);
-  assert.doesNotMatch(read('d3d12/scatter.hpp'), /maskView|upscale-reactive|UPSCALE_BLEND/);
+  assert.doesNotMatch(read('passes/scatter.hpp'), /maskView|upscale-reactive|UPSCALE_BLEND/);
 });

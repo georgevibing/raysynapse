@@ -49,6 +49,7 @@
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
+#include "../passes/scatter.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -189,7 +190,8 @@ struct TransportPasses::State {
     tx::SceneCopy<EffectContext> copy;
     std::vector<Slot> copiedSlots; // Of the scene set, for a view with that copy.
     [[nodiscard]] std::uint64_t copyBytes(VkExtent2D size) const { return copy.bytes({size.width, size.height}, !seeing.empty()); }
-    std::unique_ptr<ScatterPass> scatter;
+    passes::scatter::ScatterPass<EffectContext> scatter;
+    Pass skinPass; // Where the scene draws for it.
     ScatterMode scattering = ScatterMode::none;
     MaterialPass scatterSurface;
     std::vector<unsigned> solidDraws;
@@ -261,7 +263,7 @@ struct TransportPasses::State {
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
         std::unique_ptr<CopySets> copy;
-        std::unique_ptr<ScatterPass::Camera> scatter;
+        std::array<Framebuffer, 2> skin; // For the surfaces of the skin light, and for that light over the picture.
         std::unique_ptr<ReflectionPass::Camera> reflection;
         std::array<Framebuffer, 2> frames;
         Framebuffer overlayFrame;
@@ -616,8 +618,10 @@ struct TransportPasses::State {
             copy.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), quality.lobes && quality.screenReflections,
                      false, !seeing.empty());
         }
-        if (quality.scatterBlur)
-            scatter = std::make_unique<ScatterPass>(ctx, config, quality, depthType);
+        if (quality.scatterBlur) {
+            scatter.create(shared(), 1 + unsigned(maxTargets), unsigned(samples));
+            skinPass = scatterPass(ctx.device, depthType, samples);
+        }
         programs(quality, geometry);
         if (quality.diffuseGrid && !trace)
             bounceLight(airPrefix);
@@ -713,12 +717,12 @@ struct TransportPasses::State {
             upscaleRecipe.emplace(UpscaleRecipe{quality, base, vertex, pixel, camera});
         }
         gathered.configure(program, sceneBindings, quality, pixel, camera);
-        if (scatter) {
+        if (skinPass) {
             const auto scatteringCamera = variant.name(pages ? "lobes-packed-scatter-center-pages-ps"
                                                              : "lobes-packed-scatter-scene-ps");
             const auto ps = load(scatteringCamera);
             auto skin = program;
-            skin.pass = scatter->surfaces;
+            skin.pass = skinPass;
             skin.scatterSurface = true;
             skin.layout = lobeLayout;
             skin.ps = ps;
@@ -1006,7 +1010,7 @@ void TransportPasses::resize(VkExtent2D extent) {
         p.mapping->forget(0);
     if (p.weather)
         p.weather->forget(0);
-    passes::released(0, p.fog, p.occlusion, p.farthest, p.hiding, p.copy);
+    passes::released(0, p.fog, p.occlusion, p.farthest, p.hiding, p.copy, p.scatter);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -1045,7 +1049,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy);
+        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy, p.scatter);
     }
     p.feeds = std::move(next);
 }
@@ -1195,7 +1199,7 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
         p.scaled = std::make_unique<UpscaleCamera>(p.context, p.directory, recipe.quality, recipe.base,
                                                    recipe.vertex, recipe.pixel, recipe.host,
                                                    p.holes ? p.depthPass.value : VK_NULL_HANDLE, p.lobeLayout,
-                                                   p.scatter ? p.scatter->surfaces.value : VK_NULL_HANDLE);
+                                                   p.skinPass);
     }
     camera.upscale = std::make_unique<UpscalePart>(
         p.context, p.directory, p.constants[0], camera.scene.a, camera.scene.b, camera.scene.depth,
@@ -1244,14 +1248,12 @@ void TransportPasses::reportTemporal(TemporalState& temporal) const noexcept {
 
 void TransportPasses::chargeViewStorage(RasterStorage& totals) const noexcept {
     totals.histories += state->window->locks.bytes();
-    const auto extra = [&](const State::Camera& eye) {
-        return (eye.copy ? state->copyBytes(eye.scene.a.extent) : 0) +
-               (eye.scatter ? eye.scatter->bytes() : 0);
+    const auto extra = [&](unsigned view, const State::Camera& eye) {
+        return (eye.copy ? state->copyBytes(eye.scene.a.extent) : 0) + state->scatter.bytes(view);
     };
-    totals.window += extra(*state->window);
-    totals.window += state->outlines.bytes();
-    for (const auto& camera : state->feeds.cameras)
-        totals.targets += camera->locks.bytes() + extra(*camera);
+    totals.window += extra(0, *state->window) + state->outlines.bytes();
+    for (unsigned view = 0; const auto& camera : state->feeds.cameras)
+        totals.targets += camera->locks.bytes() + extra(++view, *camera);
 }
 
 std::uint64_t TransportPasses::extraTargetBytes(unsigned index) const noexcept {
@@ -1261,7 +1263,7 @@ std::uint64_t TransportPasses::extraTargetBytes(unsigned index) const noexcept {
     const auto& camera = *cameras[index];
     const auto& shape = camera.shape;
     return camera.locks.bytes() + (camera.copy ? state->copyBytes(camera.scene.a.extent) : 0) +
-           (camera.scatter ? camera.scatter->bytes() : 0) +
+           state->scatter.bytes(1 + index) +
            (camera.reflection ? detail::reflectionBytes(shape.width, shape.height) : 0) +
            (mirrorAvailable(index) ? state->reflections->mirrorBytes(shape.width, shape.height) : 0);
 }
@@ -1563,15 +1565,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     auto opaque = p.thin.draws.partition(packet.opaque, effects.finish.debug == Finish::layers, p.thin.scene);
     const auto& source = geometry.source;
     const auto scatterFits = [&] {
-        return passes::scatter::fits(view, bool(camera.scatter), {extent.width, extent.height}, unsigned(p.samples),
-                                     p.feeds.cameras.size(), passes::temporal::targetBudget, [&](unsigned index, bool) {
+        return passes::scatter::fits(view, p.scatter.fits(view, extent.width, extent.height),
+                                     {extent.width, extent.height}, unsigned(p.samples), p.feeds.cameras.size(), passes::temporal::targetBudget, [&](unsigned index, bool) {
             const auto& feed = *p.feeds.cameras[index];
             return passes::temporal::targetBytes(feed.shape, unsigned(p.samples), false) + extraTargetBytes(index) -
                    (feed.copy ? p.copyBytes(feed.scene.a.extent) : 0) + 2 * feed.pendingField;
         });
     };
     const auto surfacePlan = passes::view::surfaces(source, opaque, packet, effects,
-        {geometry.lobes ? int(p.solids.hosts.size()) : -1, p.lobedHosts, p.seeing, p.scatter && geometry.lobes && geometry.lobes->packed},
+        {geometry.lobes ? int(p.solids.hosts.size()) : -1, p.lobedHosts, p.seeing, p.scatter.ready() && geometry.lobes && geometry.lobes->packed},
         scatterFits);
     const auto& [route, inspect, copies, scatterMode] = surfacePlan;
     p.scattering = scatterMode;
@@ -1586,12 +1588,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                  p.copy.picture(p.shared(), {w, h}, !p.seeing.empty()),
                                                  p.copy.pairs() ? &camera.history : nullptr);
     }
-    if (blur) {
-        if (!camera.scatter)
-            camera.scatter = std::make_unique<ScatterPass::Camera>(p.context, *p.scatter, camera.scene.a,
-                                                                   camera.scene.b, camera.scene.depth);
-        camera.scatter->check(camera.scene.a, camera.scene.b, camera.scene.depth);
-        camera.scatter->prepare(packet.scatter, frame.vp, viewport);
+    if (blur && !camera.skin[0]) {
+        const auto size = camera.scene.a.extent;
+        p.scatter.reserve(p.shared(), view, {size.width, size.height});
+        const auto over = p.shared().over(hdr, p.samples);
+        camera.skin = {framebuffer(p.context.device, p.skinPass, size,
+                                   std::array{camera.scene.a.view, camera.scene.b.view, p.scatter.lit(view).view,
+                                              p.scatter.pigment(view).view, camera.scene.depth.view}),
+                       framebuffer(p.context.device, over, size, std::array{camera.scene.a.view})};
     }
     p.late.begin();
     opaque = p.late.partition(opaque, p.solidDraws, source, route, p.seeing, lobes, copy, blur);
@@ -2293,12 +2297,16 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         leave();
         if (blur) {
             p.timing.pass("Subsurface scattering");
-            camera.scatter->begin(*p.scatter, cmd);
+            beginScatter(cmd, p.skinPass, camera.skin[0], viewport);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.lobeLayout, 0, 1, &sceneSet, 0,
                                     nullptr);
             draw(p.late.skin, p.lobeLayout, fsr ? p.scaled->scatter : p.scatterSurface,
                  stats ? &stats->opaque : nullptr);
-            camera.scatter->finish(*p.scatter, cmd);
+            vkCmdEndRenderPass(cmd);
+            auto& effect = *p.effectContext;
+            EffectContext::Recorder recorder(cmd);
+            p.scatter.record(effect, recorder, view, packet.scatter, frame.vp, {viewport.width, viewport.height},
+                             {effect.source(camera.scene.b)}, {.pass = effect.over(hdr, p.samples), .frame = camera.skin[1]});
         }
         if (fsr) {
             // The attachment clear and cloud reset also run on cold frames.

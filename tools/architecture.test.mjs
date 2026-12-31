@@ -358,6 +358,31 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes('layered blur')));
 });
 
+test('ARC-02/07: all three devices spread the skin light with the shared pass', () => {
+  assert.ok(files.has('engine/device/tests/passes/scatter-tests.cpp'));
+  const changed = new Map(files);
+  const expected = [];
+  for (const [file, legacy] of [
+    ['d3d12/transport.cpp', 'const Shader vs(directory / "scatter-vs.dxil");'],
+    ['webgpu/transport.cpp', 'const auto halve = shader(directory, "scatter-halve-ps");'],
+    ['vulkan/transport-passes.cpp', 'const auto gather = load("scatter-gather-ps");'],
+  ]) {
+    const path = 'engine/device/' + file;
+    const source = files.get(path);
+    assert.match(source, /\bpasses::scatter::ScatterPass<(?:\w+::)?EffectContext>\s+scatter;/, 'Missing shared pass in ' + file);
+    // The scene draws into the images that the pass owns, and the steps read them.
+    const reserves = source.indexOf('scatter.reserve('), lends = source.indexOf('scatter.pigment('), records = source.indexOf('scatter.record(');
+    assert.ok(reserves > 0 && lends > reserves && records > lends, 'The shared pass records nothing in ' + file);
+    changed.set(path, source + '\n' + legacy);
+    expected.push(path);
+  }
+  const refusal = 'spread the skin light with the shared pass';
+  assert.ok(!violations(files).some(reason => reason.includes(refusal)));
+  const problems = violations(changed);
+  for (const path of expected)
+    assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)));
+});
+
 test('ARC-02/07: all three devices meter and show the picture with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/display-tests.cpp'));
   const changed = new Map(files);

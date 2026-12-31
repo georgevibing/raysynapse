@@ -20,7 +20,7 @@ struct ScatterFrame {
     float4 distance[PROFILES];          // rgb: metres.
     float4 kernel[PROFILES*(TAPS+1)];   // rgb: weight. a: offset in metres. The centre comes first.
 };
-// Direct3D 12 uses the mesh signature: this in place of the frame, the images in the material table.
+// passes/scatter.hpp has the same numbers and registers.
 [[vk::binding(0,0)]] ConstantBuffer<ScatterFrame> frame : register(b0);
 #ifdef FOUR_SAMPLES
 [[vk::binding(1,0)]] Texture2DMS<float4> lit : register(t1);
@@ -85,7 +85,7 @@ float3 spread(Texture2D<float4> image,float2 position,float4 centre,uint profile
     float2 texel=frame.area.zw;
     float level=log2(SPAN[0]*frame.kernel[first+1].a*scale)-.5; // Below zero reads the light itself.
     float most=.5*min(frame.area.x,frame.area.y);               // A small view has fewer copies.
-    float rim=min(.5*exp2(ceil(max(level,0.))),most);           // The sampler would wrap to the other border.
+    float rim=min(.5*exp2(ceil(max(level,0.))),most);           // No blend reaches past the view.
     float4 near=atLevel(image,clamp(position,rim,frame.area.xy-rim)*texel,level);
     float3 weight=frame.kernel[first].rgb, whole=weight;
     float3 sum=weight*lerp(centre.rgb,near.rgb,exp(-max(abs(near.a-centre.a)-slack,0.)*fade));

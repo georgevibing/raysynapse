@@ -804,6 +804,8 @@ Guide: [Skin, wax and marble](../skin.md). Results: [Spread light under skin](..
 
 **A baked thickness.** `render::thicknessMap` sends twelve rays below each texel, straight down and in two rings, to where they leave the body. It keeps the harmonic mean of their depths, because light leaves by the short ways. It measures all parts of a model where they stand and writes each in the units of its own mesh, which the shader scales again. The result spreads eight texels over the borders of the charts. `Stage::bakeThickness` runs it for one material on the resting pose.
 
+**Recording.** The camera draws the surfaces by itself, with the programs of the scene. The [shared pass](../../engine/device/passes/scatter.hpp) owns the images for the light and the colour, lists the steps after them and records them on all three devices. The camera lends it the motion to read and the picture to draw over. A step leaves out what does not scatter, so zeros fill each image first, also beyond the view. Images appear with the first surface of a view that needs them. Another size waits for the graphics card.
+
 **Where the values go.** A material scatters or transmits. The share, the three distances and the thickness use the values and the map place of glass, so skin needs no new binding. Up to 16 different sets of distances have a kernel. A further material takes the nearest one.
 
 **CPU copies.** `render::lobes::brdf`, `scatterThrough`, `scatterKept`, `scatterCosine` and `scatterKernel` mirror the shaders. `kit-check --scatter` compares both backends with them.

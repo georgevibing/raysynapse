@@ -14,6 +14,7 @@
 #include "../../passes/open-sky.hpp"
 #include "../../passes/outline.hpp"
 #include "../../passes/reflection-trace.hpp"
+#include "../../passes/scatter.hpp"
 #include "../../passes/scene-copy.hpp"
 #include "../../passes/skinning.hpp"
 #include "recorded.hpp"
@@ -168,6 +169,12 @@ int main() {
             passes::deform::Skins<Recorded> pass;
             pass.create(gpu, setup, scene, cameras, {});
         }, false);
+        count("Skin light", [](auto& gpu) {
+            passes::scatter::ScatterPass<Recorded> pass;
+            pass.create(gpu, cameras, 4);
+            for (unsigned view = 0; view < cameras; ++view)
+                pass.reserve(gpu, view, {large.width, large.height});
+        });
         const auto others = total;
         sky(false);
         const auto one = total - others;

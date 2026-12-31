@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/material.hpp"
 #include "draw-lists.hpp"
+#include "../../passes/scatter.hpp"
 #include "../../passes/scene-copy.hpp"
-#include "../../scatter.hpp"
 #include "../../transport.hpp"
 #include "recorded.hpp"
 #include <iostream>
@@ -101,67 +101,6 @@ void scatterRoutes() {
                 sc::fits(2, true, {65, 33}, 4, 2, 0, held) && sc::fits(0, false, {65, 33}, 4, 0, 0, held),
             "Wrong shared scattering budget, resident reuse or window exemption");
     reject("Unknown scattering target", [&] { (void)sc::fits(3, false, {65, 33}, 4, 2, bytes, held); });
-}
-
-void scatterSchedule() {
-    using enum sc::Kernel;
-    const sc::Camera live{1, 2, 3};
-    for (unsigned samples : {1u, 4u}) {
-        for (auto size : {glm::uvec2(1), glm::uvec2(3, 1), glm::uvec2(7, 9), glm::uvec2(65, 33), glm::uvec2(257, 129)}) {
-            const auto levels = detail::scatterLevels(size);
-            const glm::uvec2 padded{detail::scatterPadded(size.x, size), detail::scatterPadded(size.y, size)};
-            const sc::Storage scratch{{4, size, samples, 1}, {5, size, samples, 1},
-                                      {sc::Image{6, padded, 1, levels}, sc::Image{7, padded, 1, levels}}};
-            for (auto area : {size, glm::uvec2(1), size / 2u + glm::uvec2(1)}) {
-                unsigned calls = 0;
-                sc::Schedule(live, scratch, size, area, samples).record([&](sc::Step step) {
-                    if (calls == 2 * levels) {
-                        require(step.kernel == along && step.viewport == area && !step.level,
-                                "Combine must load and add at camera resolution");
-                    } else {
-                        const auto level = calls % levels, axis = calls / levels;
-                        const auto divisor = 1u << level;
-                        require(step.kernel == (level ? halve : axis ? across : gather) &&
-                                    step.axis == axis && step.level == level && level < scratch.light[axis].levels &&
-                                    step.viewport == (area + glm::uvec2(divisor - 1)) / divisor &&
-                                    glm::all(glm::lessThanEqual(step.viewport, padded / divisor)),
-                                "Reduction read or wrote an out-of-range mip");
-                    }
-                    ++calls;
-                });
-                require(calls == 2 * levels + 1, "Missing a scattering mip or combine");
-            }
-        }
-    }
-
-    const glm::uvec2 view{65, 33};
-    const sc::Storage good{{4, view, 4, 1}, {5, view, 4, 1},
-                           {sc::Image{6, {96, 64}, 1, 6}, sc::Image{7, {96, 64}, 1, 6}}};
-    unsigned writes = 0;
-    const auto submit = [&](const sc::Storage& storage, sc::Camera bound, glm::uvec2 area) {
-        bound.check(live);
-        sc::Schedule(live, storage, view, area, 4).record([&](auto) { ++writes; });
-    };
-    reject("Scattering camera attachments changed", [&] { submit(good, {1, 12, 3}, view); });
-    reject("Invalid scattering raster or sample count", [&] { submit(good, live, {66, 33}); });
-    reject("Invalid scattering raster or sample count", [&] { submit(good, live, {0, 1}); });
-    auto bad = good;
-    bad.lit.samples = 1;
-    reject("Scattering surface must match the camera", [&] { submit(bad, live, view); });
-    bad = good;
-    bad.light[1].id = 2;
-    reject("Missing or overlapping scattering image", [&] { submit(bad, live, view); });
-    bad.light[1].id = 0;
-    reject("Missing or overlapping scattering image", [&] { submit(bad, live, view); });
-    bad = good;
-    --bad.light[0].levels;
-    reject("Invalid scattering mip storage", [&] { submit(bad, live, view); });
-    bad = good;
-    --bad.light[1].size.x;
-    reject("Invalid scattering mip storage", [&] { submit(bad, live, view); });
-    require(!writes, "Refused blur emitted a partial chain");
-    submit(good, live, view);
-    require(writes == 13, "Retry did not rebuild the complete chain");
 }
 
 void reflectionDepth() {
@@ -884,7 +823,6 @@ int main() try {
     capture();
     reflectionDepth();
     scatterRoutes();
-    scatterSchedule();
     routes();
     ordering();
     versions();

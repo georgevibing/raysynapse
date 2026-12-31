@@ -31,13 +31,12 @@ install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         REGEX "device/(rhi|graph|passes|tests)(/|$)" EXCLUDE
         REGEX "device/(d3d12|webgpu|vulkan)/(effects|draws)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|vulkan)/(cull|clusters|lobes)[.]hpp$" EXCLUDE
-        REGEX "device/(d3d12|webgpu)/scatter[.]hpp$" EXCLUDE
         REGEX "device/webgpu/depth-shaders[.]hpp$" EXCLUDE
         REGEX "device/vulkan/(field|output|raster-switch|ray-shadow-pass|skins|visibility)[.]hpp$" EXCLUDE
         REGEX "device/d3d12/(adaptive-resolve|diffuse|field|hidden|ray-shadows|pictures)[.]hpp$" EXCLUDE
         REGEX "device/webgpu/submission-check[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|webgpu)/(open-sky|volumes|weather|fog|contact-shadows|sky|reflections|targets)[.]hpp$" EXCLUDE
-        REGEX "device/vulkan/(diffuse|test-scene|test-sky|hdr-tests|cluster-panel|reflection|reflection-scene|depth-pass|outline|cloud-layer)[.]hpp$" EXCLUDE
+        REGEX "device/vulkan/(test-scene|test-sky|hdr-tests|cluster-panel|reflection|reflection-scene|depth-pass|outline|cloud-layer)[.]hpp$" EXCLUDE
         REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|navigation/(air|map|notes|overview|sort|test-scenes|tile|walkers).hpp$|text/test-font.hpp$" EXCLUDE)
 if(TARGET engine-sound) # The library contains two readers of sound files.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)

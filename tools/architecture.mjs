@@ -60,6 +60,7 @@ const owners = new Map([
   ['engine/device/passes/reflection-trace.hpp', 'Screen and planar reflections'],
   ['engine/device/passes/transparency.hpp', 'Transparency'],
   ['engine/device/passes/scene-copy.hpp', 'Transparency'],
+  ['engine/device/passes/scatter.hpp', 'Skin light'],
   ['engine/device/passes/reconstruction.hpp', 'Reconstruction'],
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
@@ -359,6 +360,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'record the layered blur with the shared focus pass');
       if (/\boutput-(?:meter|adapt)\b/.test(code))
         report('ARC-02', file, 'meter the picture with the shared display pass');
+      if (/\bscatter-(?:gather|across|along|halve|vs)\b/.test(code))
+        report('ARC-02', file, 'spread the skin light with the shared pass');
       continue;
     }
     let body = code;
