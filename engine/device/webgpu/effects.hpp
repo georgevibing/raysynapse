@@ -291,8 +291,8 @@ class EffectContext {
                                                                 .depthLoadOp = Clear,
                                                                 .depthStoreOp = wgpu::StoreOp::Store,
                                                                 .depthClearValue = 0,
-                                                                .stencilLoadOp = Clear,
-                                                                .stencilStoreOp = wgpu::StoreOp::Store};
+                                                                .stencilLoadOp = image.planes[1] ? Clear : Undefined,
+                                                                .stencilStoreOp = image.planes[1] ? wgpu::StoreOp::Store : wgpu::StoreOp::Undefined};
             const wgpu::RenderPassDescriptor desc{.label = label, .depthStencilAttachment = &target};
             drawing = beginPass(encoder, desc);
             drawing.SetViewport(0, 0, float(size.width), float(size.height), 0, 1);
@@ -394,7 +394,7 @@ class EffectContext {
     }
     [[nodiscard]] Image image(const gpu::rhi::ImageDesc& wanted) {
         const bool marks = wanted.format == gpu::rhi::Format::depthStencil;
-        const auto written = marks || wanted.drawn ? wgpu::TextureUsage::RenderAttachment
+        const auto written = gpu::rhi::deep(wanted.format) || wanted.drawn ? wgpu::TextureUsage::RenderAttachment
                              : wanted.stored       ? wgpu::TextureUsage::StorageBinding
                                                    : wgpu::TextureUsage::None;
         constexpr auto copies = wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
@@ -757,6 +757,7 @@ class EffectContext {
         case gpu::rhi::Format::rgba32u: return wgpu::TextureFormat::RGBA32Uint;
         case gpu::rhi::Format::rgba16u: return wgpu::TextureFormat::RGBA16Uint;
         case gpu::rhi::Format::depthStencil: return wgpu::TextureFormat::Depth24PlusStencil8;
+        case gpu::rhi::Format::depth: return DEPTH;
         case gpu::rhi::Format::display: return OUTPUT;
         case gpu::rhi::Format::srgb8: return wgpu::TextureFormat::RGBA8UnormSrgb;
         case gpu::rhi::Format::bc7: return wgpu::TextureFormat::BC7RGBAUnorm;

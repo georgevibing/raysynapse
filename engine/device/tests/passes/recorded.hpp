@@ -217,8 +217,12 @@ struct Recorded {
         unsigned samples = 1; // Of one that an adapter lends.
     };
     struct Marks {
-        std::vector<unsigned>* numbers;
-        void number(unsigned stencil) const { numbers->push_back(stencil); }
+        std::vector<unsigned>* numbers; // Null where there is no stencil.
+        void number(unsigned stencil) const {
+            if (!numbers)
+                throw std::logic_error("A depth without a stencil holds no numbers");
+            numbers->push_back(stencil);
+        }
     };
     struct SceneLayout {
         unsigned samples = 1;
@@ -603,11 +607,11 @@ struct Recorded {
         }
         Marks mark(const Image& image, rhi::Extent size) {
             auto& item = world.items.at(image.id);
-            world.require(inside && !drawing() && item.format == rhi::Format::depthStencil, "Marks need a scope and a depth and stencil image");
+            world.require(inside && !drawing() && rhi::deep(item.format), "Marks need a scope and a depth image");
             replace(image.id, size, item.samples, 0);
             marking = image.id;
             work.push_back({.kernel = "mark", .writes = {image.id}, .area = {0, 0, size.width, size.height}});
-            return {&work.back().numbers};
+            return {item.format == rhi::Format::depthStencil ? &work.back().numbers : nullptr};
         }
         void marked(const Image& image) { world.require(std::exchange(marking, 0) == image.id, "Marks ended twice"); }
         // After the effect: everything rests again, but for the counts of draws that the scene records later.
@@ -778,7 +782,7 @@ struct Recorded {
     std::string fault(const Kernel& kernel) const { return state(kernel) == rhi::Compiled::refused ? "The driver refused " + kernel.file : std::string(); }
     Kernel screen(const rhi::ScreenDesc& desc) {
         const auto shown = desc.target == rhi::Format::none ? desc.second : desc.target;
-        world->require(shown != rhi::Format::none && desc.target != rhi::Format::depthStencil, "A program draws into a colour");
+        world->require(shown != rhi::Format::none && !rhi::deep(desc.target), "A program draws into a colour");
         world->require(desc.blend != rhi::Blend::add && desc.blend != rhi::Blend::fade, "A program blends as only draws in the scene do");
         for (const auto& slot : desc.slots)
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
@@ -794,7 +798,7 @@ struct Recorded {
         return made;
     }
     Image image(const rhi::ImageDesc& desc) {
-        const bool marks = desc.format == rhi::Format::depthStencil;
+        const bool marks = rhi::deep(desc.format);
         world->require(marks || desc.samples == 1 || (desc.drawn && desc.levels == 1), "Only an image that the scene draws has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
@@ -962,7 +966,7 @@ struct Recorded {
     // How a program reads what no plane names. A browser blends no 32-bit values.
     static rhi::Texel texel(rhi::Format format) {
         const bool bits = format == rhi::Format::rg32u || format == rhi::Format::rgba32u || format == rhi::Format::rgba16u;
-        return bits ? rhi::Texel::integer : format == rhi::Format::r32f ? rhi::Texel::exact : rhi::Texel::filtered;
+        return bits ? rhi::Texel::integer : format == rhi::Format::r32f || format == rhi::Format::depth ? rhi::Texel::exact : rhi::Texel::filtered;
     }
     Source source(const Own& own) const {
         const auto& item = world->items.at(own.id);

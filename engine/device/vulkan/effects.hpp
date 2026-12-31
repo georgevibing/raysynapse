@@ -538,11 +538,14 @@ class EffectContext {
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
         const VkExtent2D size{desc.size.width, desc.size.height};
-        if (desc.format == rhi::Format::depthStencil) {
-            const auto& [format, pass] = marking(desc.samples);
-            Image made{vk::Image(context, size, format, sampledDepthUsage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1, 1,
+        if (rhi::deep(desc.format)) {
+            const bool stencil = desc.format == rhi::Format::depthStencil;
+            const auto& [format, pass] = marking(desc.samples, stencil);
+            Image made{vk::Image(context, size, format, sampledDepthUsage, VK_IMAGE_ASPECT_DEPTH_BIT | (stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0), 1, 1,
                                  VkSampleCountFlagBits(desc.samples)), pass};
             for (const auto plane : {rhi::Plane::depth, rhi::Plane::stencil}) {
+                if (!stencil) // The whole image is one.
+                    break;
                 VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
                 info.image = made.image;
                 info.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -611,10 +614,10 @@ class EffectContext {
     [[nodiscard]] VkRenderPass over(VkFormat format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
         return pass(format, true, VK_FORMAT_UNDEFINED, samples);
     }
-    // The pass of a depth and stencil image, for the programs that mark it.
-    [[nodiscard]] VkRenderPass marks(unsigned samples) { return marking(samples).pass; }
+    // The pass of a depth image, for the programs that mark it.
+    [[nodiscard]] VkRenderPass marks(unsigned samples, bool stencil = true) { return marking(samples, stencil).pass; }
     [[nodiscard]] unsigned texelBytes(rhi::Format format, unsigned samples) {
-        const bool wide = format == rhi::Format::depthStencil && marking(samples).format != VK_FORMAT_D24_UNORM_S8_UINT;
+        const bool wide = format == rhi::Format::depthStencil && marking(samples, true).format != VK_FORMAT_D24_UNORM_S8_UINT;
         return wide ? 8 : rhi::texelBytes(format);
     }
     [[nodiscard]] Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {
@@ -904,16 +907,16 @@ class EffectContext {
                                       {.second = second, .reused = true});
         return known;
     }
-    [[nodiscard]] const Marking& marking(unsigned samples) {
-        auto& known = markings[samples];
+    [[nodiscard]] const Marking& marking(unsigned samples, bool stencil) {
+        auto& known = markings[{samples, stencil}];
         if (known.pass)
             return known;
         const DepthProfile request{sampledDepthUsage, VkSampleCountFlagBits(samples)};
-        for (auto format : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT})
+        for (auto format : {stencil ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT, stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT})
             if (!known.format && request.accepts(depthSupport(context, format, sampledDepthUsage)))
                 known.format = format;
         if (!known.format)
-            throw std::invalid_argument("No sampled Vulkan depth and stencil format for this number of samples");
+            throw std::invalid_argument("No sampled Vulkan depth format for this number of samples");
         const VkAttachmentDescription z{0, known.format, request.samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
                                         VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_UNDEFINED,
                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -923,11 +926,12 @@ class EffectContext {
         subpass.pDepthStencilAttachment = &attachment;
         constexpr VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         constexpr VkAccessFlags writes = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        constexpr VkPipelineStageFlags programs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         // The frame before can still read the image.
         const VkSubpassDependency dependencies[] = {
-            {VK_SUBPASS_EXTERNAL, 0, tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, tests, writes,
+            {VK_SUBPASS_EXTERNAL, 0, tests | programs, tests, writes,
              writes | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT, 0},
-            {0, VK_SUBPASS_EXTERNAL, tests, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, writes, VK_ACCESS_SHADER_READ_BIT, 0}};
+            {0, VK_SUBPASS_EXTERNAL, tests, programs, writes, VK_ACCESS_SHADER_READ_BIT, 0}};
         VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         info.attachmentCount = info.subpassCount = 1;
         info.pAttachments = &z;
@@ -979,6 +983,7 @@ class EffectContext {
         case rhi::Format::etc2: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
         case rhi::Format::etc2srgb: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
         case rhi::Format::depthStencil:
+        case rhi::Format::depth:
         case rhi::Format::none: break;
         }
         throw std::invalid_argument("Unknown image format of an effect");
@@ -986,7 +991,7 @@ class EffectContext {
     Context& context;
     std::filesystem::path directory;
     std::map<std::tuple<VkFormat, VkFormat, bool, VkSampleCountFlagBits>, Pass> passes;
-    std::map<unsigned, Marking> markings; // By their samples.
+    std::map<std::pair<unsigned, bool>, Marking> markings; // By their samples, and whether they have a stencil.
     unsigned current = 0;
     struct Retired {
         Buffer buffer{};

@@ -79,6 +79,7 @@ class EffectContext {
     struct Image {
         Resource resource;
         UINT levels = 1, layers = 1;
+        DXGI_FORMAT read = DXGI_FORMAT_UNKNOWN; // Of a depth, for programs.
     };
     // A copy on its way to the processor.
     struct Return {
@@ -429,12 +430,13 @@ class EffectContext {
             flush();
             const auto view = effects.marks.cpu(0);
             D3D12_DEPTH_STENCIL_VIEW_DESC desc{};
-            desc.Format = MARKS;
+            const bool alone = image.read != DXGI_FORMAT_UNKNOWN; // Without a stencil.
+            desc.Format = alone ? DEPTH_FORMAT : MARKS;
             desc.ViewDimension = resource.GetDesc().SampleDesc.Count > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
             effects.context.gpu->CreateDepthStencilView(&resource, &desc, view);
             list.OMSetRenderTargets(0, nullptr, FALSE, &view);
             const D3D12_RECT used{0, 0, LONG(size.width), LONG(size.height)};
-            list.ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0, 0, 1, &used);
+            list.ClearDepthStencilView(view, alone ? D3D12_CLEAR_FLAG_DEPTH : D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0, 0, 1, &used);
             frame({0, 0, size.width, size.height});
             cut({0, 0, size.width, size.height});
             return {list};
@@ -587,9 +589,9 @@ class EffectContext {
     }
     // What an image or a buffer will be, for an adapter that asks for its size before it makes it.
     [[nodiscard]] static D3D12_RESOURCE_DESC described(const rhi::ImageDesc& desc) {
-        const bool marks = desc.format == rhi::Format::depthStencil;
-        auto shape = imageDesc(desc.size.width, desc.size.height, marks ? DXGI_FORMAT_R24G8_TYPELESS : native(desc.format),
-                               marks         ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+        const bool marks = desc.format == rhi::Format::depthStencil, alone = desc.format == rhi::Format::depth;
+        auto shape = imageDesc(desc.size.width, desc.size.height, marks ? DXGI_FORMAT_R24G8_TYPELESS : alone ? DXGI_FORMAT_R32_TYPELESS : native(desc.format),
+                               marks || alone ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
                                : desc.drawn  ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
                                : desc.stored ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                              : D3D12_RESOURCE_FLAG_NONE,
@@ -603,11 +605,11 @@ class EffectContext {
         return bufferDesc(desc.bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
-        const bool marked = desc.format == rhi::Format::depthStencil;
-        const D3D12_CLEAR_VALUE clear{.Format = marked ? MARKS : native(desc.format)};
+        const bool alone = desc.format == rhi::Format::depth;
+        const D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
         return {context.create(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
-                               marked || desc.drawn ? &clear : nullptr),
-                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth};
+                               rhi::deep(desc.format) || desc.drawn ? &clear : nullptr),
+                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN};
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
         return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, desc.depth, native(desc.format), texels, desc.label),
@@ -777,7 +779,7 @@ class EffectContext {
         whole.offset += at;
         return whole;
     }
-    [[nodiscard]] Source source(const Image& image) const { return {image.resource}; }
+    [[nodiscard]] Source source(const Image& image) const { return {image.resource, image.read}; }
     [[nodiscard]] Source source(const Image& image, UINT level) const { return {image.resource, DXGI_FORMAT_UNKNOWN, 0, level}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource, DXGI_FORMAT_UNKNOWN, current * buffer.stride}; }
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
@@ -973,6 +975,7 @@ class EffectContext {
         case rhi::Format::etc2:
         case rhi::Format::etc2srgb:
         case rhi::Format::depthStencil:
+        case rhi::Format::depth:
         case rhi::Format::none: break;
         }
         throw std::invalid_argument("Unknown image format of an effect");

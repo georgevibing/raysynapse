@@ -171,6 +171,18 @@ void screenDraws() {
     require(over.size() == 1 && over[0].writes == std::vector<int>{-1}, "A layer lost its picture");
     refuse([&](auto& recorder) { recorder.draw(layer, tables, 0, gpu.target(image), {0, 0, 64, 32}); });
     refuse([&](auto& recorder) { recorder.mark(marked, {64, 32}); });
+    // The scene draws a map of depth alone, which a program then reads whole. It has no numbers.
+    const auto map = gpu.image({{64, 32}, rhi::Format::depth, "Map"});
+    const auto look = gpu.screen({.vertex = "vs", .pixel = "look", .slots = std::span(slots).first(1), .target = rhi::Format::rg8});
+    auto looks = gpu.tables({1, std::span(slots).first(1)});
+    gpu.fill(looks, 0, look, std::array{gpu.source(map)});
+    refuse([&](auto& recorder) { recorder.draw(look, looks, 0, gpu.target(image), {0, 0, 64, 32}); });
+    require(record([&](auto& recorder) {
+                (void)recorder.mark(map, {64, 32});
+                recorder.marked(map);
+                recorder.draw(look, looks, 0, gpu.target(image), {0, 0, 64, 32});
+            })[1].reads == std::vector<int>{map.id}, "A map of depth was not read");
+    refuse([&](auto& recorder) { recorder.mark(map, {64, 32}).number(1); });
     drawnLevels();
     try {
         gpu.fill(tables, 0, program, std::array{gpu.source(marked, rhi::Plane::stencil), gpu.source(marked, rhi::Plane::depth)});

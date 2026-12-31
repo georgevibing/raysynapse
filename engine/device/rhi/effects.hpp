@@ -30,6 +30,7 @@ enum class Format : std::uint8_t {
     rgba32u,
     rgba16u, // Whole numbers.
     depthStencil, // At least 24 bits of depth. An adapter says how many bytes it takes.
+    depth,        // 32 bits of it and no stencil, as those of the scene and its shadows.
     display,      // Of a window or a render target without HDR.
     srgb8,        // Of maps, as those below: only a picture that is made with its texels has one of them.
     bc7,          // From here on in blocks of 4 x 4 texels, and only where the graphics card reads them.
@@ -60,11 +61,14 @@ enum class Format : std::uint8_t {
     case Format::rgba8:
     case Format::r32f:
     case Format::depthStencil:
+    case Format::depth:
     case Format::srgb8:
     case Format::display: return 4;
     }
     return 0;
 }
+// Only draws of the scene write one of these.
+[[nodiscard]] constexpr bool deep(Format format) { return format == Format::depthStencil || format == Format::depth; }
 // Of a level in memory of the processor, whose rows follow each other without a gap.
 struct Rows {
     std::uint64_t bytes; // Of one.
@@ -136,8 +140,8 @@ struct ImageDesc {
     Format format;
     const char* label;
     unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
-    bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
-    unsigned samples = 1; // Of a depth and stencil image, or of a colour that the scene draws.
+    bool drawn = false; // Draws write it, not programs that store. A depth image always is.
+    unsigned samples = 1; // Of a depth image, or of a colour that the scene draws.
     Shape shape = Shape::flat; // Only programs that store write the other shapes, and a picture can have layers. One level of a cube is six.
     unsigned depth = 1;        // Their layers or slices. Six of a cube.
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
@@ -531,8 +535,9 @@ concept EffectDevice =
         recorder.open(target, Extent{});
         recorder.draw(kernel, tables, 0u, Vertices{}, Area{});
         recorder.close(target);
-        // Draws of the scene into the top left corner of a depth and stencil image, where both start at zero. An adapter
-        // records them into `marks`, which numbers what they leave in the stencil. `marked` ends them and leaves the image in `read`.
+        // Draws of the scene into the top left corner of a depth image, with a stencil or without one, where both start at zero.
+        // An adapter records them into `marks`, which numbers what they leave in the stencil. `marked` ends them and leaves the
+        // image in `read`. A source without a plane is the depth of one that has no stencil.
         { recorder.mark(image, Extent{}) } -> std::same_as<typename Gpu::Marks>;
         marks.number(1u);
         recorder.marked(image);
