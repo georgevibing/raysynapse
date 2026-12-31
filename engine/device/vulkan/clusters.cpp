@@ -94,6 +94,8 @@ struct ClusterDraw::State {
         g.layout = layout;
         g.twoSided = two;
         g.clusterLayer = layer;
+        if (layer) // The pixel program colours only what comes from clusters. An ordinary mesh stays grey.
+            g.cameraParts = (g.cameraParts ? g.cameraParts : unsigned(detail::PART_ALL)) | detail::PART_CLUSTERS;
         const auto stage = page ? "cluster-page" : "cluster-scene";
         std::string vertex = std::string(stage) + "-vs";
         auto pixel = stock;

@@ -21,6 +21,7 @@
 - **Refused images in a browser.** When the browser has no memory for an image that an effect asked for, the errors of its views no longer reach the game. The effect waits for the answer and then goes on without the image.
 - **Refused targets on Direct3D 12.** The images of the HUD are made only after the new size has passed its checks. A refused change had left 64 KB in use.
 - **Driver messages on Vulkan.** With `--debug`, a layer of another product whose file is gone is a warning. It had ended the first frame. Errors of the validation layer still end a frame.
+- **Colours of clusters on Vulkan.** `PictureLayer::clusters` was grey there from the start, because the pixel program was never told which draws come from clusters. The new picture case below found it.
 - **New picture cases.** The image profiles also draw the colours of clusters, rain with the roof on the other side, heat in the view of the window and behind glass, sparks where smoke had been, and a HUD sprite of a texture that an edit added.
 
 RESULTS
