@@ -1048,7 +1048,7 @@ bool TransportPasses::mirrorAvailable(unsigned target) const noexcept {
     return camera && camera->reflection && camera->reflection->hasMirror();
 }
 
-void TransportPasses::edit(Geometry& geometry, const SceneEditSummary& summary,
+void TransportPasses::edit(Geometry& geometry, const render::SceneEdit& change, const SceneEditSummary& summary,
                            const std::function<void(bool)>& commit) {
     auto& p = *state;
     const bool growNumbers = summary.drawCount > p.numbers.size / sizeof(uint32_t);
@@ -1068,8 +1068,8 @@ void TransportPasses::edit(Geometry& geometry, const SceneEditSummary& summary,
     else if (!summary.dirtyMaterials.empty() && !p.feeds.monitors.sets.empty())
         monitorViews = p.feeds.monitorViews(summary.maps.size());
     commit(wait);
-    if (p.rays)
-        p.rays->edited();
+    if (p.rays && !change.levelsOnly)
+        p.rays->edited(change, summary.vertices, summary.indices, geometry.source);
     if (summary.instancesGrew) {
         p.extraInstances = {};
         for (const auto* sets : {&p.lightSets, &p.sceneSets})
@@ -1328,10 +1328,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                             [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
         },
         [&](PreparedView& now) {
-            if (p.rays)
+            if (p.rays) {
+                if (p.skins.posing() || packet.bend.count || !geometry.skin.ranges().empty())
+                    p.rays->posed();
                 rayBytes = p.rays->prepare(geometry, packet.instances, {packet.casters, packet.rayLevels, packet.choices}, effects, now.frame,
                                            viewport, p.reversed, packet.lightWords, packet.shadowWords, unsigned(now.lights.shade),
                                            [&](VkDeviceSize end) { p.lightBuffer.reserve(p.shared(), end); });
+            }
             return rayShadows();
         },
         [&](const PreparedView&, std::uint64_t bytes) {

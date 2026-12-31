@@ -292,9 +292,14 @@ void RayShadowPass::submitted() noexcept {
     }
 }
 
-void RayShadowPass::edited() noexcept {
+void RayShadowPass::posed() {
+    if (state)
+        state->scene.posed();
+}
+
+void RayShadowPass::edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
     if (state) {
-        state->scene.edited();
+        state->scene.edited(change, vertices, indices, scene);
         state->memory.retry();
         state->checked = false;
     }

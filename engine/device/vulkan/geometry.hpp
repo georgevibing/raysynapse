@@ -90,5 +90,6 @@ struct SceneEditSummary {
     std::span<const unsigned> dirtyMaterials;
     std::span<const render::MaterialMaps> maps;
     const TextureSet* textures = nullptr;
+    size_t vertices = 0, indices = 0; // Of the scene before the edit.
 };
 } // namespace engine::gpu::vk

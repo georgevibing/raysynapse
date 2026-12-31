@@ -36,7 +36,7 @@ class TransportPasses {
     void resize(VkExtent2D);
     void configureOutput(const OutputState&);
     void setTargets(std::span<const RenderTarget> targets, const Geometry&);
-    void edit(Geometry& geometry, const SceneEditSummary& summary, const std::function<void(bool)>& commit);
+    void edit(Geometry& geometry, const render::SceneEdit& change, const SceneEditSummary& summary, const std::function<void(bool)>& commit);
     void replacePages(Pages&);
     void retainLights(TransportPasses& previous);
     void configureViews(const ViewProfile&);

@@ -25,7 +25,8 @@ class RayShadowPass {
     void build(VkCommandBuffer) const;
     void encode(VkCommandBuffer) const;
     void submitted() noexcept;
-    void edited() noexcept;
+    void edited(const render::SceneEdit&, std::size_t vertices, std::size_t indices, const render::Scene&);
+    void posed(); // Before prepare(), when this view moves the animated vertices.
 
   private:
     struct State;

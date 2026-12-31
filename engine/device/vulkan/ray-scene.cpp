@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "ray-scene.hpp"
 #include "ray-device.hpp"
-#include "../passes/rays.hpp"
+#include "../passes/ray-trees.hpp"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <tuple>
@@ -48,21 +49,37 @@ struct Tree {
     std::shared_ptr<Buffer> allocation;
     VkAccelerationStructureKHR handle{};
     VkDeviceAddress location{};
-    VkDeviceSize bytes{}, refit{};
-    uint64_t lastUse{};
+    VkDeviceSize bytes{}, refit{}, whole{}; // For the tree, to follow a pose and to build it again.
+    uint32_t highest{};                     // Its last vertex, which has to stay the same while it follows a pose.
     bool ready{};
 
     Tree() = default;
-    Tree(const Tree&) = delete;
-    Tree& operator=(const Tree&) = delete;
+    Tree(Tree&& other) noexcept { swap(other); }
+    Tree& operator=(Tree&& other) noexcept {
+        Tree taken(std::move(other));
+        swap(taken);
+        return *this;
+    }
     ~Tree() { reset(); }
     void reset() noexcept {
         if (handle)
             context->rays.destroy(context->device, handle, nullptr);
         handle = {};
         allocation.reset();
-        location = bytes = refit = 0;
+        location = bytes = refit = whole = 0;
+        highest = 0;
         ready = false;
+    }
+    void swap(Tree& other) noexcept {
+        std::swap(context, other.context);
+        allocation.swap(other.allocation);
+        std::swap(handle, other.handle);
+        std::swap(location, other.location);
+        std::swap(bytes, other.bytes);
+        std::swap(refit, other.refit);
+        std::swap(whole, other.whole);
+        std::swap(highest, other.highest);
+        std::swap(ready, other.ready);
     }
 
     void create(Context& ctx, VkAccelerationStructureTypeKHR type, const std::shared_ptr<Buffer>& storage,
@@ -148,10 +165,13 @@ struct RayScene::State {
                 budget = (std::max)(budget, heaps.memoryHeaps[i].size / 2);
     }
     Context& context;
-    // The selected animated index range is part of the key. An update may
-    // change the positions but Vulkan requires unchanged index contents.
+    using Trees = passes::rays::Trees<Tree>;
+    Trees trees{false}; // For shadows. A body only follows its pose, by an update that is built for speed.
+    std::array<std::vector<unsigned>, 2> share; // The trees of this frame: still ones, then bodies.
+    // Full transport keeps one tree for every range of indices from the start.
     using Key = std::tuple<uint32_t, uint32_t, bool>;
-    std::map<Key, Tree> trees;
+    std::map<Key, Tree> reserved;
+    std::vector<std::weak_ptr<Buffer>> batches; // The memory of all trees below the top.
     Tree scene;
     Buffer scratch, instances;
     using Object = VkAccelerationStructureInstanceKHR;
@@ -163,23 +183,33 @@ struct RayScene::State {
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
     passes::rays::Builds plan;
     bool trace{}, full{}, encoded{};
-    uint64_t resident{}, triangles{}, frame{};
-    VkDeviceSize allocationLimit{}, budget{}, incoming{};
+    bool sent = true; // Every list with builds has run.
+    VkDeviceSize allocationLimit{}, budget{};
+
+    [[nodiscard]] VkDeviceSize resident() const noexcept {
+        VkDeviceSize sum = 0;
+        for (const auto& batch : batches)
+            if (const auto memory = batch.lock())
+                sum += memory->size;
+        return sum;
+    }
 
     // Keep room for raster fallback and account for old and new allocations
     // existing together when growing an instance, scratch or scene buffer.
     void require(VkDeviceSize bytes) const {
-        const auto treesSize = plus(plus(resident, incoming), scene.bytes);
+        const auto treesSize = plus(resident(), scene.bytes);
         const auto total = plus(treesSize, plus(instances.size, scratch.size));
         if (bytes > allocationLimit || plus(total, bytes) > budget)
             throw OutOfMemory("Vulkan ray-query storage exceeds device budget");
     }
 
     void begin() {
-        ++frame;
-        incoming = 0;
-        // A recording that failed or was abandoned never published its new
-        // handles. The next frame may retry without trusting their contents.
+        // A list that never ran has written no tree. A view that asks for rays has waited for the queue before it comes here,
+        // so nothing reads the memory that is let go.
+        if (!std::exchange(sent, true))
+            trees.lost();
+        (void)trees.dropped();
+        std::erase_if(batches, [](const auto& batch) { return batch.expired(); });
         commands.clear();
         ranges.clear();
         builds.clear();
@@ -188,14 +218,15 @@ struct RayScene::State {
         owners.clear();
         plan = {};
         trace = encoded = false;
-        std::erase_if(trees, [](const auto& entry) { return !entry.second.ready; });
         if (!scene.ready)
             scene.reset();
     }
 
     void clear() noexcept {
         scene.reset();
-        trees.clear();
+        trees = Trees(false);
+        reserved.clear();
+        batches.clear();
         previous.clear();
         builds.clear();
         shapes.clear();
@@ -206,12 +237,16 @@ struct RayScene::State {
         cuts.clear();
         scratch = {};
         instances = {};
-        resident = triangles = incoming = 0;
         full = false;
+        sent = true;
         plan = {};
         trace = encoded = false;
     }
 
+    struct Source {
+        VkDeviceAddress vertices, indices;
+        uint32_t highest; // The last vertex.
+    };
     Build mesh(Tree& tree, VkDeviceAddress vertices, VkDeviceAddress indices, uint32_t maximum,
                const render::Draw& draw, bool animated, bool opaque = true) const {
         Build job;
@@ -231,12 +266,23 @@ struct RayScene::State {
         job.flags = animated ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR |
                                    VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
                              : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-        job.update = tree.ready;
-        if (job.update)
-            job.scratch = tree.refit;
-        else
-            job.measure(context);
         return job;
+    }
+    // A tree that is built from nothing. A body gets memory for its whole mesh, so another version never waits for more.
+    Build fresh(Trees::Mesh& mesh, const Source& from) const {
+        auto job = shape(mesh, from);
+        job.measure(context);
+        if (mesh.size != mesh.count) {
+            auto most = this->mesh(mesh.memory, from.vertices, from.indices, from.highest,
+                                   {.firstIndex = mesh.first, .indexCount = mesh.count}, mesh.body);
+            most.measure(context);
+            job.bytes = (std::max)(job.bytes, most.bytes);
+        }
+        return job;
+    }
+    Build shape(Trees::Mesh& mesh, const Source& from) const {
+        return this->mesh(mesh.memory, from.vertices, from.indices, from.highest,
+                          {.firstIndex = mesh.from, .indexCount = mesh.size}, mesh.body);
     }
 
     void objects() {
@@ -308,12 +354,12 @@ struct RayScene::State {
     void allocateMeshes(VkDeviceSize bytes) {
         require(bytes);
         auto storage = std::make_shared<Buffer>(context, bytes, treeUsage, Buffer::Placement::local);
-        incoming = bytes;
+        batches.push_back(storage);
         for (auto& job : builds) {
-            if (job.update)
-                continue;
             job.tree->create(context, bottom, storage, job.offset, job.bytes);
             job.tree->refit = job.refit;
+            job.tree->whole = job.scratch;
+            job.tree->highest = job.geometry.geometry.triangles.maxVertex;
         }
     }
 };
@@ -336,22 +382,10 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
         throw std::invalid_argument("Vulkan ray casters and instances must follow the scene draws");
     if (scene.vertices.empty() || scene.indices.empty())
         return {.empty = true};
-    const auto vertices = address(ctx, geometry.vertices);
-    const auto indices = address(ctx, geometry.indices);
-    const auto maximum = uint32_t(scene.vertices.size() - 1);
+    const State::Source from{address(ctx, geometry.vertices), address(ctx, geometry.indices), uint32_t(scene.vertices.size() - 1)};
     Look result{};
-    uint64_t scheduled = 0;
-    VkDeviceSize bytes = 0;
-    bool partial = false;
-    for (unsigned id = 0; id < scene.draws.size(); ++id) {
-        const auto& caster = casters[id];
-        if (!caster.visible || !caster.castsShadow)
-            continue;
-        const auto draw = detail::rayDraw(scene, caster, levels, id);
-        if (!draw.indexCount)
-            continue;
-        const auto& material = scene.materials.at(draw.material);
-        const auto& instance = instances[id];
+    p.trees.begin(scene);
+    const auto kind = [&](unsigned id, const render::Material& material, const render::Instance& instance) {
         const auto mesh = choices.empty() ? clusters::NONE : choices[id].mesh;
         const auto chosen = passes::rays::caster(
             material, instance,
@@ -359,73 +393,85 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
              .solid = material.shader >= 0 && size_t(material.shader) < solidHosts.size() &&
                       solidHosts[size_t(material.shader)],
              .streamed = mesh != clusters::NONE && !scene.clusters.meshes.at(mesh)->away.empty()});
-        if (chosen.holder == passes::rays::Holder::none)
-            continue;
-        const bool cut = chosen.cut;
-        const auto faces = draw.indexCount / 3;
-        if (chosen.holder == passes::rays::Holder::maps || !faces || draw.indexCount % 3 || id > 0xffffffu ||
-            faces > ctx.rays.limits.maxPrimitiveCount ||
-            p.visible.size() >= ctx.rays.limits.maxInstanceCount) {
-            result.mapped = true;
-            continue;
-        }
-        if (draw.firstIndex > scene.indices.size() ||
-            draw.indexCount > scene.indices.size() - draw.firstIndex)
-            throw std::invalid_argument("Invalid Vulkan ray-query index range");
-        if (cut && !cutoutObstacle.empty()) {
-            result.mapped = true;
+        if (chosen.holder != passes::rays::Holder::rays)
+            return chosen;
+        constexpr passes::rays::Caster maps{.holder = passes::rays::Holder::maps};
+        if (id > 0xffffffu || scene.draws[id].indexCount / 3 > ctx.rays.limits.maxPrimitiveCount ||
+            p.visible.size() >= ctx.rays.limits.maxInstanceCount)
+            return maps;
+        if (chosen.cut && !cutoutObstacle.empty()) {
             result.limit = cutoutObstacle;
-            continue;
+            return maps;
         }
-        const bool animated = id >= scene.deform.firstDraw;
-        const State::Key key{draw.firstIndex, draw.indexCount, animated};
-        auto it = p.trees.find(key);
-        if (it == p.trees.end()) {
-            if (!passes::rays::admit(scheduled, faces)) {
-                partial = true;
-                continue;
+        return chosen;
+    };
+    const auto fits = [&](State::Trees::Mesh& mesh) {
+        auto job = p.shape(mesh, from);
+        job.measure(ctx);
+        mesh.memory.refit = job.refit;
+        mesh.memory.whole = job.scratch;
+        return job.bytes <= mesh.memory.bytes;
+    };
+    const auto found = p.trees.find(scene, instances, casters, levels, kind, fits,
+        [&](unsigned id, const State::Trees::Mesh& mesh, passes::rays::Caster chosen, const render::Instance& instance) {
+            auto& object = p.visible.emplace_back();
+            object = {};
+            passes::rays::transform(object.transform.matrix, instance.world);
+            object.instanceCustomIndex = id & 0x00ffffffu;
+            object.mask = 1;
+            // A shared mesh may be opaque in one instance and masked in another.
+            object.flags = chosen.cut ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
+                                      : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+            if (chosen.mirrored)
+                object.flags |= VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR;
+            if (chosen.cut) {
+                p.cuts.resize(p.visible.size());
+                p.cuts.back() = {mesh.from, scene.draws[id].material, instance.surface.w / instance.base.a, id >= packed};
             }
-            it = p.trees.try_emplace(key).first;
-            auto job = p.mesh(it->second, vertices, indices, maximum, draw, animated);
-            job.offset = bytes;
-            bytes = plus(bytes, job.bytes);
-            scheduled += faces;
-            p.builds.push_back(job);
-        } else if (animated && it->second.ready && it->second.lastUse != p.frame) {
-            p.builds.push_back(p.mesh(it->second, vertices, indices, maximum, draw, true));
-        }
-        it->second.lastUse = p.frame;
-        p.owners.push_back(&it->second);
-        auto& object = p.visible.emplace_back();
-        object = {};
-        passes::rays::transform(object.transform.matrix, instance.world);
-        object.instanceCustomIndex = id & 0x00ffffffu;
-        object.mask = 1;
-        // A shared mesh may be opaque in one instance and masked in another.
-        object.flags = cut ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
-                           : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
-        if (chosen.mirrored)
-            object.flags |= VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR;
-        if (cut) {
-            p.cuts.resize(p.visible.size());
-            p.cuts.back() = {draw.firstIndex, draw.material, instance.surface.w / instance.base.a, id >= packed};
-        }
-    }
+        });
+    (void)p.trees.dropped();
+    result.mapped = found.mapped;
     if (p.visible.empty()) {
         result.empty = true;
         return result;
     }
+    p.share[0].clear();
+    p.share[1].clear();
+    const bool complete = p.trees.share(scene, p.share[0], p.share[1]);
+    VkDeviceSize bytes = 0;
+    for (const auto& some : p.share)
+        for (const auto i : some) {
+            auto& job = p.builds.emplace_back(p.fresh(p.trees.at(i), from));
+            job.offset = bytes;
+            bytes = plus(bytes, job.bytes);
+        }
     if (bytes)
         p.allocateMeshes(bytes);
-    if (partial) {
-        std::erase_if(p.builds, [](const Build& job) { return job.update; });
-        p.plan = passes::rays::Builds(p.builds.size(), false, passes::rays::Reader::none);
-    } else {
+    p.sent = false; // Until the list with these builds is on its way.
+    for (const auto& some : p.share)
+        for (const auto i : some)
+            p.trees.build(i);
+    if (complete) {
+        if (p.trees.late())
+            p.trees.pose([&](State::Trees::Mesh& mesh, bool follows) {
+                auto same = from;
+                same.highest = follows ? mesh.memory.highest : from.highest;
+                mesh.memory.highest = same.highest;
+                auto& job = p.builds.emplace_back(p.shape(mesh, same));
+                job.update = follows;
+                job.scratch = follows ? mesh.memory.refit : mesh.memory.whole;
+            });
+        for (const auto i : p.trees.objects())
+            p.owners.push_back(&p.trees.at(i).memory);
         p.objects();
         result.ready = p.trace = true;
         result.cuts = p.cuts;
+    } else {
+        p.scene.ready = false; // It may still name a tree that this frame builds again in the same place.
+        p.plan = passes::rays::Builds(p.builds.size(), false, passes::rays::Reader::none);
     }
     p.schedule();
+    p.sent = !p.plan.pending();
     return result;
 } catch (const OutOfMemory&) {
     state->clear();
@@ -435,7 +481,7 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
 void RayScene::reserveHits(const Geometry& geometry) {
     auto& p = *state;
     const auto& scene = geometry.source;
-    if (!p.trees.empty() || geometry.draws.empty())
+    if (!p.reserved.empty() || geometry.draws.empty())
         throw std::logic_error("Reserve Vulkan ray transport once for a populated scene");
     const auto vertices = address(p.context, geometry.vertices);
     const auto indices = address(p.context, geometry.indices);
@@ -446,9 +492,10 @@ void RayScene::reserveHits(const Geometry& geometry) {
         const auto& draw = geometry.draws[id];
         const bool animated = id >= scene.deform.firstDraw;
         const State::Key key{draw.firstIndex, draw.indexCount, animated};
-        const auto [it, inserted] = p.trees.try_emplace(key);
+        const auto [it, inserted] = p.reserved.try_emplace(key);
         if (inserted) {
             auto job = p.mesh(it->second, vertices, indices, maximum, draw, animated, false);
+            job.measure(p.context);
             job.offset = bytes;
             bytes = plus(bytes, job.bytes);
             p.builds.push_back(job);
@@ -551,34 +598,32 @@ void RayScene::submitted() noexcept {
     auto& p = *state;
     if (!p.encoded)
         return;
-    for (const auto& job : p.builds) {
-        if (!job.update && job.tree != &p.scene) {
-            p.triangles += job.range.primitiveCount;
-            p.resident += job.bytes;
-        }
+    for (const auto& job : p.builds)
         job.tree->ready = true;
-    }
     if (p.plan.rebuildsScene())
         p.previous.swap(p.visible);
-    if (p.full && p.incoming)
+    if (p.full)
         std::erase_if(p.shapes, [](const auto& job) {
             return !(job.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR);
         });
-    p.incoming = 0;
+    p.sent = true;
     p.encoded = false;
     p.plan = {};
     p.commands.clear();
     p.builds.clear();
 }
 
-void RayScene::edited() noexcept {
-    state->clear();
+void RayScene::edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
+    state->trees.edited(change, vertices, indices, scene);
+}
+void RayScene::posed() {
+    state->trees.moved();
 }
 uint64_t RayScene::bytes() const noexcept {
-    return state->resident + state->scene.bytes;
+    return state->resident() + state->scene.bytes;
 }
 uint64_t RayScene::triangles() const noexcept {
-    return state->triangles;
+    return state->trees.triangles();
 }
 #else
 struct RayScene::State {};
@@ -596,7 +641,8 @@ bool RayScene::pending() const noexcept {
 }
 void RayScene::encode(VkCommandBuffer) const {}
 void RayScene::submitted() noexcept {}
-void RayScene::edited() noexcept {}
+void RayScene::edited(const render::SceneEdit&, std::size_t, std::size_t, const render::Scene&) {}
+void RayScene::posed() {}
 uint64_t RayScene::bytes() const noexcept {
     return 0;
 }

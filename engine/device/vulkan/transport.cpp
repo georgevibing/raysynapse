@@ -260,7 +260,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             skins.follows(scene);
             vk::SceneUpdate update(context, *geometry, scene, change, quality, config);
             const auto summary = update.summary();
-            passes->edit(*geometry, summary, [&](bool waited) { update.commit(waited); });
+            passes->edit(*geometry, change, summary, [&](bool waited) { update.commit(waited); });
             if (summary.instancesGrew && pages)
                 pages->rebind(*geometry);
             if (picks)

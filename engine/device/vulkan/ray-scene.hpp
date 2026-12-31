@@ -11,8 +11,8 @@ struct RayInputs {
     std::span<const clusters::Choice> choices;
 };
 
-// One bottom-level tree per distinct range of indices. The top-level tree
-// uses original draw IDs and includes shadow casters outside the camera.
+// The structures and memory of passes::rays::Trees. The top-level tree uses
+// original draw IDs and includes shadow casters outside the camera.
 class RayScene {
   public:
     // Indexed by CandidateInstanceIndex, not the draw's custom ID.
@@ -43,7 +43,10 @@ class RayScene {
     [[nodiscard]] bool pending() const noexcept;
     void encode(VkCommandBuffer) const;
     void submitted() noexcept;
-    void edited() noexcept;
+    // After every edit, with the size of the scene before it.
+    void edited(const render::SceneEdit&, std::size_t vertices, std::size_t indices, const render::Scene&);
+    // The animated vertices changed, whether or not this view traces.
+    void posed();
     [[nodiscard]] uint64_t bytes() const noexcept;
     [[nodiscard]] uint64_t triangles() const noexcept;
 

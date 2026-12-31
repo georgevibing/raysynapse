@@ -46,7 +46,9 @@ class SceneUpdate {
                 .drawCount = scene.draws.size(),
                 .dirtyMaterials = dirtyMaterials,
                 .maps = maps(),
-                .textures = &textures()};
+                .textures = &textures(),
+                .vertices = old.vertexBytes / sizeof(render::Vertex),
+                .indices = old.indexBytes / sizeof(uint32_t)};
     }
     void commit(bool waited);
 };
