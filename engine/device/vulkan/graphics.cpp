@@ -339,6 +339,34 @@ VkFormat depthFormat(const Context& context, DepthProfile request) {
     }
     return selected;
 }
+namespace {
+constexpr VkPipelineStageFlags rasterStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                              VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+constexpr VkAccessFlags rasterWrites =
+    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+// A program may draw in another pass than its own only if both have the same dependencies.
+// So every pass that draws only colour has these two, whether it clears, keeps or drops what is there.
+//
+// A front capture, the depth pyramid and the camera can use the same
+// attachments within one submission. Order automatic layout transitions
+// after prior depth writes and compute reads, even when discarding contents.
+constexpr VkSubpassDependency reuse{
+    VK_SUBPASS_EXTERNAL,
+    0,
+    rasterStages | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+    rasterStages,
+    rasterWrites | VK_ACCESS_SHADER_READ_BIT,
+    rasterWrites | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT};
+// The following read is a present/capture copy or a texture sample by a later view.
+constexpr VkSubpassDependency drawn{0,
+                                    VK_SUBPASS_EXTERNAL,
+                                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT};
+} // namespace
 Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout, VkSampleCountFlagBits samples, bool clears) {
     const VkAttachmentDescription color{0,
                                         format,
@@ -354,22 +382,14 @@ Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout, VkSampleCoun
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &target;
-    constexpr VkPipelineStageFlags shaders =
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    constexpr auto write = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    const VkSubpassDependency dependencies[] = {
-        {VK_SUBPASS_EXTERNAL, 0, shaders | write, write,
-         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT},
-        {0, VK_SUBPASS_EXTERNAL, write, shaders | VK_PIPELINE_STAGE_TRANSFER_BIT,
-         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT}};
+    const std::array dependencies{reuse, drawn};
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     info.attachmentCount = 1;
     info.pAttachments = &color;
     info.subpassCount = 1;
     info.pSubpasses = &subpass;
-    info.dependencyCount = 2;
-    info.pDependencies = dependencies;
+    info.dependencyCount = uint32_t(dependencies.size());
+    info.pDependencies = dependencies.data();
     return Pass::make(d, "Create Vulkan overlay pass", vkCreateRenderPass, &info);
 }
 Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat first, bool dual,
@@ -416,42 +436,20 @@ Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat f
     subpasses[2].colorAttachmentCount = 1;
     subpasses[2].preserveAttachmentCount = 1;
     subpasses[2].pPreserveAttachments = &keepColor;
-    // The following read is a present/capture copy or a texture sample by a later view.
-    VkSubpassDependency ready{0,
-                              VK_SUBPASS_EXTERNAL,
-                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
-                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                              VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT};
+    auto ready = drawn;
     if (readDepth) {
         ready.srcStageMask |=
             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         ready.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     }
-    constexpr VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                                            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    constexpr VkAccessFlags writes =
-        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     const VkSubpassDependency load{0,
                                    1,
-                                   stages,
-                                   stages,
-                                   writes,
-                                   writes | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                                   rasterStages,
+                                   rasterStages,
+                                   rasterWrites,
+                                   rasterWrites | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
                                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
                                    VK_DEPENDENCY_BY_REGION_BIT};
-    // A front capture, the depth pyramid and the camera can use the same
-    // attachments within one submission. Order automatic layout transitions
-    // after prior depth writes and compute reads, even when discarding contents.
-    const VkSubpassDependency reuse{
-        VK_SUBPASS_EXTERNAL,
-        0,
-        stages | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        stages,
-        writes | VK_ACCESS_SHADER_READ_BIT,
-        writes | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT};
     std::array dependencies{reuse, ready, load, ready, load, load, ready};
     dependencies[3].srcSubpass = 1;
     dependencies[4].dstSubpass = 2;
@@ -464,9 +462,8 @@ Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat f
     info.pAttachments = dual ? attachments : single.data();
     info.subpassCount = invalidate ? 3 : split ? 2 : 1;
     info.pSubpasses = subpasses.data();
-    const bool shared = depth != VK_FORMAT_UNDEFINED || options.resume || options.reused;
-    info.dependencyCount = (invalidate ? 6u : split ? 3u : 1u) + unsigned(shared);
-    info.pDependencies = dependencies.data() + (shared ? 0 : 1);
+    info.dependencyCount = invalidate ? 7 : split ? 4 : 2;
+    info.pDependencies = dependencies.data();
     return Pass::make(d, "Create Vulkan render pass", vkCreateRenderPass, &info);
 }
 Framebuffer framebuffer(VkDevice d, VkRenderPass pass, VkExtent2D extent,

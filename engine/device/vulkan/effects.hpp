@@ -965,7 +965,7 @@ class EffectContext {
             known = keeps ? overlayPass(context.device, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, samples)
                           : colorPass(context.device, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, format,
                                       second != VK_FORMAT_UNDEFINED, samples, false, false, false, false,
-                                      {.second = second, .reused = true});
+                                      {.second = second});
         return known;
     }
     [[nodiscard]] const Marking& marking(unsigned samples, bool stencil) {

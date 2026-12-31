@@ -212,6 +212,30 @@ test('ARC-05: adding a native command to each existing stock lowering fails inde
     assert.ok(issues.some(issue => issue.includes('ARC-05') && issue.includes(op)), op);
 });
 
+// Vulkan allows a program only in passes with the dependencies of the pass that it is made for. A picture does not show
+// the fault, and a driver may refuse the draw.
+test('ARC-05: every Vulkan pass that draws only colour has the same dependencies', () => {
+  const makers = 'engine/device/vulkan/graphics.cpp', separate = 'engine/device/vulkan/rhi.cpp'; // The latter draws with its own programs only.
+  const faults = all => [...all].flatMap(([file, text]) => !file.startsWith('engine/device/vulkan/') || file === separate ? [] :
+    text.split('vkCreateRenderPass').slice(0, -1).filter(made => file === makers
+      ? !(/std::array dependencies\{reuse, drawn\};/.test(made) && /dependencyCount = uint32_t\(dependencies\.size\(\)\);/.test(made) ||
+          /auto ready = drawn;\s+if \(readDepth\) \{/.test(made) && /std::array dependencies\{reuse, ready, load,/.test(made) &&
+          /dependencyCount = invalidate \? 7 : split \? 4 : 2;/.test(made)) || !/pDependencies = dependencies\.data\(\);/.test(made)
+      : !/pDepthStencilAttachment = /.test(made)).map(() => file));
+  assert.equal(files.get(makers).split('vkCreateRenderPass').length, 3, 'colorPass and overlayPass');
+  assert.deepEqual(faults(files), [], 'make a pass without depth with colorPass or overlayPass');
+  const changed = (file, from, to) => {
+    const text = files.get(file) ?? '';
+    assert.ok(text.includes(from), from);
+    return faults(new Map(files).set(file, text.replace(from, () => to)));
+  };
+  assert.deepEqual(changed(makers, 'dependencies{reuse, drawn}', 'dependencies{drawn}'), [makers]);
+  assert.deepEqual(changed(makers, 'pDependencies = dependencies.data();\n    return Pass::make(d, "Create Vulkan render pass"',
+    'pDependencies = dependencies.data() + 1;\n    return Pass::make(d, "Create Vulkan render pass"'), [makers]);
+  assert.deepEqual(changed('engine/device/vulkan/scatter.cpp', 'subpass.pDepthStencilAttachment = &z;', ''), ['engine/device/vulkan/scatter.cpp']);
+  assert.deepEqual(faults([['engine/device/vulkan/glow.cpp', 'Pass::make(d, "Glow", vkCreateRenderPass, &info);']]), ['engine/device/vulkan/glow.cpp']);
+});
+
 test('ARC-02/05: only shared submission can publish a view and only the adapter can log a browser warning', () => {
   for (const api of ['webgpu', 'd3d12', 'vulkan']) {
     const path = 'engine/device/' + api + '/transport.cpp';

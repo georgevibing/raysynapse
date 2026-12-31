@@ -131,8 +131,7 @@ struct UpscalePart::State {
         : effects(shared), render(r), displaySize(o), tier(format), camera(cameras), view(shared, programs),
           color(shared.source(scene.color)), motion(shared.source(scene.motion)) {
         const auto d = ctx.device;
-        shows = colorPass(d, VK_FORMAT_UNDEFINED, scene.rest, scene.shown.format, false, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
-                          {.reused = true});
+        shows = colorPass(d, VK_FORMAT_UNDEFINED, scene.rest, scene.shown.format);
         shown = framebuffer(d, shows, scene.shown.extent, std::array{scene.shown.view});
         view.create(compares);
         if (format == UpscaleFormatTier::none)

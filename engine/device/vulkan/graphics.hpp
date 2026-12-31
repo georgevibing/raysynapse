@@ -114,7 +114,6 @@ VkFormat depthFormat(const Context&, DepthProfile = {});
 struct Attachments {
     VkFormat second = hdr;
     bool resume = false; // Load after sampling an earlier pass on the same images.
-    bool reused = false; // Discard after sampling an earlier pass on the same images.
 };
 Pass colorPass(VkDevice device, VkFormat depth, VkImageLayout finalLayout, VkFormat first = output,
                bool dual = false, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool split = false,

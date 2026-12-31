@@ -8,8 +8,7 @@ HdrOutput::HdrOutput(Context& ctx, VkExtent2D size) {
     const auto device = ctx.device;
     constexpr auto layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     color = Image(ctx, size, hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    pass = colorPass(device, VK_FORMAT_UNDEFINED, layout, hdr, false, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
-                     {.reused = true});
+    pass = colorPass(device, VK_FORMAT_UNDEFINED, layout, hdr);
     overlay = overlayPass(device, hdr, layout), clear = overlayPass(device, hdr, layout, VK_SAMPLE_COUNT_1_BIT, true);
     frame = framebuffer(device, pass, size, std::array{color.view});
     over = framebuffer(device, overlay, size, std::array{color.view});
@@ -25,12 +24,10 @@ OutputPass::OutputPass(Context& ctx, EffectContext& shared, const Quality& quali
         focus.create(effects, po::viewSlots);
     layered = overlayPass(d, hdr);
     const auto shows = [&](VkImageLayout layout) {
-        return colorPass(d, VK_FORMAT_UNDEFINED, layout, output, false, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
-                         {.reused = true});
+        return colorPass(d, VK_FORMAT_UNDEFINED, layout, output);
     };
     window = shows(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), target = shows(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    linear = colorPass(d, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, hdr, true, VK_SAMPLE_COUNT_1_BIT,
-                       false, false, false, false, {.reused = true});
+    linear = colorPass(d, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, hdr, true);
 }
 
 float OutputPass::begin(unsigned slot, float hostGain, bool cut, const Effects& settings) {

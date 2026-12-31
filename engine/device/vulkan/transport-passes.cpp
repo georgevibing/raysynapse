@@ -450,7 +450,7 @@ struct TransportPasses::State {
             afterDepth =
                 colorPass(d, depthType, sampled, hdr, true, samples, split, split && lit, readDepth, true);
         const auto shows = [&](VkImageLayout layout) {
-            return colorPass(d, VK_FORMAT_UNDEFINED, layout, output, true, VK_SAMPLE_COUNT_1_BIT, false, false, false, false, {.reused = true});
+            return colorPass(d, VK_FORMAT_UNDEFINED, layout, output, true);
         };
         outputPass = shows(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), feedPass = shows(sampled);
         windowOverlay = overlayPass(d, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), feedOverlay = overlayPass(d, output);
