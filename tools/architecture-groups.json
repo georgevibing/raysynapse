@@ -56,9 +56,9 @@
   },
   {
     "name": "Forward display",
-    "native": "Swapchains, surfaces and presentation are native. Target identity, view order and statistics are shared.",
-    "owner": ["engine/device/passes/forward.hpp", "engine/device/passes/forward-draw.hpp", "engine/device/forward.cpp"],
-    "tests": ["engine/device/tests/passes/forward-tests.cpp", "engine/device/vulkan/tests.cpp", "engine/device/vulkan/window-tests.cpp"],
+    "native": "Swapchains, surfaces, images, uploads and submission are native. The steps of a frame, target identity, view order and statistics are shared.",
+    "owner": ["engine/device/passes/forward.hpp", "engine/device/passes/forward-draw.hpp", "engine/device/passes/forward-device.hpp", "engine/device/forward.cpp"],
+    "tests": ["engine/device/tests/passes/forward-tests.cpp", "engine/device/tests/passes/forward-device-tests.cpp", "engine/device/vulkan/tests.cpp", "engine/device/vulkan/window-tests.cpp"],
     "review": "A change to view order, target identity or when a picture counts as shown.",
     "files": [
       "d3d12/device.cpp", "d3d12/display.cpp", "d3d12/display.hpp",

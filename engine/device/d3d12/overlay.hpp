@@ -33,7 +33,7 @@ class UploadRing {
         }
         if (current == chunks.size()) {
             Chunk next;
-            next.size = std::max<UINT64>(std::bit_ceil(bytes), UINT64(1) << 20);
+            next.size = std::max<UINT64>(std::bit_ceil(bytes), D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
             next.buffer = context.buffer(next.size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
                                          L"Display uploads");
             const D3D12_RANGE none{};

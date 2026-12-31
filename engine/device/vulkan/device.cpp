@@ -2,12 +2,9 @@
 #include "geometry.hpp"
 #include "capture.hpp"
 #include "draws.hpp"
-#include "../passes/forward-draw.hpp"
-#include "../passes/cull.hpp"
+#include "../passes/forward-device.hpp"
 #include "../../render/console.hpp"
 #include "effects.hpp"
-#include "../passes/hud.hpp"
-#include "../passes/submission.hpp"
 #include "pass-timing.hpp"
 #include <algorithm>
 #include <bit>
@@ -15,8 +12,9 @@
 
 namespace engine::gpu {
 namespace fw = passes::forward;
-namespace vk {
 namespace {
+using namespace vk;
+// An image that a view draws to, the window among them.
 struct Target {
     Image color, depth;
     View albedo;
@@ -45,15 +43,11 @@ struct Target {
         frame = framebuffer(context.device, pass, extent, std::array{color.view, depth.view});
     }
 };
-struct Views {
-    std::vector<Target> feeds;
-    Geometry::Bindings monitors;
-};
 static_assert(sizeof(cull::Indexed) == sizeof(VkDrawIndexedIndirectCommand));
 static_assert(offsetof(cull::Indexed, firstInstance) == offsetof(VkDrawIndexedIndirectCommand, firstInstance));
 
 // Whether the graphics card can cull so many draws.
-bool culls(const Context& context, std::size_t draws, const Buffer& instances) {
+bool canCull(const Context& context, std::size_t draws, const Buffer& instances) {
     if (!draws)
         return false;
     const char* reason = nullptr;
@@ -69,296 +63,229 @@ bool culls(const Context& context, std::size_t draws, const Buffer& instances) {
         render::writeLog(render::LogLevel::warning, "Vulkan", reason);
     return !reason;
 }
-} // namespace
-} // namespace vk
 
-struct Device::Impl {
-    vk::Context context;
-    vk::PassTimer timing{context};
-    vk::Geometry geometry;
+} // namespace
+
+// The part of gpu::Device that is Vulkan. See passes/forward-device.hpp for its calls. Each view is a submission, and the next
+// one waits for it.
+struct ForwardAdapter {
+    using Gpu = EffectContext;
+    using Recorder = SceneRecorder<>;
+    using Feed = Target;
+    static constexpr bool together = false, late = false;
+    static constexpr auto numbering = cull::FIRST_INSTANCE_ID;
+
+    Context context;
+    PassTimer timing{context};
+    Geometry geometry;
     Config config;
     const bool offscreen;
     VkFormat depth;
-    vk::Pass display, sample;
-    vk::SetLayout frameLayout;
-    vk::Layout layout;
-    vk::Buffer constants;
-    vk::Sampler wrap;
-    vk::Pool pool;
+    Pass display, sample;
+    Pass composite; // Of a present, with its background.
+    SetLayout frameLayout;
+    Layout layout;
+    Buffer constants;
+    Sampler wrap;
+    Pool pool;
     VkDescriptorSet frame{};
-    std::array<vk::Program, 4> pipelines;
-    std::unique_ptr<vk::Target> window;
-    vk::Views views;
-    vk::Pass composite; // Of a present, with its background.
-    vk::Framebuffer canvas;
-    vk::EffectContext effects; // Of the HUD and the culling.
-    passes::output::HudPass<vk::EffectContext> hud;
-    passes::CullPass<vk::EffectContext> culling; // Config::gpuCulling only.
-    fw::Display forward;
+    std::array<Program, 4> pipelines; // One-sided and two-sided, then both with blending.
+    std::unique_ptr<Target> window;
+    Framebuffer behind; // The window for a HUD.
+    std::vector<Feed> feeds;
+    Geometry::Bindings monitors;
     fw::Lease flight;
+    bool viewed = false; // The open commands have a view.
+    VkCommandBuffer cmd{};
 
-    Impl(render::Scene& scene, const Config& cfg)
-        : context(cfg), geometry(context, scene, cfg), config(cfg), offscreen(!cfg.window && !cfg.vulkanSurface),
-          depth(vk::depthFormat(context)), effects(context, cfg.shaderDirectory) {
+    ForwardAdapter(render::Scene& scene, const Config& cfg)
+        : context(cfg), geometry(context, scene, cfg), config(cfg), offscreen(!cfg.window && !cfg.vulkanSurface), depth(depthFormat(context)) {
         config.vulkanSurface = nullptr;
         const auto d = context.device;
-        display = vk::colorPass(d, depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        sample = vk::colorPass(d, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        composite = vk::overlayPass(d, vk::output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_SAMPLE_COUNT_1_BIT, true);
-        frameLayout =
-            vk::descriptorLayout(d, {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
-                                     {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-                                     {2, VK_DESCRIPTOR_TYPE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT}});
-        layout = vk::pipelineLayout(d, {frameLayout, geometry.materials});
-        pool = vk::descriptorPool(d, 1,
-                                  {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
-                                   {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
-                                   {VK_DESCRIPTOR_TYPE_SAMPLER, 1}});
-        constants = vk::Buffer(context, sizeof(Uniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-        wrap = vk::sampler(d, VK_SAMPLER_ADDRESS_MODE_REPEAT);
-        frame = vk::allocate(d, pool, frameLayout);
-        vk::bindBuffer(d, frame, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, constants);
-        vk::bindBuffer(d, frame, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, geometry.instances);
-        vk::bindSampler(d, frame, 2, wrap);
-        const auto vs = vk::shader(d, cfg.shaderDirectory / "forward-vs.spv");
-        const auto ps = vk::shader(d, cfg.shaderDirectory / "forward-ps.spv");
+        display = colorPass(d, depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        sample = colorPass(d, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        composite = overlayPass(d, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_SAMPLE_COUNT_1_BIT, true);
+        frameLayout = descriptorLayout(d, {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+                                           {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                                           {2, VK_DESCRIPTOR_TYPE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT}});
+        layout = pipelineLayout(d, {frameLayout, geometry.materials});
+        pool = descriptorPool(d, 1, {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1}});
+        constants = Buffer(context, sizeof(Uniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        wrap = sampler(d, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+        frame = allocate(d, pool, frameLayout);
+        bindBuffer(d, frame, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, constants);
+        bindBuffer(d, frame, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, geometry.instances);
+        bindSampler(d, frame, 2, wrap);
+        const auto vs = shader(d, cfg.shaderDirectory / "forward-vs.spv");
+        const auto ps = shader(d, cfg.shaderDirectory / "forward-ps.spv");
         for (unsigned i = 0; i < 4; i++)
-            pipelines[i] = vk::graphics(context, {.pass = display,
-                                            .layout = layout,
-                                            .vs = vs,
-                                            .ps = ps,
-                                            .twoSided = bool(i & 1),
-                                            .blended = bool(i & 2)});
-        if (cfg.gpuCulling) {
-            culling.create(effects, scene, cull::FIRST_INSTANCE_ID, vk::culls(context, scene.draws.size(), geometry.instances));
-            if (const auto* const arguments = culling.arguments())
-                forward.bindArguments(std::bit_cast<uint64_t>(arguments->buffer), culling.argumentBytes(), sizeof(cull::Indexed));
-        }
-        resize(cfg.width, cfg.height, cfg.offscreenClear);
+            pipelines[i] = graphics(context, {.pass = display, .layout = layout, .vs = vs, .ps = ps, .twoSided = bool(i & 1), .blended = bool(i & 2)});
     }
-    ~Impl() {
+
+    [[nodiscard]] EffectContext effects() { return EffectContext(context, config.shaderDirectory); }
+    [[nodiscard]] bool culls(std::size_t draws) const { return canCull(context, draws, geometry.instances); }
+    template<class Handle>
+    [[nodiscard]] static std::uint64_t id(Handle handle) { return std::bit_cast<std::uint64_t>(handle); }
+    [[nodiscard]] static std::uint64_t number(const EffectContext::Buffer& buffer) { return id(buffer.buffer); }
+
+    [[nodiscard]] std::string adapterName() const { return context.properties.deviceName; }
+    [[nodiscard]] TextureStats textureStats() const { return geometry.textures.stats; }
+    [[nodiscard]] unsigned compiling() const noexcept { return 0; }
+    [[nodiscard]] rhi::Extent size() const { return {window->color.extent.width, window->color.extent.height}; }
+    [[nodiscard]] bool mapped() const { return config.materialMaps; }
+    [[nodiscard]] const auto& formats() const { return geometry.textures.formats; }
+    [[nodiscard]] std::size_t materialCount() const { return geometry.maps.size(); }
+    [[nodiscard]] unsigned limit() const {
+        const auto& limits = context.properties.limits;
+        return std::min({limits.maxImageDimension2D, limits.maxFramebufferWidth, limits.maxFramebufferHeight,
+                         limits.maxViewportDimensions[0], limits.maxViewportDimensions[1]});
+    }
+    [[nodiscard]] unsigned firstSkinned() const { return geometry.skin.firstDraw(); }
+    [[nodiscard]] fw::Mesh mesh() const {
+        return {geometry.draws, geometry.runs, {id(geometry.vertices.buffer), geometry.vertexBytes},
+                {id(geometry.indices.buffer), geometry.indexBytes}, id(layout.value)};
+    }
+    [[nodiscard]] fw::Material<Recorder> material(bool blended, unsigned slot, bool monitored) const {
+        const bool twoSided = geometry.twoSided.at(slot) != 0;
+        const VkPipeline program = pipelines[2 * unsigned(blended) + twoSided];
+        const auto table = (monitored ? monitors.sets : geometry.current()).at(slot);
+        return {twoSided, id(program), id(table), {{program, layout}, {frame, table}}};
+    }
+    [[nodiscard]] static EffectContext::Source picture(const EffectContext& effects, const Feed& feed) { return effects.source(feed.color); }
+    [[nodiscard]] EffectContext::Source texture(const EffectContext& effects, unsigned index) const {
+        return effects.source(*geometry.textures.images.at(index).texture);
+    }
+
+    void check() const {}
+    void failed() noexcept {} // The next turn starts its commands again.
+    void finish() noexcept {
         try {
             context.wait();
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s\n", e.what());
         }
     }
-    unsigned maxExtent() const {
-        const auto& limits = context.properties.limits;
-        return std::min({limits.maxImageDimension2D, limits.maxFramebufferWidth, limits.maxFramebufferHeight,
-                         limits.maxViewportDimensions[0], limits.maxViewportDimensions[1]});
-    }
-    void resize(unsigned w, unsigned h, glm::vec4 clear) {
-        validateLighting({.clear = clear});
-        if (!w || !h || w > maxExtent() || h > maxExtent())
+    bool resize(unsigned w, unsigned h, const glm::vec4&) {
+        if (!w || !h || w > limit() || h > limit())
             throw std::invalid_argument("Invalid Vulkan drawable size");
         if (window && w == window->shape.width && h == window->shape.height)
-            return;
+            return false;
         context.wait();
-        auto next = std::make_unique<vk::Target>(context, display, depth, RenderTarget{w, h}, true);
-        auto shown = vk::framebuffer(context.device, composite, {w, h}, std::array{next->color.view});
+        auto next = std::make_unique<Target>(context, display, depth, RenderTarget{w, h}, true);
+        auto shown = framebuffer(context.device, composite, {w, h}, std::array{next->color.view});
         context.resize(w, h);
-        window = std::move(next), canvas = std::move(shown);
-        config.offscreenClear = clear;
-        forward.resized();
+        window = std::move(next), behind = std::move(shown);
+        return true;
     }
-    void targets(std::span<const RenderTarget> targets) {
-        const auto plan = forward.targets(targets, geometry.maps.size(), maxExtent(), config.materialMaps);
-        if (!plan.changed)
-            return;
+    void changeMaps(std::span<const MaterialMap> maps) {
         context.wait();
-        vk::Views next;
-        next.feeds.reserve(targets.size());
-        std::vector<VkImageView> monitors(plan.monitors ? geometry.maps.size() : 0);
-        for (size_t i = 0; i < targets.size(); ++i) {
-            const auto& shape = targets[i];
-            auto& target = next.feeds.emplace_back(context, sample, depth, shape, false);
-            target.identity = plan.images[i];
-            if (shape.material != UINT32_MAX)
-                monitors[shape.material] = target.albedo;
+        if (maps.empty()) {
+            geometry.edited = {};
+            return;
         }
-        if (plan.monitors)
-            next.monitors = geometry.bind(context, nullptr, config, monitors);
-        vk::WaitGuard uploads{context};
-        if (!next.feeds.empty()) {
+        const detail::MapSet plan(geometry.maps.size(), maps);
+        geometry.edited = geometry.bind(context, &plan, config);
+    }
+
+    [[nodiscard]] Feed feed(const RenderTarget& shape) { return {context, sample, depth, shape, false}; }
+    void replace(std::vector<Feed> next, bool monitored) {
+        context.wait();
+        Geometry::Bindings tables;
+        if (monitored) {
+            std::vector<VkImageView> views(geometry.maps.size());
+            for (const auto& target : next)
+                if (target.shape.material != UINT32_MAX)
+                    views[target.shape.material] = target.albedo;
+            tables = geometry.bind(context, nullptr, config, views);
+        }
+        WaitGuard uploads{context};
+        if (!next.empty()) {
             // A monitor can be visible before its first draw. The HUD still
             // requires an explicitly rendered image.
-            const auto cmd = context.begin();
-            for (auto& target : next.feeds) {
-                vk::beginPass(cmd, sample, target.frame, target.color.extent, {0, 0, 0, 1});
-                vkCmdEndRenderPass(cmd);
+            const auto clears = context.begin();
+            for (auto& target : next) {
+                beginPass(clears, sample, target.frame, target.color.extent, {0, 0, 0, 1});
+                vkCmdEndRenderPass(clears);
             }
             uploads.armed = true;
             context.submit();
         }
-        forward.install(plan);
-        views = std::move(next);
+        feeds = std::move(next);
+        monitors = std::move(tables);
         uploads.armed = false;
     }
-    // The queue can accept work and then fail to present it. A minimized
-    // swapchain can also skip presentation while producing a valid capture.
-    template <class Accepted>
-    bool submit(VkImage image, VkExtent2D size, Accepted accepted, fw::Lease* work = nullptr) {
-        const auto shown = context.presented;
-        bool delivered = false;
-        timing.submitChecked(image, size,
-            [&](std::uint64_t, bool returned) {
-                delivered = returned && (!image || offscreen || context.presented != shown);
-                accepted(delivered);
-            },
-            [&] {
-                // A HUD-only rejection cannot release a lost draw's lease.
-                if (work)
-                    work->rejected();
-            });
-        return delivered;
-    }
-    [[nodiscard]] fw::Commands commands() const {
-        const auto* const arguments = culling.arguments();
-        if (!arguments)
-            return {};
-        return {std::bit_cast<uint64_t>(arguments->buffer), culling.selected().commands.size()};
-    }
-    void draw(vk::Target& target, fw::View& view) {
-        const bool displayFrame = &target == window.get();
-        const auto size = target.color.extent;
-        if (view.extent != rhi::Extent{size.width, size.height})
-            throw std::logic_error("Vulkan forward target no longer matches the prepared view");
+
+    bool turn(EffectContext& effects, bool) {
         context.wait();
         const auto lastUse = flight.ticket().serial;
         fw::retire(flight, context.finished(lastUse) ? lastUse : 0);
+        viewed = false;
         effects.begin(0);
-        const auto arguments = [this] { return commands(); };
-        view.cull(arguments, [&] { return culling.prepare(geometry.draws, view.opaque, geometry.skin.firstDraw(), geometry.runs); },
-                  [&] { return culling.survivors(view.uniforms.viewProjection, view.instances, view.opaque); });
-        const auto id = [](auto handle) { return std::bit_cast<uint64_t>(handle); };
-        const auto& materials = view.monitors ? views.monitors.sets : geometry.current();
-        const fw::Mesh mesh{geometry.draws, geometry.runs, {id(geometry.vertices.buffer), geometry.vertexBytes},
-                            {id(geometry.indices.buffer), geometry.indexBytes}, id(layout.value)};
-        fw::Batch batch(view, mesh, &culling.selected(), [&](bool blended, unsigned slot) {
-            const bool side = geometry.twoSided.at(slot) != 0;
-            const VkPipeline program = pipelines[2 * unsigned(blended) + side];
-            return fw::Material<vk::SceneRecorder<>>{side, id(program), id(materials.at(slot)), {{program, layout}, {frame, materials[slot]}}};
-        });
-        batch.bind(flight, {id(constants.buffer), constants.size},
-                   {id(geometry.instances.buffer), geometry.instances.size});
+        return true;
+    }
+    void open(EffectContext& effects) {
+        cmd = timing.begin();
+        effects.open();
+    }
+    [[nodiscard]] fw::Upload<EffectContext> write(EffectContext& effects, const fw::View& view) {
         geometry.upload(view.instances);
         constants.write(&view.uniforms, sizeof(view.uniforms));
-        const bool culled = view.indirect();
-        const auto cmd = timing.begin();
-        effects.open();
-        view.dispatch(arguments, [&] {
-            timing.pass("Cull");
-            vk::EffectContext::Recorder recorder(cmd);
-            culling.record(effects, recorder, view.uniforms.viewProjection, effects.source(geometry.instances), view.instances.size());
-        });
-        timing.pass("Forward");
-        vk::beginPass(cmd, displayFrame ? display : sample, target.frame, size, view.clear);
-        geometry.bindMesh(cmd);
-        const vk::DrawSources sources{.triangles = geometry.indices.buffer, .tested = VkBuffer(culled ? culling.arguments()->buffer : VK_NULL_HANDLE)};
-        vk::SceneRecorder to(context, cmd, sources);
-        batch.record(to, arguments);
-        vkCmdEndRenderPass(cmd);
-        fw::Submission submission(flight);
-        submit(displayFrame ? target.color.image : VK_NULL_HANDLE, size, [&](bool) {
-            submission.accepted(context.submittedSerial());
-            passes::submitted(context.submittedSerial(), effects, culled ? &culling : nullptr);
-            geometry.skin.committed();
-            if (!displayFrame)
-                forward.recorded(view);
-        }, &flight);
-        if (displayFrame)
-            forward.rendered();
+        open(effects);
+        return {{id(constants.buffer), constants.size}, {id(geometry.instances.buffer), geometry.instances.size}, effects.source(geometry.instances)};
     }
-    void present(const Hud& overlay, glm::vec4 clear) {
-        if (config.materialMaps)
-            throw std::logic_error("Display targets require Config::materialMaps = false");
-        validateLighting({.clear = clear});
-        detail::checkHud(overlay.quads(), geometry.textures.formats, forward.drawn());
-        context.wait();
-        const auto size = window->color.extent;
-        effects.begin(0);
-        if (!overlay.empty() && !hud.ready())
-            hud.create(effects, 1);
-        hud.prepare(effects, 0, overlay, {size.width, size.height}, false, 0, geometry.textures.formats, [&](std::uint32_t key) {
-            return effects.source(key & HudQuad::feed ? views.feeds.at(key & ~HudQuad::feed).color : *geometry.textures.images.at(key).texture);
-        });
-        const auto cmd = timing.begin();
-        effects.open();
-        timing.pass(overlay.empty() ? render::ProfileName("Clear") : render::ProfileName("HUD"));
-        vk::EffectContext::Recorder recorder(cmd);
-        hud.record(effects, recorder, {.pass = composite, .frame = canvas, .background = &clear});
-        const bool shown = submit(window->color.image, size, [&](bool delivered) {
-            passes::submitted(context.submittedSerial(), effects, hud);
-            const auto token = forward.submitted(overlay);
-            if (delivered)
-                forward.presented(token);
-            else
-                forward.missed();
-        });
-        if (!shown)
-            forward.rendered();
+    [[nodiscard]] EffectContext::Recorder recorder(EffectContext&, render::ProfileName name) {
+        timing.pass(name);
+        return EffectContext::Recorder(cmd);
+    }
+    [[nodiscard]] EffectContext::Target canvas(const glm::vec4& clear) const { return {.pass = composite, .frame = behind, .background = &clear}; }
+    template<class Record>
+    void pass(Feed* feed, const fw::View& view, const EffectContext::Buffer* arguments, Record record) {
+        const auto& target = feed ? *feed : *window;
+        const auto extent = target.color.extent;
+        if (view.extent != rhi::Extent{extent.width, extent.height})
+            throw std::logic_error("Vulkan forward target no longer matches the prepared view");
+        timing.pass("Forward");
+        beginPass(cmd, feed ? sample : display, target.frame, extent, view.clear);
+        geometry.bindMesh(cmd);
+        const DrawSources sources{.triangles = geometry.indices.buffer, .tested = arguments ? VkBuffer(arguments->buffer) : VK_NULL_HANDLE};
+        SceneRecorder to(context, cmd, sources);
+        record(to);
+        vkCmdEndRenderPass(cmd);
+        viewed = true;
+    }
+
+    [[nodiscard]] fw::Lease& lease() { return flight; }
+    // Without a view the last one keeps its lease, even when the queue refuses a HUD after it.
+    [[nodiscard]] std::span<fw::Lease> leases() { return {&flight, viewed}; }
+    // The queue can accept work and then fail to present it. A minimized
+    // swapchain can also skip presentation while producing a valid capture.
+    template<class Accepted>
+    bool send(bool present, Accepted accepted) {
+        const auto before = context.presented;
+        bool delivered = false;
+        timing.submitChecked(present ? VkImage(window->color.image) : VK_NULL_HANDLE, window->color.extent,
+            [&](std::uint64_t serial, bool returned) {
+                delivered = returned && (!present || offscreen || context.presented != before);
+                accepted(serial);
+                if (viewed)
+                    geometry.skin.committed();
+            },
+            [&] {
+                for (auto& lease : leases())
+                    lease.rejected();
+            });
+        return delivered;
     }
 };
+} // namespace engine::gpu
 
-Device::Device(render::Scene& scene, const Config& config) {
-    initMaps(scene, config.materialMaps);
-    impl_ = std::make_unique<Impl>(scene, config);
-}
-Device::~Device() = default;
-std::string Device::adapter() const {
-    return impl_->context.properties.deviceName;
-}
-TextureStats Device::textureStats() const {
-    return impl_->geometry.textures.stats;
-}
-unsigned Device::compiling() const noexcept {
-    return 0;
-}
-void Device::resize(unsigned w, unsigned h) {
-    impl_->resize(w, h, impl_->config.offscreenClear);
-}
-void Device::resize(unsigned w, unsigned h, glm::vec4 hint) {
-    impl_->resize(w, h, hint);
-}
-void Device::render(const render::FramePacket<>& packet, const Lighting& lighting) {
-    auto& p = *impl_;
-    const auto size = p.window->color.extent;
-    auto view = p.forward.window(packet, lighting, {size.width, size.height}, p.geometry.draws.size(),
-                                 p.culling.enabled());
-    p.draw(*p.window, view);
-}
-void Device::setTargets(std::span<const RenderTarget> targets) {
-    impl_->targets(targets);
-}
-void Device::renderTo(unsigned id, const render::FramePacket<>& packet, const Lighting& lighting) {
-    if (id >= impl_->views.feeds.size())
-        throw std::invalid_argument("Render target out of range");
-    auto& feed = impl_->views.feeds[id];
-    auto view = impl_->forward.target(id, feed.identity, packet, lighting, impl_->geometry.draws.size());
-    impl_->draw(feed, view);
-}
-void Device::present(const Hud& hud, glm::vec4 clear) {
-    impl_->present(hud, clear);
-}
-DisplayStats Device::displayStats() const {
-    return impl_->forward.stats();
-}
-void Device::setMaterialMaps(std::span<const MaterialMap> maps) {
-    prepareMaps(maps);
-    auto& g = impl_->geometry;
-    impl_->context.wait();
-    if (maps.empty())
-        g.edited = {};
-    else {
-        const detail::MapSet plan(g.maps.size(), maps);
-        g.edited = g.bind(impl_->context, &plan, impl_->config);
-    }
-}
+#include "../passes/forward-calls.hpp"
+
+namespace engine::gpu {
 void Device::capture(const std::filesystem::path& path) const {
-    if (!impl_->forward.canCapture())
+    if (!impl_->canCapture())
         throw std::logic_error("Render a frame before Vulkan capture");
-    vk::capture(impl_->context, impl_->window->color, path);
+    vk::capture(impl_->adapter.context, impl_->adapter.window->color, path);
 }
 render::CompressionSupport compressionSupport(const Config& config) {
     auto request = config;

@@ -1137,6 +1137,7 @@ struct Recorded {
         retired.submitted(std::uint64_t(world->frame));
         turn();
     }
+    void submitted() { next(); } // From passes::submitted, for a test whose frames end inside of shared code.
     // Give up its list, with all that the graphics card would have written.
     void abandon() {
         for (auto& [id, item] : world->items) {

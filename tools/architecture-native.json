@@ -47,14 +47,14 @@
     "Context::finished": "GetCompletedValue"
   },
   "engine/device/d3d12/device.cpp": {
-    "Device::Impl::Culling::Culling": "CreateCommandSignature",
-    "Device::Impl::bind": "GetDesc",
-    "Device::Impl::draw": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootShaderResourceView SetGraphicsRootSignature",
-    "Device::Impl::open": "Reset*2",
-    "Device::Impl::renderTo": "ClearRenderTargetView",
-    "Device::Impl::resize": "CreateDepthStencilView",
-    "Device::Impl::setTargets": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
-    "Device::Impl::submit": "GetGPUVirtualAddress Reset*2"
+    "ForwardAdapter::blacken": "ClearRenderTargetView",
+    "ForwardAdapter::culls": "CreateCommandSignature",
+    "ForwardAdapter::open": "Reset*2",
+    "ForwardAdapter::pass": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootShaderResourceView SetGraphicsRootSignature",
+    "ForwardAdapter::replace": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
+    "ForwardAdapter::resize": "CreateDepthStencilView",
+    "ForwardAdapter::turn": "Reset*2",
+    "ForwardAdapter::write": "GetDesc"
   },
   "engine/device/d3d12/diffuse.hpp": {
     "DiffusePass::createHierarchy": "QueryVideoMemoryInfo"
@@ -332,8 +332,8 @@
     "restoreDepth": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/device.cpp": {
-    "Device::Impl::draw": "vkCmdEndRenderPass",
-    "Device::Impl::targets": "vkCmdEndRenderPass",
+    "ForwardAdapter::pass": "vkCmdEndRenderPass",
+    "ForwardAdapter::replace": "vkCmdEndRenderPass",
     "Target::Target": "ref.vkCreateImageView"
   },
   "engine/device/vulkan/diagnostics.cpp": {
@@ -551,17 +551,21 @@
     "engine_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
   },
   "engine/device/webgpu/cull.cpp": {
-    "CullPass::enable": "GetLimits"
+    "CullPass::available": "GetLimits"
   },
   "engine/device/webgpu/cull.hpp": {
     "CullPass::supported": "HasFeature"
   },
   "engine/device/webgpu/device.cpp": {
-    "Device::Impl::Impl": "GetSize",
-    "Device::Impl::encode": "BeginRenderPass CreateCommandEncoder End GetSize*6 OnSubmittedWorkDone SetBindGroup WriteBuffer",
-    "Device::Impl::present": "CreateCommandEncoder CreateView",
-    "Device::Impl::render": "CreateView",
-    "Device::Impl::setTargets": "BeginRenderPass CreateCommandEncoder CreateTexture CreateView*2 End GetLimits"
+    "ForwardAdapter::canvas": "CreateView",
+    "ForwardAdapter::feed": "CreateTexture CreateView*2",
+    "ForwardAdapter::limit": "GetLimits",
+    "ForwardAdapter::mesh": "GetSize*2",
+    "ForwardAdapter::open": "CreateCommandEncoder",
+    "ForwardAdapter::pass": "BeginRenderPass CreateView End SetBindGroup",
+    "ForwardAdapter::replace": "BeginRenderPass CreateCommandEncoder End",
+    "ForwardAdapter::send": "OnSubmittedWorkDone",
+    "ForwardAdapter::write": "GetSize*4 WriteBuffer"
   },
   "engine/device/webgpu/draws.hpp": {
     "SceneRecorder::counted": "DrawIndexedIndirect SetVertexBuffer",

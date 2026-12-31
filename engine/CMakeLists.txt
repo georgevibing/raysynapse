@@ -218,13 +218,15 @@ if(BUILD_TESTING)
                    device/tests/graph/display.cpp device/tests/graph/resolve.cpp device/tests/graph/scatter.cpp
                    device/tests/graph/upscale.cpp)
     target_link_libraries(engine-render-graph-tests PRIVATE engine::render)
-    add_executable(engine-forward-schedule-tests device/tests/passes/forward-tests.cpp)
-    if(TARGET engine-device)
-        target_link_libraries(engine-forward-schedule-tests PRIVATE engine::device)
-    else()
-        target_sources(engine-forward-schedule-tests PRIVATE device/forward.cpp device/lighting.cpp)
-        target_link_libraries(engine-forward-schedule-tests PRIVATE engine::render)
-    endif()
+    foreach(family IN ITEMS forward forward-device)
+        add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
+        if(TARGET engine-device)
+            target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::device)
+        else()
+            target_sources(engine-${family}-schedule-tests PRIVATE device/forward.cpp device/lighting.cpp)
+            target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
+        endif()
+    endforeach()
     add_executable(engine-picture-file-tests device/picture-file.cpp device/tests/picture-file-tests.cpp)
     target_link_libraries(engine-picture-file-tests PRIVATE engine::render)
     add_executable(engine-capture-tool-tests device/capture-tool.cpp device/tests/capture-tool-tests.cpp)
@@ -286,7 +288,7 @@ if(BUILD_TESTING)
     endif()
     foreach(test IN ITEMS engine-rhi-import-tests engine-rhi-compute-tests engine-rhi-graphics-tests
                           engine-rhi-storage-tests ${offscreen} engine-render-graph-tests engine-picture-file-tests engine-capture-tool-tests engine-marker-tests
-                          engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests
+                          engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests engine-forward-device-schedule-tests
                           engine-particle-schedule-tests engine-particle-batch-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests

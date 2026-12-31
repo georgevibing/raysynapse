@@ -47,15 +47,21 @@ test('Direct3D 12 and a browser hand the effects of a view over in one list', ()
 test('A present without a view gives its HUD a turn first and hands it over last', () => {
   // The turn comes before the quads, which go where an earlier frame may still read. Without the last step the rows of new
   // glyphs come again and again, and what a larger HUD replaced never goes away.
-  const presents = {
-    'd3d12/transport.cpp': ['void presentTargets(', 'openCommands(context, slot)', '.begin(UINT(v.cursor))', 'hudPass.prepare(', 'hudPass.record(', 'context.submit(list)', 'passes::submitted(slot.serial, effectContext, hudPass);'],
-    'd3d12/device.cpp': ['void present(', 'open(v, ', 'v.hud.prepare(', 'v.hud.record(', 'context.submit(list)', 'passes::submitted(v.slots[v.cursor].serial, v.effects, v.hud);'],
-    'vulkan/transport-passes.cpp': ['void TransportPasses::present(', 'p.context.wait()', 'effects.begin(0)', 'p.prepareHud(', 'p.hudPass.record(', 'submitChecked(', 'passes::submitted(serial, effects, '],
-    'vulkan/device.cpp': ['void present(', 'context.wait()', 'effects.begin(0)', 'hud.prepare(', 'hud.record(', 'submit(window->color.image', 'passes::submitted(context.submittedSerial(), effects, hud);'],
-    'webgpu/transport.cpp': ['void presentTargets(', 'begin(hudTurn)', 'prepareHud(1, ', 'hudPass.record(', 'ScenePass::submit(', 'passes::submitted(0, effectContext, hudPass);', 'hudTurn ^= 1u'],
-    'webgpu/device.cpp': ['void present(', '.begin(v.turn)', 'v.hud.prepare(', 'v.hud.record(', 'send(encoder)', 'passes::submitted(0, v.effects, v.hud);', 'v.turn ^= 1u'],
-  };
-  for (const [file, steps] of Object.entries(presents)) {
+  const presents = [
+    ['d3d12/transport.cpp', ['void presentTargets(', 'openCommands(context, slot)', '.begin(UINT(v.cursor))', 'hudPass.prepare(', 'hudPass.record(', 'context.submit(list)', 'passes::submitted(slot.serial, effectContext, hudPass);']],
+    ['vulkan/transport-passes.cpp', ['void TransportPasses::present(', 'p.context.wait()', 'effects.begin(0)', 'p.prepareHud(', 'p.hudPass.record(', 'submitChecked(', 'passes::submitted(serial, effects, ']],
+    ['webgpu/transport.cpp', ['void presentTargets(', 'begin(hudTurn)', 'prepareHud(1, ', 'hudPass.record(', 'ScenePass::submit(', 'passes::submitted(0, effectContext, hudPass);', 'hudTurn ^= 1u']],
+    // The forward device has these steps once, and each adapter its turn and its queue.
+    ['passes/forward-device.hpp', ['void present(', 'adapter.turn(effects, true)', 'hud.prepare(', 'adapter.open(effects)', 'hud.record(', 'send(true, ']],
+    ['passes/forward-device.hpp', ['bool send(', 'adapter.send(', 'submission.accepted(serial)', 'passes::submitted(serial, effects, ', '&hud']],
+    ['d3d12/device.cpp', ['bool turn(', 'context.wait(slot.serial)', 'effects.begin(UINT(cursor))']],
+    ['d3d12/device.cpp', ['bool send(', 'context.submit(commands())', 'accepted(serial)', 'cursor = (cursor + 1)']],
+    ['vulkan/device.cpp', ['bool turn(', 'context.wait()', 'effects.begin(0)']],
+    ['vulkan/device.cpp', ['bool send(', 'submitChecked(', 'accepted(serial)']],
+    ['webgpu/device.cpp', ['bool turn(', 'effects.begin(turns)']],
+    ['webgpu/device.cpp', ['bool send(', 'ScenePass::submit(encoder)', 'accepted(++serial)', 'turns ^= 1u']],
+  ];
+  for (const [file, steps] of presents) {
     const text = readFileSync(new URL(`../engine/device/${file}`, import.meta.url), 'utf8').replace(/\/\/[^\n]*/g, '');
     const check = code => {
       let at = code.indexOf(steps[0]);
@@ -74,21 +80,18 @@ test('A present without a view gives its HUD a turn first and hands it over last
   }
 });
 
-test('D3D12 checks actual completion before rewriting either forward upload slot', () => {
+test('D3D12 checks actual completion before it rewrites the uploads of a forward frame', () => {
   const dx = readFileSync(new URL('../engine/device/d3d12/device.cpp', import.meta.url), 'utf8');
   function check(text) {
-    const draw = text.slice(text.indexOf('void submit(const render::FramePacket'), text.indexOf('d3d12::List& open('));
-    const views = text.slice(text.indexOf('d3d12::List& open('), text.indexOf('void release(Views&'));
-    for (const part of [draw, views]) {
-      const prefix = part.slice(0, part.indexOf('slot.stageVertices('));
-      assert.match(prefix, /context\.wait\(slot\.serial\);/);
-      assert.match(prefix, /context\.finished\(slot\.serial\) \? slot\.serial : 0/);
-      assert.match(prefix, /fw::retire\(flight, (completed|context\.finished\(slot\.serial\) \? slot\.serial : 0)\);/);
-    }
+    const turn = text.slice(text.indexOf('bool turn('), text.indexOf('void open(EffectContext'));
+    const prefix = turn.slice(0, turn.indexOf('ring.reset();'));
+    assert.match(prefix, /context\.wait\(slot\.serial\);/);
+    assert.match(prefix, /const auto completed = context\.finished\(slot\.serial\) \? slot\.serial : 0;/);
+    assert.match(prefix, /for \(auto& view : leases\(\)\)\s*fw::retire\(view, completed\);/);
   }
   check(dx);
   assert.throws(() => check(dx.replace('context.finished(slot.serial) ? slot.serial : 0', 'slot.serial')));
-  assert.throws(() => check(dx.replace('fw::retire(flight, completed)', 'fw::retire(flight, slot.serial)')));
+  assert.throws(() => check(dx.replace('fw::retire(view, completed)', 'fw::retire(view, slot.serial)')));
 });
 
 test('Vulkan waits for the last work of a camera before it changes what that reads', () => {

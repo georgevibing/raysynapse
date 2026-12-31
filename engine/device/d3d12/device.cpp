@@ -1,15 +1,12 @@
 #include "../device.hpp"
-#include "../passes/forward-draw.hpp"
-#include "../passes/hud.hpp"
-#include "../passes/submission.hpp"
-#include "draws.hpp"
-#include "slot.hpp"
-#include "geometry.hpp"
-#include "pipeline.hpp"
-#include "overlay.hpp"
-#include "effects.hpp"
-#include "../passes/cull.hpp"
+#include "../passes/forward-device.hpp"
 #include "../passes/stream.hpp"
+#include "draws.hpp"
+#include "effects.hpp"
+#include "geometry.hpp"
+#include "overlay.hpp"
+#include "pipeline.hpp"
+#include "slot.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -18,8 +15,8 @@
 
 namespace engine::gpu {
 namespace fw = passes::forward;
-namespace d3d12 {
 namespace {
+using namespace d3d12;
 enum Root : UINT { FRAME, DRAW, INSTANCES, MATERIAL };
 constexpr auto PRESENT = D3D12_RESOURCE_STATE_PRESENT;
 constexpr auto RENDER = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -35,287 +32,226 @@ ComPtr<ID3D12RootSignature> forwardSignature(ID3D12Device& gpu) {
     const std::array samplers{sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP)};
     return signature(gpu, params, samplers);
 }
+} // namespace
 
-struct Forward {
+// The part of gpu::Device that is Direct3D 12. See passes/forward-device.hpp for its calls. All views of a frame go into one
+// list, which the window sends.
+struct ForwardAdapter {
+    using Gpu = EffectContext;
+    using Recorder = SceneRecorder<>;
+    static constexpr bool together = true, late = false;
+    static constexpr auto numbering = cull::ROOT_ID; // An indirect draw sets the number of its object first.
+    struct Feed {
+        Resource color, depth;
+        RenderTarget shape;
+        rhi::Image identity{};
+        bool defined = false; // Drawn, or cleared to black for a view that samples it.
+    };
+    struct Turn { // One frame in flight.
+        Slot slot;
+        UploadRing ring;
+        std::array<fw::Lease, 4 * maxTargets> leases;
+        unsigned views = 0; // Complete ones in its list.
+    };
+
+    Context context;
+    Display display;
+    Descriptors rtvs, dsv, heap;
+    Resource depth;
+    Geometry geometry;
+    std::vector<render::MaterialMaps> bound;
+    const bool editable; // Config::materialMaps.
+    detail::MapBudget<Bindings, FRAME_COUNT> maps;
+    detail::SkinUpload skin;
     ComPtr<ID3D12RootSignature> root;
-    std::array<Pipeline, 2> opaque, transparent;
+    std::array<d3d12::Pipeline, 4> programs; // One-sided and two-sided, then both with blending.
+    ComPtr<ID3D12CommandSignature> counted; // Sets the number of a draw, then draws.
+    std::filesystem::path shaderDirectory;
+    std::array<Turn, FRAME_COUNT> turns;
+    size_t cursor = 0;
+    bool opened = false;       // The list of this turn takes commands.
+    std::optional<UINT> shown; // The image of the window that it draws to.
+    std::optional<detail::SkinUpload::Revision> staged;
+    unsigned width = 0, height = 0;
+    bool vsync = true;
+    std::vector<Feed> feeds;
+    Descriptors feedColor, feedDepth, monitors;
 
-    void create(Context& context, const std::filesystem::path& directory) {
+    ForwardAdapter(render::Scene& scene, const Config& config)
+        : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
+                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
+          editable(config.materialMaps), skin(scene), shaderDirectory(config.shaderDirectory), vsync(config.vsync) {
+        checkExtent(config.width, config.height);
+        createPrograms();
+        bound = render::bindMaterials(scene);
+        geometry.compression.forceUncompressed = config.forceUncompressedTextures;
+        geometry.upload(context, heap, scene, bound);
+        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT);
+        dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+        display.create(context, static_cast<HWND>(config.window), config.width, config.height);
+    }
+    void createPrograms() {
         root = forwardSignature(*context.gpu.Get());
-        const Shader vs(directory / "forward-vs.dxil"), ps(directory / "forward-ps.dxil");
-        for (size_t side = 0; side < opaque.size(); ++side) {
+        const Shader vs(shaderDirectory / "forward-vs.dxil"), ps(shaderDirectory / "forward-ps.dxil");
+        for (size_t side = 0; side < 2; ++side) {
             auto desc = graphics(root.Get(), vs, ps.code(), side != 0);
             desc.NumRenderTargets = 1;
             desc.RTVFormats[0] = OUTPUT_FORMAT;
-            opaque[side] = build(context, desc);
+            programs[side] = build(context, desc);
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             auto& target = desc.BlendState.RenderTarget[0];
             target.BlendEnable = TRUE;
             target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
             target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-            transparent[side] = build(context, desc);
+            programs[2 + side] = build(context, desc);
         }
     }
-};
 
-} // namespace
-} // namespace d3d12
-
-struct Device::Impl {
-    d3d12::Context context;
-    d3d12::Display display;
-    d3d12::Descriptors rtvs, dsv, heap;
-    d3d12::Resource depth;
-    d3d12::Geometry geometry;
-    std::vector<render::MaterialMaps> originals;
-    detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> maps;
-    detail::SkinUpload skin;
-    d3d12::Forward pipeline;
-    struct Culling { // Config::gpuCulling only.
-        d3d12::EffectContext effects;
-        passes::CullPass<d3d12::EffectContext> pass;
-        d3d12::ComPtr<ID3D12CommandSignature> draws; // Sets the number of a draw, then draws.
-        Culling(d3d12::Context& context, const Config& config, const render::Scene& scene, ID3D12RootSignature& root)
-            : effects(context, config.shaderDirectory) {
-            pass.create(effects, scene, cull::ROOT_ID, true);
-            std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments{};
-            arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
-            arguments[0].Constant = {d3d12::DRAW, 0, 1};
-            arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
-            const D3D12_COMMAND_SIGNATURE_DESC command{sizeof(cull::RootIndexed), UINT(arguments.size()), arguments.data(), 0};
-            d3d12::check(context.gpu->CreateCommandSignature(&command, &root, IID_PPV_ARGS(&draws)), "Create culled draw signature");
-        }
-        [[nodiscard]] ID3D12Resource* arguments() const { return pass.arguments()->resource.Get(); }
-    };
-    std::optional<Culling> culling;
-    std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
-    unsigned width = 0, height = 0;
-    size_t cursor = 0;
-    fw::Display forward;
-    std::array<fw::Lease, d3d12::FRAME_COUNT> flights;
-    glm::vec4 offscreenClear{};
-    bool vsync = true;
-    std::filesystem::path shaderDirectory;
-    std::vector<render::MaterialMaps> bound;
-
-    // Optional multi-view display. Absent until setTargets or present.
-    struct Feed {
-        d3d12::Resource color, depth;
-        RenderTarget shape;
-        rhi::Image identity{};
-        bool defined = false; // Drawn, or cleared to black for a view that samples it.
-    };
-    struct Views {
-        d3d12::EffectContext effects; // Of the HUD.
-        passes::output::HudPass<d3d12::EffectContext> hud;
-        std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
-        std::array<d3d12::UploadRing, d3d12::FRAME_COUNT> rings;
-        std::vector<Feed> feeds;
-        d3d12::Descriptors rtv, dsv, monitor;
-        std::array<std::array<fw::Lease, 4 * maxTargets>, d3d12::FRAME_COUNT> flights;
-        std::optional<detail::SkinUpload::Revision> stagedSkin;
-        unsigned recordings = 0;
-        bool open = false;
-        size_t cursor = 0;
-        Views(d3d12::Context& context, const std::filesystem::path& shaders) : effects(context, shaders) { hud.create(effects, 1); }
-    };
-    std::unique_ptr<Views> views;
-
-    Impl(render::Scene& scene, const Config& config) : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
-                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
-          skin(scene) {
-        d3d12::checkExtent(config.width, config.height);
-        vsync = config.vsync;
-        shaderDirectory = config.shaderDirectory;
-        pipeline.create(context, config.shaderDirectory);
-        if (config.gpuCulling) {
-            culling.emplace(context, config, scene, *pipeline.root.Get());
-            forward.bindArguments(reinterpret_cast<uintptr_t>(culling->arguments()), culling->pass.argumentBytes(), sizeof(cull::RootIndexed));
-        }
-        auto bindings = render::bindMaterials(scene);
-        geometry.compression.forceUncompressed = config.forceUncompressedTextures;
-        geometry.upload(context, heap, scene, bindings);
-        bound = bindings;
-        if (config.materialMaps)
-            originals = std::move(bindings);
-        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, d3d12::FRAME_COUNT);
-        dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
-        display.create(context, static_cast<HWND>(config.window), config.width, config.height);
-        resize(config.width, config.height, config.offscreenClear);
+    [[nodiscard]] EffectContext effects() { return EffectContext(context, shaderDirectory); }
+    [[nodiscard]] bool culls(size_t) {
+        std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments{};
+        arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+        arguments[0].Constant = {DRAW, 0, 1};
+        arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+        const D3D12_COMMAND_SIGNATURE_DESC command{sizeof(cull::RootIndexed), UINT(arguments.size()), arguments.data(), 0};
+        d3d12::check(context.gpu->CreateCommandSignature(&command, root.Get(), IID_PPV_ARGS(&counted)), "Create culled draw signature");
+        return true;
     }
+    [[nodiscard]] static std::uint64_t number(const EffectContext::Buffer& buffer) { return id(buffer.resource.Get()); }
+    [[nodiscard]] static std::uint64_t id(const void* native) { return reinterpret_cast<std::uintptr_t>(native); }
 
-    ~Impl() {
-        // Wait while every referenced allocation is still alive.
+    [[nodiscard]] std::string adapterName() const { return context.name; }
+    [[nodiscard]] TextureStats textureStats() const { return geometry.textureStats(); }
+    [[nodiscard]] unsigned compiling() const noexcept { return 0; } // Pipelines are compiled before the constructor returns.
+    [[nodiscard]] rhi::Extent size() const { return {width, height}; }
+    [[nodiscard]] bool mapped() const { return editable; }
+    [[nodiscard]] auto formats() const { return geometry.formats(); }
+    [[nodiscard]] size_t materialCount() const { return geometry.materialOffset.size(); }
+    [[nodiscard]] static unsigned limit() { return D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION; }
+    [[nodiscard]] unsigned firstSkinned() const { return skin.firstDraw(); }
+    [[nodiscard]] fw::Mesh mesh() const {
+        return {geometry.draws, geometry.instanceRuns, {id(geometry.vertices.Get()), geometry.vbv.SizeInBytes},
+                {id(geometry.indices.Get()), geometry.ibv.SizeInBytes}, id(root.Get())};
+    }
+    [[nodiscard]] const Descriptors& tables(bool monitored) const {
+        const auto* const edited = maps.active();
+        return monitored ? monitors : edited ? edited->heap : heap;
+    }
+    [[nodiscard]] fw::Material<Recorder> material(bool blended, unsigned slot, bool monitored) const {
+        const bool twoSided = geometry.twoSided.at(slot);
+        auto* const program = programs[2 * blended + twoSided].Get();
+        const auto table = tables(monitored).gpu(geometry.materialOffset.at(slot));
+        return {twoSided, id(program), table.ptr, {{program}, {table}}};
+    }
+    [[nodiscard]] static EffectContext::Source picture(const EffectContext&, const Feed& feed) { return {feed.color, DXGI_FORMAT_R8G8B8A8_UNORM}; }
+    [[nodiscard]] EffectContext::Source texture(const EffectContext&, unsigned index) const { return {geometry.textures.at(index)}; }
+
+    // After a failure, slot serials may no longer cover the work that uses their memory.
+    void check() const {
+        if (maps.failed())
+            throw std::logic_error("Recreate the device after a failed submission");
+    }
+    void finish() noexcept {
         try {
             context.drain();
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s\n", e.what());
         }
     }
-
-    void resize(unsigned w, unsigned h, glm::vec4 hint) {
-        requireUsable();
-        validateLighting({.clear = hint});
+    bool resize(unsigned w, unsigned h, const glm::vec4& hint) {
         if (w == width && h == height)
-            return;
-        const D3D12_CLEAR_VALUE preferred{d3d12::OUTPUT_FORMAT, {{hint.x, hint.y, hint.z, hint.w}}};
+            return false;
+        const D3D12_CLEAR_VALUE preferred{OUTPUT_FORMAT, {{hint.x, hint.y, hint.z, hint.w}}};
         display.resize(context, rtvs, w, h, &preferred);
-        offscreenClear = hint;
-        forward.resized();
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = d3d12::DEPTH_FORMAT;
-        clear.DepthStencil = {1, 0};
-        depth =
-            context.create(d3d12::imageDesc(w, h, clear.Format, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL),
-                           D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"View depth", &clear);
+        depth = depthImage(w, h, L"View depth");
         context.gpu->CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
         width = w;
         height = h;
         context.diagnostics();
+        return true;
+    }
+    [[nodiscard]] Resource depthImage(unsigned w, unsigned h, std::wstring_view label) const {
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = DEPTH_FORMAT;
+        clear.DepthStencil = {1, 0};
+        return context.create(imageDesc(w, h, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                              D3D12_HEAP_TYPE_DEFAULT, label, &clear);
+    }
+    void changeMaps(std::span<const MaterialMap> changed) {
+        if (changed.empty())
+            return maps.reset();
+        const detail::MapSet plan(bound.size(), changed);
+        const auto charge = measureMaps(*context.gpu.Get(), plan, 0, geometry.compression);
+        maps.replace(charge, [&](auto spare) { return geometry.replacePlanned(context, bound, plan, 0, std::move(spare)); });
     }
 
-    // After a failure, slot serials may no longer cover the work that uses their memory.
-    void requireUsable() const {
-        if (maps.failed())
-            throw std::logic_error("Recreate the device after a failed submission");
+    // Contents stay undefined until a view, which clears before any draw or sample.
+    [[nodiscard]] Feed feed(const RenderTarget& shape) const {
+        const auto& hint = shape.clearHint;
+        const D3D12_CLEAR_VALUE preferred{OUTPUT_FORMAT, {{hint.x, hint.y, hint.z, hint.w}}};
+        return {context.create(imageDesc(shape.width, shape.height, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
+                               SAMPLED, D3D12_HEAP_TYPE_DEFAULT, L"Display target", &preferred),
+                depthImage(shape.width, shape.height, L"Display target depth"), shape};
+    }
+    void replace(std::vector<Feed> next, bool monitored) {
+        auto& gpu = *context.gpu.Get();
+        Descriptors rtv, newDsv, monitor;
+        if (const auto n = UINT(next.size())) {
+            rtv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, n);
+            newDsv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, n);
+            const D3D12_RENDER_TARGET_VIEW_DESC target{.Format = OUTPUT_FORMAT, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
+            for (UINT i = 0; i < n; ++i) {
+                gpu.CreateRenderTargetView(next[i].color.Get(), &target, rtv.cpu(i));
+                gpu.CreateDepthStencilView(next[i].depth.Get(), nullptr, newDsv.cpu(i));
+            }
+        }
+        // Monitor table: the same layout as the scene heap with feeds as albedo.
+        if (monitored) {
+            const auto& offsets = geometry.materialOffset;
+            monitor.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, offsets.back() + 3);
+            const auto albedo = feedView(true);
+            for (UINT m = 0; m < offsets.size(); ++m)
+                for (UINT j = 0; j < 3; ++j) {
+                    const auto slot = monitor.cpu(offsets[m] + j);
+                    const auto feed = std::ranges::find(next, m, [](const Feed& each) { return each.shape.material; });
+                    if (j == 0 && feed != next.end())
+                        gpu.CreateShaderResourceView(feed->color.Get(), &albedo, slot);
+                    else
+                        gpu.CreateShaderResourceView(geometry.textures.at(bound[m][j]).Get(), nullptr, slot);
+                }
+        }
+        // A configuration change, like resize: retire every frame that can read the old set.
+        context.drain();
+        feeds = std::move(next);
+        feedColor = std::move(rtv);
+        feedDepth = std::move(newDsv);
+        monitors = std::move(monitor);
+        context.diagnostics();
     }
 
-    [[nodiscard]] fw::Commands commands() const {
-        if (!culling)
-            return {};
-        return {reinterpret_cast<uintptr_t>(culling->arguments()), culling->pass.selected().commands.size()};
-    }
-
-    auto prepare(fw::View& view, const d3d12::Descriptors& active) {
-        const auto id = [](const auto& native) { return reinterpret_cast<std::uintptr_t>(native.Get()); };
-        const fw::Mesh mesh{geometry.draws, geometry.instanceRuns, {id(geometry.vertices), geometry.vbv.SizeInBytes},
-                            {id(geometry.indices), geometry.ibv.SizeInBytes}, id(pipeline.root)};
-        return fw::Batch(view, mesh, culling ? &culling->pass.selected() : nullptr, [this, &active, id](bool blended, unsigned material) {
-            const bool side = geometry.twoSided.at(material) != 0;
-            const auto& states = blended ? pipeline.transparent : pipeline.opaque;
-            const auto maps = active.gpu(geometry.materialOffset.at(material));
-            return fw::Material<d3d12::SceneRecorder<>>{side, id(states[side]), maps.ptr, {{states[side].Get()}, {maps}}};
-        });
-    }
-
-    static void bind(auto& batch, fw::Lease& lease, ID3D12Resource& buffer, UINT64 offset) {
-        const auto object = reinterpret_cast<std::uintptr_t>(&buffer);
-        const auto bytes = buffer.GetDesc().Width;
-        batch.bind(lease, {object, bytes, offset}, {object, bytes, offset + sizeof(Uniforms)});
-    }
-
-    // Both output paths share a root layout. Each view consumes the upload
-    // owned by its native flight slot.
-    void draw(fw::View& view, auto& batch, d3d12::List& list, const d3d12::Descriptors& active,
-              D3D12_GPU_VIRTUAL_ADDRESS base, D3D12_CPU_DESCRIPTOR_HANDLE color, D3D12_CPU_DESCRIPTOR_HANDLE z) {
-        d3d12::viewport(list, view.extent.width, view.extent.height);
-        list.OMSetRenderTargets(1, &color, FALSE, &z);
-        list.ClearRenderTargetView(color, &view.clear.x, 0, nullptr);
-        list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
-        ID3D12DescriptorHeap* heaps[] = {active.get()};
-        list.SetDescriptorHeaps(1, heaps);
-        list.SetGraphicsRootSignature(pipeline.root.Get());
-        list.SetGraphicsRootConstantBufferView(d3d12::FRAME, base);
-        list.SetGraphicsRootShaderResourceView(d3d12::INSTANCES, base + sizeof(view.uniforms));
-        geometry.bind(list);
-        d3d12::DrawSources sources{.object = d3d12::DRAW, .materials = d3d12::MATERIAL, .slot = geometry.NUMBERS,
-                                   .triangles = geometry.ibv, .numbers = geometry.numbersView};
-        if (culling)
-            sources.tested = {culling->draws.Get(), culling->arguments(), sizeof(cull::RootIndexed)};
-        d3d12::Carried nothing;
-        d3d12::SceneRecorder to(list, sources, nothing);
-        batch.record(to, [&] { return commands(); });
-    }
-
-    // Slot::begin and the display ring allocate exactly the requested instance
-    // span (plus uniforms). Reuse the first skin upload for all views on a list.
-    auto uploads(std::span<const render::Instance> values, std::size_t draws, bool skipSkin = false) const {
-        return passes::stream::Frame(skin, values, draws, geometry.vbv.SizeInBytes, values.size_bytes(), skipSkin);
-    }
-
-    void submit(const render::FramePacket<>& packet, const Lighting& lighting) {
-        requireUsable();
-        if (views && views->open)
-            throw std::logic_error("Present the recorded views before rendering to the window");
-        auto view = forward.window(packet, lighting, {width, height}, geometry.draws.size(), culling.has_value());
-        view.cull([&] { return commands(); },
-                  [&] { return culling->pass.prepare(geometry.draws, view.opaque, skin.firstDraw(), geometry.instanceRuns); },
-                  [&] { return culling->pass.survivors(view.uniforms.viewProjection, view.instances, view.opaque); });
-        auto& slot = slots[cursor];
-        const auto* current = maps.active();
-        const auto& active = current ? current->heap : heap;
-        const bool culled = view.indirect();
-        auto work = prepare(view, active);
-        const auto batch = uploads(view.instances, geometry.draws.size());
-        auto& flight = flights[cursor];
-        context.wait(slot.serial);
-        fw::retire(flight, context.finished(slot.serial) ? slot.serial : 0);
-        slot.stageVertices(context, skin, batch.skin);
-        auto& list = slot.begin(context, view.uniforms, batch.instances);
-        try {
-            bind(work, flight, *slot.upload.Get(), 0);
-            const auto base = slot.upload->GetGPUVirtualAddress();
-            slot.updateVertices(list, geometry, batch.skin);
-            view.dispatch([&] { return commands(); }, [&] {
-                auto& effects = culling->effects;
-                effects.begin(UINT(cursor)), effects.open();
-                d3d12::EffectContext::Recorder recorder(list, effects);
-                culling->pass.record(effects, recorder, view.uniforms.viewProjection,
-                                     {slot.upload, DXGI_FORMAT_UNKNOWN, sizeof(view.uniforms)}, view.instances.size());
-            });
-            const auto index = display.acquire();
-            auto& target = display.surface(index);
-            d3d12::transition(list, target, d3d12::PRESENT, d3d12::RENDER);
-            draw(view, work, list, active, base, rtvs.cpu(index), dsv.cpu(0));
-            d3d12::transition(list, target, d3d12::RENDER, d3d12::PRESENT);
-        } catch (...) {
-            // Nothing from this list has reached the queue. An open list
-            // prevents its allocator from being reset on the next attempt.
+    [[nodiscard]] List& commands() { return *turns[cursor].slot.list.Get(); }
+    bool turn(EffectContext& effects, bool) {
+        auto& [slot, ring, all, views] = turns[cursor];
+        if (opened && views)
+            return true; // The views of a frame share its list.
+        if (opened) {    // A view that failed left it. An open list keeps its allocator from being reset.
             slot.list.Reset();
             slot.allocator.Reset();
-            (void)flight.abandon();
-            throw;
+            opened = false, shown.reset(), staged.reset();
         }
-        try {
-            fw::Submission submission(flight);
-            if (maps.pending()) {
-                slot.serial = context.submit(*current->batch->list.Get());
-            }
-            slot.serial = context.submit(list);
-            submission.accepted(slot.serial);
-            if (culled)
-                passes::submitted(slot.serial, culling->effects, culling->pass);
-            if (!originals.empty())
-                maps.submitted(cursor);
-        } catch (...) {
-            maps.fail();
-            throw;
-        }
-        skin.committed();
-        cursor = (cursor + 1) % slots.size();
-        display.present(context, vsync);
-        context.diagnostics();
-        forward.rendered();
-    }
-
-    Views& ensureViews() {
-        if (!originals.empty())
-            throw std::logic_error("Display targets require Config::materialMaps = false");
-        if (!views)
-            views = std::make_unique<Views>(context, shaderDirectory);
-        return *views;
-    }
-
-    // One command list per displayed frame. Its slot fence is waited here only.
-    d3d12::List& open(Views& v, const detail::SkinUpload::Ranges& changes) {
-        auto& slot = v.slots[v.cursor];
-        if (v.open)
-            return *slot.list.Get();
         context.wait(slot.serial);
         const auto completed = context.finished(slot.serial) ? slot.serial : 0;
-        for (auto& flight : v.flights[v.cursor])
-            fw::retire(flight, completed);
-        v.effects.begin(UINT(v.cursor));
+        for (auto& view : leases())
+            fw::retire(view, completed);
+        views = 0;
+        ring.reset();
+        effects.begin(UINT(cursor));
+        return true;
+    }
+    void open(EffectContext& effects, const detail::SkinUpload::Ranges& changes = {}) {
+        if (opened)
+            return;
+        auto& slot = turns[cursor].slot;
         slot.stageVertices(context, skin, changes);
         if (!slot.allocator) {
             auto next = context.allocator();
@@ -325,234 +261,118 @@ struct Device::Impl {
             d3d12::check(slot.allocator->Reset(), "Reset display allocator");
             d3d12::check(slot.list->Reset(slot.allocator.Get(), nullptr), "Reset display commands");
         }
-        v.recordings = 0;
-        v.rings[v.cursor].reset();
-        v.effects.open();
-        v.open = true;
+        effects.open();
+        opened = true;
         // All views in this list read the first recorded tail.
         if (slot.updateVertices(*slot.list.Get(), geometry, changes))
-            v.stagedSkin = skin.recorded();
-        return *slot.list.Get();
+            staged = skin.recorded();
     }
-
-    void release(Views& v) {
-        v.feeds.clear();
-        v.monitor = {};
-        v.hud.forget();
-    }
-
-    void setTargets(std::span<const RenderTarget> list) {
-        using namespace d3d12;
-        requireUsable();
-        const auto replacement = forward.targets(list, geometry.materialOffset.size(),
-                                                 D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, !originals.empty());
-        if (views && views->open)
-            throw std::logic_error("Present the recorded views before changing targets");
-        if (!replacement.changed)
-            return;
-        if (list.empty()) {
-            if (views && !views->feeds.empty()) {
-                context.drain();
-                release(*views);
-            }
-            forward.install(replacement);
-            return;
-        }
-        auto& v = ensureViews();
-        // Allocate the replacement first. A failure leaves the current set intact.
-        const auto n = static_cast<UINT>(list.size());
-        std::vector<Feed> next(n);
-        D3D12_CLEAR_VALUE depthClear{};
-        depthClear.Format = DEPTH_FORMAT;
-        depthClear.DepthStencil = {1, 0};
-        for (UINT i = 0; i < n; ++i) {
-            const UINT w = list[i].width, h = list[i].height;
-            const auto& hint = list[i].clearHint;
-            const D3D12_CLEAR_VALUE preferred{OUTPUT_FORMAT, {{hint.x, hint.y, hint.z, hint.w}}};
-            next[i].shape = list[i];
-            next[i].identity = replacement.images[i];
-            // Contents stay undefined until renderTo(), which clears before any draw or sample.
-            next[i].color = context.create(
-                imageDesc(w, h, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
-                SAMPLED, D3D12_HEAP_TYPE_DEFAULT, L"Display target", &preferred);
-            next[i].depth =
-                context.create(imageDesc(w, h, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL),
-                               D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT,
-                               L"Display target depth", &depthClear);
-        }
-        auto& gpu = *context.gpu.Get();
-        Descriptors rtv, newDsv, monitor;
-        rtv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, n);
-        newDsv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, n);
-        D3D12_RENDER_TARGET_VIEW_DESC target{};
-        target.Format = OUTPUT_FORMAT;
-        target.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-        for (UINT i = 0; i < n; ++i) {
-            gpu.CreateRenderTargetView(next[i].color.Get(), &target, rtv.cpu(i));
-            gpu.CreateDepthStencilView(next[i].depth.Get(), nullptr, newDsv.cpu(i));
-        }
-        // Monitor table: the same layout as the scene heap with feeds as albedo.
-        if (replacement.monitors) {
-            const auto& offsets = geometry.materialOffset;
-            monitor.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, offsets.back() + 3);
-            const auto albedo = feedView(true);
-            for (UINT m = 0; m < offsets.size(); ++m)
-                for (UINT j = 0; j < 3; ++j) {
-                    const auto slot = monitor.cpu(offsets[m] + j);
-                    const auto feed = std::ranges::find(list, m, &RenderTarget::material);
-                    if (j == 0 && feed != list.end())
-                        gpu.CreateShaderResourceView(next[feed - list.begin()].color.Get(), &albedo, slot);
-                    else
-                        gpu.CreateShaderResourceView(geometry.textures.at(bound[m][j]).Get(), nullptr, slot);
-                }
-        }
-        // A configuration change, like resize: retire every frame that can read the old set.
-        context.drain();
-        v.feeds = std::move(next);
-        v.rtv = std::move(rtv);
-        v.dsv = std::move(newDsv);
-        v.monitor = std::move(monitor);
-        v.hud.forget();
-        forward.install(replacement);
-        context.diagnostics();
-    }
-
-    void renderTo(unsigned id, const render::FramePacket<>& packet, const Lighting& lighting) {
-        using namespace d3d12;
-        requireUsable();
-        if (!views || id >= views->feeds.size())
-            throw std::invalid_argument("Render target out of range");
-        auto& v = *views;
-        auto& feed = v.feeds[id];
-        auto view = forward.target(id, feed.identity, packet, lighting, geometry.draws.size());
-        const auto& active = view.monitors ? v.monitor : heap;
-        auto work = prepare(view, active);
-        const auto batch = uploads(view.instances, geometry.draws.size(), v.open);
-        auto& list = open(v, batch.skin);
-        const auto upload = v.rings[v.cursor].allocate(context, sizeof(view.uniforms) + batch.instances.size_bytes());
-        bind(work, v.flights[v.cursor].at(v.recordings), *upload.buffer, upload.offset);
-        std::memcpy(upload.cpu, &view.uniforms, sizeof(view.uniforms));
+    [[nodiscard]] fw::Upload<EffectContext> write(EffectContext& effects, const fw::View& view) {
+        const passes::stream::Frame batch(skin, view.instances, geometry.draws.size(), geometry.vbv.SizeInBytes, view.instances.size_bytes(), opened);
+        open(effects, batch.skin);
+        const auto place = turns[cursor].ring.allocate(context, sizeof(view.uniforms) + batch.instances.size_bytes());
+        std::memcpy(place.cpu, &view.uniforms, sizeof(view.uniforms));
         if (!batch.instances.empty())
-            std::memcpy(upload.cpu + sizeof(view.uniforms), batch.instances.data(), batch.instances.size_bytes());
-        if (view.monitors) {
-            // Monitors stay black until drawn. Drawing them first avoids this one-time clear.
-            constexpr float black[4]{0, 0, 0, 1};
-            for (UINT i = 0; i < v.feeds.size(); ++i) {
-                auto& source = v.feeds[i];
-                if (source.defined || source.shape.material == UINT32_MAX)
-                    continue;
-                transition(list, *source.color.Get(), SAMPLED, RENDER);
-                list.ClearRenderTargetView(v.rtv.cpu(i), black, 0, nullptr);
-                transition(list, *source.color.Get(), RENDER, SAMPLED);
-                source.defined = true;
-            }
+            std::memcpy(place.cpu + sizeof(view.uniforms), batch.instances.data(), batch.instances.size_bytes());
+        const auto object = id(place.buffer), bytes = place.buffer->GetDesc().Width, rows = place.offset + sizeof(view.uniforms);
+        frame = place.gpu;
+        return {{object, bytes, place.offset}, {object, bytes, rows}, {place.buffer, DXGI_FORMAT_UNKNOWN, rows}};
+    }
+    [[nodiscard]] EffectContext::Recorder recorder(EffectContext& effects, render::ProfileName) { return {commands(), effects}; }
+
+    [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE window() {
+        shown = display.acquire();
+        transition(commands(), display.surface(*shown), PRESENT, RENDER);
+        return rtvs.cpu(*shown);
+    }
+    [[nodiscard]] EffectContext::Target canvas(const glm::vec4& clear) { return {.view = window(), .background = &clear}; }
+    // Monitors stay black until drawn. Drawing them first avoids this one-time clear.
+    void blacken() {
+        constexpr float black[4]{0, 0, 0, 1};
+        for (UINT i = 0; i < feeds.size(); ++i) {
+            auto& source = feeds[i];
+            if (source.defined || source.shape.material == UINT32_MAX)
+                continue;
+            transition(commands(), *source.color.Get(), SAMPLED, RENDER);
+            commands().ClearRenderTargetView(feedColor.cpu(i), black, 0, nullptr);
+            transition(commands(), *source.color.Get(), RENDER, SAMPLED);
         }
-        auto& image = *feed.color.Get();
-        transition(list, image, SAMPLED, RENDER);
-        draw(view, work, list, active, upload.gpu, v.rtv.cpu(id), v.dsv.cpu(id));
-        ++v.recordings;
-        feed.defined = true;
-        transition(list, image, RENDER, SAMPLED);
-        forward.recorded(view);
+    }
+    template<class Record>
+    void pass(Feed* feed, const fw::View& view, const EffectContext::Buffer* arguments, Record record) {
+        auto& list = commands();
+        if (view.monitors)
+            blacken();
+        const auto index = feed ? UINT(feed - feeds.data()) : 0;
+        if (feed)
+            transition(list, *feed->color.Get(), SAMPLED, RENDER);
+        const auto color = feed ? feedColor.cpu(index) : window(), z = feed ? feedDepth.cpu(index) : dsv.cpu(0);
+        viewport(list, view.extent.width, view.extent.height);
+        list.OMSetRenderTargets(1, &color, FALSE, &z);
+        list.ClearRenderTargetView(color, &view.clear.x, 0, nullptr);
+        list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+        ID3D12DescriptorHeap* heaps[] = {tables(view.monitors).get()};
+        list.SetDescriptorHeaps(1, heaps);
+        list.SetGraphicsRootSignature(root.Get());
+        list.SetGraphicsRootConstantBufferView(FRAME, frame);
+        list.SetGraphicsRootShaderResourceView(INSTANCES, frame + sizeof(view.uniforms));
+        geometry.bind(list);
+        DrawSources sources{.object = DRAW, .materials = MATERIAL, .slot = geometry.NUMBERS, .triangles = geometry.ibv, .numbers = geometry.numbersView};
+        if (arguments)
+            sources.tested = {counted.Get(), arguments->resource.Get(), sizeof(cull::RootIndexed)};
+        Carried nothing;
+        SceneRecorder to(list, sources, nothing);
+        record(to);
+        if (feed)
+            transition(list, *feed->color.Get(), RENDER, SAMPLED);
+        for (auto& source : feeds) // Now, because a list without a complete view never runs.
+            source.defined |= &source == feed || (view.monitors && source.shape.material != UINT32_MAX);
+        ++turns[cursor].views;
     }
 
-    void present(const Hud& hud, glm::vec4 clear) {
-        using namespace d3d12;
-        requireUsable();
-        // Validation failures record nothing, so the caller can correct the input and retry.
-        validateLighting({.clear = clear});
-        auto& v = ensureViews();
-        detail::checkHud(hud.quads(), geometry.formats(), forward.drawn());
-        // Past this point a failure can leave partial commands or work without a fence value.
+    [[nodiscard]] fw::Lease& lease() { return turns[cursor].leases.at(turns[cursor].views); }
+    [[nodiscard]] std::span<fw::Lease> leases() { return std::span(turns[cursor].leases).first(turns[cursor].views); }
+    template<class Accepted>
+    bool send(bool, Accepted accepted) {
+        auto& serial = turns[cursor].slot.serial;
+        // Past this point a failure can leave work without a fence value.
         try {
-            auto& list = open(v, uploads({}, 0, v.open).skin);
-            v.hud.prepare(v.effects, 0, hud, {width, height}, false, 0, geometry.formats(), [&](std::uint32_t key) -> EffectContext::Source {
-                if (key & HudQuad::feed)
-                    return {v.feeds.at(key & ~HudQuad::feed).color, DXGI_FORMAT_R8G8B8A8_UNORM};
-                return {geometry.textures.at(key)};
-            });
-            const auto index = display.acquire();
-            auto& target = display.surface(index);
-            transition(list, target, PRESENT, RENDER);
-            EffectContext::Recorder recorder(list, v.effects);
-            v.hud.record(v.effects, recorder, {.view = rtvs.cpu(index), .background = &clear});
-            transition(list, target, RENDER, PRESENT);
-            v.open = false;
-            const auto imports = std::span(v.flights[v.cursor]).first(v.recordings);
-            fw::Submission submission(imports);
-            v.slots[v.cursor].serial = context.submit(list);
-            submission.accepted(v.slots[v.cursor].serial);
-            passes::submitted(v.slots[v.cursor].serial, v.effects, v.hud);
-            if (v.stagedSkin) {
-                skin.committed(*v.stagedSkin);
-                v.stagedSkin.reset();
-            }
-            const auto stats = forward.submitted(hud);
-            v.cursor = (v.cursor + 1) % v.slots.size();
-            display.present(context, vsync);
-            context.diagnostics();
-            forward.presented(stats);
+            transition(commands(), display.surface(*std::exchange(shown, {})), RENDER, PRESENT);
+            if (maps.pending())
+                serial = context.submit(*maps.active()->batch->list.Get());
+            serial = context.submit(commands());
+            opened = false;
+            accepted(serial);
+            if (editable)
+                maps.submitted(cursor);
         } catch (...) {
             maps.fail();
             throw;
         }
+        if (staged)
+            skin.committed(*std::exchange(staged, {}));
+        cursor = (cursor + 1) % turns.size();
+        display.present(context, vsync);
+        context.diagnostics();
+        return true;
     }
-};
+    // The views of this frame are lost once a HUD has begun to draw after them.
+    void failed() noexcept {
+        if (shown && turns[cursor].views)
+            maps.fail();
+    }
 
-Device::Device(render::Scene& scene, const Config& config) {
-    // Reject a missing build capability before bindMaterials can append fallbacks.
-    initMaps(scene, config.materialMaps);
-    impl_ = std::make_unique<Impl>(scene, config);
-}
-Device::~Device() = default;
-std::string Device::adapter() const {
-    return impl_->context.name;
-}
-TextureStats Device::textureStats() const {
-    return impl_->geometry.textureStats();
-}
-unsigned Device::compiling() const noexcept {
-    return 0; // Pipelines are compiled before the constructor returns.
-}
-void Device::resize(unsigned width, unsigned height) {
-    impl_->resize(width, height, impl_->offscreenClear);
-}
-void Device::resize(unsigned width, unsigned height, glm::vec4 offscreenClear) {
-    impl_->resize(width, height, offscreenClear);
-}
-void Device::setMaterialMaps(std::span<const MaterialMap> maps) {
-    prepareMaps(maps);
-    auto& budget = impl_->maps;
-    if (budget.failed())
-        throw std::logic_error("Recreate the device after a failed submission");
-    if (maps.empty()) {
-        budget.reset();
-        return;
-    }
-    const detail::MapSet plan(impl_->originals.size(), maps);
-    const auto charge = d3d12::measureMaps(*impl_->context.gpu.Get(), plan, 0, impl_->geometry.compression);
-    budget.replace(charge, [&](auto spare) {
-        return impl_->geometry.replacePlanned(impl_->context, impl_->originals, plan, 0, std::move(spare));
-    });
-}
-void Device::render(const render::FramePacket<>& packet, const Lighting& lighting) {
-    impl_->submit(packet, lighting);
-}
-void Device::setTargets(std::span<const RenderTarget> targets) {
-    impl_->setTargets(targets);
-}
-void Device::renderTo(unsigned target, const render::FramePacket<>& packet, const Lighting& lighting) {
-    impl_->renderTo(target, packet, lighting);
-}
-void Device::present(const Hud& hud, glm::vec4 clear) {
-    impl_->present(hud, clear);
-}
-DisplayStats Device::displayStats() const {
-    return impl_->forward.stats();
-}
+  private:
+    GpuAddress frame = 0; // Of the uniforms of this view. The instances follow.
+};
+} // namespace engine::gpu
+
+#include "../passes/forward-calls.hpp"
+
+namespace engine::gpu {
 void Device::capture(const std::filesystem::path& path) const {
-    impl_->requireUsable();
-    d3d12::capture(impl_->context, impl_->display, impl_->forward.canCapture(), path);
+    impl_->adapter.check();
+    d3d12::capture(impl_->adapter.context, impl_->adapter.display, impl_->canCapture(), path);
 }
 // Every Direct3D 12 adapter reads BC7.
 render::CompressionSupport compressionSupport(const Config& config) {
