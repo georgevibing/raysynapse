@@ -214,16 +214,16 @@ test('WebGPU publishes only encoded gas and fog on the accepted prefix or full s
   const step = record.slice(record.indexOf('const auto recordStep = '), record.indexOf('fo::record<fo::webgpu>('));
   assert.equal(step.match(/return false;/g).length, 3);
   assert.match(record, /if \(!fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\);/);
-  const scene = [...record.replace(step, step.replaceAll('return false;', 'return sendUnseen();')).matchAll(/\b(passes::submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
+  const scene = [...record.replace(step, step.replaceAll('return false;', 'return sendUnseen();')).matchAll(/\b(passes::submitted|queue\.Submit|submittedScene|sendUnseen|scene::smoke|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
     .map(match => match[1]);
   assert.deepEqual(scene.slice(0, 3), ['passes::submitted', 'queue.Submit', 'submittedScene']);
-  const gas = scene.indexOf('volumes.step');
+  const gas = scene.indexOf('scene::smoke');
   const fog = scene.indexOf('fog.record');
   assert.ok(scene.indexOf('sendUnseen') < gas && gas < fog && fog < scene.lastIndexOf('sendUnseen'),
     'Exercise a wait both before simulation and after the medium is encoded');
   assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene', 'passes::submitted']);
   assert.equal(scene.filter(step => step === 'submittedScene').length, 2);
-  assert.match(record, /volumes\.step\([^;]+,\s*gasWork\);/);
+  assert.match(record, /scene::smoke\([^;]+,\s*gasWork\);/);
   assert.match(record, /fog\.record\([^;]+,\s*fogWork\), loans\);/);
 });
 

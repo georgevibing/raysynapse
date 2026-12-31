@@ -1819,26 +1819,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         fog.record(recorder, fog.prepare(*effectContext, slot, wanted, loans, pending), loans);
     }
 
-    // What the smoke reads of a view, and the lights that follow its flames.
-    auto lendSmoke(const d3d12::Resource& frame, d3d12::TargetView* offscreen, ID3D12Resource* clouds, bool skyLit) {
-        using namespace d3d12;
-        using Lent = EffectContext::Lent;
-        constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, all = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        decltype(volumes)::Loans loans{.frame = {frame},
-                                       .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS},
-                                       .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, all},
-                                       .lamps = {{localData()}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
-        if (shadowDepth) {
-            loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
-            loans.pageDepth = {EffectContext::depth(*shadowDepth.Get()), pixel, all};
-        }
-        if (clouds)
-            loans.clouds = EffectContext::Source{clouds};
-        if (skyLit)
-            loans.around = EffectContext::Source{&openSky.shares(), DXGI_FORMAT_UNKNOWN, passes::sky::shares::everywhere};
-        return loans;
-    }
-
     // A frame until the graphics card has it. One that ends before, for example because there is no memory for something
     // that it needs, is given up: the next one can begin, and nothing counts on commands that never ran.
     struct Unsent {
@@ -2215,7 +2195,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
         ID3D12Resource* shade = nullptr; // Of clouds on everything.
-        decltype(volumes)::Loans smokeLoans;
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
@@ -2391,11 +2370,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             const auto picture = [&](UINT attachment, D3D12_RESOURCE_STATES rests) {
                 return EffectContext::Lent{{surface(*raster, attachment, offscreen)}, rests, READABLE};
             };
+            if (!shadowDepth && (image == Loan::pages || image == Loan::pageTable))
+                return {};
             switch (image) {
             case Loan::depth: return {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, compute};
             case Loan::colour: return picture(HDR, drawing ? DRAWING : READ);
             case Loan::motion: return picture(MOTION, drawing ? DRAWING : READ);
             case Loan::light: return {{localData()}, EffectContext::RESTS, written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS};
+            case Loan::sunNormals: return picture(NORMALS, READ);
+            case Loan::pages: return {EffectContext::depth(*shadowDepth.Get()), READ, READABLE};
+            case Loan::pageTable: return {{localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES}, EffectContext::RESTS, EffectContext::RESTS};
             case Loan::sky: return opened ? EffectContext::Lent{{&openSky.shares()}, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE} : EffectContext::Lent{};
             case Loan::clouds: return {{shade}, compute, compute};
             case Loan::clearSky: return {{noClouds.resource}, compute, compute};
@@ -2520,11 +2504,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
                                     [&] { return volumes.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size(),
                                                                  {packet.temporal.width, packet.temporal.height}); });
-                if (!smoke.jobs.empty()) {
-                    smokeLoans = lendSmoke(slot.upload, offscreen, shade, opened);
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.step(*effectContext, recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
-                }
+                passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::edits: // Copied before the view.
                 break;
@@ -2625,10 +2605,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 }
                 break;
             case fo::smokeLight:
-                if (smoke.any()) {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.shine(*effectContext, recorder, outputSlot, smoke, smokeLoans);
-                }
+                passes::scene::smokeLight(sceneView, volumes, smoke);
 #ifdef ENGINE_STUDIO_BENCHMARK
                 timer.mark(list, StudioTimestamps::SCENE_START);
 #endif

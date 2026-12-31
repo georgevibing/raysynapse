@@ -550,7 +550,7 @@ test('ARC-02/07: all three devices step, light and draw the smoke with the share
   }
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
     const source = files.get('engine/device/' + file);
-    const calls = ['reserve', 'step', 'shine', 'draw'].map(name => source.search(new RegExp(`\\bvolumes\\.${name}\\(`)));
+    const calls = [/\bvolumes\.reserve\(/, /\bscene::smoke\(/, /\bscene::smokeLight\(/, /\bvolumes\.draw\(/].map(call => source.search(call));
     assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared pass misses a step in ' + file);
   }
   const refusal = 'step, light and draw the smoke with the shared pass';

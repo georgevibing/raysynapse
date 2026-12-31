@@ -1512,20 +1512,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     passes::view::smoke(p.smoke, packet, effects, frame, airView, unsigned(p.samples), "Vulkan ran out of memory for the volume cells or smoke layer",
                         [&] { return p.volumes.reserve(p.shared(), p.smoke, *packet.volumes, packet.lamps.size(),
                                                        {packet.temporal.width, packet.temporal.height}); });
-    const auto smokeLoans = [&] {
-        auto& effect = p.shared();
-        decltype(p.volumes)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)},
-                                         .normals = {effect.source(p.sun->a)}, .lamps = {effect.source(*lights), true}};
-        if (p.pages) {
-            const auto [layers, serial] = p.pages->layers();
-            loans.pageTable = effect.source(p.pages->table(flight)), loans.pageDepth = {{.view = layers, .serial = serial}};
-        }
-        if (media.shadow)
-            loans.clouds = effect.source(*media.shadow);
-        if (media.shares)
-            loans.around = effect.part(effect.source(*media.shares), passes::sky::shares::everywhere, 12);
-        return loans;
-    };
     const bool smoke = p.smoke.any();
     const bool reflecting = prepared.reflection.active;
     if (camera.reflection)
@@ -1671,11 +1657,19 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     using Loan = passes::scene::Image;
     const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
         const auto& effect = *p.effectContext;
+        if (!p.pages && (image == Loan::pages || image == Loan::pageTable))
+            return {};
         switch (image) {
         case Loan::depth: return {effect.source(camera.scene.depth)};
         case Loan::colour: return {effect.source(camera.scene.a)};
         case Loan::motion: return {effect.source(camera.scene.b)};
         case Loan::light: return {effect.source(*lights), written};
+        case Loan::sunNormals: return {effect.source(p.sun->a)};
+        case Loan::pages: {
+            const auto [layers, serial] = p.pages->layers();
+            return {{.view = layers, .serial = serial}};
+        }
+        case Loan::pageTable: return {effect.source(p.pages->table(flight))};
         case Loan::sky: return {media.shares ? effect.source(*media.shares) : EffectContext::Source{}};
         case Loan::clouds: return {media.shadow ? effect.source(*media.shadow) : EffectContext::Source{}};
         case Loan::clearSky: return {p.clearSky.buffer ? effect.source(p.clearSky) : EffectContext::Source{}};
@@ -1744,12 +1738,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             passes::scene::lights(sceneView, p.lightBuffer, packet, lights->size, frame.reserved[0].w);
             break;
         case fo::smoke:
-            if (!p.smoke.jobs.empty()) {
-                if (p.volumes.advances())
-                    p.timing.pass("Fire and smoke");
-                EffectContext::Recorder recorder(cmd);
-                p.volumes.step(p.shared(), recorder, view, p.smoke, *packet.volumes, smokeLoans(), gasWork);
-            }
+            passes::scene::smoke(sceneView, p.volumes, p.smoke, packet.volumes, gasWork);
             break;
         case fo::edits:
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1889,11 +1878,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 opened->farAir(cmd, p.air.buffer(), airView.table);
             break;
         case fo::smokeLight:
-            if (smoke) {
-                p.timing.pass("Light on smoke");
-                EffectContext::Recorder recorder(cmd);
-                p.volumes.shine(p.shared(), recorder, view, p.smoke, smokeLoans());
-            }
+            passes::scene::smokeLight(sceneView, p.volumes, p.smoke);
 #ifdef ENGINE_STUDIO_BENCHMARK
             if (p.studio)
                 p.studio->mark(cmd, StudioTimer::scene);

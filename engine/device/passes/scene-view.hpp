@@ -57,7 +57,10 @@ enum class Image : std::uint8_t {
     motion,
     light,   // The light buffer: lamps, probes, and what light points and contact shadows write behind them.
     history, // The last picture of this view, or one without light.
+    sunNormals, // Of the map that the sun draws, beside the distance to it.
     // These are empty in a frame or a game that has none, see given().
+    pages,     // The layers of the shadow pages, and the table that finds a page in them.
+    pageTable,
     sky,     // What an open sky gives to surfaces, see sky::shares.
     clouds,  // What they leave of the sun.
     clearSky // The same without clouds, for bounce light that knows them.

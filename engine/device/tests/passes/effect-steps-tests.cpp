@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/effect-steps.hpp"
 #include "../../passes/light-buffer.hpp"
+#include "../../passes/smoke.hpp"
 #include "recorded.hpp"
 #include <algorithm>
 #include <iostream>
@@ -71,10 +72,58 @@ void lights() {
     record({Image::clouds}, true, false);
     record({Image::clearSky}, true, false); // The programs do not know clouds.
 }
+
+void smoke() {
+    struct Smoke {
+        using Loans = passes::volume::SmokePass<Recorded>::Loans;
+        std::optional<Loans> stepped, shone;
+        void step(Recorded&, Recorded::Recorder&, unsigned view, const detail::VolumeFrame&, int& plan, const Loans& loans, int& pending) {
+            require(view == 2, "The smoke of another view");
+            stepped = loans, pending = plan;
+        }
+        void shine(Recorded&, Recorded::Recorder&, unsigned view, const detail::VolumeFrame&, const Loans& loans) {
+            require(view == 2, "The light of another view");
+            shone = loans;
+        }
+    };
+    detail::VolumeFrame frame;
+    int plan = 5, pending = 0;
+    const auto record = [&](std::vector<Image> absent, auto check) {
+        TestView view;
+        view.absent = std::move(absent);
+        Smoke volumes;
+        steps::smoke(view, volumes, frame, frame.jobs.empty() ? nullptr : &plan, pending);
+        steps::smokeLight(view, volumes, frame);
+        check(view, volumes);
+    };
+    record({}, [](const TestView& view, const Smoke& volumes) {
+        require(!view.recorders && !volumes.stepped && !volumes.shone, "Without smoke a view records something");
+    });
+    frame.jobs.resize(1);
+    frame.jobs[0].visible = false;
+    record({}, [&](const TestView& view, const Smoke& volumes) {
+        require(pending == 5 && volumes.stepped && !volumes.shone && view.recorders == 1, "Smoke out of sight stands still, or takes light");
+    });
+    frame.jobs[0].visible = true;
+    for (const bool open : {true, false})
+        record(open ? std::vector<Image>{} : std::vector{Image::sky, Image::clouds}, [&](const TestView& view, const Smoke& volumes) {
+            require(view.recorders == 2, "Two effects share a recorder");
+            for (const auto& loans : {volumes.stepped, volumes.shone}) {
+                require(loans && loans->frame == view.frame() && is(loans->lights.source, Image::light) && !loans->lights.written, "The smoke reads other lights");
+                require(is(loans->lamps.source, Image::light) && loans->lamps.written, "Lamps cannot follow their flames");
+                require(is(loans->normals.source, Image::sunNormals) && is(loans->pageTable, Image::pageTable) && is(loans->pageDepth.source, Image::pages),
+                        "The smoke has other shadows");
+                require(open ? loans->clouds && is(*loans->clouds, Image::clouds) : !loans->clouds, "The smoke has the shadow of other clouds");
+                require(open ? loans->around && loans->around->id == view.shares.id && loans->around->at == 64 && loans->around->bytes == 12 : !loans->around,
+                        "The smoke has the light of another sky");
+            }
+        });
+}
 } // namespace
 
 int main() try {
     lights();
+    smoke();
     std::cout << "Effect step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {
