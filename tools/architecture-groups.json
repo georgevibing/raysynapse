@@ -64,8 +64,7 @@
     "tests": ["engine/device/tests/passes/visibility-tests.cpp", "engine/device/cull-tests.cpp", "engine/device/d3d12/failure-tests.cpp"],
     "review": "A new indirect command, readback or fallback of the culling passes.",
     "files": [
-      "d3d12/cull.hpp", "d3d12/visibility.hpp",
-      "vulkan/cull.cpp",
+      "d3d12/visibility.hpp",
       "webgpu/cull.cpp", "webgpu/cull.hpp", "webgpu/visibility.mjs"
     ]
   },

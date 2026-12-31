@@ -6,6 +6,7 @@
 #include "../../passes/bloom.hpp"
 #include "../../passes/clusters.hpp"
 #include "../../passes/contact-shadows.hpp"
+#include "../../passes/cull.hpp"
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/diffuse-light.hpp"
 #include "../../passes/display.hpp"
@@ -166,6 +167,12 @@ int main() {
         count("Hidden objects", [](auto& gpu) {
             passes::visibility::HiddenObjects<Recorded> pass;
             pass.add(gpu, cameras, false);
+        }, false);
+        count("Culling", [](auto& gpu) {
+            render::Scene scene;
+            scene.draws.resize(1);
+            passes::CullPass<Recorded> pass;
+            pass.create(gpu, scene, cull::ROOT_ID, true);
         }, false);
         count("HUD", [](auto& gpu) { // With 200 different pictures at once.
             passes::output::HudPass<Recorded> pass;

@@ -46,21 +46,17 @@
   "engine/device/d3d12/context.hpp": {
     "Context::finished": "GetCompletedValue"
   },
-  "engine/device/d3d12/cull.hpp": {
-    "CullPass::create": "CreateCommandSignature CreateComputePipelineState GetDesc*2",
-    "CullPass::record": "Dispatch GetGPUVirtualAddress*2 SetComputeRootConstantBufferView SetComputeRootShaderResourceView*3 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState"
-  },
   "engine/device/d3d12/debug-draw.hpp": {
     "DebugPass::draw": "CreateShaderResourceView DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState"
   },
   "engine/device/d3d12/device.cpp": {
+    "Device::Impl::Culling::Culling": "CreateCommandSignature",
     "Device::Impl::bind": "GetDesc",
     "Device::Impl::draw": "ClearDepthStencilView ClearRenderTargetView DrawIndexedInstanced ExecuteIndirect OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
     "Device::Impl::open": "Reset*2",
     "Device::Impl::renderTo": "ClearRenderTargetView",
     "Device::Impl::resize": "CreateDepthStencilView",
     "Device::Impl::setTargets": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
-    "Device::Impl::skin": "GetDesc",
     "Device::Impl::submit": "GetGPUVirtualAddress Reset*2"
   },
   "engine/device/d3d12/diffuse.hpp": {
@@ -360,9 +356,6 @@
   "engine/device/vulkan/context.hpp": {
     "Context": "PFN_vkCmdBindVertexBuffers2EXT PFN_vkCmdSetDepthWriteEnableEXT"
   },
-  "engine/device/vulkan/cull.cpp": {
-    "CullPass::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDispatch vkCmdPipelineBarrier"
-  },
   "engine/device/vulkan/debug-draw.cpp": {
     "DebugPass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw"
   },
@@ -639,11 +632,9 @@
     "ComputePrograms::kind": "CreateBindGroupLayout CreatePipelineLayout"
   },
   "engine/device/webgpu/cull.cpp": {
-    "CullPass::configure": "GetSize*4",
-    "CullPass::encode": "DispatchWorkgroups End SetBindGroup SetPipeline WriteBuffer*3"
+    "CullPass::enable": "GetLimits"
   },
   "engine/device/webgpu/cull.hpp": {
-    "CullPass::enable": "CreateBindGroup CreateBuffer CreateComputePipeline GetBindGroupLayout GetLimits",
     "CullPass::supported": "HasFeature"
   },
   "engine/device/webgpu/debug-draw.hpp": {

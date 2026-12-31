@@ -1,5 +1,6 @@
 #include "cull.hpp"
 #include "passes/cull.hpp"
+#include "tests/passes/recorded.hpp"
 #include "../render/renderer.hpp"
 #include <cstdio>
 #include <exception>
@@ -320,18 +321,17 @@ void scheduling() {
     const std::array<unsigned, 4> duplicates{2, 1, 2, 1};
     require(!prepare(duplicates) && !prepare(duplicates) && warnings == 1, "Over-capacity fallback warns once");
     require(prepare(ids) && selection.revision == initial, "Unchanged bounds survive the fallback");
-    const auto room = Cull::Buffers::packed(400, 352, 72);
+    const Cull::Buffers room{96, 48, 72};
     const auto dx = selection.dispatch(vp, cull::ROOT_ID, 3, room);
     require(dx.groups == 1 && dx.params.info == glm::uvec4(3, 6, 1, 3) && dx.boundsBytes == 96 &&
                 dx.commandBytes == 48 && dx.argumentBytes == 72, "Root ID indirect writes");
-    auto split = Cull::Buffers{256, 96, 48, 60};
+    auto split = Cull::Buffers{96, 48, 60};
     const auto plain = [&] { return selection.dispatch(vp, cull::FIRST_INSTANCE_ID, 3, split); };
-    for (auto* capacity : {&split.params, &split.bounds, &split.commands, &split.arguments}) {
+    for (auto* capacity : {&split.bounds, &split.commands, &split.arguments}) {
         --*capacity;
         throws<std::invalid_argument>([&] { (void)plain(); }, "A short buffer must fail before upload");
         ++*capacity;
     }
-    throws<std::invalid_argument>([&] { (void)Cull::Buffers::packed(400, 252, 72); }, "Overlapping upload");
     throws<std::invalid_argument>([&] { (void)selection.dispatch(vp, cull::ROOT_ID, 3, split); }, "Wrong stride");
     throws<std::invalid_argument>([&] { (void)selection.dispatch(vp, cull::ROOT_ID, 2, room); }, "Short instances");
     draws[1].maximum.x = 2;
@@ -346,6 +346,81 @@ void scheduling() {
     require(prepare({}) && !plain().groups && !plain().argumentBytes, "Empty selection has no dispatch");
     draws.pop_back();
     throws<std::invalid_argument>([&] { prepare({}); }, "Changed topology invalidates the plan");
+}
+
+// The dispatch that all three APIs share, recorded without a graphics card.
+void recording() {
+    using Gpu = gpu::test::Recorded;
+    using Pass = gpu::passes::CullPass<Gpu>;
+    render::Scene scene;
+    scene.draws.assign(70, {0, 0, 0, 3, {-.5f, -.5f, 0}, {.5f, .5f, 1}});
+    std::vector<unsigned> ids(70);
+    for (unsigned i = 0; i < 70; ++i)
+        ids[i] = i;
+    const std::vector<render::Instance> instances(70);
+    const glm::mat4 vp(1);
+    const auto prepare = [&](Pass& pass, std::span<const unsigned> opaque) { return pass.prepare(scene.draws, opaque, UINT32_MAX, false); };
+
+    Gpu card;
+    Pass off;
+    require(!off.enabled() && !off.arguments(), "A culler that nobody turned on");
+    throws<std::logic_error>([&] { (void)prepare(off, ids); }, "Culling needs its option");
+    Pass host;
+    host.create(card, scene, cull::FIRST_INSTANCE_ID, false);
+    require(host.enabled() && !host.arguments() && !prepare(host, ids) && !card.alive() && !card.kernels, "The processor's choice takes no memory");
+    require(std::ranges::equal(host.survivors(vp, instances, ids), ids), "It keeps what shows");
+
+    Pass pass;
+    render::Scene empty;
+    throws<std::invalid_argument>([&] { pass.create(card, empty, cull::ROOT_ID, true); }, "No draws");
+    for (int buffer = 1; buffer <= 3; ++buffer) {
+        card.refuse = buffer;
+        throws<std::runtime_error>([&] { pass.create(card, scene, cull::ROOT_ID, true); }, "No memory");
+        require(!pass.enabled(), "A refusal leaves the culler off");
+    }
+    pass.create(card, scene, cull::ROOT_ID, true);
+    require(pass.enabled() && pass.argumentBytes() == 70 * 24 && card.world->items.at(pass.arguments()->id).bytes == 70 * 24 && card.alive() == 3,
+            "Three buffers, one of them with an ID beside the counts of each draw");
+
+    const auto frame = [&](std::span<const unsigned> opaque, int upload, bool lost = false) {
+        require(prepare(pass, opaque), "The graphics card culls");
+        Gpu::Recorder recorder(card);
+        pass.record(card, recorder, vp, {.id = upload}, instances.size());
+        recorder.done();
+        const auto count = pass.arguments()->id;
+        require(opaque.empty() || card.world->items.at(count).parts[0].state == gpu::rhi::State::arguments, "The draws can take their counts");
+        if (lost)
+            card.abandon();
+        else
+            pass.submitted(), card.next();
+        return recorder.work;
+    };
+    const auto first = frame(ids, -1);
+    require(first.size() == 2 && first[0].kernel == "load" && first[0].pieces.at(0).size == 70 * sizeof(cull::Bounds) && first[1].kernel == "cull",
+            "The bounds come first");
+    const auto& work = first[1];
+    cull::Params sent{};
+    std::memcpy(&sent, work.constants.data(), work.constants.size());
+    require(work.groups.x == 2 && work.reads.at(0) == -1 && work.reads.at(1) == first[0].writes.at(0) && work.writes == std::vector{pass.arguments()->id} &&
+                work.constants.size() == 96 && sent.info == glm::uvec4(70, 6, 1, 70) && sent.tune.x == cull::TOLERANCE,
+            "One dispatch for 70 draws");
+    for (unsigned i = 1; i < Gpu::flights; ++i)
+        (void)frame(ids, -1);
+    const auto fills = card.fills;
+    for (unsigned i = 0; i < 4; ++i)
+        require(frame(ids, -1).size() == 1, "Bounds that did not change stay");
+    scene.draws[3].maximum.x = 2;
+    require(frame(ids, -1).size() == 2 && frame(ids, -1).size() == 1 && card.fills == fills, "Changed bounds come once and bind nothing again");
+    (void)frame(ids, -2);
+    require(card.fills == fills + 1, "Another upload is bound");
+
+    // Without memory for the bounds, or when the list never gets there, the next frame brings them again.
+    scene.draws[4].maximum.y = 2;
+    card.unstaged = 1;
+    throws<std::runtime_error>([&] { (void)frame(ids, -1); }, "No memory for the bounds");
+    card.abandon();
+    require(frame(ids, -1, true).size() == 2 && frame(ids, -1).size() == 2 && frame(ids, -1).size() == 1, "The bounds of a list that was given up come again");
+    require(frame({}, -1).empty(), "Nothing opaque, nothing to do");
 }
 
 void kernel() {
@@ -456,6 +531,7 @@ int main() {
         visibleEquivalence();
         planning();
         scheduling();
+        recording();
         kernel();
         packets();
     } catch (const std::exception& e) {

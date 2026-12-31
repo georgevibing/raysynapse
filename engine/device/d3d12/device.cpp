@@ -7,7 +7,7 @@
 #include "pipeline.hpp"
 #include "overlay.hpp"
 #include "effects.hpp"
-#include "cull.hpp"
+#include "../passes/cull.hpp"
 #include "../passes/stream.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -70,7 +70,23 @@ struct Device::Impl {
     detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> maps;
     detail::SkinUpload skin;
     d3d12::Forward pipeline;
-    d3d12::CullPass culling; // Config::gpuCulling only
+    struct Culling { // Config::gpuCulling only.
+        d3d12::EffectContext effects;
+        passes::CullPass<d3d12::EffectContext> pass;
+        d3d12::ComPtr<ID3D12CommandSignature> draws; // Sets the number of a draw, then draws.
+        Culling(d3d12::Context& context, const Config& config, const render::Scene& scene, ID3D12RootSignature& root)
+            : effects(context, config.shaderDirectory) {
+            pass.create(effects, scene, cull::ROOT_ID, true);
+            std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments{};
+            arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+            arguments[0].Constant = {d3d12::DRAW, 0, 1};
+            arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+            const D3D12_COMMAND_SIGNATURE_DESC command{sizeof(cull::RootIndexed), UINT(arguments.size()), arguments.data(), 0};
+            d3d12::check(context.gpu->CreateCommandSignature(&command, &root, IID_PPV_ARGS(&draws)), "Create culled draw signature");
+        }
+        [[nodiscard]] ID3D12Resource* arguments() const { return pass.arguments()->resource.Get(); }
+    };
+    std::optional<Culling> culling;
     std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
     unsigned width = 0, height = 0;
     size_t cursor = 0;
@@ -112,10 +128,8 @@ struct Device::Impl {
         shaderDirectory = config.shaderDirectory;
         pipeline.create(context, config.shaderDirectory);
         if (config.gpuCulling) {
-            culling.create(context, config.shaderDirectory, *pipeline.root.Get(), d3d12::DRAW, scene);
-            const auto buffer = culling.argumentBuffer();
-            forward.bindArguments(reinterpret_cast<uintptr_t>(buffer), buffer->GetDesc().Width,
-                                  sizeof(cull::RootIndexed));
+            culling.emplace(context, config, scene, *pipeline.root.Get());
+            forward.bindArguments(reinterpret_cast<uintptr_t>(culling->arguments()), culling->pass.argumentBytes(), sizeof(cull::RootIndexed));
         }
         auto bindings = render::bindMaterials(scene);
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
@@ -166,14 +180,16 @@ struct Device::Impl {
     }
 
     [[nodiscard]] fw::Commands commands() const {
-        return {reinterpret_cast<uintptr_t>(culling.argumentBuffer()), culling.commandCount()};
+        if (!culling)
+            return {};
+        return {reinterpret_cast<uintptr_t>(culling->arguments()), culling->pass.selected().commands.size()};
     }
 
     auto prepare(fw::View& view, const d3d12::Descriptors& active) {
         const auto id = [](const auto& native) { return reinterpret_cast<std::uintptr_t>(native.Get()); };
         const fw::Mesh mesh{geometry.draws, geometry.instanceRuns, {id(geometry.vertices), geometry.vbv.SizeInBytes},
                             {id(geometry.indices), geometry.ibv.SizeInBytes}, id(pipeline.root)};
-        return fw::Batch(view, mesh, &culling.selected(), [this, &active, id](bool blended, unsigned material) {
+        return fw::Batch(view, mesh, culling ? &culling->pass.selected() : nullptr, [this, &active, id](bool blended, unsigned material) {
             const bool side = geometry.twoSided.at(material) != 0;
             const auto& states = blended ? pipeline.transparent : pipeline.opaque;
             return fw::Material{side, id(states[side]), active.gpu(geometry.materialOffset.at(material)).ptr};
@@ -201,7 +217,6 @@ struct Device::Impl {
         list.SetGraphicsRootShaderResourceView(d3d12::INSTANCES, base + sizeof(view.uniforms));
         geometry.bind(list);
         unsigned previous = UINT32_MAX;
-        const bool indirect = view.indirect();
         batch.record([&] { return commands(); }, [&](const rhi::GraphicsBinding& state) {
             const auto program = state.pipeline.handle.id.slot;
             if (previous != program) {
@@ -214,11 +229,8 @@ struct Device::Impl {
             list.SetGraphicsRoot32BitConstant(d3d12::DRAW, call.firstInstance, 0);
             list.DrawIndexedInstanced(call.indexCount, call.instanceCount, call.firstIndex, 0, call.firstInstance);
         }, [&](const rhi::Indirect& run) {
-            list.ExecuteIndirect(culling.drawSignature(), run.count, culling.argumentBuffer(),
-                                 run.arguments.range.offset, nullptr, 0);
+            list.ExecuteIndirect(culling->draws.Get(), run.count, culling->arguments(), run.arguments.range.offset, nullptr, 0);
         });
-        if (indirect)
-            culling.finish(list);
     }
 
     // Slot::begin and the display ring allocate exactly the requested instance
@@ -231,13 +243,14 @@ struct Device::Impl {
         requireUsable();
         if (views && views->open)
             throw std::logic_error("Present the recorded views before rendering to the window");
-        auto view = forward.window(packet, lighting, {width, height}, geometry.draws.size(), culling.enabled());
+        auto view = forward.window(packet, lighting, {width, height}, geometry.draws.size(), culling.has_value());
         view.cull([&] { return commands(); },
-                  [&] { return culling.prepare(geometry, view.opaque, skin.firstDraw()); },
-                  [&] { return culling.survivors(view.uniforms.viewProjection, view.instances, view.opaque); });
+                  [&] { return culling->pass.prepare(geometry.draws, view.opaque, skin.firstDraw(), geometry.instanceRuns); },
+                  [&] { return culling->pass.survivors(view.uniforms.viewProjection, view.instances, view.opaque); });
         auto& slot = slots[cursor];
         const auto* current = maps.active();
         const auto& active = current ? current->heap : heap;
+        const bool culled = view.indirect();
         auto work = prepare(view, active);
         const auto batch = uploads(view.instances, geometry.draws.size());
         auto& flight = flights[cursor];
@@ -250,8 +263,11 @@ struct Device::Impl {
             const auto base = slot.upload->GetGPUVirtualAddress();
             slot.updateVertices(list, geometry, batch.skin);
             view.dispatch([&] { return commands(); }, [&] {
-                culling.record(list, static_cast<UINT>(cursor), view.uniforms.viewProjection,
-                               base + sizeof(view.uniforms), view.instances.size());
+                auto& effects = culling->effects;
+                effects.begin(UINT(cursor)), effects.open();
+                d3d12::EffectContext::Recorder recorder(list, effects);
+                culling->pass.record(effects, recorder, view.uniforms.viewProjection,
+                                     {slot.upload, DXGI_FORMAT_UNKNOWN, sizeof(view.uniforms)}, view.instances.size());
             });
             const auto index = display.acquire();
             auto& target = display.surface(index);
@@ -273,6 +289,8 @@ struct Device::Impl {
             }
             slot.serial = context.submit(list);
             submission.accepted(slot.serial);
+            if (culled)
+                passes::submitted(slot.serial, culling->effects, culling->pass);
             if (!originals.empty())
                 maps.submitted(cursor);
         } catch (...) {

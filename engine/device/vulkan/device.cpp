@@ -2,7 +2,8 @@
 #include "geometry.hpp"
 #include "capture.hpp"
 #include "../passes/forward-draw.hpp"
-#include "cull.hpp"
+#include "../passes/cull.hpp"
+#include "../../render/console.hpp"
 #include "effects.hpp"
 #include "../passes/hud.hpp"
 #include "../passes/submission.hpp"
@@ -47,6 +48,26 @@ struct Views {
     std::vector<Target> feeds;
     Geometry::Bindings monitors;
 };
+static_assert(sizeof(cull::Indexed) == sizeof(VkDrawIndexedIndirectCommand));
+static_assert(offsetof(cull::Indexed, firstInstance) == offsetof(VkDrawIndexedIndirectCommand, firstInstance));
+
+// Whether the graphics card can cull so many draws.
+bool culls(const Context& context, std::size_t draws, const Buffer& instances) {
+    if (!draws)
+        return false;
+    const char* reason = nullptr;
+    const auto& limits = context.properties.limits;
+    if (!context.features.drawIndirectFirstInstance)
+        reason = "Culling on the CPU because drawIndirectFirstInstance is unavailable";
+    else if (const auto most = limits.maxStorageBufferRange;
+             draws > cull::MAX_COMMANDS || instances.size > most || draws * sizeof(cull::Bounds) > most ||
+             cull::groups(draws) > limits.maxComputeWorkGroupCount[0] || cull::GROUP > limits.maxComputeWorkGroupSize[0] ||
+             cull::GROUP > limits.maxComputeWorkGroupInvocations || limits.maxPerStageDescriptorStorageBuffers < 4)
+        reason = "Culling on the CPU because the scene exceeds GPU limits";
+    if (reason)
+        render::writeLog(render::LogLevel::warning, "Vulkan", reason);
+    return !reason;
+}
 } // namespace
 } // namespace vk
 
@@ -65,13 +86,13 @@ struct Device::Impl {
     vk::Pool pool;
     VkDescriptorSet frame{};
     std::array<vk::Program, 4> pipelines;
-    std::unique_ptr<vk::CullPass> culling;
     std::unique_ptr<vk::Target> window;
     vk::Views views;
     vk::Pass composite; // Of a present, with its background.
     vk::Framebuffer canvas;
-    vk::EffectContext effects; // Of the HUD.
+    vk::EffectContext effects; // Of the HUD and the culling.
     passes::output::HudPass<vk::EffectContext> hud;
+    passes::CullPass<vk::EffectContext> culling; // Config::gpuCulling only.
     fw::Display forward;
     fw::Lease flight;
 
@@ -108,11 +129,9 @@ struct Device::Impl {
                                             .twoSided = bool(i & 1),
                                             .blended = bool(i & 2)});
         if (cfg.gpuCulling) {
-            culling = std::make_unique<vk::CullPass>(context, cfg.shaderDirectory, scene, geometry.instances,
-                                                     geometry.draws);
-            const auto& args = culling->argumentBuffer();
-            if (args.buffer)
-                forward.bindArguments(std::bit_cast<uint64_t>(args.buffer), args.size, sizeof(cull::Indexed));
+            culling.create(effects, scene, cull::FIRST_INSTANCE_ID, vk::culls(context, scene.draws.size(), geometry.instances));
+            if (const auto* const arguments = culling.arguments())
+                forward.bindArguments(std::bit_cast<uint64_t>(arguments->buffer), culling.argumentBytes(), sizeof(cull::Indexed));
         }
         resize(cfg.width, cfg.height, cfg.offscreenClear);
     }
@@ -194,11 +213,12 @@ struct Device::Impl {
         return delivered;
     }
     [[nodiscard]] fw::Commands commands() const {
-        if (!culling || !culling->argumentBuffer().buffer)
+        const auto* const arguments = culling.arguments();
+        if (!arguments)
             return {};
-        return {std::bit_cast<uint64_t>(culling->argumentBuffer().buffer), culling->commandCount()};
+        return {std::bit_cast<uint64_t>(arguments->buffer), culling.selected().commands.size()};
     }
-    void draw(vk::Target& target, fw::View& view, const render::FramePacket<>& packet) {
+    void draw(vk::Target& target, fw::View& view) {
         const bool displayFrame = &target == window.get();
         const auto size = target.color.extent;
         if (view.extent != rhi::Extent{size.width, size.height})
@@ -206,16 +226,15 @@ struct Device::Impl {
         context.wait();
         const auto lastUse = flight.ticket().serial;
         fw::retire(flight, context.finished(lastUse) ? lastUse : 0);
+        effects.begin(0);
         const auto arguments = [this] { return commands(); };
-        view.cull(arguments, [&] {
-            const auto ids = culling->prepare(packet, geometry.skin.firstDraw(), geometry.runs);
-            return fw::Selection{ids, culling->indirect()};
-        });
+        view.cull(arguments, [&] { return culling.prepare(geometry.draws, view.opaque, geometry.skin.firstDraw(), geometry.runs); },
+                  [&] { return culling.survivors(view.uniforms.viewProjection, view.instances, view.opaque); });
         const auto id = [](auto handle) { return std::bit_cast<uint64_t>(handle); };
         const auto& materials = view.monitors ? views.monitors.sets : geometry.current();
         const fw::Mesh mesh{geometry.draws, geometry.runs, {id(geometry.vertices.buffer), geometry.vertexBytes},
                             {id(geometry.indices.buffer), geometry.indexBytes}, id(layout.value)};
-        fw::Batch batch(view, mesh, culling ? &culling->selected() : nullptr, [&](bool blended, unsigned slot) {
+        fw::Batch batch(view, mesh, &culling.selected(), [&](bool blended, unsigned slot) {
             const bool side = geometry.twoSided.at(slot) != 0;
             return fw::Material{side, id(pipelines[2 * unsigned(blended) + side].value), id(materials.at(slot))};
         });
@@ -223,12 +242,13 @@ struct Device::Impl {
                    {id(geometry.instances.buffer), geometry.instances.size});
         geometry.upload(view.instances);
         constants.write(&view.uniforms, sizeof(view.uniforms));
-        if (view.indirect())
-            culling->upload(view.uniforms.viewProjection);
+        const bool culled = view.indirect();
         const auto cmd = timing.begin();
+        effects.open();
         view.dispatch(arguments, [&] {
             timing.pass("Cull");
-            culling->encode(cmd);
+            vk::EffectContext::Recorder recorder(cmd);
+            culling.record(effects, recorder, view.uniforms.viewProjection, effects.source(geometry.instances), view.instances.size());
         });
         timing.pass("Forward");
         vk::beginPass(cmd, displayFrame ? display : sample, target.frame, size, view.clear);
@@ -251,12 +271,13 @@ struct Device::Impl {
         }, [&](const rhi::Indirect& run) {
             // Preserve the single-command path without multiDrawIndirect.
             for (unsigned i = 0; i < run.count; ++i)
-                vkCmdDrawIndexedIndirect(cmd, culling->argumentBuffer().buffer, run.offset(i), 1, run.stride);
+                vkCmdDrawIndexedIndirect(cmd, culling.arguments()->buffer, run.offset(i), 1, run.stride);
         });
         vkCmdEndRenderPass(cmd);
         fw::Submission submission(flight);
         submit(displayFrame ? target.color.image : VK_NULL_HANDLE, size, [&](bool) {
             submission.accepted(context.submittedSerial());
+            passes::submitted(context.submittedSerial(), effects, culled ? &culling : nullptr);
             geometry.skin.committed();
             if (!displayFrame)
                 forward.recorded(view);
@@ -319,8 +340,8 @@ void Device::render(const render::FramePacket<>& packet, const Lighting& lightin
     auto& p = *impl_;
     const auto size = p.window->color.extent;
     auto view = p.forward.window(packet, lighting, {size.width, size.height}, p.geometry.draws.size(),
-                                 bool(p.culling));
-    p.draw(*p.window, view, packet);
+                                 p.culling.enabled());
+    p.draw(*p.window, view);
 }
 void Device::setTargets(std::span<const RenderTarget> targets) {
     impl_->targets(targets);
@@ -330,7 +351,7 @@ void Device::renderTo(unsigned id, const render::FramePacket<>& packet, const Li
         throw std::invalid_argument("Render target out of range");
     auto& feed = impl_->views.feeds[id];
     auto view = impl_->forward.target(id, feed.identity, packet, lighting, impl_->geometry.draws.size());
-    impl_->draw(feed, view, packet);
+    impl_->draw(feed, view);
 }
 void Device::present(const Hud& hud, glm::vec4 clear) {
     impl_->present(hud, clear);
