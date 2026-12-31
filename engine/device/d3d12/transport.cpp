@@ -4387,6 +4387,8 @@ struct Pipeline::Impl {
                 submittedBytes = upPart->bytes();
             }
             timed.sent(slot.serial);
+            if (effectContext)
+                effectContext->submitted(slot.serial);
             pictures.submitted();
             if (feed)
                 picks.committed(outputSlot, flightIndex, *feed);

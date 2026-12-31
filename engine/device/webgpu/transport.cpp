@@ -3790,6 +3790,8 @@ struct Pipeline::Impl final : MapScene {
             upscale->sample = currentSample;
         }
         timed.sent();
+        if (effectContext)
+            effectContext->submitted();
         if (field.program.enabled()) {
             const auto admitted = field.schedule.submitted(fieldPlan);
             if (snapshot && admitted.tag)

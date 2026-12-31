@@ -5,6 +5,7 @@
 #include "scene-pass.hpp"
 #include "timing.hpp"
 #include <array>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <string>
@@ -78,14 +79,20 @@ class EffectContext {
             std::swap(levels, other.levels);
         }
     };
+    // A copy on its way to the processor. It may arrive after its buffer is gone.
+    struct Return {
+        enum { free, recorded, sent, here } state = free;
+        wgpu::Buffer buffer;
+    };
     struct Buffer {
         wgpu::Buffer buffer;
+        std::shared_ptr<Return> back; // Where the processor reads.
         Buffer() = default;
         explicit Buffer(wgpu::Buffer made) : buffer(std::move(made)) {}
-        Buffer(Buffer&& other) noexcept { std::swap(buffer, other.buffer); }
+        Buffer(Buffer&& other) noexcept { std::swap(buffer, other.buffer), std::swap(back, other.back); }
         Buffer& operator=(Buffer&& other) noexcept {
             Buffer old(std::move(other));
-            std::swap(buffer, old.buffer);
+            std::swap(buffer, old.buffer), std::swap(back, old.back);
             return *this;
         }
         ~Buffer() {
@@ -181,6 +188,12 @@ class EffectContext {
             const wgpu::Extent3D size{box.size.width, box.size.height, box.depth};
             encoder.CopyBufferToTexture(&in, &out, &size);
         }
+        void copy(const Source& from, const Buffer& to, std::uint64_t bytes) {
+            end();
+            encoder.CopyBufferToBuffer(from.buffer, from.offset, to.buffer, 0, bytes);
+            if (to.back)
+                to.back->state = Return::recorded;
+        }
         void begin(const char* name) { label = name; }
         void part(const char*) {} // A browser does not say how far a lost device came.
         // Dispatches see the writes of those before them.
@@ -257,7 +270,20 @@ class EffectContext {
 
     EffectContext(const wgpu::Device& owner, Modules source, Screens drawn)
         : device(owner), modules(std::move(source)), screens(std::move(drawn)) {}
-    void begin(unsigned turn) { current = turn; }
+    void begin(unsigned turn) {
+        current = turn;
+        returning([](const auto& back) { back->state = Return::free; }); // Its frame was abandoned.
+    }
+    // After the frame was sent.
+    void submitted() {
+        returning([](const auto& back) {
+            back->state = Return::sent;
+            back->buffer.MapAsync(wgpu::MapMode::Read, 0, wgpu::kWholeMapSize, wgpu::CallbackMode::AllowSpontaneous,
+                                  [back](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                                      back->state = status == wgpu::MapAsyncStatus::Success ? Return::here : Return::free;
+                                  });
+        });
+    }
     [[nodiscard]] unsigned flight() const { return current; }
 
     [[nodiscard]] Kernel kernel(const gpu::rhi::KernelDesc& desc) {
@@ -378,6 +404,12 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Buffer buffer(const gpu::rhi::BufferDesc& desc) {
+        if (desc.returned) {
+            auto made = make(desc.label, wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, desc.bytes);
+            made.back = returns.emplace_back(std::make_shared<Return>());
+            made.back->buffer = made.buffer;
+            return made;
+        }
         const auto counts = desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None;
         return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | counts, desc.bytes);
     }
@@ -396,6 +428,15 @@ class EffectContext {
     // The queue writes ahead of the next submission, so frames in flight can share the bytes.
     void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
         device.GetQueue().WriteBuffer(buffer.buffer, at, bytes.data(), bytes.size());
+    }
+    [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
+    [[nodiscard]] static bool take(Buffer& buffer, std::span<std::byte> to) {
+        if (buffer.back->state != Return::here)
+            return false;
+        std::memcpy(to.data(), buffer.buffer.GetConstMappedRange(0, to.size()), to.size());
+        buffer.buffer.Unmap();
+        buffer.back->state = Return::free;
+        return true;
     }
     // The browser itself lets submitted work finish.
     static void retire(auto&& old) { old = {}; }
@@ -489,6 +530,14 @@ class EffectContext {
     void idle() {}
 
   private:
+    // The copies that this frame recorded.
+    void returning(auto&& visit) {
+        std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
+        for (const auto& back : returns)
+            if (back->state == Return::recorded)
+                visit(back);
+    }
+    std::vector<std::shared_ptr<Return>> returns;
     [[nodiscard]] std::pair<Kernel, wgpu::PipelineLayout> layout(const auto& desc, wgpu::ShaderStage stage) const {
         using namespace wgpu;
         using enum gpu::rhi::BindingAccess;

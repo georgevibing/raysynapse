@@ -598,6 +598,48 @@ void written() {
     refused("Bytes of an earlier frame", [&] { gpu.next(); });
 }
 
+// A copy comes back to the processor once its frame is over, and nobody waits for it.
+void returned() {
+    using test::Recorded;
+    const auto refused = [](const char* what, auto&& call) {
+        try {
+            call();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(what);
+    };
+    Recorded gpu;
+    rhi::Asked<Recorded> back({.returned = true});
+    auto guess = gpu.buffer({.bytes = 16, .label = "Guess", .written = true}), bits = gpu.buffer({16, "Bits"});
+    require(rhi::fits(gpu, "Counts", {{back, 8}}) == rhi::Fit::yes && gpu.free(back.buffer()), "A new buffer is free");
+    const std::array words{1u, 2u, 3u, 4u};
+    std::array<unsigned, 2> found{};
+    const auto room = std::as_writable_bytes(std::span(found));
+    const auto frame = [&] {
+        gpu.write(guess, 0, std::as_bytes(std::span(words)));
+        Recorded::Recorder recorder(gpu);
+        recorder.copy(gpu.source(guess), bits, 16);
+        refused("A copy into a buffer that the frame has used", [&] { recorder.copy(gpu.source(guess), bits, 16); });
+        refused("A copy past the end", [&] { recorder.copy(gpu.source(bits), back.buffer(), 12); });
+        recorder.copy(gpu.source(bits), back.buffer(), 8);
+        refused("A second copy", [&] { recorder.copy(gpu.source(bits), back.buffer(), 8); });
+        recorder.done();
+    };
+    require(!gpu.take(back.buffer(), room), "Nothing was sent");
+    frame();
+    gpu.abandon();
+    require(gpu.free(back.buffer()) && !gpu.take(back.buffer(), room), "A frame that was abandoned returned something");
+    frame();
+    for (unsigned i = 0; i < Recorded::flights; ++i) {
+        require(!gpu.free(back.buffer()) && !gpu.take(back.buffer(), room), "Bytes came back before their frame was over");
+        gpu.next();
+    }
+    require(gpu.take(back.buffer(), room) && found == std::array{1u, 2u}, "The bytes of the frame");
+    require(gpu.free(back.buffer()) && !gpu.take(back.buffer(), room) && !gpu.waits, "They come back once, and nobody waits");
+    refused("Another buffer", [&] { (void)gpu.free(bits); });
+}
+
 // One pyramid for each view, from the depth image to its last level.
 void pyramids() {
     using test::Recorded;
@@ -713,6 +755,7 @@ int main() try {
     asked();
     kept();
     written();
+    returned();
     pyramids();
     memory();
     fullCard();

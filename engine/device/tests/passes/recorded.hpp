@@ -43,6 +43,7 @@ struct Recorded {
         bool indirect = false;            // One that can hold the counts of a dispatch.
         bool fed = false;                 // One that the processor writes.
         long wrote = never;               // The last frame in which it did.
+        enum { no, free, recorded, sent } back = no; // Of one that returns.
         long opened = never;              // The last frame that ordered this buffer.
         long cleared = never;             // The last frame that cleared it, until something uses it. A clear does not open it.
         [[nodiscard]] bool fresh(long frame) const { return used != frame || cleared == frame; }
@@ -224,6 +225,23 @@ struct Recorded {
         bool open = false;
         bool disjoint = false; // The dispatches of one program write apart, or with atomics.
 
+        void copy(const Source& from, const Buffer& to, std::uint64_t bytes) {
+            auto& give = world.items.at(from.id);
+            auto& take = world.items.at(to.id);
+            settled(give, 0);
+            world.require(from.id != to.id && take.alive && take.buffer && !take.fed, "A copy goes into another buffer that the graphics card writes");
+            world.require(bytes && bytes % 4 == 0 && from.at % 4 == 0 && bytes <= std::min(from.bytes, give.bytes - from.at) && bytes <= take.bytes,
+                          "A copy reaches past its buffer, or starts between two steps");
+            if (take.back != Item::no)
+                world.require(std::exchange(take.back, Item::recorded) == Item::free, "A copy goes into a buffer that is on its way");
+            else
+                world.require(std::exchange(take.opened, world.frame) != world.frame && take.used != world.frame && take.rests(), "A copy into a buffer that the frame has used");
+            take.parts[0].written = true;
+            give.used = take.used = world.frame;
+            if (!give.constants.empty())
+                take.constants.assign(give.constants.begin() + std::ptrdiff_t(from.at), give.constants.begin() + std::ptrdiff_t(from.at + bytes));
+            work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}});
+        }
         void begin(const char* name) {
             world.require(!open, "A scope opened inside another");
             labels.emplace_back(name), open = true;
@@ -287,7 +305,7 @@ struct Recorded {
                 auto& item = world.items.at(change.image ? change.image->id : change.buffer->id);
                 world.require(change.level == rhi::everyLevel || (change.image && change.level < item.parts.size()), "A change of a level that is not there");
                 world.require(item.alive && change.to != rhi::State::none, "A change leads nowhere");
-                world.require(!item.fed, "Nothing orders what the processor writes");
+                world.require(!item.fed && item.back == Item::no, "Nothing orders what the processor writes or reads");
                 world.require(change.to != rhi::State::arguments || item.indirect, "Only a buffer that was made for it holds counts");
                 const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
                 if (item.buffer && opens)
@@ -548,6 +566,9 @@ struct Recorded {
         auto& item = world->items.at(made.id);
         item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect;
         world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
+        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect), "A buffer that returns is for that alone");
+        if (desc.returned)
+            item.back = Item::free;
         if (item.fed = desc.written; desc.written) // What it writes last counts, so `next` looks whether it did.
             item.constants.resize(desc.bytes), item.write(true), item.keep();
         return made;
@@ -563,6 +584,21 @@ struct Recorded {
         std::ranges::copy(bytes, item.constants.begin() + std::ptrdiff_t(at));
         item.wrote = world->frame;
     }
+    bool free(const Buffer& buffer) const {
+        world->require(world->items.at(buffer.id).back != Item::no, "Only a buffer that was made for it returns");
+        return world->items.at(buffer.id).back == Item::free;
+    }
+    bool take(Buffer& buffer, std::span<std::byte> to) {
+        auto& item = world->items.at(buffer.id);
+        world->require(item.back != Item::no && to.size() <= item.bytes, "Only a buffer that was made for it returns");
+        if (item.back != Item::sent || world->busy(item.used))
+            return false;
+        item.back = Item::free;
+        std::ranges::copy(std::span(item.constants).first(std::min(to.size(), item.constants.size())), to.begin());
+        return true;
+    }
+    // What the graphics card would have written there, for a test.
+    void put(const Buffer& buffer, std::span<const std::byte> bytes) { world->items.at(buffer.id).constants.assign(bytes.begin(), bytes.end()); }
     // What the graphics card finds there in this frame.
     template<class T>
     std::span<const T> held(const Buffer& buffer) const {
@@ -660,15 +696,20 @@ struct Recorded {
     void next() {
         for (auto& [id, item] : world->items) {
             world->require(!item.fed || item.used != world->frame || item.wrote == world->frame, "A frame reads bytes that the processor did not write");
+            if (item.back == Item::recorded)
+                item.back = Item::sent;
             item.keep();
         }
         turn();
     }
     // Give up its list, with all that the graphics card would have written.
     void abandon() {
-        for (auto& [id, item] : world->items)
+        for (auto& [id, item] : world->items) {
+            if (item.back == Item::recorded)
+                item.back = Item::free;
             for (auto& part : item.parts)
                 part = {.written = part.kept, .kept = part.kept};
+        }
         turn();
     }
     [[nodiscard]] long alive() const {

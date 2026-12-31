@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -46,8 +47,14 @@ class EffectContext {
         mutable unsigned oldest = 0;
         bool volume = false;
     };
+    // A copy on its way to the processor.
+    struct Return {
+        enum { free, recorded, sent } state = free;
+        std::uint64_t serial = 0;
+    };
     struct Buffer : vk::Buffer {
-        VkDeviceSize stride = 0; // Of one frame in flight, where the processor writes.
+        VkDeviceSize stride = 0;      // Of one frame in flight, where the processor writes.
+        std::shared_ptr<Return> back; // Where it reads.
         using vk::Buffer::Buffer;
     };
     struct Request {
@@ -185,6 +192,22 @@ class EffectContext {
             vkCmdCopyBufferToImage(cmd, from.buffer, to.image, target, 1, &region);
             settle(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT); // A later write to the buffer waits for the same barrier.
             flush();
+        }
+        void copy(const Source& from, const Buffer& to, VkDeviceSize bytes) {
+            const auto between = [&](VkBuffer buffer, VkDeviceSize offset, VkAccessFlags wrote, VkAccessFlags next) {
+                bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, wrote, next, VK_QUEUE_FAMILY_IGNORED,
+                                         VK_QUEUE_FAMILY_IGNORED, buffer, offset, bytes};
+            };
+            between(from.buffer, from.offset, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            between(to.buffer, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            ready();
+            const VkBufferCopy region{from.offset, 0, bytes};
+            vkCmdCopyBuffer(cmd, from.buffer, to.buffer, 1, &region);
+            between(to.buffer, 0, VK_ACCESS_TRANSFER_WRITE_BIT, to.back ? VK_ACCESS_HOST_READ_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            before = VK_PIPELINE_STAGE_TRANSFER_BIT, after = to.back ? reading | VK_PIPELINE_STAGE_HOST_BIT : reading;
+            flush();
+            if (to.back)
+                to.back->state = Return::recorded;
         }
         void begin(const char*) {}
         void part(const char*) {}
@@ -325,6 +348,11 @@ class EffectContext {
     void begin(unsigned flight) {
         current = flight;
         collect();
+        returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
+    }
+    // After the frame was sent.
+    void submitted(std::uint64_t serial) {
+        returning([&](Return& back) { back = {Return::sent, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
 
@@ -462,6 +490,11 @@ class EffectContext {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
         const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                        (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0);
+        if (desc.returned) {
+            Buffer made(context, desc.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            made.back = returns.emplace_back(std::make_shared<Return>());
+            return made;
+        }
         if (!desc.written)
             return Buffer(context, desc.bytes, use, Buffer::Placement::local);
         const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
@@ -494,6 +527,16 @@ class EffectContext {
         if (at + bytes.size() > buffer.stride)
             throw std::invalid_argument("The processor writes past its buffer");
         buffer.write(bytes.data(), bytes.size(), std::size_t(current * buffer.stride + at));
+    }
+    [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
+    // A frame begins after the last one of its view is over, so the speed of the graphics card does not matter.
+    [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to) {
+        auto& [state, serial] = *buffer.back;
+        if (state != Return::sent || !context.finished(serial))
+            return false;
+        buffer.read(to.data(), to.size());
+        state = Return::free;
+        return true;
     }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // Rows of texels fit it as well.
@@ -581,6 +624,14 @@ class EffectContext {
     void idle() { context.wait(); }
 
   private:
+    // The copies that this frame recorded.
+    void returning(auto&& visit) {
+        std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
+        for (const auto& back : returns)
+            if (back->state == Return::recorded)
+                visit(*back);
+    }
+    std::vector<std::shared_ptr<Return>> returns;
     void collect() {
         std::erase_if(retired, [&](const auto& old) { return context.finished(old.serial); });
         std::erase_if(replaced, [&](const auto& old) { return context.finished(old.second); });

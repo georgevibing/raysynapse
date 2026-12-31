@@ -179,7 +179,7 @@ concept EffectDevice =
              const typename Gpu::Kernel& kernel, const typename Gpu::Image& image, const typename Gpu::Buffer& buffer,
              const typename Gpu::Lent& lent, std::span<const typename Gpu::Source> bound,
              std::span<const Change<Gpu>> changes, std::span<const typename Gpu::Lent* const> loans,
-             std::span<const std::byte> bytes, const char* label, const typename Gpu::SceneLayout& layout,
+             std::span<const std::byte> bytes, std::span<std::byte> room, const char* label, const typename Gpu::SceneLayout& layout,
              typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
              const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
@@ -200,6 +200,12 @@ concept EffectDevice =
         // Into this frame's bytes of a buffer that was made `written`, in steps of four. The frame reads what they hold when
         // it is submitted, so its last draw can still change them. Nothing orders them, and they start as anything.
         gpu.write(request.buffer, std::uint64_t(0), bytes);
+        // For a buffer that was made `returned`: whether a copy may go there, and its bytes once the frame of that copy is
+        // over. That is true once, and then the buffer is free again. A frame that is abandoned returns nothing. Nobody waits.
+        // A view takes back what it copied itself. Vulkan then has it in the next frame of that view and Direct3D 12 when the
+        // same frame in flight comes round again, so that every run is the same. A browser cannot promise when.
+        { gpu.free(buffer) } -> std::same_as<bool>;
+        { gpu.take(request.buffer, room) } -> std::same_as<bool>;
         // What a table binds. Two of them are equal only while they name the same living resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;
@@ -216,7 +222,7 @@ concept EffectDevice =
         // a table of this frame binds. With `patched` the graphics card then writes a part of them.
         { gpu.block(BufferDesc{}) } -> std::same_as<typename Gpu::Block>;
         { gpu.write(block, bytes, true) } -> std::same_as<typename Gpu::Source>;
-        // Some of the bytes of such a source, or of a buffer. They start at a multiple of 256.
+        // Some of the bytes of such a source, or of a buffer. They start at a multiple of 256, for a copy between buffers at one of four.
         { gpu.part(gpu.source(buffer), 0u, 0u) } -> std::same_as<typename Gpu::Source>;
         // How many frames the graphics card may still read, and which of them this one is.
         { std::integral_constant<unsigned, Gpu::flights>{} };
@@ -248,6 +254,9 @@ concept EffectDevice =
         // block start at a multiple of 512 bytes and go into a flat image or a volume. An own buffer is in `read` as well.
         recorder.copy(image, image, Copy{});
         recorder.copy(gpu.source(buffer), image, Copy{});
+        // So many bytes, in steps of four, to the start of a buffer that was made `returned`, or of one that this frame has
+        // not used yet. That one is open then and rests in `read`.
+        recorder.copy(gpu.source(buffer), buffer, std::uint64_t(0));
 
         // Programs of the fragment stage. Their tables are filled and bound like those of a kernel.
         { gpu.screen(ScreenDesc{}) } -> std::same_as<typename Gpu::Kernel>;

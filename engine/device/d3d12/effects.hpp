@@ -74,9 +74,16 @@ class EffectContext {
         Resource resource;
         UINT levels = 1, layers = 1;
     };
+    // A copy on its way to the processor.
+    struct Return {
+        enum { free, recorded, sent } state = free;
+        UINT flight = 0;
+        UINT64 serial = 0;
+    };
     struct Buffer {
         Resource resource;
         UINT64 stride = 0; // Of one frame in flight, where the processor writes.
+        std::shared_ptr<Return> back; // Where it reads.
     };
     struct Request {
         Buffer buffer;
@@ -234,6 +241,20 @@ class EffectContext {
             const D3D12_TEXTURE_COPY_LOCATION out{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {.SubresourceIndex = box.level}};
             list.CopyTextureRegion(&out, box.to.x, box.to.y, box.to.z, &in, nullptr);
             move(to, box.level, D3D12_RESOURCE_STATE_COPY_DEST, READABLE);
+            flush();
+        }
+        void copy(const Source& from, const Buffer& to, UINT64 bytes) {
+            constexpr auto rest = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE;
+            if (!to.back) { // Its first use in this list. See order().
+                move(*to.resource.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+                flush();
+            }
+            list.CopyBufferRegion(to.resource.Get(), 0, from.resource.Get(), from.offset, bytes);
+            if (to.back) {
+                to.back->state = Return::recorded;
+                return;
+            }
+            move(*to.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, rest);
             flush();
         }
         void borrow(std::span<const Lent* const> loans) {
@@ -398,6 +419,11 @@ class EffectContext {
     void begin(unsigned flight) {
         current = flight;
         collect();
+        returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
+    }
+    // After the frame was sent.
+    void submitted(UINT64 serial) {
+        returning([&](Return& back) { back = {Return::sent, current, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
 
@@ -518,7 +544,7 @@ class EffectContext {
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
-        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride};
+        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc)};
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
@@ -529,7 +555,18 @@ class EffectContext {
             collect();
             made = make();
         }
-        return {{std::move(made), of.stride}};
+        return {{std::move(made), of.stride, back(desc)}};
+    }
+    [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
+    // Not before the frame comes round again, so that every run is the same.
+    [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to) {
+        auto& [state, flight, serial] = *buffer.back;
+        if (state != Return::sent || flight != current || !context.finished(serial))
+            return false;
+        const Mapping mapped(*buffer.resource.Get(), {0, to.size()});
+        std::memcpy(to.data(), mapped.data(), to.size());
+        state = Return::free;
+        return true;
     }
     void write(Buffer& buffer, UINT64 at, std::span<const std::byte> bytes) {
         if (at + bytes.size() > buffer.stride)
@@ -624,6 +661,17 @@ class EffectContext {
         if (old)
             retired.emplace_back(std::move(old), context.latest());
     }
+    [[nodiscard]] std::shared_ptr<Return> back(const rhi::BufferDesc& desc) {
+        return desc.returned ? returns.emplace_back(std::make_shared<Return>()) : nullptr;
+    }
+    // The copies that this frame recorded.
+    void returning(auto&& visit) {
+        std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
+        for (const auto& back : returns)
+            if (back->state == Return::recorded)
+                visit(*back);
+    }
+    std::vector<std::shared_ptr<Return>> returns;
     struct Kind {
         UINT64 bytes, stride;
         D3D12_RESOURCE_STATES state;
@@ -634,6 +682,8 @@ class EffectContext {
         const UINT64 stride = (desc.bytes + 255) & ~UINT64(255);
         if (desc.written)
             return {flights * stride, stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE};
+        if (desc.returned)
+            return {desc.bytes, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE};
         return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
     }
     void collect() {

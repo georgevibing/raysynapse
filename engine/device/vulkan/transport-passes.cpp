@@ -2544,6 +2544,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     upload.finish();
     const auto accepted = [&](std::uint64_t serial, bool returned) {
         flightImports.submitted(serial);
+        p.effectContext->submitted(serial);
         camera.lastSerial = serial;
         if (flightPlan.stagePending)
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
