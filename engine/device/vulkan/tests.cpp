@@ -144,8 +144,8 @@ void checkCulling(gpu::Config config, const fs::path& output) {
     };
     box(true);
     gpu::Device device(scene, config);
-    const auto draw = [&](bool culled, const char* name) {
-        box(culled);
+    const auto draw = [&](bool culled, bool away, const char* name) {
+        box(away);
         const auto& packet = renderer.prepare({
             .camera = {{0, 0, 3}, {0, 0, -1}, 0, 1.5f, .1f, 10, {0, 1, 0}, 2},
             .width = 384,
@@ -159,9 +159,10 @@ void checkCulling(gpu::Config config, const fs::path& output) {
         std::printf("State cull %s cull-%s: %zu draws in the packet, tested on the graphics card %s\n", name, name,
                     packet.opaque.size(), culled ? "yes" : "no");
     };
-    draw(true, "on");
-    draw(false, "off");
-    draw(true, "again");
+    draw(true, true, "on");
+    draw(false, false, "off");
+    draw(true, true, "again");
+    draw(true, false, "changed"); // The graphics card gets the box again, and keeps the card.
 }
 
 void check(gpu::Config config, const fs::path& output) {

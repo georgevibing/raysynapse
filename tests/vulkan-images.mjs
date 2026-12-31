@@ -91,6 +91,7 @@ function forward(folder, load) {
   // The card at the lower right is missing only while the graphics card tests its box.
   const culled = load('cull-on'), all = load('cull-off');
   toggled([culled, all, load('cull-again')], [292, 216, 322, 244], 40);
+  compare(all, load('cull-changed'), 0);
   checkPixel(culled, 307, 230, [6, 9, 13, 255], 'card outside by its box');
   for (let y = 0; y < 200; ++y)
     if (!culled.data.subarray(y * 1536, y * 1536 + 1536).equals(all.data.subarray(y * 1536, y * 1536 + 1536)))
