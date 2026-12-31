@@ -333,6 +333,50 @@ void mixedTransmission(const gpu::Config& config, const fs::path& output, unsign
     std::printf("Mixed transmission %ux on %s\n", samples, pipeline.adapter().c_str());
 }
 
+// A green pane stands between two flames. Drawn in two halves of the samples,
+// it must keep its place: over the far flame and under the near one.
+void halves(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials = {{.name = "wall", .base = {0, 0, .15f, 1}, .unlit = true},
+                       {.name = "pane", .base = {0, 1, 0, .65f}, .blend = true, .unlit = true}};
+    auto& pane = scene.nodes[1].local;
+    pane[3] = {0, 0, .6f, 1};
+    scene.updateWorld();
+    const auto source = [](float x, float z) {
+        return gpu::VolumeSource{.a = {x, -.12f, z}, .b = {x, .06f, z}, .radius = .14f, .strength = 2,
+                                 .fuel = .15f, .heat = 1.3f, .breakup = 0};
+    };
+    const std::array burners{source(-.12f, .25f), source(.12f, 1.f)};
+    std::array<gpu::Volume, 2> fires;
+    for (unsigned i = 0; i < 2; ++i)
+        fires[i] = {.id = i + 1,
+                    .lower = burners[i].a - glm::vec3(.25f),
+                    .upper = burners[i].a + glm::vec3(.25f, .9f, .25f),
+                    .sources = std::span(&burners[i], 1),
+                    .turbulence = 0,
+                    .roll = 0,
+                    .flame = {.haze = 0},
+                    .steady = true,
+                    .reset = true};
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    for (const bool separate : {false, true}) {
+        gpu::Pipeline pipeline(scene, config,
+                               {.shadowResolution = 128,
+                                .sceneSamples = 4,
+                                .photometric = true,
+                                .separateCoverage = separate,
+                                .volumes = 2,
+                                .volumeCells = 16384});
+        pipeline.setVolumes(fires, 0);
+        gpu::FrameStats::Totals stats{};
+        pipeline.draw(gpu::test::camera(config), light, effects, engine::render::ScenePolicy{}, nullptr, &stats);
+        if (pipeline.volumeState().drawn != 2 || stats.transparent.calls != (separate ? 2u : 1u))
+            throw std::runtime_error("Half of the pane's samples or a flame is missing");
+        pipeline.capture(output / (std::string("volume-pane-") + (separate ? "halves" : "whole") + ".png"));
+    }
+}
+
 // Consecutive offscreen + main frames with an active main volume following a
 // lamp and an alternate offscreen camera with zero lamps and no visible
 // volumes, returning to main each frame. Must match serialized draws.
@@ -529,6 +573,7 @@ int main(int argc, char** argv) try {
     transmission(config, argv[2], 4);
     mixedTransmission(config, argv[2], 1);
     mixedTransmission(config, argv[2], 4);
+    halves(config, argv[2]);
     overlapOffscreen(config, argv[2]);
     heatAndSparks(config, argv[2], 1);
     heatAndSparks(config, argv[2], 4);

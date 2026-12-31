@@ -41,6 +41,7 @@ The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) r
 
 - **Clouds on Vulkan.** Tiles that the same program writes in turns no longer wait for each other, as on Direct3D 12.
 - **Images of the clouds.** A replaced image lives one frame longer on Vulkan and until the next frame in a browser. The peak of memory while a size changes is a little higher.
+- **Blended surfaces among smoke.** With `Quality::separateCoverage` a blended surface is drawn twice, each time into half of the samples. While smoke was visible the browser left out the second half, and Direct3D 12 drew it after everything else, over smoke that stands in front. Both now draw it right after the first, as Vulkan did. The [smoke profile](../engine/device/vulkan/volume-tests.cpp) has a pane between two flames for it.
 - **Descriptors on Direct3D 12.** The heap of the shared effects takes 4 MB. Every effect at once in the window and 16 render targets fills 56% of it, and a [test](../engine/device/tests/passes/tables-tests.cpp) keeps a fifth free. The clouds had a heap for each frame in flight and wrote it again for every pass.
 - **Profiler on Direct3D 12.** "Open sky" now ends before the clouds. What they need from the light follows as "Light of the open sky", as in a browser. Add both to compare with an earlier measurement of "Open sky".
 - **Reflecting surfaces on Direct3D 12.** Their depth is written before the others shade. Glass whose shader has no depth program draws after the other surfaces of the capture, as in a browser.

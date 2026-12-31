@@ -1140,6 +1140,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_hud(engine-vulkan-volumes)
     engine_stage_volumes(engine-vulkan-volumes)
     engine_stage_lobes(engine-vulkan-volumes)
+    engine_stage_photometric_cutouts(engine-vulkan-volumes)
     _engine_compare_pipeline(upscale-volumes upscale-volumes)
     engine_stage_volumes(engine-vulkan-upscale-volumes)
     engine_stage_upscaling(engine-vulkan-upscale-volumes)
