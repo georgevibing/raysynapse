@@ -124,13 +124,8 @@ SceneState::SceneState(const pr::Program& entry, bool splitLamps, VkShaderModule
     }
 
     const auto& targets = state.colours;
-    const bool counts = targets[0].blend == pr::Blend::count;
-    for (unsigned i = 0; i < state.targets; ++i) {
+    for (unsigned i = 0; i < state.targets; ++i)
         colours[i] = colour(targets[i].blend, targets[i].writes);
-        // No card sees these two: motion behind a blended surface blends without being written, and that of a layer adds zero.
-        if (counts || (i == 1 && pr::Names::blends(entry.look) && targets[i].blend == pr::Blend::off))
-            colours[i] = colour(targets[0].blend, targets[counts ? 0 : i].writes);
-    }
     parts.colours = std::span(colours).first(state.targets);
 
     parts.depth.depthTestEnable = VK_TRUE;

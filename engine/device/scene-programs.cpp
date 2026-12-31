@@ -118,7 +118,9 @@ State state(const Settings& of, Look look, Surface s, Version v) {
     case Look::cutLayers:
         made.test = Test::always, made.writesDepth = false;
         made.each = look == Look::cutLayers;
-        two({.blend = Blend::count, .writes = Channels::red}, {.writes = Channels::none});
+        // A layer adds no motion. So its second target can blend like the first where all of them have to.
+        two({.blend = Blend::count, .writes = Channels::red},
+            of.traits.splitBlend ? Target{.blend = Blend::count, .writes = Channels::red} : Target{.writes = Channels::none});
         return made;
     case Look::skin:
         made.colours = {Target{}, Target{}, Target{}, Target{.colour = Colour::surface}}, made.targets = 4;

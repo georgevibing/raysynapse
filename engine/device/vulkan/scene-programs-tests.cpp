@@ -90,7 +90,8 @@ void depthAndColourFollowTheEntry() {
     require(marks.parts.depth.stencilTestEnable && marks.parts.depth.front.passOp == VK_STENCIL_OP_REPLACE && marks.parts.samples == VK_SAMPLE_COUNT_4_BIT &&
                 !page.parts.depth.stencilTestEnable,
             "A shape leaves its number in the stencil");
-    require(!blended.parts.depth.depthWriteEnable && blended.parts.colours[0].blendEnable && blended.parts.colours[1].colorWriteMask == 0, "A blended surface leaves depth and motion alone");
+    require(!blended.parts.depth.depthWriteEnable && blended.parts.colours[0].blendEnable && !blended.parts.colours[1].blendEnable &&
+                blended.parts.colours[1].colorWriteMask == 0, "A blended surface leaves depth and motion alone");
     const auto& motion = emitter.parts.colours[1];
     require(motion.blendEnable && motion.colorWriteMask == 0xf && motion.srcColorBlendFactor == VK_BLEND_FACTOR_ZERO && motion.dstColorBlendFactor == VK_BLEND_FACTOR_ZERO &&
                 motion.dstAlphaBlendFactor == VK_BLEND_FACTOR_ONE,

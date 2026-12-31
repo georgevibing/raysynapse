@@ -230,16 +230,24 @@ void anAdapterHasItsOwnPrograms() {
     f.clusters = false;
 
     f.quality.sceneSamples = 4;
-    f.quality.sampleCutouts = f.quality.separateCoverage = f.traits.splitBlend = true;
+    f.quality.sampleCutouts = f.quality.separateCoverage = f.traits.splitBlend = f.quality.layerInspection = true;
     all = f.list();
     require(find(all, Look::cutSamples)->state.each, "What cuts out samples shades each of them");
     require(find(all, Look::depth) && !find(all, Look::cutDepth), "What cuts out samples writes its depth as it draws");
     for (const auto look : {Look::blended, Look::coverage, Look::emitter})
         require(find(all, look)->state.targets == 1, "Where all targets blend alike a blended surface draws one at a time");
     require(find(all, Look::emitter)->state.colours[0].blend == pr::Blend::forget, "And the motion comes last");
+    const auto alike = [&] {
+        const auto all = f.list();
+        const auto& layers = find(all, Look::layers)->state;
+        return layers.targets == 2 && layers.colours[0] == layers.colours[1];
+    };
+    require(alike(), "Both targets of a layer blend alike there");
+    f.traits.splitBlend = false;
+    require(!alike(), "Elsewhere a layer leaves the motion alone");
 
     f.quality.sceneSamples = 1;
-    f.quality.sampleCutouts = f.quality.separateCoverage = f.traits.splitBlend = false;
+    f.quality.sampleCutouts = f.quality.separateCoverage = f.quality.layerInspection = false;
     f.quality.upscale = Upscale{UpscaleMode::quality};
     f.thin = true;
     all = f.list();
