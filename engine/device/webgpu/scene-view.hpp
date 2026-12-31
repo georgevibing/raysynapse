@@ -11,13 +11,19 @@ namespace engine::webgpu {
 
 // The images of a place, and group 0 of its programs. A place without colour has depth alone.
 struct ScenePlace {
-    wgpu::TextureView colour, second, depth;
+    struct Target {
+        wgpu::TextureView view;
+        bool fresh = false; // For this place alone. It starts with zeros, whatever an opening keeps.
+    };
+    std::array<Target, 4> colours{}; // Up to the first without a view.
+    wgpu::TextureView depth;
     wgpu::BindGroup group;
+    float empty = 1;         // What a cleared depth holds.
+    gpu::rhi::Extent part{}; // What draws cover of images that are not used up.
     wgpu::Color clear{0, 0, 0, 0};
-    float empty = 1; // What a cleared depth holds.
 };
 
-// passes::scene::SceneView. `Places` gives the ScenePlace of an opening, once for each pass. `Looks` gives the programs of a
+// passes::scene::SceneView. `Places` gives the ScenePlace of an opening, once for each opening. `Looks` gives the programs of a
 // run of draws, once for each list. Without `sides` nothing draws.
 template<class Places, class Looks>
 class SceneView {
@@ -33,28 +39,25 @@ class SceneView {
         : from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
 
     Recorder& open(const gpu::rhi::Opening& opening) {
+        const bool on = now && gpu::rhi::goesOn(*now, opening);
+        if (!on)
+            close();
+        now = opening;
         const ScenePlace place = places(opening);
-        const auto store = [](bool after) { return after ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard; };
-        std::array colours{attachment(place.colour, opening.colour.before), attachment(place.second, opening.colour.before)};
-        for (auto& colour : colours)
-            colour.clearValue = {0, 0, 0, 0}, colour.storeOp = store(opening.colour.after);
-        colours[0].clearValue = place.clear;
-        const wgpu::RenderPassDepthStencilAttachment depth{.view = place.depth,
-                                                           .depthLoadOp = opening.depth.before ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
-                                                           .depthStoreOp = store(opening.depth.after),
-                                                           .depthClearValue = place.empty};
-        pass = beginPass(from.encoder, wgpu::RenderPassDescriptor{.label = opening.label, .colorAttachmentCount = place.colour ? colours.size() : 0,
-                                                                  .colorAttachments = colours.data(), .depthStencilAttachment = &depth});
-        pass.SetBindGroup(0, place.group);
-        if (opening.size.width)
-            pass.SetViewport(0, 0, float(opening.size.width), float(opening.size.height), 0, 1);
+        if (!on)
+            start(place);
+        marks.SetBindGroup(0, place.group); // It can change inside a pass, and an effect leaves its own there.
         sources.emplace(from.scene.sources());
-        return recorder.emplace(pass, *sources);
+        return recorder.emplace(marks, *sources);
     }
     void close() {
+        if (!std::exchange(now, {}))
+            return;
         recorder.reset();
-        pass.End();
+        marks.End();
     }
+    // For what draws in the open pass without the recorder.
+    [[nodiscard]] const wgpu::RenderPassEncoder& pass() const { return marks; }
     Programs* programs(gpu::rhi::Look look, const gpu::passes::material::Program& shader, std::span<const unsigned> run) {
         chosen = looks(look, shader, run);
         return chosen.sides ? &chosen : nullptr;
@@ -65,11 +68,32 @@ class SceneView {
     [[nodiscard]] gpu::passes::SceneDraws draws() const { return list; }
 
   private:
+    void start(const ScenePlace& place) {
+        const auto store = [](bool after) { return after ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard; };
+        std::array<wgpu::RenderPassColorAttachment, 4> colours;
+        std::size_t count = 0;
+        for (const auto& [view, fresh] : place.colours) {
+            if (!view)
+                break;
+            colours[count] = attachment(view, now->colour.before && !fresh);
+            colours[count++].storeOp = store(now->colour.after);
+        }
+        colours[0].clearValue = place.clear;
+        const wgpu::RenderPassDepthStencilAttachment depth{.view = place.depth,
+                                                           .depthLoadOp = now->depth.before ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
+                                                           .depthStoreOp = store(now->depth.after),
+                                                           .depthClearValue = place.empty};
+        marks = beginPass(from.encoder, wgpu::RenderPassDescriptor{.label = now->label, .colorAttachmentCount = count,
+                                                                   .colorAttachments = colours.data(), .depthStencilAttachment = &depth});
+        if (const auto size = now->size.width ? now->size : place.part; size.width)
+            marks.SetViewport(0, 0, float(size.width), float(size.height), 0, 1);
+    }
     const Frame from;
     const gpu::passes::SceneDraws list;
     const Places places;
     const Looks looks;
-    wgpu::RenderPassEncoder pass;
+    std::optional<gpu::rhi::Opening> now;
+    wgpu::RenderPassEncoder marks;
     std::optional<DrawSources> sources;
     std::optional<Recorder> recorder;
     Programs chosen{};

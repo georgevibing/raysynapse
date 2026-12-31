@@ -101,7 +101,7 @@ test('both transports run cloud masks after opaque+sky and before snapshot/over/
   for (const text of [nativeTransport, webTransport])
     assert.match(text, /maskPlan->begin\(trace\.usable, opened && pictured,/);
   // No pass of the scene is open while the masks draw. Whatever comes next opens one, and that binds what is missing.
-  for (const text of [nativeTransport]) {
+  for (const text of [nativeTransport, webTransport]) {
     const front = text.indexOf('case fo::front:'), opaque = text.indexOf('case fo::opaque:');
     assert.ok(opaque > 0 && front > opaque);
     const between = text.slice(opaque, front);

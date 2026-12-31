@@ -184,15 +184,18 @@ test('spatial output after live FSR uses the scene, even after both stock histor
 });
 
 test('reopened WebGPU glass and blend passes restore the same reduced viewport as opaque draws', () => {
-  const check = source => {
-    assert.match(body(source, 'const auto viewport ='), /TemporalScale::off \|\| fsr \|\| spatial\)\s*cmds\.SetViewport/);
-    const late = source.slice(source.indexOf('"Transmissive and transparent"'));
-    assert.match(late, /cmds = beginPass\(encoder, desc\);\s*viewport\(cmds\);\s*cmds\.SetBindGroup/);
+  const check = (source, view) => {
+    // Every opening takes its place anew, with the part that the camera covers.
+    assert.match(source, /made\{[^;]*?\};\s*if \(opening\.place != At::foreground && \(packet\.temporal\.scale != TemporalScale::off \|\| fsr \|\| spatial\)\)\s*made\.part = \{packet\.temporal\.width, packet\.temporal\.height\};/);
+    assert.match(view, /marks = beginPass\([^;]*\);\s*if \(const auto size = now->size\.width \? now->size : place\.part; size\.width\)\s*marks\.SetViewport\(0, 0, float\(size\.width\), float\(size\.height\), 0, 1\);/);
+    const late = source.slice(source.indexOf('case fo::front:'), source.indexOf('case fo::masks:'));
+    assert.match(late, /sceneView\.open\(\{\.label = needColour \? "Transmissive and transparent"/);
+    assert.doesNotMatch(late, /beginPass|SetViewport/);
   };
-  const transport = clean(read('engine/device/webgpu/transport.cpp'));
-  check(transport);
-  assert.throws(() => check(transport.replace('|| fsr || spatial)', '|| fsr)')), assert.AssertionError);
-  assert.throws(() => check(transport.replaceAll('viewport(cmds);', '')), assert.AssertionError);
+  const transport = clean(read('engine/device/webgpu/transport.cpp')), view = clean(read('engine/device/webgpu/scene-view.hpp'));
+  check(transport, view);
+  assert.throws(() => check(transport.replace('|| fsr || spatial))', '|| fsr))'), view), assert.AssertionError);
+  assert.throws(() => check(transport, view.replace('marks.SetViewport(', 'none(')), assert.AssertionError);
 });
 
 test('refused browser upscaling programs name the program in their diagnostic', () => {
