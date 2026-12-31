@@ -2409,7 +2409,7 @@ Guide: [Count frame work on the CPU](../frame-stats.md).
 
 Guide: [Draw shapes and words in the world](../debug-draw.md).
 
-**Sources.** [Shapes](../../engine/render/debug-draw.hpp) · [Constants](../../engine/device/debug-draw.hpp) · [Shader](../../engine/device/shaders/debug-draw.slang) · [D3D12](../../engine/device/d3d12/debug-draw.hpp) · [WebGPU](../../engine/device/webgpu/debug-draw.hpp) · [Tests](../../engine/render/debug-draw-tests.cpp)
+**Sources.** [Shapes](../../engine/render/debug-draw.hpp) · [Constants](../../engine/device/debug-draw.hpp) · [Shader](../../engine/device/shaders/debug-draw.slang) · [Drawing](../../engine/device/passes/debug-draw.hpp) · [Tests](../../engine/render/debug-draw-tests.cpp)
 
 **One list.** Every shape becomes lines and triangles of 48 bytes. Faces come first, then lines, then letters. The vertex program reads the list by number, six corners for each entry, so all shapes are one draw without a vertex buffer.
 

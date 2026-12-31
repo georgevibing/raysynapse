@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "transport-passes.hpp"
-#include "debug-draw.hpp"
+#include "../passes/debug-draw.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/diffuse-light.hpp"
 #include "../passes/falling.hpp"
@@ -229,7 +229,7 @@ struct TransportPasses::State {
     detail::ReceiverDraws receivers; // Of the capture for reflections.
     LightPointState lastPoints{};
     uint64_t lastPointBytes = 0;
-    std::unique_ptr<DebugPass> debug;
+    po::DebugPass<EffectContext> debug; // Quality::debugDraw.
     po::OutlinePass<EffectContext> outlines;
     std::unique_ptr<PageMarks> outlineMarks, shelterMarks;
     passes::lighting::LightBuffer<EffectContext> lightBuffer;
@@ -569,7 +569,7 @@ struct TransportPasses::State {
             }
         }
         if (quality.debugDraw)
-            debug = std::make_unique<DebugPass>(ctx, directory, windowOverlay);
+            debug.create(shared(), po::viewSlots);
         if (quality.outlineSamples) {
             outlines.create(shared(), 1 + unsigned(maxTargets), unsigned(quality.outlineSamples));
             auto whole = quality;
@@ -909,8 +909,8 @@ void TransportPasses::configureOutput(const OutputState& display) {
     if (!window.high) {
         auto next = std::make_unique<HdrOutput>(p.context, window.color.extent);
         p.mapping->enableHdr();
-        if (p.debug)
-            p.debug->enableHdr(p.context, p.directory, next->overlay);
+        if (p.debug.ready())
+            p.debug.enableHdr(p.shared());
         if (p.outlines.ready())
             p.outlines.enableHdr(p.shared());
         window.high = std::move(next);
@@ -1703,9 +1703,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         camera.copy->prepare(sceneSet, camera.write, reflecting);
     const po::Overlays overlays(view, packet.outline.active(), packet.debug.active(), hud && !hud->empty(), effects.lastPass != nullptr);
     if (overlays.debug) {
-        if (!p.debug)
+        if (!p.debug.ready())
             throw std::invalid_argument("Effects::debugDraw requires Quality::debugDraw");
-        p.debug->prepare(p.context, packet.debug, feedback.view, white);
+        p.debug.prepare(p.shared(), view, packet.debug, high != nullptr, white);
     }
     if (overlays.outline) {
         if (!p.outlines.ready())
@@ -2507,20 +2507,21 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             [&](auto&, const EffectContext::Source& page) { marks.bind(p.context.device, cmd, flight, page, activeInstances); },
             [&](auto&, auto ids) { drawWith(to, ids, marks.layout, marks.programs, nullptr); });
     }
-    // Each in a pass of its own. A host that fails leaves none of them open.
-    const auto over = [&](render::ProfileName name, auto&& draw) {
-        p.timing.pass(name);
-        beginPass(cmd, shown.pass, shown.frame, extent, {}, false, -1.f);
-        po::borrowedPass(draw, [&] { vkCmdEndRenderPass(cmd); });
-    };
-    overlays.record([] {}, [&] { over("Debug shapes", [&] { p.debug->draw(cmd); }); },
+    overlays.record([] {},
+        [&] {
+            p.timing.pass("Debug shapes");
+            EffectContext::Recorder recorder(cmd);
+            p.debug.record(p.shared(), recorder, view, p.shared().source(feedback), shown);
+        },
         [&] {
             p.timing.pass("HUD");
             EffectContext::Recorder recorder(cmd);
             p.hud.record(p.shared(), recorder, shown);
         },
         [&] {
-            over("Last pass", [&] {
+            p.timing.pass("Last pass");
+            beginPass(cmd, shown.pass, shown.frame, extent, {}, false, -1.f);
+            po::borrowedPass([&] {
                 effects.lastPass->draw(composition.target.host(
                     LastPass::Frame{.instance = p.context.instanceHandle(),
                                     .physical = p.context.physical,
@@ -2529,7 +2530,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                     .queue = p.context.queue,
                                     .commands = cmd,
                                     .pass = shown.pass}));
-            });
+            }, [&] { vkCmdEndRenderPass(cmd); });
         });
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)

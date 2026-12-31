@@ -44,7 +44,7 @@
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
 #include "submission-check.hpp"
-#include "debug-draw.hpp"
+#include "../passes/debug-draw.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
 #include "targets.hpp"
@@ -455,7 +455,7 @@ struct Pipeline::Impl final : MapScene {
     tx::SceneCopy<webgpu::EffectContext> sceneCopy; // Quality::lobes, or a host shader that looks behind its surface.
     webgpu::PassTimer timing{gpu};
     webgpu::Watch watch;
-    webgpu::DebugPass debugShapes;
+    po::DebugPass<webgpu::EffectContext> debugShapes; // Quality::debugDraw.
     Sides outlined; // Stock draws with an outline.
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: what the fog and the open sky put there, or a header that says off.
@@ -781,7 +781,7 @@ struct Pipeline::Impl final : MapScene {
             if (quality.outlineSamples)
                 makeOutlines(cfg, quality.outlineSamples);
             if (quality.debugDraw)
-                makeDebugShapes(cfg);
+                debugShapes.create(shared(), po::viewSlots);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
                 const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
@@ -1346,15 +1346,6 @@ struct Pipeline::Impl final : MapScene {
         };
         return outlines.state(*effectContext) == rhi::Compiled::coming || coming(outlined) ||
                std::ranges::any_of(hosts, [&](const auto& host) { return coming(host.outlined); });
-    }
-    void makeDebugShapes(const Config& cfg) {
-        debugShapes.create(gpu);
-        const auto vs = shader(cfg.shaderDirectory, "debug-draw-vs"), ps = shader(cfg.shaderDirectory, "debug-draw-ps");
-        const auto program = [&](wgpu::TextureFormat format, bool begin) {
-            return pipeline({pipelineLayout({debugShapes.layout}), vs, ps, {&format, 1}, "vsDebug", "psDebug", true}, true, true,
-                            begin, nullptr, begin);
-        };
-        debugShapes.programs = {program(OUTPUT, true), program(HDR, false)};
     }
     void makePages(const Config& cfg, const Quality& quality) {
         const auto count = quality.shadowPages;
@@ -2661,6 +2652,8 @@ struct Pipeline::Impl final : MapScene {
             bends.prepare(shared(), outputSlot, packet.bend, skin.offset(), vertices.GetSize());
         if (overlays.hud)
             prepareHud(0, hud);
+        if (overlays.debug)
+            debugShapes.prepare(shared(), outputSlot, packet.debug, finishing.hdr, 0);
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         if (effectContext)
@@ -3501,7 +3494,10 @@ struct Pipeline::Impl final : MapScene {
                                              });
                     });
             },
-            [&] { debugShapes.encode(queue, encoder, packet.debug, feedback, output, finishing.hdr); },
+            [&] {
+                webgpu::EffectContext::Recorder recorder(encoder);
+                debugShapes.record(shared(), recorder, outputSlot, {.view = feedback}, {.view = output});
+            },
             [&] {
                 webgpu::EffectContext::Recorder recorder(encoder);
                 hudPass.record(shared(), recorder, {.view = output});

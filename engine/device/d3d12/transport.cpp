@@ -46,7 +46,7 @@
 #include "slot.hpp"
 #include "overlay.hpp"
 #include "outline.hpp"
-#include "debug-draw.hpp"
+#include "../passes/debug-draw.hpp"
 #include "open-sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
@@ -1185,7 +1185,7 @@ struct Pipeline::Impl {
     passes::focus::FocusPass<d3d12::EffectContext> focus; // Quality::focusBlur.
     passes::output::OutlinePass<d3d12::EffectContext> outlines;
     d3d12::OutlineMarks outlineMarks;
-    d3d12::DebugPass debugShapes;
+    po::DebugPass<d3d12::EffectContext> debugShapes; // Quality::debugDraw.
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     passes::occlusion::FieldPass<d3d12::EffectContext> occlusion;
     bool occlusionQueried = false; // Whether its program for hardware rays was looked for.
@@ -1544,7 +1544,7 @@ struct Pipeline::Impl {
             outlineMarks.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
         }
         if (quality.debugDraw)
-            debugShapes.create(context, config.shaderDirectory);
+            debugShapes.create(shared(), po::viewSlots);
         if (primary.states.fogVolume)
             air.create(shared());
         if (!airName.empty())
@@ -2109,7 +2109,7 @@ struct Pipeline::Impl {
     }
     // The resolved pictures of a view go away. A table of an effect that holds on to one would keep its memory.
     void unbindPictures(unsigned slot) {
-        reflectionView(slot).trace.unbind(), outlines.forget(slot), unbindResolve(slot);
+        reflectionView(slot).trace.unbind(), outlines.forget(slot), debugShapes.forget(slot), unbindResolve(slot);
         if (focus.ready())
             focus.forget(slot);
         if (mapping.ready())
@@ -2786,8 +2786,6 @@ struct Pipeline::Impl {
             focus.prepare(*effectContext, outputSlot, {viewWidth, viewHeight});
         if (overlays.outline)
             outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
-        if (overlays.debug && finishing.hdr)
-            debugShapes.enableHdr(context);
         const bool opened = openSky.ready() && effects.openSky.enabled();
         const passes::view::History last{.drawn = !offscreen || views->drawn[packet.target]};
         auto frame = detail::viewConstants(packet, exposed, effects,
@@ -2973,10 +2971,12 @@ struct Pipeline::Impl {
         auto* const feed = picking ? packet.store : packet.feed;
         bool culling = packet.hidden.active();
         pyramid::Seen seen;
-        if (feed || hiding.ready() || poseOwner || overlays.hud)
+        if (feed || hiding.ready() || poseOwner || overlays.hud || overlays.debug)
             context.wait(slot.serial);
         if (overlays.hud)
             hudPass.prepare(shared(), 0, hud, {width, height}, finishing.hdr, hdrScale(), geometry.formats(), [&](auto key) { return hudSource(key); });
+        if (overlays.debug)
+            debugShapes.prepare(shared(), outputSlot, packet.debug, finishing.hdr, finishing.hdr ? hdrScale() : 0);
         // The barrier after the pose also follows its copies or dispatches into this.
         const auto posedState = skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST;
         const EffectContext::Lent tail{{geometry.vertices, DXGI_FORMAT_UNKNOWN, skin.offset()}, posedState, posedState};
@@ -4181,8 +4181,8 @@ struct Pipeline::Impl {
                     });
             },
             [&] {
-                const TimedPass pass(list, "Debug shapes");
-                debugShapes.draw(context, list, outputSlot, flightIndex, packet.debug, feedback, shown, composition.target.scale);
+                EffectContext::Recorder recorder(list, shared());
+                debugShapes.record(shared(), recorder, outputSlot, {&feedback}, {.view = shown});
             },
             [&] {
                 EffectContext::Recorder recorder(list, shared());
@@ -4413,6 +4413,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             if (p.focus.ready())
                 p.focus.forget(slot);
             p.outlines.forget(slot);
+            p.debugShapes.forget(slot);
             if (p.mapping.ready())
                 p.mapping.unbind(slot);
             p.falling.unbind(slot);

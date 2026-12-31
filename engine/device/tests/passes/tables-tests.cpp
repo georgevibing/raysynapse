@@ -7,6 +7,7 @@
 #include "../../passes/clusters.hpp"
 #include "../../passes/contact-shadows.hpp"
 #include "../../passes/cull.hpp"
+#include "../../passes/debug-draw.hpp"
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/diffuse-light.hpp"
 #include "../../passes/display.hpp"
@@ -174,6 +175,10 @@ int main() {
             passes::CullPass<Recorded> pass;
             pass.create(gpu, scene, cull::ROOT_ID, true);
         }, false);
+        count("Debug shapes", [](auto& gpu) {
+            passes::output::DebugPass<Recorded> pass;
+            pass.create(gpu, cameras);
+        });
         count("HUD", [](auto& gpu) { // With 200 different pictures at once.
             passes::output::HudPass<Recorded> pass;
             pass.create(gpu, 2);

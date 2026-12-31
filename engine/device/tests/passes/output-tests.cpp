@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/bloom.hpp"
+#include "../../passes/debug-draw.hpp"
 #include "../../passes/outline.hpp"
 #include "../../passes/output.hpp"
 #include "../../passes/submission.hpp"
@@ -21,14 +22,14 @@ void require(bool ok, const char* message) {
         throw std::runtime_error(message);
 }
 
-template<class Test>
+template<class Error = std::invalid_argument, class Test>
 void rejects(Test test) {
     try {
         test();
-    } catch (const std::invalid_argument&) {
+    } catch (const Error&) {
         return;
     }
-    throw std::runtime_error("Invalid output plan accepted");
+    throw std::logic_error("Invalid output plan accepted");
 }
 
 // A browser compiles in the background. Until a program is ready, nothing may run it.
@@ -450,6 +451,88 @@ void outlineEffect() {
     rejects([&] { (void)show(0, -2, 0, false); });
 }
 
+void debugShapes() {
+    Recorded gpu;
+    using Pass = po::DebugPass<Recorded>;
+    Pass shapes;
+    require(!shapes.ready() && !shapes.bytes(), "Debug shapes exist before they were asked for");
+    shapes.forget(0);
+    shapes.create(gpu, 2);
+    require(shapes.ready() && gpu.kernels == 1 && !gpu.alive() && !shapes.bytes(), "A pipeline that shows no shape takes memory for them");
+
+    detail::DebugWork work;
+    work.frame.size = {640, 360, 0, 500};
+    work.records.resize(3);
+    work.records[2].width = 4;
+    const auto show = [&](unsigned view, int scene, float white = 0, bool hdr = false) {
+        shapes.prepare(gpu, view, work, hdr, white);
+        Recorded::Recorder recorder(gpu);
+        shapes.record(gpu, recorder, view, {scene}, {-9, hdr ? rhi::Format::rgba16f : rhi::Format::display});
+        recorder.done();
+        require(recorder.work.size() == 2 && recorder.work[0].kernel == "open" && recorder.labels == std::vector<std::string>{"Debug shapes"},
+                "All shapes are one draw with a name");
+        return recorder.work[1];
+    };
+    const auto held = [&](int records) {
+        std::vector<engine::render::DebugRecord> all(work.records.size());
+        std::memcpy(all.data(), gpu.world->items.at(records).constants.data(), std::span(all).size_bytes());
+        return all;
+    };
+    const auto first = show(1, -1);
+    require(first.kernel == "debug-draw-ps" && first.vertices.each == 6 && first.vertices.many == 3 && first.area == rhi::Area{0, 0, 640, 360} &&
+                first.reads.size() == 3 && first.reads[2] == -1 && first.writes == std::vector<int>{-9}, "Six corners for each shape, over the whole view");
+    require(held(first.reads[1])[2].width == 4 && first.block<detail::DebugFrame>().size == glm::vec4(640, 360, 0, 500) && shapes.bytes() == 4096,
+            "The draw got other shapes");
+
+    // Two views of one frame each have their own shapes. A steady view makes and binds nothing.
+    for (unsigned i = 0; i < 2 * Recorded::flights; ++i) {
+        gpu.next();
+        const auto one = show(0, -2), other = show(1, -1);
+        require(one.reads[1] != other.reads[1] && one.reads[0] != other.reads[0], "Two views share their shapes");
+    }
+    const int steady = gpu.fills;
+    const long alive = gpu.alive();
+    gpu.next();
+    (void)show(0, -2), (void)show(1, -1);
+    require(gpu.fills == steady && gpu.alive() == alive && !gpu.waits, "A steady view makes something or waits");
+
+    // More shapes than there is room for. Without memory the last ones still fit, and nothing waits.
+    work.records.resize(100);
+    gpu.next();
+    gpu.refuse = 1;
+    rejects<std::runtime_error>([&] { shapes.prepare(gpu, 1, work, false, 0); });
+    work.records.resize(3);
+    require(show(1, -1).reads[1] == first.reads[1], "A refusal takes the old buffer away");
+    work.records.resize(100);
+    gpu.next();
+    const auto larger = show(1, -1);
+    require(larger.reads[1] != first.reads[1] && larger.vertices.many == 100 && shapes.bytes() == 4096 + 8192, "A longer list did not get its room");
+    for (unsigned i = 0; i <= Recorded::flights; ++i)
+        gpu.next(), (void)show(1, -1);
+    require(gpu.alive() == alive && !gpu.waits, "The shorter buffer stays, or something waited");
+
+    // An HDR window has a program of its own and its white in the constants.
+    gpu.next();
+    require(show(1, -1, 2.5f, true).block<detail::DebugFrame>().size.z == 2.5f && gpu.kernels == 2, "An HDR window has the wrong white");
+    gpu.next();
+    require(show(1, -1).block<detail::DebugFrame>().size.z == 0 && gpu.kernels == 2, "The white stays after HDR");
+    // An abandoned list takes nothing with it.
+    gpu.abandon();
+    require(show(1, -1).reads[1] == larger.reads[1], "A frame after a list that was given up");
+
+    Recorded other;
+    Pass last;
+    last.create(other, 1);
+    const auto over = [&](Recorded::Source scene) {
+        scene.id = -1;
+        last.prepare(other, 0, work, false, 0);
+        Recorded::Recorder recorder(other);
+        last.record(other, recorder, 0, scene, {-9, rhi::Format::display});
+    };
+    require(!comesBack(other, over, [] {}), "The test does not see who holds on to a scene");
+    require(comesBack(other, over, [&] { last.forget(0); }) && !other.waits, "A view holds on to a scene that it gave up");
+}
+
 void bloomEffect() {
     Recorded gpu;
     po::BloomPyramid<Recorded> bloom;
@@ -849,6 +932,7 @@ int main() try {
     severalDraws();
     constantsInParts();
     outlineEffect();
+    debugShapes();
         displayState();
     bloomSchedule();
     mapping();

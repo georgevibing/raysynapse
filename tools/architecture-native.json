@@ -46,9 +46,6 @@
   "engine/device/d3d12/context.hpp": {
     "Context::finished": "GetCompletedValue"
   },
-  "engine/device/d3d12/debug-draw.hpp": {
-    "DebugPass::draw": "CreateShaderResourceView DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState"
-  },
   "engine/device/d3d12/device.cpp": {
     "Device::Impl::Culling::Culling": "CreateCommandSignature",
     "Device::Impl::bind": "GetDesc",
@@ -350,9 +347,6 @@
   "engine/device/vulkan/context.hpp": {
     "Context": "PFN_vkCmdBindVertexBuffers2EXT PFN_vkCmdSetDepthWriteEnableEXT"
   },
-  "engine/device/vulkan/debug-draw.cpp": {
-    "DebugPass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw"
-  },
   "engine/device/vulkan/depth-pass.cpp": {
     "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "depthOnlyPass": "ref.vkCreateRenderPass",
@@ -627,10 +621,6 @@
   },
   "engine/device/webgpu/cull.hpp": {
     "CullPass::supported": "HasFeature"
-  },
-  "engine/device/webgpu/debug-draw.hpp": {
-    "DebugPass::create": "CreateBindGroupLayout CreateBuffer",
-    "DebugPass::encode": "CreateBindGroup CreateBuffer Draw End SetBindGroup SetPipeline WriteBuffer*2"
   },
   "engine/device/webgpu/device.cpp": {
     "Device::Impl::Impl": "GetSize",

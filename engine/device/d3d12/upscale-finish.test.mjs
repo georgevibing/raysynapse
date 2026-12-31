@@ -39,12 +39,12 @@ function depthConsumers(text) {
     const readable = text.indexOf('transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);');
     const restored = text.indexOf('transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);');
     assert.ok(encoded >= 0 && encoded < readable && readable < restored, 'sharp result must enter and leave pixel-read state');
-    for (const consumer of ['falling.drops(', 'focus.record(', 'outlines.record(', 'debugShapes.draw(']) {
+    for (const consumer of ['falling.drops(', 'focus.record(', 'outlines.record(', 'debugShapes.record(']) {
         const at = text.indexOf(consumer);
         assert.ok(readable < at && at < restored, `${consumer} must be inside the sharp depth state bracket`);
     }
     assert.ok(text.indexOf('mapping.record(') < text.indexOf('outlines.record('), 'outlines must follow output mapping');
-    assert.ok(text.indexOf('debugShapes.draw(') < text.indexOf('hudPass.record('), 'HUD must follow debug drawing');
+    assert.ok(text.indexOf('debugShapes.record(') < text.indexOf('hudPass.record('), 'HUD must follow debug drawing');
 }
 
 test('native finish consumers read the sharp physical depth with balanced resource states', () => {
@@ -106,7 +106,7 @@ test('native foreground bindings prepare before recording and keep depth-depende
 function borrowedInputs(text, drawing, focusPass) {
     const publish = drawing.replace(/\/\/[^\n]*/g, '');
     assert.match(publish, /slot\.serial = context\.submit\(list\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);/);
-    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);\s*if \(p.mapping.ready\(\)\)\s*p.mapping.unbind\(slot\);\s*p.falling.unbind\(slot\);/);
+    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);\s*p.debugShapes.forget\(slot\);\s*if \(p.mapping.ready\(\)\)\s*p.mapping.unbind\(slot\);\s*p.falling.unbind\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
     for (const release of releases)
@@ -123,7 +123,7 @@ test('native borrowed finish inputs release with the provider and retire descrip
     assert.throws(() => borrowedInputs(prepare.replace('p.unbindResolve(slot);', ''), record, focus));
     // Both kinds of camera let go of what the bridge owns.
     assert.match(body(source, 'void unbindResolve('), /for \(const auto\* set : \{&primary, alternate\.get\(\)\}\)\s*if \(set && set->states\.post\)\s*set->states\.post->release\(slot\);/);
-    for (const letsGo of ['focus.forget', 'outlines.forget', 'mapping.unbind', 'falling.unbind'])
+    for (const letsGo of ['focus.forget', 'outlines.forget', 'debugShapes.forget', 'mapping.unbind', 'falling.unbind'])
         assert.throws(() => borrowedInputs(prepare.replace(`p.${letsGo}(slot);`, ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot, occluder);', ''), focus));
