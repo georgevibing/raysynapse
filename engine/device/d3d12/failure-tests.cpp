@@ -315,6 +315,7 @@ void targetDetail() {
                 "a plan is not a resident history");
         return charge;
     };
+    const auto finer = [&] { return engine::gpu::passes::temporal::finer(target.temporal.bytes / 2, target.shape); };
     unsigned calls = 0;
     const auto make = [&](UINT64 bytes) {
         ++calls;
@@ -331,12 +332,12 @@ void targetDetail() {
         require(target.prepareDetail(charge, make) && target.prepareDetail(0, make) && calls == before + 1,
                 "one pair across repeated temporal views");
         require(target.imageBytes == base + charge && context.memory().bytes == charge && target.write == 1 &&
-                    target.temporal.enhanced == (stride == 40) && !target.temporal.plan.perBuffer,
+                    finer() == (stride == 40) && !target.temporal.plan.perBuffer,
                 "the first draw keeps the chosen history, budget and colour index");
     }
     const auto minimum = minimumHistory(target.shape.width, target.shape.height);
     plan(40);
-    require(target.prepareDetail(minimum, make) && !target.temporal.enhanced && target.residentBytes() == base + minimum,
+    require(target.prepareDetail(minimum, make) && !finer() && target.residentBytes() == base + minimum,
             "reduced headroom still fits the output pair");
     plan(40);
     require(!target.prepareDetail(minimum - 1, make) && target.imageBytes == base && !context.memory().bytes,

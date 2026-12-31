@@ -121,7 +121,7 @@ test('ordinary targets defer their budgeted pair until a temporal view while pro
   assert.match(pipeline, /const bool temporal = input\.sampling == render::Sampling::temporal;/);
   assert.match(pipeline, /temporal && prepareDetail\(target\) \? activeViews\.temporalScale : TemporalScale::off/);
   const furnish = body(transport, 'void furnish(');
-  assert.match(furnish, /passes::view::divide\(shapes, shares, viewRoom\(localHeadroom\(\)\), cardSizes\(\)\);/);
+  assert.match(furnish, /passes::view::divide\(shapes, shares, viewRoom\(localHeadroom\(leaving\)\), cardSizes\(\)\);/);
   assert.match(furnish, /if \(share\.history && upscalePrepared\) \{\s*pair = historyPair\(share\.history, true\);[^}]*\} else if \(share\.history\) \{\s*pair\.plan = \{share\.history, [^}]*\};\s*\}/);
   assert.match(furnish, /imageBytes = share\.pictures \+ pair\.plan\.charge \+ pair\.allocationBytes \+ share\.mirror;/);
   const room = body(transport, 'passes::view::Room viewRoom(');
@@ -131,7 +131,7 @@ test('ordinary targets defer their budgeted pair until a temporal view while pro
   assert.match(prepare, /auto left = std::min\(pending, free\.value_or\(pending\)\);\s*const auto shares = passes::temporal::shareTargets\(waiting, left, [^;]*room\.limit, room\.unit\);/);
   assert.match(prepare, /view\.prepareDetail\(passes::temporal::pairBytes\(shares\[target\],[^;]+historyPair\(bytes, true\)/);
   assert.match(body(transport, 'std::uint64_t Pipeline::targetStorage('), /targets\[index\]\.residentBytes\(\)/);
-  assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(made->targets\[i\]\.temporal\)/);
+  assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(made\.targets\[i\]\.temporal\)/);
   assert.match(transport, /const auto& fields = \(detailPair\.bytes \? detailPair : noDetail\)\.data;\s*in\.prior\.resource = fields\[1 - historyWrite\], next\.source\.resource = fields\[historyWrite\];/);
 });
 

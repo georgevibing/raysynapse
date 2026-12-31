@@ -763,51 +763,64 @@ void samplesRefusal(const Lab& lab) {
     }
 }
 
-// Every image and buffer of a new window size is refused in turn. The window goes on at the old size with all that it had,
-// reflections and history included, and takes the new size when the card has room again.
-void sizeRefusal(const Lab& lab) {
+// Every image and buffer that a change of the views makes is refused in turn. The window goes on as before with all that it
+// had, reflections and history included, and takes the change when the card has room again.
+void eachRefused(const Lab& lab, const std::string& what, const std::function<void(Game&)>& before, const std::function<void(Game&)>& change) {
     auto quality = lasting();
     quality.screenReflections = true;
     const gpu::ReflectionPlane wall{.normal = {0, 0, 1}, .halfExtent = {1.9f, 1.18f}}; // The receiver.
     quality.reflectionPlanes = {&wall, 1};
     auto shine = effects;
     shine.reflections = 1;
-    const auto resize = [](Game& game, unsigned width, unsigned height) {
-        game.pipeline->resize(width, height);
-        game.view.width = width, game.view.height = height;
-        game.view.camera.aspect = float(width) / float(height);
-    };
     Game game(lab, quality), plain(lab, quality);
+    before(game), before(plain);
     const auto step = [&](unsigned i) {
         game.draw(i % frames, shine), plain.draw(i % frames, shine);
-        require(game.pipeline->reflectionState().technique == plain.pipeline->reflectionState().technique, "The old size reflects in another way");
-        same(game.picture(), plain.picture(), "The picture at the old size");
+        require(game.pipeline->reflectionState().technique == plain.pipeline->reflectionState().technique, "Without " + what + " it reflects in another way");
+        same(game.picture(), plain.picture(), ("The picture without " + what).c_str());
     };
     unsigned made = 0, again = 0;
     for (;; ++made) {
         step(made);
         lab.refuse(Call::create, made);
-        const auto error = failure([&] { resize(game, 432, 288); });
+        const auto error = failure([&] { change(game); });
         if (!calls::refused()) {
-            require(made, "No part of the new size was refused");
-            require(error.empty(), "The new size failed without a refusal: " + error);
+            require(made, "No part of " + what + " was refused");
+            require(error.empty(), "It failed without a refusal: " + error);
             break;
         }
-        require(made < 100, "The new size makes more than a hundred things");
+        require(made < 100, "It makes more than a hundred things for " + what);
         if (!error.empty()) continue;
-        // An effect on Direct3D 12 asks a second time for a buffer. When that helps, the new size has to be complete.
+        // An effect on Direct3D 12 asks a second time for a buffer. When that helps, the change has to be complete.
         ++again;
-        resize(plain, 432, 288);
+        change(plain);
         for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
         same(game.picture(), plain.picture(), ("The picture after refusal " + std::to_string(made) + ", which nobody reported,").c_str());
-        resize(game, 288, 192), resize(plain, 288, 192);
+        before(game), before(plain);
     }
     require(made - again >= 6, "Fewer refusals were reported than a view has images");
-    say("Refused each of %u parts of a new size, %u of them got it at the second try, with reflections: %s", made, again,
-        gpu::reflectionName(game.pipeline->reflectionState().technique));
-    resize(plain, 432, 288);
+    change(plain);
     for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
-    same(game.picture(), plain.picture(), "The picture at the new size");
+    same(game.picture(), plain.picture(), ("The picture with " + what).c_str());
+    const auto shown = game.pipeline->reflectionState().technique;
+    require(shown != gpu::ReflectionTechnique::off, "There are no reflections with " + what);
+    say("Refused each of %u parts of %s, %u of them got it at the second try, with reflections: %s", made, what.c_str(), again, gpu::reflectionName(shown));
+}
+void sizeRefusal(const Lab& lab) {
+    const auto to = [](unsigned width, unsigned height) {
+        return [=](Game& game) {
+            game.pipeline->resize(width, height);
+            game.view.width = width, game.view.height = height;
+            game.view.camera.aspect = float(width) / float(height);
+        };
+    };
+    eachRefused(lab, "a new size", to(288, 192), to(432, 288));
+}
+void profileRefusal(const Lab& lab) {
+    const auto to = [](gpu::TemporalHistory history, bool reflections) {
+        return [=](Game& game) { game.pipeline->selectViews({gpu::TemporalScale::native, history, reflections}); };
+    };
+    eachRefused(lab, "a new view profile", to(gpu::TemporalHistory::automatic, false), to(gpu::TemporalHistory::output, true));
 }
 
 // The same for a forward Device. Its window goes on at the old size with the old picture and depth.
@@ -1320,6 +1333,7 @@ constexpr Case cases[]{
     {"provider-replacement", providerReplacement},
     {"samples-refusal", samplesRefusal},
     {"size-refusal", sizeRefusal},
+    {"profile-refusal", profileRefusal},
     {"forward-size-refusal", forwardSizeRefusal},
     {"first-targets", firstTargets},
     {"state-restoration", stateRestoration},

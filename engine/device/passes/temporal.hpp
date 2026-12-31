@@ -45,6 +45,11 @@ inline constexpr std::uint64_t windowBudget = std::uint64_t(256) << 20;
     return 2 * ((each + unit - 1) / unit * unit);
 }
 
+// Whether a history with this many bytes in each buffer keeps the finer samples of the surfaces too.
+[[nodiscard]] constexpr bool finer(std::uint64_t each, const RenderTarget& view) {
+    return each > std::uint64_t(view.width) * view.height * 8;
+}
+
 // Divides the room left beside the pictures of a group. Returns the bytes of
 // one history buffer for each view, or zero to keep the stock resolve. Every
 // view first gets the small history. The surplus then buys larger ones. Both

@@ -302,7 +302,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         }
 
         bool supersampled() const noexcept {
-            return locks.bytes() > uint64_t(shape.width) * shape.height * 16;
+            return passes::temporal::finer(locks.bytes() / 2, shape);
         }
     };
     std::unique_ptr<Camera> window;

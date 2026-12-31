@@ -23,6 +23,13 @@ struct ReflectionView {
     ReflectionView(EffectContext& gpu, const ReflectionPass& pass, UINT width, UINT height)
         : trace(pass.view(gpu, {width, height})), surfaces(gpu.block({sizeof(detail::Constants), "Reflection surfaces"})) {}
 
+    // What its images and buffers take on the card.
+    [[nodiscard]] UINT64 bytes(const CardSizes& sizes) const {
+        const auto of = [&](const auto&... made) { return (sizes.of(made.resource) + ...); };
+        return sizes.of(radiance) + sizes.of(motion) + sizes.of(depth) + of(trace.result, trace.tiles, trace.counts, trace.before.color,
+               trace.before.bounds, trace.history[0], trace.history[1], trace.mirrored.color, trace.mirrored.bounds);
+    }
+
     void addMirror(Context& context, EffectContext& effects, const ReflectionPass& pass, UINT width, UINT height, UINT samples, bool reverse) {
         using passes::view::Reflected;
         auto& gpu = *context.gpu.Get();

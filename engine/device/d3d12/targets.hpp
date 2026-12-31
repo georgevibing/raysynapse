@@ -25,7 +25,6 @@ struct TemporalPair {
     std::array<Resource, 2> data;
     UINT64 bytes = 0;
     UINT64 allocationBytes = 0; // Committed size, cached when the pair is made.
-    bool enhanced = false;
     // An ordinary target can stay single-sampled for its entire life. Keep
     // its place in the set's budget without reporting any resident buffers.
     struct Plan {
@@ -67,7 +66,6 @@ struct TargetView {
             const auto bytes = available >= temporal.plan.charge ? temporal.plan.perBuffer
                              : available >= minimumHistory(shape.width, shape.height) ? pixels * 8 : 0;
             auto pair = bytes ? make(bytes) : TemporalPair{};
-            pair.enhanced = pair.bytes && bytes == pixels * 40;
             imageBytes = residentBytes() + pair.allocationBytes;
             temporal = std::move(pair);
         }

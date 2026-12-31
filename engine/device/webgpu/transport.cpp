@@ -900,7 +900,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             for (auto& field : result.fields)
                 field = buffer(wgpu::BufferUsage::Storage, std::size_t(bytesPerBuffer), nullptr, "Temporal history");
             result.bytes = 2 * bytesPerBuffer;
-            result.supersampled = bytesPerBuffer > std::uint64_t(extent.width) * extent.height * 8;
+            result.supersampled = passes::temporal::finer(bytesPerBuffer, {extent.width, extent.height});
         }
         return result;
     }

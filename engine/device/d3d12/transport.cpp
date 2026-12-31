@@ -341,7 +341,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     // A view without a history binds this pair to the reconstruction root. The stock path reads neither.
     d3d12::TemporalPair noDetail;
     UINT64 submittedBytes = 0;
-    bool submittedEnhanced = false;
+    bool submittedFiner = false;
     Raster primary;
     std::unique_ptr<Raster> alternate;
     Raster* raster = &primary;
@@ -1091,13 +1091,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         });
         sets->hidden = false;
     }
-    std::optional<UINT64> localHeadroom(UINT64 reserved = 0, UINT64 leaving = 0) const noexcept {
+    std::optional<UINT64> localHeadroom(UINT64 leaving = 0, UINT64 promised = 0) const noexcept {
         DXGI_QUERY_VIDEO_MEMORY_INFO info{};
         if (FAILED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
             return std::nullopt;
-        const auto budget = info.Budget + leaving; // What is in use now and goes away.
-        const auto room = budget - std::min(info.CurrentUsage, budget);
-        return room - std::min(room, reserved);
+        return passes::view::Card{info.Budget, info.CurrentUsage, leaving, promised}.free();
     }
     // What the views ask for. Every committed buffer is rounded up, and a binding holds at most 128 MiB. Without an answer
     // about free memory there may be none for the larger history.
@@ -1114,13 +1112,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     }
     d3d12::CardSizes cardSizes() const { return d3d12::CardSizes(*context.gpu.Get()); }
     // The window's pair, or none when nothing fits. The view then draws the stock resolve.
-    d3d12::TemporalPair prepareHistory(unsigned w, unsigned h, UINT64 reserved = 0) const {
-        const auto bytes = passes::view::windowHistory({w, h}, viewRoom(localHeadroom(reserved)));
-        if (!bytes)
-            return {};
-        auto pair = historyPair(bytes, upscalePrepared);
-        pair.enhanced = pair.bytes && bytes == UINT64(w) * h * 40;
-        return pair;
+    d3d12::TemporalPair prepareHistory(unsigned w, unsigned h, UINT64 leaving, UINT64 promised = 0) const {
+        const auto bytes = passes::view::windowHistory({w, h}, viewRoom(localHeadroom(leaving, promised)));
+        return bytes ? historyPair(bytes, upscalePrepared) : d3d12::TemporalPair{};
     }
     d3d12::TemporalPair historyPair(UINT64 bytes, bool optional = false) const {
         d3d12::TemporalPair pair;
@@ -1137,17 +1131,17 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         pair.allocationBytes = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
         return pair;
     }
-    d3d12::ReflectionView reflectWindow(unsigned w, unsigned h, UINT64 reserved = 0, UINT64 leaving = 0) {
+    d3d12::ReflectionView reflectWindow(unsigned w, unsigned h, UINT64 leaving, UINT64 promised = 0) {
         if (!profile.screenReflections)
             return {};
         d3d12::ReflectionView next(shared(), reflect, w, h);
-        if (passes::view::windowMirror({w, h}, viewRoom(localHeadroom(reserved, leaving)), cardSizes()).mirror)
+        if (passes::view::windowMirror({w, h}, viewRoom(localHeadroom(leaving, promised)), cardSizes()).mirror)
             next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse);
         return next;
     }
     // Give prospective targets what the view profile keeps. Their pictures are charged already and resident, unless only the
     // profile changes. The card may have less room than the budget leaves.
-    void furnish(std::vector<d3d12::TargetView>& next, std::span<passes::view::Share> shares) {
+    void furnish(std::vector<d3d12::TargetView>& next, std::span<passes::view::Share> shares, UINT64 leaving) {
         using namespace d3d12;
         if (profile.screenReflections)
             for (auto& view : next)
@@ -1155,7 +1149,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         std::vector<RenderTarget> shapes;
         for (const auto& view : next)
             shapes.push_back(view.shape);
-        passes::view::divide(shapes, shares, viewRoom(localHeadroom()), cardSizes());
+        passes::view::divide(shapes, shares, viewRoom(localHeadroom(leaving)), cardSizes());
         for (std::size_t i = 0; i != next.size(); ++i) {
             const auto& shape = shapes[i];
             const auto& share = shares[i];
@@ -1164,7 +1158,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             // Keep those eager. All others wait for their first temporal view.
             if (share.history && upscalePrepared) {
                 pair = historyPair(share.history, true);
-                pair.enhanced = pair.bytes && share.history == UINT64(shape.width) * shape.height * 40;
             } else if (share.history) {
                 pair.plan = {share.history, passes::temporal::pairBytes(share.history, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)};
             }
@@ -1185,20 +1178,25 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         requireUsable();
         const auto old = std::exchange(profile, next);
         try {
+            const auto sizes = cardSizes();
+            auto leaving = temporal.allocationBytes + windowReflection.bytes(sizes);
+            if (views)
+                for (const auto& target : views->targets)
+                    leaving += target.temporal.allocationBytes + target.reflection.bytes(sizes);
             const auto make = [&] {
-                std::optional<ViewParts> made(std::in_place);
+                ViewParts made;
                 // Save the new profile while SR owns this view. Do not silently
                 // reconstruct stock histories that releaseStock() deliberately freed.
                 if (!upscalePrepared || (stockImage(0, 0) && stockImage(0, 1)))
-                    made->history = prepareHistory(width, height);
-                made->reflection = reflectWindow(width, height);
+                    made.history = prepareHistory(width, height, leaving);
+                made.reflection = reflectWindow(width, height, leaving);
                 if (!views)
                     return made;
-                auto& parts = made->targets;
+                auto& parts = made.targets;
                 std::vector<RenderTarget> shapes;
                 for (const auto& target : views->targets)
                     shapes.push_back(target.shape);
-                auto shares = passes::view::charge(shapes, viewRoom({}), cardSizes());
+                auto shares = passes::view::charge(shapes, viewRoom({}), sizes);
                 parts.resize(shapes.size());
                 for (size_t i = 0; i < parts.size(); ++i) {
                     parts[i].shape = shapes[i];
@@ -1206,9 +1204,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     const auto list = passes::view::pictures({shapes[i].width, shapes[i].height}, primary.profile.sceneSamples);
                     for (const UINT image : {TargetView::HISTORY0, TargetView::HISTORY1})
                         if (upscalePrepared && !views->targets[i].images[image])
-                            shares[i].bare = true, shares[i].pictures -= cardSizes().of(list[image]);
+                            shares[i].bare = true, shares[i].pictures -= sizes.of(list[image]);
                 }
-                furnish(parts, shares);
+                furnish(parts, shares, leaving);
                 return made;
             };
             const auto forget = [&] {
@@ -1216,17 +1214,17 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     unbindResolve(i);
                 falling.unbind();
             };
-            const auto take = [&](std::optional<ViewParts> made) {
-                temporal = std::move(made->history);
-                windowReflection = std::move(made->reflection);
+            const auto take = [&](ViewParts made) {
+                temporal = std::move(made.history);
+                windowReflection = std::move(made.reflection);
                 postViews(lazyRaster() ? *raster : primary, heap);
                 if (sets && sets->budget.active())
                     postViews(lazyRaster() ? *raster : primary, sets->budget.active()->heap);
-                for (size_t i = 0; i < made->targets.size(); ++i) {
+                for (size_t i = 0; i < made.targets.size(); ++i) {
                     auto& target = views->targets[i];
-                    target.temporal = std::move(made->targets[i].temporal);
-                    target.reflection = std::move(made->targets[i].reflection);
-                    target.imageBytes = made->targets[i].imageBytes;
+                    target.temporal = std::move(made.targets[i].temporal);
+                    target.reflection = std::move(made.targets[i].reflection);
+                    target.imageBytes = made.targets[i].imageBytes;
                     postViews(primary, target.heap, &target);
                 }
             };
@@ -1348,7 +1346,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (fields) {
             pair = historyPair(wanted.field, true);
-            pair.enhanced = wanted.field == UINT64(size.width) * size.height * 40;
             if (!pair.bytes) return refuse("The graphics card refused Temporal detail for the upscale fallback");
         }
         const auto charge = 2 * one + pair.allocationBytes;
@@ -1506,24 +1503,24 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             ReflectionView reflection;
             SceneColour::Copy::Picture colour;
         };
-        const auto planned = views ? views->pendingHistory() : 0;
+        const auto leaving = windowBytes(), planned = views ? views->pendingHistory() : 0;
         const auto make = [&] {
-            std::optional<Window> next(std::in_place);
+            Window next;
             const auto& shown = lazyRaster() ? *raster : primary;
-            windowImages(next->first, w, h, shown.profile.sceneSamples);
+            windowImages(next.first, w, h, shown.profile.sceneSamples);
             if (alternate && !lazyRaster()) {
                 // A shadow-only change can share the window images.
                 if (alternate->profile.sceneSamples == primary.profile.sceneSamples)
-                    next->second = next->first;
+                    next.second = next.first;
                 else
-                    windowImages(next->second, w, h, alternate->profile.sceneSamples);
+                    windowImages(next.second, w, h, alternate->profile.sceneSamples);
             }
             // Here, and not at the first temporal draw as elsewhere: that frame then makes nothing.
             if (primary.states.detailed)
-                next->history = prepareHistory(w, h, planned);
-            next->reflection = reflectWindow(w, h, planned, windowBytes());
+                next.history = prepareHistory(w, h, leaving, planned);
+            next.reflection = reflectWindow(w, h, leaving, planned);
             if (sceneUsesColour() && !colour->fits(w, h))
-                next->colour = colour->prepare(shared(), w, h);
+                next.colour = colour->prepare(shared(), w, h);
             return next;
         };
         // Only presentTargets clears the window. The hint matches its usual opaque black.
@@ -1533,23 +1530,23 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             unbindWindow();
             passes::released(0, scatter, outlines, focus); // Their own have the old size.
         };
-        passes::view::replace(make, settle, forget, [&](std::optional<Window> next) {
-            temporal = std::move(next->history);
-            windowReflection = std::move(next->reflection);
+        passes::view::replace(make, settle, forget, [&](Window next) {
+            temporal = std::move(next.history);
+            windowReflection = std::move(next.reflection);
             if (lazyRaster()) {
                 primary.window = {};
                 alternate->window = {};
-                raster->window = std::move(next->first);
+                raster->window = std::move(next.first);
             } else {
-                primary.window = std::move(next->first);
+                primary.window = std::move(next.first);
                 if (alternate) {
-                    alternate->window = std::move(next->second);
+                    alternate->window = std::move(next.second);
                     windowViews(*alternate);
                 }
             }
             windowViews(lazyRaster() ? *raster : primary);
             // Retain the explicit drain, because Display::resize only drains when it had images.
-            adoptColour(std::move(next->colour));
+            adoptColour(std::move(next.colour));
             // Spare tables get a fresh prefix on the next edit.
             if (sets && sets->budget.active())
                 reservedViews(sets->budget.active()->heap);
@@ -1563,7 +1560,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     // What the images of the window give back when others take their place.
     UINT64 windowBytes() const {
         const auto sizes = cardSizes();
-        UINT64 bytes = sizes.of(windowReflection.radiance) + sizes.of(windowReflection.motion) + sizes.of(windowReflection.depth);
+        auto bytes = temporal.allocationBytes + windowReflection.bytes(sizes);
         for (const auto* set : std::array<const Raster*, 2>{&primary, alternate.get()})
             if (set && (set == &primary || set->window.depth != primary.window.depth)) {
                 bytes += sizes.of(set->window.depth);
@@ -1653,18 +1650,21 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<List> commands;
         std::vector<uint8_t> drawn(list.size(), 0);
+        UINT64 leaving = 0;
+        for (const auto& target : v.targets)
+            leaving += target.residentBytes();
         const auto make = [&] {
-            std::optional<std::vector<TargetView>> next(std::in_place);
-            next->reserve(list.size());
+            std::vector<TargetView> next;
+            next.reserve(list.size());
             for (size_t i = 0; i < list.size(); ++i) {
-                next->push_back(createTarget(context, list[i], samples, reverse, descriptors, readableDepth));
-                const auto& images = next->back().images;
+                next.push_back(createTarget(context, list[i], samples, reverse, descriptors, readableDepth));
+                const auto& images = next.back().images;
                 mx::checkAttachments({list[i].width, list[i].height}, samples, attachmentShape(images[TargetView::DEPTH]),
                                      attachmentShape(images[TargetView::HDR]), attachmentShape(images[TargetView::MOTION]));
             }
-            furnish(*next, shares);
+            furnish(next, shares, leaving);
             const auto albedo = feedView(true);
-            for (auto& target : *next) {
+            for (auto& target : next) {
                 reservedViews(target.heap, &target);
                 // A monitor's own view keeps the scene textures, so it never samples its attachment.
                 const bool monitors = target.shape.material == UINT32_MAX;
@@ -1672,7 +1672,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     for (UINT j = 0; j < geometry.stride; ++j) {
                         const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
                         const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
-                        auto* source = feed ? (*next)[feeds[m]].images[TargetView::COLOR].Get()
+                        auto* source = feed ? next[feeds[m]].images[TargetView::COLOR].Get()
                                             : geometry.textures.at(image).Get();
                         context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
                                                               target.heap.cpu(offsets[m] + j));
@@ -1680,7 +1680,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             }
             allocator = context.allocator();
             commands = context.commandList(*allocator.Get());
-            for (const auto& target : *next)
+            for (const auto& target : next)
                 clearTarget(*commands.Get(), target);
             return next;
         };
@@ -1690,8 +1690,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             (void)context.submit(*commands.Get());
             context.drain();
         };
-        passes::view::replace(make, settle, [&] { releaseTargets(); }, [&](std::optional<std::vector<TargetView>> next) {
-            v.targets = std::move(*next);
+        passes::view::replace(make, settle, [&] { releaseTargets(); }, [&](std::vector<TargetView> next) {
+            v.targets = std::move(next);
             v.drawn = std::move(drawn);
         });
         context.diagnostics();
@@ -1854,7 +1854,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const UINT historyWrite = offscreen ? offscreen->write : write;
         auto& detailPair = offscreen ? offscreen->temporal : temporal;
         submittedBytes = detailPair.bytes;
-        submittedEnhanced = detailPair.enhanced;
+        const bool finer = passes::temporal::finer(detailPair.bytes / 2, {viewWidth, viewHeight});
+        submittedFiner = finer;
         const auto& states = raster->states;
         const auto resolution = raster->profile.shadowResolution;
         if (!offscreen)
@@ -1879,7 +1880,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             if (fsr && states.upscaleCameras->waiting()) return false;
         }
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
-        const bool revisit = adaptive.acceptsTiles(viewWidth, viewHeight) && packet.recoverEdges && !detailPair.enhanced &&
+        const bool revisit = adaptive.acceptsTiles(viewWidth, viewHeight) && packet.recoverEdges && !finer &&
                              raster->profile.sceneSamples == 1 && packet.temporal.width < viewWidth &&
                              packet.temporal.height < viewHeight && !fsr && !spatial && !field &&
                              finishing.plain() &&
@@ -1917,7 +1918,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const passes::view::History last{.drawn = !offscreen || views->drawn[packet.target]};
         const detail::ViewState known{
             .shadowResolution = resolution, .firstDraw = skin.firstDraw(), .samples = raster->profile.sceneSamples,
-            .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = detailPair.enhanced,
+            .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = finer,
             .history = last.color(), .photometric = localData() != nullptr,
             .environment = hasEnvironment || opened,
             .strands = localData() && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
@@ -3109,7 +3110,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     static bool coatMapsLimited() noexcept { return false; } // The material table holds every map.
     const d3d12::OpenSkyPass* clouds() const { return &openSky; }
     const detail::ThinDraws& thinDraws() const { return thin; }
-    std::pair<std::uint64_t, bool> shownHistory() const { return {submittedBytes, submittedEnhanced}; }
+    std::pair<std::uint64_t, bool> shownHistory() const { return {submittedBytes, submittedFiner}; }
     std::optional<ExposureReading> reading(unsigned slot) { return mapping.ready() ? mapping.latest(*effectContext, slot) : std::nullopt; }
     void evaluate(const Output& next) { request = next, evaluate(); }
     bool stopped() const noexcept { return context.stopped(); }

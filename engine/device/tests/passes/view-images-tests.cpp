@@ -221,6 +221,38 @@ void window() {
     require(!view::windowMirror(uhd, room).mirror, "A mirror above its limit");
 }
 
+// The old set is still on the card while the new one is made. Both have the same size here, as after a drag of the window
+// by one pixel and back.
+void leaving() {
+    constexpr rhi::Extent hd{1920, 1080};
+    constexpr std::uint64_t unit = 64 * KiB, high = 40ull * 1920 * 1080, pair = temporal::pairBytes(high, unit);
+    const auto images = all(view::pictures(hd, 1), Steps()), mirror = detail::mirrorBytes(1920, 1080, 1, true);
+    constexpr std::uint64_t others = 5000 * MiB; // Of the game and of other programs.
+    const auto room = [&](const view::Card& card) {
+        return view::Room{.reflections = true, .mirrors = true, .blends = true, .finer = true, .history = TemporalHistory::automatic,
+                          .limit = buffer, .unit = unit, .free = card.free()};
+    };
+    // One view fits with all its parts and a little is left, but never enough for a second pair.
+    for (const auto spare : {std::uint64_t(0), 40 * MiB, pair - 1}) {
+        const auto whole = images + pair + mirror;
+        view::Card card{.budget = others + whole + spare, .used = others + whole, .leaving = whole};
+        card.used += images; // The new pictures come first.
+        require(view::windowHistory(hd, room(card)) == high, "The window lost its finer history to the one that it replaces");
+        card.used += pair;
+        require(view::windowMirror(hd, room(card)).mirror == mirror, "The window lost its mirror to the one that it replaces");
+        card.used -= pair;
+        const RenderTarget target{hd.width, hd.height};
+        const auto share = shares(std::span(&target, 1), room(card))[0];
+        require(share.history == high && share.mirror == mirror, "A render target lost a part to the one that it replaces");
+        card.leaving = 0;
+        require(view::windowHistory(hd, room(card)) < high, "This budget has room for both");
+    }
+    // Others keep what they were promised, and a card with more in use than its budget has only what really comes free.
+    require(view::Card{.budget = 100, .used = 60, .leaving = 20, .promised = 50}.free() == 10 && view::Card{.budget = 100, .used = 130, .leaving = 40}.free() == 10 &&
+                !view::Card{.budget = 100, .used = 90, .promised = 11}.free(), "Another number of free bytes");
+    require(temporal::finer(high, {1920, 1080}) && !temporal::finer(high / 5, {1920, 1080}) && !temporal::finer(0, {1920, 1080}), "Another history counts as the finer one");
+}
+
 // A view with real parts on the stand-in. Every image of the new set is refused in turn.
 struct Views {
     using Gpu = test::Recorded;
@@ -235,13 +267,10 @@ struct Views {
     std::unique_ptr<Set> now;
     rhi::Extent wanted;
     std::string steps;
-    bool quiet = false; // Refuses without an exception.
 
     Views() { reflect.create(gpu, {.blends = true}); }
     std::unique_ptr<Set> make() {
         steps += "make ";
-        if (quiet)
-            return {};
         auto next = std::make_unique<Set>();
         next->size = wanted;
         for (const auto& image : view::pictures(wanted, 1))
@@ -253,15 +282,16 @@ struct Views {
         reflect.addMirror(gpu, next->trace, {own.x, own.y});
         return next;
     }
-    bool to(rhi::Extent size) {
+    void to(rhi::Extent size) {
         steps.clear(), wanted = size;
-        return view::replace([&] { return make(); }, [&] { steps += "settle "; }, [&] { steps += "forget "; },
-                             [&](std::unique_ptr<Set> next) { steps += "take", now = std::move(next); });
+        view::replace([&] { return make(); }, [&] { steps += "settle "; }, [&] { steps += "forget "; },
+                      [&](std::unique_ptr<Set> next) { steps += "take", now = std::move(next); });
     }
 };
 void refusals() {
     Views views;
-    require(views.to({640, 360}) && views.steps == "make settle forget take", "Another order: " + views.steps);
+    views.to({640, 360});
+    require(views.steps == "make settle forget take", "Another order: " + views.steps);
     const auto* old = views.now.get();
     const auto alive = views.gpu.alive();
     // Each part of the new set in turn, until the count is longer than the set.
@@ -270,7 +300,7 @@ void refusals() {
         for (int part = 1;; ++part) {
             refuse = part;
             try {
-                (void)views.to({800, 600});
+                views.to({800, 600});
             } catch (const std::exception&) {
                 ++count;
                 require(views.now.get() == old && old->size.width == 640 && old->images.size() == Picture::count && old->mirror.size() == view::Reflected::count,
@@ -286,13 +316,11 @@ void refusals() {
     const auto images = parts(views.gpu.refuseImage);
     require(images == Picture::count + 3 + view::Reflected::count + 4, std::to_string(images) + " images can be refused");
     require(views.now->size.width == 800, "The accepted set is not in use");
-    require(views.to({640, 360}), "The way back was refused");
+    views.to({640, 360});
     old = views.now.get();
     const auto buffers = parts(views.gpu.refuse);
     require(buffers == 2, std::to_string(buffers) + " buffers can be refused");
     require(views.now->size.width == 800, "The accepted set is not in use");
-    views.quiet = true;
-    require(!views.to({64, 64}) && views.steps == "make " && views.now->size.width == 800, "A quiet refusal changed the set in use");
 }
 } // namespace
 
@@ -304,6 +332,7 @@ int main() {
         limit();
         joined();
         window();
+        leaving();
         refusals();
         std::cout << "Images of a view passed\n";
     } catch (const std::exception& error) {

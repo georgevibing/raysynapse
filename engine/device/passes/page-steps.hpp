@@ -65,8 +65,8 @@ void shapes(View& view, typename View::Recorder& to, const Shaders& shaders, Dra
     });
 }
 
-// The layers that changed. `picked` are the clusters of this frame, or null. `rounds` is null on a thread of its own, which
-// has no clusters. The adapter has written the constants of all layers.
+// The layers that changed. `picked` are the clusters of this frame, or null. Without them `rounds` may be null too, as on a
+// thread of its own. The adapter has written the constants of all layers.
 template<DrawsPages View>
 void shadowPages(View& view, const Shaders& shaders, const pages::Batch& changed, const clusters::Lists* picked, visibility::Rounds* rounds) {
     const auto draw = [&](std::size_t change, const render::shadows::Update& page, Draws ids, bool clear) {

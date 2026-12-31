@@ -38,6 +38,16 @@ class Sizes {
     [[nodiscard]] virtual std::uint64_t of(const rhi::BufferDesc&) const;
 };
 
+// What the driver tells about the memory of the card. A new set is made while the old one is still there, so `leaving` is
+// what the old one gives back, and `promised` is for others that come later.
+struct Card {
+    std::uint64_t budget = 0, used = 0, leaving = 0, promised = 0;
+    [[nodiscard]] constexpr std::uint64_t free() const {
+        const auto all = budget + leaving, gone = used + promised;
+        return gone < all ? all - gone : 0;
+    }
+};
+
 // What the views ask for and what the adapter says about its memory.
 struct Room {
     unsigned samples = 1;
@@ -48,7 +58,7 @@ struct Room {
     TemporalHistory history{};
     std::uint64_t limit = 0;           // The largest buffer that a program reads.
     std::uint64_t unit = 1;            // The device rounds each buffer up to this many bytes.
-    std::optional<std::uint64_t> free; // Of the card, where the driver tells. The pictures are not in it any more.
+    std::optional<std::uint64_t> free; // Of the Card, where the driver tells. Ask once the new pictures are made.
     unsigned joined = 0; // The longest side of an image that a mirrored camera shares with the front surfaces. Zero where they never do.
 };
 
@@ -71,19 +81,16 @@ void divide(std::span<const RenderTarget>, std::span<Share>, const Room&, const 
 [[nodiscard]] std::uint64_t windowHistory(rhi::Extent, const Room&);
 [[nodiscard]] Share windowMirror(rhi::Extent, const Room&, const Sizes& = {});
 
-// The one order for another size, sample count or view profile, and for another set of render targets. `make` returns the
-// full new set. It throws or returns nothing when the device refuses a part, and the views go on with what they have. After
+// The one order for another size or view profile and for another set of render targets, where the device answers at once.
+// `make` returns the full new set. It throws when the device refuses a part, and the views go on with what they have. After
 // `settle` no frame in flight reads the old set, and after `forget` no pass does. `take` puts the new one in its place, and
 // that starts without a past.
 template<class Make, class Settle, class Forget, class Take>
-bool replace(Make&& make, Settle&& settle, Forget&& forget, Take&& take) {
+void replace(Make&& make, Settle&& settle, Forget&& forget, Take&& take) {
     auto next = make();
-    if (!next)
-        return false;
     settle();
     forget();
     take(std::move(next));
-    return true;
 }
 
 } // namespace engine::gpu::passes::view
