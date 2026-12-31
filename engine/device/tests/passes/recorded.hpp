@@ -497,7 +497,15 @@ struct Recorded {
             inside = false;
         }
         void order(std::span<const rhi::Change<Recorded>> changes) {
-            for (const auto& change : changes) {
+            for (std::size_t i = 0; i < changes.size(); ++i) {
+                const auto& change = changes[i];
+                for (std::size_t j = 0; j < i; ++j) {
+                    const auto& earlier = changes[j];
+                    const bool opened = j + 1 == i && change.buffer && earlier.from == rhi::State::read && earlier.to == rhi::State::read;
+                    world.require(earlier.image != change.image || earlier.buffer != change.buffer || earlier.lent != change.lent || opened ||
+                                      (change.image && change.level != earlier.level && change.level != rhi::everyLevel && earlier.level != rhi::everyLevel),
+                                  "One call changes a resource twice");
+                }
                 world.require(bool(change.image) + bool(change.buffer) + bool(change.lent) == 1, "A change names one resource");
                 if (change.lent) {
                     const auto loan = loans.find(change.lent->source.id);

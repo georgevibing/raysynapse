@@ -632,9 +632,12 @@ void counted() {
     }
     recorder.begin("Counted");
     refused("counts of an earlier frame in a state that is over", [&] { turn(counts, State::read, State::arguments); }, "did not open");
-    turn(counts, State::read, State::read);
-    turn(counts, State::read, State::arguments);
-    turn(counts, State::arguments, State::read);
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    recorder.order(std::array{Change{.buffer = &counts, .from = State::read, .to = State::read}, Change{.buffer = &counts, .from = State::read, .to = State::arguments}});
+    refused("a buffer that one call changes twice", [&] {
+        recorder.order(std::array{Change{.buffer = &counts, .from = State::arguments, .to = State::write}, Change{.buffer = &counts, .from = State::write, .to = State::read}});
+    }, "changes a resource twice");
+    turn(counts, State::write, State::read); // The first of the two still counts here.
     refused("counts of a buffer that rests", [&] { recorder.dispatch(run, tables, 1, gpu.source(counts), 0); }, "without that state");
     recorder.end();
 }

@@ -483,6 +483,12 @@ class EffectContext {
                   UINT part = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
             if (from == to && to != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                 return;
+            // Nothing runs between two barriers of one call, so what goes on at once is one of them.
+            if (auto* const last = count ? &pending[count - 1] : nullptr; last && last->Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+                    last->Transition.pResource == &resource && last->Transition.Subresource == part && last->Transition.StateAfter == from) {
+                last->Transition.StateAfter = to;
+                return;
+            }
             if (count == pending.size())
                 flush();
             auto& barrier = pending[count++] = {};
