@@ -175,7 +175,8 @@ test('spatial output after live FSR uses the scene, even after both stock histor
       'upPart->resultView(), upPart->resultTexture()'
     ]);
     assert.match(source, /po::Composition composition\([^;]*delivery\.bind\(imageId\(feedbackTexture\)\)/);
-    assert.match(source, /focus\.record\([^;]*\{\{\.view = feedback\}\}/);
+    // What lies over the picture tests the distances in it. picture-steps-tests.cpp has the readers.
+    assert.match(source, /\.result = EffectContext::Lent\{\{\.view = feedback\}\},/);
   };
   validate(transport);
   for (const token of ['images.hdr.view', 'images.hdr.texture', 'imageId(feedbackTexture)', '{{.view = feedback}}']) {
