@@ -182,7 +182,9 @@ void pair(const gpu::Config& config, const fs::path& output) {
     rain.weather = {.precipitation = 18, .gustiness = 0, .seconds = 2};
     rain.weatherLook = {.brightness = 2, .detail = .5f};
     auto storm = rain;
-    storm.weather = {.precipitation = 40, .wind = {4, 0}, .seconds = 7};
+    // The air of a pipeline has one wind, and the pipeline adds it up from view to view. This one has a time and a wind of its
+    // own, so it brings its own drift. Otherwise it would carry the drops of the window along.
+    storm.weather = {.precipitation = 40, .wind = {4, 0}, .seconds = 7, .drift = {28, 0}, .carried = true};
     storm.groundWater = {.wetness = 1};
     auto dropless = rain;
     dropless.weatherLook.detail = 0;
