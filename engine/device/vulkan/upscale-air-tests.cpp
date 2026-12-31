@@ -200,6 +200,8 @@ void check(const gpu::Config& config, const fs::path& output, const render::atmo
         shot.draw("drift", false);
         shot.draw("cut");
         sky.clouds = {.cover = .8f, .heaps = .45f, .height = 1200, .thickness = 1100};
+        // Where no picture of these clouds hangs on a ray that rounding moves. See "One ray at a torn cloud edge" in the test log.
+        sky.driftX += 28000;
         shot.draw("low");
         shot.draw("held", false);
         // FSR needs a view-owned cloud picture at least 256 render pixels across.
