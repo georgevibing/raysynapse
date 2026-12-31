@@ -191,9 +191,9 @@
   },
   {
     "name": "Timing and captures",
-    "native": "Query heaps, timestamp periods and readbacks are native.",
-    "owner": ["engine/device/pass-markers.hpp"],
-    "tests": ["engine/device/tests/marker-tests.cpp", "engine/device/frame-stats-tests.cpp", "engine/device/vulkan/timing-tests.cpp"],
+    "native": "Query heaps, timestamp periods, readbacks and a capture tool that only one API has are native.",
+    "owner": ["engine/device/pass-markers.hpp", "engine/device/capture-tool.cpp", "engine/device/picture-file.cpp"],
+    "tests": ["engine/device/tests/marker-tests.cpp", "engine/device/tests/capture-tool-tests.cpp", "engine/device/tests/picture-file-tests.cpp", "engine/device/frame-stats-tests.cpp", "engine/device/vulkan/timing-tests.cpp"],
     "review": "Another query type or a capture that would wait inside a frame.",
     "files": [
       "d3d12/capture.cpp", "d3d12/timing.hpp",

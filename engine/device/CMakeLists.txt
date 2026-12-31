@@ -37,7 +37,7 @@ if(ENGINE_VULKAN)
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/particles.cpp
         vulkan/open-sky.cpp
         vulkan/ray-device.cpp vulkan/ray-scene.cpp vulkan/ray-shadow-pass.cpp vulkan/ray-transport.cpp)
-    target_sources(engine-device PRIVATE vulkan/diagnostics.cpp vulkan/capture-tool.cpp)
+    target_sources(engine-device PRIVATE vulkan/diagnostics.cpp vulkan/capture-tool.cpp capture-tool.cpp picture-file.cpp)
     if(CMAKE_DL_LIBS)
         target_link_libraries(engine-device PRIVATE ${CMAKE_DL_LIBS})
     endif()

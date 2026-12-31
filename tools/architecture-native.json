@@ -15,7 +15,7 @@
   },
   "engine/device/d3d12/capture.cpp": {
     "Capture::record": "CopyTextureRegion GetCopyableFootprints GetDesc",
-    "Capture::save": "Commit*2 CreateEncoder CreateNewFrame CreateStream GetDesc Initialize*2 InitializeFromFilename SetPixelFormat SetSize WritePixels*2"
+    "Capture::save": "GetDesc"
   },
   "engine/device/d3d12/context.cpp": {
     "Context::Context": "As*2 CheckFeatureSupport*4 CreateCommandQueue CreateDXGIFactory2 CreateFence D3D12CreateDevice D3D12GetDebugInterface*2 EnableDebugLayer EnumAdapterByGpuPreference EnumWarpAdapter GetDesc1 GetTimestampFrequency Reset SetBreakOnSeverity*2 SetEnableGPUBasedValidation SetPageFaultEnablement",

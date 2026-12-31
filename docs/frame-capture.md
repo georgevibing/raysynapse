@@ -58,4 +58,6 @@ Nothing until you ask, unless RenderDoc started the game or `prepareCapture` fou
 - **`prepareCapture must come before the first Pipeline or Device`.** Move it to the start of the program.
 - **`PIX could not record`.** Record the game once from PIX itself. It says what is missing, such as the developer mode of Windows. Leave `Config::debug` off.
 - **`This version of PIX has no ...`.** Install a newer one.
+- **`A RenderDoc capture is already in progress`.** Wait for its end, or call `endCapture()` before you ask for more frames.
+- **`RenderDoc could not begin a capture`.** Its log says why.
 - **The file is not there yet.** It is written a few frames later.

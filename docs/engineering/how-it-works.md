@@ -2477,7 +2477,7 @@ After the HUD all three backends open one more pass on the picture of the window
 
 Guide: [Record a frame for RenderDoc or PIX](../frame-capture.md).
 
-**Sources.** [Calls](../../engine/device/capture-tool.hpp) · [Windows](../../engine/device/d3d12/capture-tool.cpp)
+**Sources.** [Calls](../../engine/device/capture-tool.hpp) · [Requests](../../engine/device/capture-tool.cpp) · [PIX](../../engine/device/d3d12/capture-tool.cpp)
 
 Nothing is linked. The renderer uses RenderDoc only when the tool is already in the process (including an injected [Vulkan layer](../../engine/device/vulkan/capture-tool.cpp)), through version 1.1.2 of its [in-application interface](https://renderdoc.org/docs/in_application_api.html), which later versions keep. PIX needs its library in the program before the first call to Direct3D 12, so `prepareCapture` loads the newest installed one, as [its makers describe](https://devblogs.microsoft.com/pix/programmatic-capture/). In a browser the same calls answer that no tool is there.
 

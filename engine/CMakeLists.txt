@@ -225,6 +225,11 @@ if(BUILD_TESTING)
         target_sources(engine-forward-schedule-tests PRIVATE device/forward.cpp device/lighting.cpp)
         target_link_libraries(engine-forward-schedule-tests PRIVATE engine::render)
     endif()
+    add_executable(engine-picture-file-tests device/picture-file.cpp device/tests/picture-file-tests.cpp)
+    target_link_libraries(engine-picture-file-tests PRIVATE engine::render)
+    add_executable(engine-capture-tool-tests device/capture-tool.cpp device/tests/capture-tool-tests.cpp)
+    target_link_libraries(engine-capture-tool-tests PRIVATE engine::render)
+    target_compile_definitions(engine-capture-tool-tests PRIVATE ENGINE_VULKAN=1) # A browser has no such requests.
     add_executable(engine-marker-tests device/tests/marker-tests.cpp)
     target_link_libraries(engine-marker-tests PRIVATE engine::render)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/tests/passes/field-tests.cpp)
@@ -278,7 +283,7 @@ if(BUILD_TESTING)
         target_compile_definitions(${offscreen} PRIVATE CARD="card-recorded.hpp")
     endif()
     foreach(test IN ITEMS engine-rhi-import-tests engine-rhi-compute-tests engine-rhi-graphics-tests
-                          engine-rhi-storage-tests ${offscreen} engine-render-graph-tests engine-marker-tests
+                          engine-rhi-storage-tests ${offscreen} engine-render-graph-tests engine-picture-file-tests engine-capture-tool-tests engine-marker-tests
                           engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests
                           engine-particle-schedule-tests engine-particle-batch-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests
