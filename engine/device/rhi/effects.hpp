@@ -193,10 +193,12 @@ concept EffectDevice =
         { gpu.picture(ImageDesc{}, bytes) } -> std::same_as<typename Gpu::Image>;
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
         // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` frees
-        // a buffer once submitted work is over. Nothing of this frame may have used it.
+        // what it takes once submitted work is over, also images and blocks. Nothing of this frame may have used it.
         { gpu.request(BufferDesc{}) } -> std::same_as<typename Gpu::Request>;
         { request.state() } -> std::same_as<Fit>;
         gpu.retire(std::move(request.buffer));
+        gpu.retire(gpu.image(ImageDesc{}));
+        gpu.retire(gpu.block(BufferDesc{}));
         // What a table binds. Two of them are equal only while they name the same living resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;
@@ -229,6 +231,7 @@ concept EffectDevice =
         recorder.zero(image);
         recorder.zero(buffer);
         recorder.begin(label);
+        recorder.part(label); // Names what comes next, up to the end, for the report on a lost device. A literal.
         recorder.order(changes);
         // What another part of the renderer owns. It says how the resource rests and what the effect does with it.
         // `again` lets a dispatch see what the dispatches before it wrote there. `give` puts it back. The owner of a

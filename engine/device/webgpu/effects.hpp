@@ -182,6 +182,7 @@ class EffectContext {
             encoder.CopyBufferToTexture(&in, &out, &size);
         }
         void begin(const char* name) { label = name; }
+        void part(const char*) {} // A browser does not say how far a lost device came.
         // Dispatches see the writes of those before them.
         void order(std::span<const gpu::rhi::Change<EffectContext>>) {}
         void borrow(std::span<const Lent* const>) {}
@@ -392,7 +393,7 @@ class EffectContext {
         return made;
     }
     // The browser itself lets submitted work finish.
-    static void retire(Buffer&& old) { old = {}; }
+    static void retire(auto&& old) { old = {}; }
     [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
         Block made;
         for (auto& turn : made.turns)

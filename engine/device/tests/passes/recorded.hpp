@@ -216,12 +216,17 @@ struct Recorded {
         explicit Recorder(Recorded& gpu) : world(*gpu.world) {}
         std::vector<Work> work;
         std::vector<std::string> labels;
+        std::vector<std::string> parts; // Of all scopes.
         bool open = false;
         bool disjoint = false; // The dispatches of one program write apart, or with atomics.
 
         void begin(const char* name) {
             world.require(!open, "A scope opened inside another");
             labels.emplace_back(name), open = true;
+        }
+        void part(const char* name) {
+            world.require(open && !marking, "A part outside of a scope");
+            parts.emplace_back(name);
         }
         void patch(Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
             auto& item = world.items.at(block.current);
@@ -542,9 +547,13 @@ struct Recorded {
         ++requests;
         return {desc.bytes <= world->room ? buffer(desc) : Buffer(), world, world->frame};
     }
-    void retire(Buffer&& old) {
+    void retire(Own&& old) {
         world->require(old.id && world->items.at(old.id).used != world->frame, "A buffer gave way after its frame used it");
         retired.push_back(std::move(old));
+    }
+    void retire(Block&& old) {
+        for (auto& part : old.parts)
+            retire(std::move(part));
     }
     Block block(const rhi::BufferDesc& desc) {
         Block made;
@@ -643,7 +652,7 @@ struct Recorded {
     }
 
     std::shared_ptr<World> world = std::make_shared<World>();
-    std::vector<Buffer> retired;
+    std::vector<Own> retired;
     int fills = 0, waits = 0, kernels = 0, requests = 0;
     int refuse = 0; // The first, second or a later buffer from now on finds no memory.
 

@@ -172,6 +172,7 @@ class EffectContext {
             pass.emplace(list, label);
             forget();
         }
+        void part(const char* name) { named.next(name); }
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes) {
                 auto& resource = *(change.image    ? change.image->resource
@@ -286,7 +287,10 @@ class EffectContext {
             flush();
             forget(); // The scene bound its own.
         }
-        void end() { pass.reset(); }
+        void end() {
+            named.end();
+            pass.reset();
+        }
 
       private:
         void forget() { root = nullptr, program = nullptr; }
@@ -361,6 +365,7 @@ class EffectContext {
         std::array<D3D12_RESOURCE_BARRIER, 8> pending;
         UINT count = 0;
         std::optional<TimedPass> pass;
+        MarkedPart named{list};
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* program = nullptr;
         bool drawing = false; // The root signature is that of draws.
@@ -480,7 +485,12 @@ class EffectContext {
         }
         return {{std::move(made)}};
     }
-    void retire(Buffer&& old) { retired.emplace_back(std::move(old), context.latest()); }
+    void retire(Buffer&& old) { retire(std::move(old.resource)); }
+    void retire(Image&& old) { retire(std::move(old.resource)); }
+    void retire(Block&& old) {
+        retire(std::move(old.upload));
+        retire(std::move(old.copy));
+    }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         Block made{.stride = (desc.bytes + 511) & ~UINT64(511)}; // Rows of texels start at such a step.
         made.upload = context.buffer(flights * made.stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(desc.label));
@@ -558,6 +568,10 @@ class EffectContext {
     void idle() { context.drain(); }
 
   private:
+    void retire(Resource&& old) {
+        if (old)
+            retired.emplace_back(std::move(old), context.latest());
+    }
     void collect() {
         std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });
     }
@@ -701,7 +715,7 @@ class EffectContext {
     ComPtr<ID3D12CommandSignature> counted; // One dispatch.
     std::vector<Shape> shapes;
     unsigned current = 0;
-    std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.
+    std::vector<std::pair<Resource, std::uint64_t>> retired; // With the submission that may still read it.
 };
 
 } // namespace engine::gpu::d3d12

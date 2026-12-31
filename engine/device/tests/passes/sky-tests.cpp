@@ -621,6 +621,45 @@ void formats() {
     constexpr std::array odd{Slot{.number = 0, .access = sample, .repeats = true}};
     refused("an image that repeats", [&] { (void)gpu.kernel({"odd", "cs", "Odd", odd}); }, "Only a sampler");
 }
+// A map that a frame in flight still reads gives way to a larger one, and so does the block of its constants.
+void retiring() {
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    using State = engine::gpu::rhi::State;
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    Recorded gpu;
+    constexpr auto half = engine::gpu::rhi::Format::rgba16f;
+    constexpr std::array slots{Slot{.number = 0, .access = uniform, .block = true}, Slot{.number = 1, .access = store, .format = half}};
+    const auto draw = gpu.kernel({"draw", "cs", "Draw", slots});
+    const auto image = [&](unsigned size) { return gpu.image({.size = {size, size}, .format = half, .label = "Map"}); };
+    auto map = image(8);
+    auto block = gpu.block({256, "Constants"});
+    Recorded::Recorder recorder(gpu);
+    const auto record = [&] {
+        auto tables = gpu.tables({1, slots});
+        const std::array<std::byte, 16> values{};
+        gpu.fill(tables, 0, draw, std::array{gpu.write(block, values, false), gpu.source(map)});
+        recorder.begin("Map");
+        recorder.part("Draw");
+        recorder.order(std::array{Change{.image = &map, .from = State::none, .to = State::write}});
+        recorder.dispatch(draw, tables, 0, {1, 1, 1});
+        recorder.order(std::array{Change{.image = &map, .from = State::write, .to = State::read}});
+        recorder.end();
+    };
+    record();
+    refused("a map that this frame wrote", [&] { gpu.retire(std::move(map)); }, "after its frame used it");
+    gpu.next();
+    const auto before = gpu.alive();
+    gpu.retire(std::exchange(map, image(16)));
+    gpu.retire(std::exchange(block, gpu.block({512, "Constants"})));
+    check(gpu.alive() == before + 1 + int(Recorded::flights), "what submitted work reads went away");
+    record();
+    for (unsigned i = 0; i <= Recorded::flights; ++i)
+        gpu.next();
+    check(gpu.alive() == before && recorder.parts == std::vector<std::string>{"Draw", "Draw"}, "what nothing reads any more stayed");
+    refused("a part outside of a scope", [&] { recorder.part("Alone"); }, "outside of a scope");
+}
 } // namespace
 
 int main() {
@@ -639,6 +678,7 @@ int main() {
         copies();
         formats();
         counted();
+        retiring();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

@@ -184,6 +184,7 @@ class EffectContext {
             flush();
         }
         void begin(const char*) {}
+        void part(const char*) {}
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
                 if (change.from == rhi::State::read && change.to == rhi::State::read)
@@ -474,7 +475,9 @@ class EffectContext {
             return {};
         }
     }
-    void retire(Buffer&& old) { retired.emplace_back(std::move(old), context.submittedSerial()); }
+    void retire(Buffer&& old) { retired.push_back({.buffer = std::move(old), .serial = context.submittedSerial()}); }
+    void retire(Image&& old) { retired.push_back({.image = std::move(old), .serial = context.submittedSerial()}); }
+    void retire(Block&& old) { retire(std::move(old.buffer)); }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // Rows of texels fit it as well.
         const auto stride = (desc.bytes + step - 1) / step * step;
@@ -561,9 +564,8 @@ class EffectContext {
 
   private:
     void collect() {
-        const auto over = [&](const auto& old) { return context.finished(old.second); };
-        std::erase_if(retired, over);
-        std::erase_if(replaced, over);
+        std::erase_if(retired, [&](const auto& old) { return context.finished(old.serial); });
+        std::erase_if(replaced, [&](const auto& old) { return context.finished(old.second); });
     }
     [[nodiscard]] static VkDescriptorType type(rhi::BindingAccess access) {
         using enum rhi::BindingAccess;
@@ -682,7 +684,12 @@ class EffectContext {
     std::map<std::tuple<VkFormat, VkFormat, bool>, Pass> passes;
     std::map<unsigned, Marking> markings; // By their samples.
     unsigned current = 0;
-    std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.
+    struct Retired {
+        Buffer buffer{};
+        Image image{};
+        std::uint64_t serial = 0; // Of the submission that may still read them.
+    };
+    std::vector<Retired> retired;
     std::vector<std::pair<Framebuffer, std::uint64_t>> replaced; // Likewise.
 };
 
