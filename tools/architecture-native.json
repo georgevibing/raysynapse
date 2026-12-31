@@ -314,9 +314,8 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 CreateRenderTargetView DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*10 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion CreateRenderTargetView DrawInstanced*2 GetDesc*5 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*10 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
-    "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
     "Pipeline::Impl::restoreStock": "CreateRenderTargetView",
@@ -491,10 +490,6 @@
   },
   "engine/device/vulkan/diagnostics.hpp": {
     "Diagnostics": "PFN_vkCmdInsertDebugUtilsLabelEXT PFN_vkDestroyDebugUtilsMessengerEXT PFN_vkGetInstanceProcAddr ref.vkGetInstanceProcAddr"
-  },
-  "engine/device/vulkan/diffuse.cpp": {
-    "DiffusePass::uploadLights": "vkCmdCopyBuffer*3 vkCmdFillBuffer",
-    "barrier": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/draws.hpp": {
     "SceneRecorder::counted": "vkCmdDrawIndexedIndirect",
@@ -1026,8 +1021,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer*2 CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer SetViewport*3 Submit WriteBuffer*9",
-    "Pipeline::Impl::reserveLight": "CopyBufferToBuffer CreateCommandEncoder GetSize*2",
+    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*3 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer SetViewport*3 Submit WriteBuffer*6",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::resolveSampler": "CreateSampler",

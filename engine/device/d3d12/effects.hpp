@@ -27,7 +27,6 @@ class EffectContext {
     static constexpr auto MARKS = DXGI_FORMAT_D24_UNORM_S8_UINT;
     static constexpr auto READABLE =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    static constexpr auto RESTS = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE; // Of a buffer: its bytes can be copied as well.
     struct Heap {
         Descriptors views;
         std::vector<std::pair<UINT, UINT>> free{{0, CAPACITY}}; // First and count, in order.
@@ -60,6 +59,7 @@ class EffectContext {
 
   public:
     static constexpr unsigned flights = FRAME_COUNT;
+    static constexpr auto RESTS = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE; // Of a buffer: its bytes can be copied as well.
     struct Kernel {
         // Another thread writes the first two, then the last one.
         struct Apart {

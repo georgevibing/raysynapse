@@ -5,6 +5,7 @@
 
 #include "../hud.hpp"
 #include "../passes/volume.hpp"
+#include "effects.hpp"
 #include "pipeline.hpp"
 #include <array>
 #include <cstring>
@@ -206,7 +207,7 @@ class VolumePass {
 
     struct Inputs {
         GpuAddress frame = 0; // The constants of the view.
-        ID3D12Resource* lights = nullptr; // Read by pixel shaders. Left so.
+        ID3D12Resource* lights = nullptr; // Rests as a buffer of a shared effect.
         GpuAddress pageTable = 0;
         ID3D12Resource* sunMap = nullptr; // Read by pixel shaders. Left so.
         ID3D12Resource* pageAtlas = nullptr;
@@ -296,7 +297,7 @@ class VolumePass {
                 break;
             }
             case Pass::follow: {
-                transition(list, *in.lights, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, WRITES);
+                transition(list, *in.lights, EffectContext::RESTS, WRITES);
                 list.SetComputeRootSignature(followRoot.Get());
                 list.SetPipelineState(followLamps.Get());
                 bool previous = false;
@@ -311,7 +312,7 @@ class VolumePass {
                     list.SetComputeRootUnorderedAccessView(2, in.lights->GetGPUVirtualAddress());
                     list.Dispatch(1, 1, 1);
                 });
-                transition(list, *in.lights, WRITES, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(list, *in.lights, WRITES, EffectContext::RESTS);
                 break;
             }
             }
@@ -355,7 +356,6 @@ class VolumePass {
         context.gpu->CreateShaderResourceView(in.pageAtlas, &pages, heap.cpu(first + 1));
         constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         barrier(in.sunMap, pixel, READS);
-        barrier(in.lights, pixel, READS);
         if (in.pageAtlas)
             barrier(in.pageAtlas, pixel, READS);
         const auto lit = [&](auto&& each) {
@@ -387,7 +387,6 @@ class VolumePass {
                 barrier(t.Get(), WRITES, READS);
         });
         barrier(in.sunMap, READS, pixel);
-        barrier(in.lights, READS, pixel);
         if (in.pageAtlas)
             barrier(in.pageAtlas, READS, pixel);
         flush(list);

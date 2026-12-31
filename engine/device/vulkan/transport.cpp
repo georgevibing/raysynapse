@@ -6,7 +6,6 @@
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
 #include "transport-passes.hpp"
-#include "diffuse.hpp"
 #include "device-watch.hpp"
 #include "raster-switch.hpp"
 #include <type_traits>
@@ -561,8 +560,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     }
     impl_->passes->render(
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
-        vk::DiffuseWork{packet,
-                        impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES},
+        impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES,
         impl_->extension.get(), picks, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();

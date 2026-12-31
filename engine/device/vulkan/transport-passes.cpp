@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "transport-passes.hpp"
-#include "diffuse.hpp"
 #include "debug-draw.hpp"
 #include "weather-pass.hpp"
 #include "../passes/contact-shadows.hpp"
+#include "../passes/diffuse-light.hpp"
+#include "../passes/light-buffer.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/submission.hpp"
 #include "../passes/volume.hpp"
@@ -223,7 +224,9 @@ struct TransportPasses::State {
     std::unique_ptr<DebugPass> debug;
     po::OutlinePass<EffectContext> outlines;
     std::unique_ptr<OutlineMarks> outlineMarks;
-    std::unique_ptr<DiffusePass> diffuse;
+    passes::lighting::LightBuffer<EffectContext> lightBuffer; // Instead of `local` when there is bounce light.
+    passes::lighting::BouncePass<EffectContext> bounce;
+    Buffer clearSky; // What the solve reads without clouds.
     std::unique_ptr<OpenSkyPass> openSky;
     std::unique_ptr<WeatherPass> weather;
     passes::fog::VolumePass<EffectContext> fog;
@@ -615,7 +618,7 @@ struct TransportPasses::State {
             scatter = std::make_unique<ScatterPass>(ctx, config, quality, depthType);
         programs(quality, geometry);
         if (quality.diffuseGrid && !trace)
-            diffuse = std::make_unique<DiffusePass>(ctx, shared(), airPrefix);
+            bounceLight(airPrefix);
         if (quality.environment && (quality.volumes || quality.weather || quality.fogTile)) {
             distant = detail::environmentMean(*quality.environment);
             around = detail::environmentLobes(*quality.environment);
@@ -846,8 +849,7 @@ struct TransportPasses::State {
             sum += s.size;
         for (unsigned k = 1; k < flights; ++k)
             sum += local[k].size;
-        if (diffuse)
-            sum += diffuse->extraBytes();
+        sum += effectContext->extraBytes();
         sum += (flights - 1) * hiding.written();
         if (volumes)
             sum += volumes->extraBytes();
@@ -856,6 +858,16 @@ struct TransportPasses::State {
         return sum;
     }
 
+    void bounceLight(const std::string& airPrefix) {
+        const bool clouds = !airPrefix.empty();
+        if (clouds) {
+            constexpr std::array<uint32_t, 16> empty{};
+            clearSky = Buffer(context, sizeof(empty), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            clearSky.write(empty.data(), sizeof(empty));
+        }
+        bounce.create(shared(), airPrefix, clouds);
+        bounce.add(shared(), false), bounce.add(shared(), true);
+    }
     void reserveLights(VkDeviceSize required, unsigned flight) {
         if (!lit)
             return;
@@ -931,8 +943,8 @@ void TransportPasses::replacePages(Pages& pages) {
 void TransportPasses::retainLights(TransportPasses& previous) {
     if (state->mapping && previous.state->mapping)
         state->mapping->retainWindow(*previous.state->mapping);
-    if (state->diffuse && previous.state->diffuse)
-        state->diffuse->retain(*previous.state->diffuse);
+    if (state->bounce.ready())
+        state->lightBuffer = std::move(previous.state->lightBuffer); // The scene and its probes are the same.
     // Transfer ownership only after all fallible work on the candidate.
     if (state->openSky && previous.state->openSky)
         state->openSky->retain(*previous.state->openSky);
@@ -1488,7 +1500,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 
 void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const Lighting& light,
                              const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
-                             const DiffuseWork& bounce, HostResolve* extension, ClusterPass* picks,
+                             std::uint64_t mostLights, HostResolve* extension, ClusterPass* picks,
                              const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
     const unsigned flight = flightPlan.flight;
@@ -1589,8 +1601,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return p.depthCoverage.complete(view != 0, p.thin.enabled, asked, source, route, p.seeing, cutOut,
                                         [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
     };
+    const bool bounced = p.bounce.ready();
     // Decide at full capacity, so that a later edit of the scene cannot disable light points or contact shadows.
-    const passes::lighting::Room room{p.diffuse ? bounce.scratch : render::lights::MAX_BYTES, bounce.fullPrefix,
+    const passes::lighting::Room room{bounced ? packet.pointsBegin() : render::lights::MAX_BYTES, mostLights,
                                       p.context.properties.limits.maxStorageBufferRange};
     const auto lightPlan = passes::view::lights(packet, effects, frame, room,
         {.points = p.canPoint, .contacts = p.contacts.ready(unsigned(p.samples)), .occlusion = p.occlusion.ready()}, depthHolds,
@@ -1598,7 +1611,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto& [occlude, pointPlan, occluder, touching, pointsBegin, contactBegin] = lightPlan;
     const auto pointBytes = pointPlan.bytes;
     const auto pointFrame = detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), viewport.width, viewport.height, p.reversed,
-                                               p.diffuse && bounce.rounds ? bounce.grid / 4 : 0, unsigned(pointsBegin / 4), occlude,
+                                               bounced && packet.diffuseField ? packet.diffuseBegin() / 4 : 0, unsigned(pointsBegin / 4), occlude,
                                                unsigned(frame.direction.w));
     const auto points = pointPlan.selected;
     const auto rayBytes = p.rays ? p.rays->prepare(geometry, packet.instances,
@@ -1606,8 +1619,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                    viewport, p.reversed, packet.lightWords, packet.shadowWords,
                                                    unsigned(contactBegin),
                                                    [&](VkDeviceSize end) {
-                                                       if (p.diffuse)
-                                                           p.diffuse->reserve(p.context, end);
+                                                       if (bounced)
+                                                           p.lightBuffer.reserve(p.shared(), end);
                                                        else
                                                            p.reserveLights(end, flight);
                                                    })
@@ -1616,14 +1629,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto contactPlan = contact ? lightPlan.contact(frame, packet, effects, p.reversed) : detail::ContactPlan{};
     p.lastContact = contact;
     p.lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-    const passes::lighting::Bounce bounceWork(bounce.cells, bounce.rounds, bounce.wide,
+    const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide,
                                               p.context.properties.limits.maxComputeWorkGroupCount[0]);
     const auto required = std::max<VkDeviceSize>(lightPlan.bytes(packet, contact, bounceWork), rayBytes);
     const Buffer* lights = &p.local[flight];
-    if (p.diffuse)
-        lights = &p.diffuse->prepare(p.context, bounce, packet.lightWords, required, sceneSet, media.shadow,
-                                     media.shares, frame.reserved[0].w, flight);
-    else
+    if (bounced) {
+        p.lightBuffer.reserve(p.shared(), std::max(required, passes::lighting::Upload(packet).prefixBytes()));
+        lights = &p.lightBuffer.buffer();
+        bindBuffer(p.context.device, sceneSet, 5, storage, *lights);
+    } else
         p.writeLights(packet.lightWords, required, flight);
     if (pointBytes && pointsBegin + pointBytes > lights->size)
         throw std::logic_error("Vulkan light points require a reserved light buffer tail");
@@ -1633,7 +1647,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         const Buffer* const field = p.occlusion.field(view);
         bindBuffer(p.context.device, sceneSet, 13, storage, field ? *field : p.noOcclusion);
         if (p.occlusion.running())
-            lens = p.occlusion.pending().lens(frame, p.reversed, bounce.lampMoved, pointsBegin, lights->size);
+            lens = p.occlusion.pending().lens(frame, p.reversed, packet.lampMoved, pointsBegin, lights->size);
     }
     // Targets with a monitor material never read their own output. A later
     // camera without a monitor material can see all earlier completed feeds.
@@ -1803,7 +1817,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     }
     const bool advance = p.volumes && p.volumes->advancing();
     passes::volume::Pending gasWork; // An abandoned list drops it.
-    const bool indirect = p.diffuse && bounce.offset && !bounce.reuse && bounce.cells;
+    const bool indirect = bounced && packet.diffuseOffset && !packet.diffuseReuse && packet.diffuseCells;
     const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
     const bool reuseOpaqueDepth = mr::separateDepth(
         reuseEarlyDepth && !mixed.prepass && p.afterDepth.value != VK_NULL_HANDLE, inspect, effects.jointFiltering);
@@ -1908,10 +1922,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         steps(fo::sky);
         opened->encode(cmd);
     }
-    if (p.diffuse) {
+    if (bounced) {
         p.timing.pass("Light uploads");
         steps(fo::lights);
-        p.diffuse->uploadLights(cmd);
+        auto& effect = p.shared();
+        EffectContext::Recorder recorder(cmd);
+        const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
+        p.lightBuffer.record(effect, recorder, packet, lights->size,
+                             {.sky = media.shares ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = media.shadow && p.clearSky.buffer});
     }
     if (advance) {
         p.timing.pass("Fire and smoke");
@@ -1985,7 +2003,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (indirect) {
         p.timing.pass("Bounce light");
         steps(fo::bounce);
-        p.diffuse->encode(*p.effectContext, cmd, p.constants[flight], bounce);
+        auto& effect = p.shared();
+        EffectContext::Recorder recorder(cmd);
+        p.bounce.record(effect, recorder, {.frame = effect.source(p.constants[flight]), .light = {effect.source(*lights), true},
+                                           .clouds = effect.source(media.shadow ? *media.shadow : p.clearSky)},
+                        passes::lighting::Bounce(packet.diffuseCells, packet.diffuseField, packet.diffuseWide));
     }
     if (p.pages && p.pages->changed()) {
         p.timing.pass("Shadow pages");
@@ -2489,13 +2511,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto accepted = [&](std::uint64_t serial, bool returned) {
         flightImports.submitted(serial);
         p.effectContext->submitted(serial);
+        p.lightBuffer.submitted(p.shared());
         camera.lastSerial = serial;
         if (flightPlan.stagePending)
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
         passes::submitted(serial, upscale, p.trace, p.rays, overlay, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
-                          opened, p.weather, geometry.pictures, geometry.terrain, picks, p.diffuse, camera.reflection);
+                          opened, p.weather, geometry.pictures, geometry.terrain, picks, camera.reflection);
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;

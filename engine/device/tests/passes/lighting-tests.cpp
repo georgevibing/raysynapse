@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/pages.hpp"
 #include "../../passes/diffuse-light.hpp"
+#include "../../passes/light-buffer.hpp"
 #include "../../passes/lighting.hpp"
 #include "../../passes/light-points.hpp"
 #include "../../passes/ambient-occlusion.hpp"
@@ -222,14 +223,11 @@ void uploads() {
     std::array<unsigned, 36> words{};
     std::array<unsigned, 8> geometry{};
     const li::Upload upload(words, 4, trees, grid, scratch, geometry, grid - 32);
-    require(upload.bytes() == 176 && upload.prefixBytes() == 16 && upload.gridAddress(12, 16) == grid + 32,
-            "CPU staging and GPU tree layout");
+    require(upload.prefixBytes() == 16 && upload.gridAddress(12, 16) == grid + 32, "Wrong place of the words");
     unsigned next = 0;
-    const auto copy = [&](auto data, size_t cursor, rhi::ByteRange range) {
+    const auto copy = [&](auto data, rhi::ByteRange range) {
         constexpr std::array<rhi::ByteRange, 3> wanted{{{0, 16}, {grid, 128}, {grid - 32, 32}}};
-        constexpr std::array<size_t, 3> offsets{0, 16, 144};
-        require(cursor == offsets.at(next) && wanted.at(next) == range && data.size_bytes() == range.size,
-                "Noncontiguous staging or wrong light subrange");
+        require(wanted.at(next) == range && data.size_bytes() == range.size, "Wrong light subrange");
         ++next;
     };
     reject<std::length_error>("Light upload exceeds buffer capacity", [&] { upload.record(scratch - 1, copy); });
@@ -251,6 +249,107 @@ void uploads() {
     next = 0;
     li::Upload(std::span(words).first(4), 0, 0, 0, 0, {}, 0).record(16, copy);
     require(next == 1, "Local lights only");
+}
+
+// What a frame puts into the light buffer. The grid starts after the trees, and the space of the view after the grid.
+struct LightWords {
+    static constexpr unsigned bounceFlags = 2, bounceClouds = 8, distantScale = 16;
+    struct {
+        unsigned trees = 512;
+    } reservation;
+    std::vector<std::uint32_t> lightWords = std::vector<std::uint32_t>(36, 1);
+    std::vector<std::uint32_t> diffuseUpload = std::vector<std::uint32_t>(8, 2);
+    unsigned diffuseOffset = 4, distantWord = 10;
+    unsigned begin = engine::render::lights::MAX_BYTES + engine::render::shadows::MAX_BYTES + 65536;
+    unsigned diffuseDestination = begin + 480;
+    [[nodiscard]] unsigned diffuseBegin() const { return begin + reservation.trees; }
+    [[nodiscard]] unsigned pointsBegin() const { return diffuseBegin() + 128; }
+};
+void lightBuffer() {
+    using test::Recorded;
+    using Buffer = li::LightBuffer<Recorded>;
+    LightWords packet;
+    const auto grid = packet.diffuseBegin(), room = packet.pointsBegin();
+    constexpr int shares = -1;
+    const Recorded::Source sky{shares};
+    const std::array<std::uint32_t, 4> table{5, 6, 7, 8};
+    const auto draw = [&](Recorded& gpu, Buffer& lights, const Buffer::Extras& with = {}) {
+        Recorded::Recorder recorder(gpu);
+        lights.record(gpu, recorder, packet, room, with);
+        recorder.done();
+        return recorder.work;
+    };
+    using Loaded = Recorded::Recorder::Work::Loaded;
+    const auto puts = [](const Loaded& piece, std::uint64_t at, std::span<const std::uint32_t> words) {
+        return !piece.from && piece.at == at && std::ranges::equal(piece.bytes, std::as_bytes(words));
+    };
+    const auto takes = [](const Loaded& piece, std::uint64_t at, int from, std::uint64_t size) {
+        return piece.from == from && piece.at == at && piece.size == size;
+    };
+    const std::span words(packet.lightWords);
+
+    Recorded gpu;
+    Buffer lights;
+    require(!lights.bytes() && !gpu.alive(), "Lights take memory before anybody asked");
+    require(lights.reserve(gpu, room) && !lights.reserve(gpu, room) && !lights.reserve(gpu, 16) && lights.bytes() == room && gpu.alive() == 1 && !gpu.waits,
+            "The first buffer waits, or comes twice");
+    // A probe finds zeros, not what the memory held before. Then the words come: the list, the grid and the changed trees.
+    auto work = draw(gpu, lights);
+    require(work.size() == 2 && work[0].kernel == "zero" && work[1].kernel == "load" && work[1].pieces.size() == 4, "A new buffer keeps what the memory held");
+    require(puts(work[1].pieces[0], 0, words.first(4)) && puts(work[1].pieces[1], grid, words.subspan(4)) &&
+                puts(work[1].pieces[2], packet.diffuseDestination, packet.diffuseUpload) && !work[1].pieces[3].size,
+            "Words go to a wrong place");
+    lights.submitted(gpu), gpu.next();
+    // The sky and the clouds go over the words. The page table has a place of its own.
+    const float scale = .5f;
+    const std::uint32_t half = std::bit_cast<std::uint32_t>(scale), cloudy = 9;
+    work = draw(gpu, lights, {.sky = &sky, .skyScale = scale, .clouds = true, .pages = {.at = 4096, .bytes = std::as_bytes(std::span(table))}});
+    require(work.size() == 1 && work[0].pieces.size() == 7, "A steady buffer is cleared again");
+    const auto& pieces = work[0].pieces;
+    require(puts(pieces[3], grid + 8, std::span(&cloudy, 1)) && puts(pieces[4], grid + 88, std::span(&half, 1)) &&
+                takes(pieces[5], grid + 24, shares, 64) && puts(pieces[6], 4096, table),
+            "The sky, the clouds or the pages go to a wrong place");
+    require(packet.lightWords[6] == 1, "The clouds changed the words of the scene");
+    lights.submitted(gpu), gpu.next();
+    // Without a grid nothing has a place for the sky.
+    packet.distantWord = 0;
+    require(draw(gpu, lights, {.sky = &sky})[0].pieces.size() == 4, "The light of the sky has no place, and is written");
+    packet.distantWord = 10;
+    lights.submitted(gpu), gpu.next();
+    require(gpu.alive() == 1 && !gpu.waits, "A steady buffer waits or takes more memory");
+
+    // A larger one takes over all that the old one held, before the words of the frame.
+    const auto before = lights.buffer().id;
+    require(lights.reserve(gpu, 2ull * room) && lights.bytes() == 2ull * room && lights.buffer().id != before && gpu.alive() == 2, "No room for a larger view");
+    const auto grown = [&] {
+        const auto all = draw(gpu, lights);
+        return all.size() == 2 && all[0].kernel == "zero" && takes(all[1].pieces[0], 0, before, room) && puts(all[1].pieces[1], 0, words.first(4)) &&
+               all[1].writes == std::vector{lights.buffer().id};
+    };
+    require(grown(), "The probes are lost when the buffer grows");
+    gpu.abandon();
+    require(lights.bytes() == 2ull * room && grown(), "A frame that was given up took the probes with it");
+    lights.submitted(gpu), gpu.next();
+    require(draw(gpu, lights).size() == 1, "The buffer grows a second time");
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        lights.submitted(gpu), gpu.next();
+    require(gpu.alive() == 1 && gpu.bytes() == 2ull * room, "The old buffer stays");
+    // Two views ask in turn before the frame begins.
+    require(lights.reserve(gpu, 3ull * room) && lights.reserve(gpu, 4ull * room) && gpu.alive() == 2, "A buffer that no frame used stays");
+    // Without memory the old one stays, with all that it holds.
+    const auto held = [&] {
+        const auto all = draw(gpu, lights);
+        lights.submitted(gpu), gpu.next();
+        return all.size() == 1 && all[0].kernel == "load";
+    };
+    (void)draw(gpu, lights), lights.submitted(gpu), gpu.next();
+    gpu.refuse = 1;
+    reject<std::runtime_error>("Allocation failed", [&] { (void)lights.reserve(gpu, 5ull * room); });
+    require(lights.bytes() == 4ull * room && held(), "A buffer that did not fit took the old one with it");
+    reject<std::length_error>("Light upload exceeds buffer capacity", [&] {
+        Recorded::Recorder recorder(gpu);
+        lights.record(gpu, recorder, packet, room - 4, {});
+    });
 }
 constexpr li::Room pointRoom{1024, 4096, 4096 + 161ull * 91 * 2 * 13 * 4};
 
@@ -657,6 +756,7 @@ int main() try {
     diffuse();
     bounceEffect();
     uploads();
+    lightBuffer();
     depthCoverage();
     lightPoints();
     pointEffect();

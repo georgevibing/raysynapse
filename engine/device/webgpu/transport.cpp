@@ -11,6 +11,7 @@
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/diffuse-light.hpp"
+#include "../passes/light-buffer.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -85,7 +86,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::BendPass bends;
     webgpu::SkinPass skins;
     Image environment, atmosphere;
-    wgpu::Buffer localData, pageTable, pageMatrices;
+    wgpu::Buffer pageTable, pageMatrices;
     li::BouncePass<webgpu::EffectContext> bounce;
     // What clouds leave of the sun, for the hits of rays. Null where the staged programs do not know clouds.
     wgpu::Buffer noClouds, cloudsOnBounce;
@@ -208,18 +209,14 @@ struct Pipeline::Impl final : MapScene {
     mx::ContactPass<webgpu::EffectContext> contacts;
     mx::Sequence cameraOrder;
     unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
+    passes::lighting::LightBuffer<webgpu::EffectContext> lightBuffer;
+    const wgpu::Buffer& localData() const { return lightBuffer.buffer().buffer; }
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
         if (bytes > std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
             throw std::length_error("Diffuse grid exceeds this device's storage buffer limit");
-        if (bytes <= localData.GetSize())
-            return;
-        const auto grown = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, bytes, nullptr, "Scene draws");
-        const auto encoder = gpu.CreateCommandEncoder();
-        encoder.CopyBufferToBuffer(localData, 0, grown, 0, localData.GetSize()); // The probes stay.
-        ScenePass::submit(encoder);
-        gpu.replace(localData, grown);
-        bindScene();
+        if (lightBuffer.reserve(shared(), bytes))
+            bindScene();
     }
     // Whether these programs can draw such surfaces now. Starts the compiler for one that was not asked for.
     bool available(const Sides& programs, Versions::Drawn drawn) const {
@@ -873,9 +870,7 @@ struct Pipeline::Impl final : MapScene {
             if (diffuseEnd(diffuseDraws) + std::max(viewBytes, scratch) >
                 std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
                 diffuseDraws = std::min(diffuseDraws, Quality{}.diffuseDraws);
-            localData = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-                               quality.diffuseGrid ? triangleBegin + detail::DiffuseReservation{}.bytes() : render::lights::MAX_BYTES,
-                               nullptr, "Lights and bounce light");
+            lightBuffer.reserve(shared(), quality.diffuseGrid ? triangleBegin + detail::DiffuseReservation{}.bytes() : render::lights::MAX_BYTES);
             if (quality.diffuseGrid) {
                 if (names(shaderDirectory, "diffuse-field", "@binding(2)")) // The map of cloud shadow. The npm package shortens its name.
                     cloudsOnBounce = noClouds = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No clouds");
@@ -1358,13 +1353,13 @@ struct Pipeline::Impl final : MapScene {
         const auto& cameraFrame = constants ? constants : frame;
         if (pageTable) {
             return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
-                              bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+                              bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData()),
                               bind(6, skyLit ? openSky->atlas() : environment.view), bind(7, pageTable),
                               bind(8, pageArray), bind(9, pageCompare),
                               bind(10, pageNearest));
         }
         return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
-                          bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+                          bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData()),
                           bind(6, skyLit ? openSky->atlas() : environment.view));
     }
     void bindScene() {
@@ -2718,9 +2713,9 @@ struct Pipeline::Impl final : MapScene {
         auto uniforms = detail::viewConstants(packet, exposed, effects,
             {.shadowResolution = sun.resolution, .firstDraw = skin.firstDraw(), .samples = camera.samples,
              .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = images.temporal.supersampled,
-             .history = last.color(), .photometric = localData != nullptr,
+             .history = last.color(), .photometric = localData() != nullptr,
              .environment = hasEnvironment || opened,
-             .strands = localData && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
+             .strands = localData() && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
              .alternate = alternate.has_value(), .thin = widths != nullptr, .atmosphere = atmosphere.view != nullptr,
              .pages = pageTable != nullptr, .reversed = reverse});
         checkEdits();
@@ -2737,7 +2732,6 @@ struct Pipeline::Impl final : MapScene {
         lastScatter = scatterMode;
         late.begin();
         const bool sees = copies.distance, needColour = copies.first, blurs = scatterMode == ScatterMode::blur;
-        const li::Upload lightUpload(packet);
         const li::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide, limits.maxComputeWorkgroupsPerDimension);
         // Decide quality at full capacity so later mesh edits cannot disable light points or shadows.
         const li::Room room{auxiliaryProbes ? packet.pointsBegin() : render::lights::MAX_BYTES, auxiliaryProbes ? diffuseEnd(diffuseDraws) : render::lights::MAX_BYTES,
@@ -2753,16 +2747,11 @@ struct Pipeline::Impl final : MapScene {
             reserveLight(bytes);
         Submission submission(*this);
         passes::weather::Recording weatherRecording(opened ? openSky.get() : nullptr, falling.get());
-        if (localData) {
-            if (opened) {
-                const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
-                openSky->plan(outputSlot, effects.openSky, packet.camera,
-                             passes::sky::inputs(uniforms, exposed, effects, packet.camera, pixels, packet.effectCut, camera.samples));
-                uniforms.reserved[0].w = passes::sky::atlasScale(effects, openSky->scale());
-            }
-            lightUpload.record(pointsBegin, [&](auto words, size_t, rhi::ByteRange output) {
-                queue.WriteBuffer(localData, output.offset, words.data(), words.size_bytes());
-            });
+        if (localData() && opened) {
+            const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+            openSky->plan(outputSlot, effects.openSky, packet.camera,
+                         passes::sky::inputs(uniforms, exposed, effects, packet.camera, pixels, packet.effectCut, camera.samples));
+            uniforms.reserved[0].w = passes::sky::atlasScale(effects, openSky->scale());
         }
         const st::Frame streams(skin, packet.instances, draws.size(), vertices.GetSize(), instances.GetSize(),
                                 skinning.count || packet.bend.count);
@@ -2799,14 +2788,14 @@ struct Pipeline::Impl final : MapScene {
         };
         // WebGPU texture metadata is immutable. Query it once, then compare
         // live handle identities without crossing into JavaScript again.
-        const auto contactCapacity = contact ? localData.GetSize() : 0;
+        const auto contactCapacity = contact ? lightBuffer.bytes() : 0;
         const auto depthExtent = contact ? rhi::Extent{images.depth.texture.GetWidth(), images.depth.texture.GetHeight()}
                                          : rhi::Extent{};
         const auto contactSamples = contact ? images.depth.texture.GetSampleCount() : 0;
         const auto contactBinding = [&]() -> mx::Binding {
             if (!contact) return {};
             return {imageId(images.depth.texture), reinterpret_cast<std::uintptr_t>(images.depth.view.Get()),
-                    depthExtent, contactSamples, reinterpret_cast<std::uintptr_t>(localData.Get()), contactCapacity,
+                    depthExtent, contactSamples, reinterpret_cast<std::uintptr_t>(localData().Get()), contactCapacity,
                     contactBegin, uniforms.contact};
         };
         const mx::Camera mixed(
@@ -3108,11 +3097,11 @@ struct Pipeline::Impl final : MapScene {
         const auto standsIn = [&](bool whole) { lastPoints.probes &= !whole; };
         const auto drawOcclusion = [&] {
             const auto lens = occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
-                                                        occlusion.pending().traced() && localData ? localData.GetSize() : 0);
+                                                        occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0);
             webgpu::EffectContext::Recorder recorder(encoder);
             occlusion.record(*effectContext, recorder, outputSlot,
-                             {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData}},
-                              .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData}}, lens);
+                             {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData()}},
+                              .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData()}}, lens);
         };
         if (opened) {
             steps(fo::sky);
@@ -3121,28 +3110,21 @@ struct Pipeline::Impl final : MapScene {
             if (fsr && !upPart->prepareClouds(openSky->cloudInputs()))
                 return sendUnseen();
         }
-        if (opened && packet.distantWord) { // Before any pass reads the probes. The rest of the list comes through the queue.
+        if (localData()) {
             steps(fo::lights);
-            const auto at = lightUpload.gridAddress(packet.distantWord, 16);
-            const float scale = uniforms.reserved[0].w;
-            queue.WriteBuffer(localData, lightUpload.gridAddress(packet.distantWord + packet.distantScale), &scale, sizeof(scale));
-            encoder.CopyBufferToBuffer(openSky->shares(), 0, localData, at, 64);
+            const webgpu::EffectContext::Source shares{.buffer = opened ? openSky->shares() : wgpu::Buffer{}};
+            webgpu::EffectContext::Recorder recorder(encoder);
+            lightBuffer.record(shared(), recorder, packet, pointsBegin,
+                               {.sky = opened ? &shares : nullptr, .skyScale = uniforms.reserved[0].w, .clouds = noClouds && shade});
         }
-        if (noClouds) {
-            if (shade && packet.diffuseOffset) {
-                const auto word = packet.diffuseOffset + packet.bounceFlags;
-                const auto at = lightUpload.gridAddress(word);
-                const std::uint32_t flags = packet.lightWords[word] | packet.bounceClouds;
-                queue.WriteBuffer(localData, at, &flags, sizeof(flags));
-            }
+        if (noClouds)
             cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
-        }
         // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
         passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
                             [&] { return volumes.reserve(queue, smoke, *packet.volumes, packet.lamps.size()); });
         webgpu::VolumePass::Inputs gas;
         if (!smoke.jobs.empty()) {
-            gas = {.frame = frame, .lights = localData, .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
+            gas = {.frame = frame, .lights = localData(), .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
             if (pageTable)
                 gas.pageAtlas = pageArray;
             gas.clouds = shade;
@@ -3160,7 +3142,7 @@ struct Pipeline::Impl final : MapScene {
         steps(fo::bounce);
         if (packet.diffuseOffset && !packet.diffuseReuse) {
             webgpu::EffectContext::Recorder recorder(encoder);
-            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
+            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData()}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
         }
         steps(fo::pages);
         if (pageTable) {
@@ -3197,7 +3179,7 @@ struct Pipeline::Impl final : MapScene {
             falling->share(queue, encoder, outputSlot, air, airs, airPlan.work, opened ? openSky->shares() : wgpu::Buffer{},
                            webgpu::OpenSkyPart::EVERYWHERE);
         if (fogged) {
-            decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData}}, .normals = {{.view = sun.normals.view}},
+            decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData()}}, .normals = {{.view = sun.normals.view}},
                                        .volume = {{.buffer = air.buffer()}}};
             if (pageTable)
                 loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
@@ -3310,13 +3292,13 @@ struct Pipeline::Impl final : MapScene {
         cameraWork.shade(contactBinding(), [&](const auto& work) {
             steps(fo::contacts);
             webgpu::EffectContext::Recorder recorder(encoder);
-            contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, {{.view = images.depth.view}}, {{.buffer = localData}}, work);
+            contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, {{.view = images.depth.view}}, {{.buffer = localData()}}, work);
         });
         if (points)
             cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
                 steps(fo::points);
                 webgpu::EffectContext::Recorder recorder(encoder);
-                lightPoints.record(*effectContext, recorder, outputSlot, camera.samples, {{.view = images.depth.view}}, {{.buffer = localData}},
+                lightPoints.record(*effectContext, recorder, outputSlot, camera.samples, {{.view = images.depth.view}}, {{.buffer = localData()}},
                                    detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
                                                       packet.temporal.height, reverse, atPoints.probes ? packet.diffuseBegin() / 4 : 0,
                                                       unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
@@ -3643,7 +3625,7 @@ struct Pipeline::Impl final : MapScene {
         };
         const auto drawDrops = [&] {
             const auto& plan = airPlan.work.drops;
-            webgpu::WeatherPart::Lights in{.frame = frame, .lights = localData, .pageTable = pageTable, .air = air.buffer(), .normals = sun.normals.view, .pageCompare = pageCompare};
+            webgpu::WeatherPart::Lights in{.frame = frame, .lights = localData(), .pageTable = pageTable, .air = air.buffer(), .normals = sun.normals.view, .pageCompare = pageCompare};
             if (pageTable)
                 in.pageAtlas = pageArray;
             if (opened)
@@ -3735,8 +3717,10 @@ struct Pipeline::Impl final : MapScene {
             upscale->sample = currentSample;
         }
         timed.sent();
-        if (effectContext)
+        if (effectContext) {
             effectContext->submitted();
+            lightBuffer.submitted(*effectContext);
+        }
         if (field.program.enabled()) {
             const auto admitted = field.schedule.submitted(fieldPlan);
             if (snapshot && admitted.tag)

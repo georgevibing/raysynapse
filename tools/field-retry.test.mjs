@@ -56,7 +56,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     const accept = render.slice(start, end);
     assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted,\s*\[&\] \{ flightImports\.rejected\(\);/);
     for (const statement of [
-      'flightImports.submitted(serial);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
+      'flightImports.submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
       'p.mapping->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
     ]) {
@@ -66,8 +66,8 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     // The effects of the view in one list, each once.
     const listed = accept.match(/passes::submitted\(serial, ([^;]+)\);/)?.[1].split(/,\s*/) ?? [];
     assert.deepEqual(listed, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
-      'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'picks', 'p.diffuse', 'camera.reflection']);
-    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|fogWork|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|picks|p\.diffuse|camera\.reflection)(?:->|\.)submitted\(/,
+      'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'picks', 'camera.reflection']);
+    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|fogWork|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|picks|camera\.reflection)(?:->|\.)submitted\(/,
       'An effect of the list is published twice');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),
@@ -79,6 +79,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
   assert.throws(() => check(vk.replace('cameraWork.seal(true);', 'cameraWork.seal(true); p.trace->submitted();')));
   assert.throws(() => check(vk.replace('passes::deform::submitted(p.posing, view != 0,', 'passes::deform::submitted(p.posing, true,')));
   assert.throws(() => check(vk.replace('p.deformSerial = serial;', '')));
+  assert.throws(() => check(vk.replace('p.lightBuffer.submitted(p.shared());', '')));
   assert.throws(() => check(vk.replace('p.volumes, gasWork,', 'p.volumes,')));
 });
 

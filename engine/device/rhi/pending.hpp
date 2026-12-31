@@ -40,6 +40,10 @@ class Pending {
         std::erase_if(all, [&](const Entry& each) { return !each.recorded && finished(each.serial); });
     }
     [[nodiscard]] std::size_t size() const { return all.size(); }
+    void each(auto&& visit) const {
+        for (const auto& one : all)
+            visit(one.thing);
+    }
 
   private:
     struct Entry {
@@ -69,6 +73,13 @@ class Staging {
         parts.free(finished); // All of it is too small.
         const auto room = std::bit_ceil(bytes);
         return parts.use({make(room), room}).memory;
+    }
+
+    // What frames in flight add to the memory of a single one.
+    [[nodiscard]] std::uint64_t extra() const noexcept {
+        std::uint64_t sum = 0, most = 0;
+        parts.each([&](const Part& each) { sum += each.bytes, most = std::max(most, each.bytes); });
+        return sum - most;
     }
 
   private:

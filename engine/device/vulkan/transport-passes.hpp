@@ -25,7 +25,6 @@ struct DepthPyramid;
 struct HiddenObjects;
 class ClusterPass;
 class RayTransport;
-struct DiffuseWork;
 // One light map for the current submission. Each camera keeps a separate
 // pair of histories. Retire the flight before render starts its uploads.
 class TransportPasses {
@@ -103,7 +102,7 @@ class TransportPasses {
                                                          const detail::SkinUpload&) noexcept;
     [[nodiscard]] FlightPlan beginFlight(const Geometry&, const FlightRequest&);
     void render(const detail::ViewPacket&, const detail::Constants&, const Lighting&, const Effects&, Geometry&,
-                unsigned view, const Hud*, const DiffuseWork&, HostResolve*, ClusterPass* picks,
+                unsigned view, const Hud*, std::uint64_t mostLights, HostResolve*, ClusterPass* picks,
                 const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
     void present(const Hud&, glm::vec4 clear, const Geometry&);
     [[nodiscard]] const Image& display() const;

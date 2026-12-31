@@ -90,6 +90,9 @@ class Upload {
            Words triangles, unsigned destination) : split(offset) {
         if (offset > words.size() || (offset && offset == words.size()) || (!offset && !triangles.empty()))
             throw std::invalid_argument("Invalid diffuse grid offset");
+        static constexpr std::array<std::uint32_t, 4> none{};
+        if (words.empty())
+            words = none;
         const auto prefix = offset ? words.first(offset) : words;
         if (prefix.size_bytes() > render::lights::MAX_BYTES)
             throw std::length_error("Local lights exceed their reservation");
@@ -112,9 +115,6 @@ class Upload {
         checkPatches(frame.diffuseOffset + frame.bounceFlags, frame.distantWord, frame.distantWord + frame.distantScale);
     }
 
-    [[nodiscard]] std::size_t bytes() const {
-        return parts[0].data.size_bytes() + parts[1].data.size_bytes() + parts[2].data.size_bytes();
-    }
     [[nodiscard]] std::uint64_t prefixBytes() const { return parts[0].output.size; }
 
     // Sky harmonics, their scale and cloud flags patch the staged grid. Keep
@@ -139,12 +139,9 @@ class Upload {
         for (const auto& part : parts)
             if (!part.data.empty() && !part.output.fits(capacity))
                 throw std::length_error("Light upload exceeds buffer capacity");
-        std::size_t cursor = 0;
         for (const auto& part : parts)
-            if (!part.data.empty()) {
-                copy(part.data, cursor, part.output);
-                cursor += part.data.size_bytes();
-            }
+            if (!part.data.empty())
+                copy(part.data, part.output);
     }
 };
 

@@ -37,8 +37,7 @@ struct TargetView {
     enum Image : UINT { HDR, MOTION, HISTORY0, HISTORY1, COLOR, DEPTH, IMAGES };
     struct Flight {
         Slot slot;
-        Resource lights;
-        Resource shadows; // Page table and transforms. Created on first use with a page pool.
+        Resource shadows; // Transforms of the pages. Created on first use with a page pool.
     };
     RenderTarget shape;
     UINT64 imageBytes = 0; // Charge against the set limit, including any planned detail.

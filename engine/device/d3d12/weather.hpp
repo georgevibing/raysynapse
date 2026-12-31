@@ -247,7 +247,7 @@ class WeatherPass {
 
     struct Lights {
         GpuAddress frame = 0, pageTable = 0, air = 0; // `air` holds the map of shelter and that of clouds.
-        ID3D12Resource *lights = nullptr, *normals = nullptr, *pageAtlas = nullptr; // Readable by pixel shaders.
+        ID3D12Resource *lights = nullptr, *normals = nullptr, *pageAtlas = nullptr; // Readable by pixel shaders, and the first one by all.
         UINT pages = 0;                   // Layers of the atlas.
         ID3D12Resource* around = nullptr; // Its first 64 bytes give the light from all around, unless null.
     };
@@ -307,7 +307,7 @@ class WeatherPass {
         writes.Texture2DArray.ArraySize = detail::veilShells;
         gpu.CreateUnorderedAccessView(shine.Get(), nullptr, &writes, now.heap.cpu(SHINE_OUT));
 
-        const std::array lent{&scene, in.normals, in.lights, paged ? in.pageAtlas : nullptr};
+        const std::array lent{&scene, in.normals, paged ? in.pageAtlas : nullptr};
         for (auto* each : lent)
             if (each)
                 transition(list, *each, PIXEL, PIXEL | COMPUTE);

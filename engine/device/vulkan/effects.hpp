@@ -457,6 +457,7 @@ class EffectContext {
         returning([&](Return& back) { back = {Return::sent, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
+    [[nodiscard]] std::uint64_t extraBytes() const noexcept { return staging.extra(); }
 
     // Vulkan makes each program here, also those that others compile in the background.
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {

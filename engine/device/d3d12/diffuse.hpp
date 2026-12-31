@@ -174,7 +174,7 @@ class DiffusePass {
             return 0;
         EffectContext::Recorder recorder(list, effects);
         return bounce.record(effects, recorder,
-                             {.frame = {frame}, .light = {{data}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
+                             {.frame = {frame}, .light = {{data}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
                               .clouds = {clouds ? clouds : geometry.vertices.Get()}, .scene = std::span(scene).first(query ? 3 : 0)}, work);
     }
 

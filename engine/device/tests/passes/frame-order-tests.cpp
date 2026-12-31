@@ -132,7 +132,7 @@ int main() try {
     rules<fo::webgpu>();
     rules<fo::vulkan>();
     adapter<fo::d3d12>("d3d12/transport.cpp",
-                       {{fo::sky, "openSky.encode("}, {fo::lights, "lightUpload.record("}, {fo::smoke, "volumes.step("},
+                       {{fo::sky, "openSky.encode("}, {fo::lights, "lightBuffer.record("}, {fo::smoke, "volumes.step("},
                         {fo::pose, "poseOwner->encode("}, {fo::trees, "rays->update("}, {fo::bounce, "diffuse.encode("},
                         {fo::pages, "\"Shadow page\""}, {fo::sun, "states.light"}, {fo::air, "falling.share("},
                         {fo::fog, "fogVolume("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
@@ -142,7 +142,7 @@ int main() try {
                         {fo::rays, "rayShadows.record("}, {fo::points, "lightPoints.record("},
                         {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"}, {fo::opaque, "materialPass.opaque("}});
     adapter<fo::webgpu>("webgpu/transport.cpp",
-                        {{fo::sky, "openSky->encode("}, {fo::lights, "encoder.CopyBufferToBuffer(openSky->shares()"},
+                        {{fo::sky, "openSky->encode("}, {fo::lights, "lightBuffer.record("},
                          {fo::smoke, "volumes.step("}, {fo::bounce, "bounce.record("}, {fo::pose, "poseOwner->encode("},
                          {fo::pages, "updatePages("}, {fo::sun, "pass(\"Reflective shadow map\""}, {fo::air, "falling->share("},
                          {fo::fog, "fog.record("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
@@ -151,8 +151,8 @@ int main() try {
                          {fo::contacts, "contacts.record("}, {fo::points, "lightPoints.record("},
                          {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"}, {fo::opaque, "pass(split ? \"Opaque\""}});
     adapter<fo::vulkan>("vulkan/transport-passes.cpp",
-                        {{fo::sky, "opened->encode(cmd)"}, {fo::lights, "p.diffuse->uploadLights(cmd)"}, {fo::smoke, "p.volumes->step("},
-                         {fo::bounce, "p.diffuse->encode("}, {fo::edits, "geometry.copyEdits("}, {fo::pose, "geometry.use(cmd)"},
+                        {{fo::sky, "opened->encode(cmd)"}, {fo::lights, "p.lightBuffer.record("}, {fo::smoke, "p.volumes->step("},
+                         {fo::bounce, "p.bounce.record("}, {fo::edits, "geometry.copyEdits("}, {fo::pose, "geometry.use(cmd)"},
                          {fo::trees, "p.trace->encode(cmd)"}, {fo::trees, "p.rays->build(cmd)"}, {fo::pages, "p.pages->encode("},
                          {fo::sun, "beginPass(cmd, p.sunPass"}, {fo::air, "p.weather->encode("}, {fo::fog, "p.fog.record("},
                          {fo::smokeLight, "p.volumes->shine("}, {fo::clusters, "picks->camera(cmd)"}, {fo::surfaces, "materialPass.capture("},

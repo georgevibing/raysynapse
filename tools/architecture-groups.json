@@ -105,13 +105,12 @@
   },
   {
     "name": "Bounce light",
-    "native": "The hierarchy of hardware rays on Direct3D 12, and the light buffer with its uploads.",
-    "owner": ["engine/device/passes/lighting.hpp", "engine/device/passes/diffuse-light.hpp"],
+    "native": "The hierarchy of hardware rays on Direct3D 12.",
+    "owner": ["engine/device/passes/lighting.hpp", "engine/device/passes/light-buffer.hpp", "engine/device/passes/diffuse-light.hpp"],
     "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/light-points-tests.cpp", "engine/device/vulkan/diffuse-tests.cpp", "engine/device/vulkan/light-points-tests.cpp"],
-    "review": "Another upload to the light buffer, or a solve that needs one API to behave differently.",
+    "review": "A solve that needs one API to behave differently.",
     "files": [
-      "d3d12/diffuse.hpp",
-      "vulkan/diffuse.cpp"
+      "d3d12/diffuse.hpp"
     ]
   },
   {

@@ -8,6 +8,7 @@
 #include "../passes/visibility.hpp"
 #include "../output.hpp"
 #include "../../render/shadow-pages.hpp"
+#include "effects.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
 #include <algorithm>
@@ -664,11 +665,10 @@ class RayShadowPass {
             std::memcpy(map.data() + at * STEP, &frame, sizeof(frame));
         }
         const auto block = constants->GetGPUVirtualAddress() + at * STEP;
-        constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         constexpr auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         // The depth goes to a buffer first, because the textures of leaves lie in another heap.
         transition(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        transition(list, light, pixel, write);
+        transition(list, light, EffectContext::RESTS, write);
         ID3D12DescriptorHeap* heaps[] = {heap.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetComputeRootSignature(copyRoot.Get());
@@ -707,7 +707,7 @@ class RayShadowPass {
             barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
             list.ResourceBarrier(1, &barrier);
         });
-        transition(list, light, write, pixel);
+        transition(list, light, write, EffectContext::RESTS);
         transition(list, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     }
 
