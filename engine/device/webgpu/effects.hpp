@@ -31,7 +31,7 @@ class EffectContext {
     struct Kernel {
         wgpu::BindGroupLayout bindings;
         wgpu::ComputePipeline program;
-        wgpu::Sampler sampler;
+        wgpu::Sampler sampler, compare;
         std::vector<gpu::rhi::Slot> slots;
         unsigned constantBytes = 0;
     };
@@ -162,13 +162,21 @@ class EffectContext {
             if (slot.access == uniform)
                 entry.buffer = {.type = BufferBindingType::Uniform};
             else if (slot.access == sample)
-                entry.texture = {.sampleType = slot.texel == gpu::rhi::Texel::exact ? TextureSampleType::UnfilterableFloat
-                                                                                    : TextureSampleType::Float,
+                entry.texture = {.sampleType = slot.texel == gpu::rhi::Texel::exact   ? TextureSampleType::UnfilterableFloat
+                                               : slot.texel == gpu::rhi::Texel::depth ? TextureSampleType::Depth
+                                                                                      : TextureSampleType::Float,
+                                 .viewDimension = slot.shape == gpu::rhi::Shape::layers ? TextureViewDimension::e2DArray
+                                                                                        : TextureViewDimension::e2D,
                                  .multisampled = slot.multisampled};
             else if (slot.access == store)
                 entry.storageTexture = {.access = StorageTextureAccess::WriteOnly,
                                         .format = native(slot.format)};
-            else if (slot.access == gpu::rhi::BindingAccess::sampler) {
+            else if (slot.compare) {
+                entry.sampler = {.type = SamplerBindingType::Comparison};
+                const SamplerDescriptor depth{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
+                                              .compare = CompareFunction::GreaterEqual};
+                made.compare = device.CreateSampler(&depth);
+            } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
                 entry.sampler = {.type = desc.filter == gpu::rhi::Filter::linear ? SamplerBindingType::Filtering
                                                                                  : SamplerBindingType::NonFiltering};
                 made.sampler = webgpu::sampler(device, desc.edge, desc.filter);
@@ -298,7 +306,7 @@ class EffectContext {
                 slice.size = kernel.constantBytes;
                 entries.push_back(slice);
             } else if (slot.access == gpu::rhi::BindingAccess::sampler)
-                entries.push_back(bind(slot.number, kernel.sampler));
+                entries.push_back(bind(slot.number, slot.compare ? kernel.compare : kernel.sampler));
             else if (slot.access == sample || slot.access == store)
                 entries.push_back(bind(slot.number, (source++)->view));
             else

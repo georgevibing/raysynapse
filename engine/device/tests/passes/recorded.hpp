@@ -82,6 +82,7 @@ struct Recorded {
     };
     struct Source {
         int id = 0;
+        rhi::Shape shape = rhi::Shape::flat;
         bool operator==(const Source&) const = default;
     };
     struct Lent {
@@ -253,6 +254,12 @@ struct Recorded {
 
     Kernel kernel(const rhi::KernelDesc& desc) {
         ++kernels;
+        bool depth = false, compare = false;
+        for (const auto& slot : desc.slots) {
+            depth |= slot.texel == rhi::Texel::depth, compare |= slot.compare;
+            world->require(!slot.compare || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares");
+        }
+        world->require(depth == compare, "A depth and the sampler that compares it belong together");
         return {desc.file, {desc.slots.begin(), desc.slots.end()}, desc.constantBytes};
     }
     Image image(const rhi::ImageDesc& desc) { return {make(8ull * desc.size.width * desc.size.height), desc.size, world}; }
@@ -298,8 +305,12 @@ struct Recorded {
                            kernel.constantBytes <= tables.constantBytes, "A table does not match its kernel");
         table.slots = kernel.slots;
         table.bound.clear();
-        for (const auto& source : sources)
-            table.bound.push_back(source.id);
+        auto source = sources.begin();
+        for (const auto& slot : kernel.slots)
+            if (slot.resource()) {
+                world->require(slot.shape == source->shape, "A program reads an image of another shape");
+                table.bound.push_back((source++)->id);
+            }
         ++fills;
     }
     void constants(Tables& tables, unsigned index, std::span<const std::byte> bytes) {

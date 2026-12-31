@@ -376,6 +376,35 @@ void sharedConstants() {
     refuse("Constants changed while submitted work could read them", 2u, false, false, false);
 }
 
+// A program that looks up shadow pages: layers of depth, and a sampler that compares beside a plain one.
+void shadowReader() {
+    using engine::gpu::test::Recorded;
+    namespace rhi = engine::gpu::rhi;
+    using enum rhi::BindingAccess;
+    constexpr rhi::Slot pages{.number = 8, .access = sample, .place = 3, .texel = rhi::Texel::depth, .shape = rhi::Shape::layers, .space = 1},
+        compare{.number = 9, .access = sampler, .place = 1, .compare = true}, nearest{.number = 10, .access = sampler, .place = 2};
+    const auto run = [](std::initializer_list<rhi::Slot> slots, rhi::Shape shape) {
+        Recorded gpu;
+        const std::span all(slots.begin(), slots.size());
+        const auto kernel = gpu.kernel({"lit", "lit", "Lit", all});
+        auto tables = gpu.tables({1, all});
+        const std::array bound{Recorded::Source{-1, shape}};
+        gpu.fill(tables, 0, kernel, bound);
+        return tables.tables[0].bound == std::vector{-1};
+    };
+    check(run({pages, compare, nearest}, rhi::Shape::layers), "a lent image with layers");
+    const auto refuse = [&](std::string_view reason, std::initializer_list<rhi::Slot> slots, rhi::Shape shape) {
+        try {
+            run(slots, shape);
+        } catch (const std::logic_error& issue) {
+            return check(issue.what() == reason, issue.what());
+        }
+        check(false, "a wrong use of shadow pages passed");
+    };
+    refuse("A program reads an image of another shape", {pages, compare}, rhi::Shape::flat);
+    refuse("A depth and the sampler that compares it belong together", {pages, nearest}, rhi::Shape::layers);
+}
+
 } // namespace
 
 // Fog and smoke without a weather plan, as Vulkan has them, scatter the same light as the plan's own.
@@ -390,6 +419,7 @@ int main() {
     try {
         aroundLight();
         sharedConstants();
+        shadowReader();
         history();
         abandonedFog();
         abandonedAtmosphere();

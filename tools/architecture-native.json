@@ -551,6 +551,7 @@
     "EffectContext::Recorder::flush": "vkCmdPipelineBarrier",
     "EffectContext::Recorder::patch": "vkCmdCopyBuffer vkCmdPipelineBarrier",
     "EffectContext::Scene::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
+    "EffectContext::comparison": "ref.vkCreateSampler",
     "EffectContext::sampler": "ref.vkCreateSampler"
   },
   "engine/device/vulkan/field.cpp": {
@@ -943,7 +944,7 @@
     "EffectContext::constants": "GetQueue WriteBuffer",
     "EffectContext::fill": "CreateBindGroup",
     "EffectContext::image": "CreateTexture CreateView",
-    "EffectContext::kernel": "CreateBindGroupLayout CreateComputePipeline CreatePipelineLayout",
+    "EffectContext::kernel": "CreateBindGroupLayout CreateComputePipeline CreatePipelineLayout CreateSampler",
     "EffectContext::make": "CreateBuffer",
     "EffectContext::picture": "CreateTexture CreateView GetQueue WriteTexture",
     "EffectContext::write": "GetQueue GetSize WriteBuffer",

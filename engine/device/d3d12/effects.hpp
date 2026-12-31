@@ -335,7 +335,7 @@ class EffectContext {
             else if (slot.access == rhi::BindingAccess::store)
                 context.gpu->CreateUnorderedAccessView(&resource, nullptr, nullptr, heap->views.cpu(view++));
             else
-                read(resource, source->format, heap->views.cpu(view++));
+                read(resource, source->format, slot.shape, heap->views.cpu(view++));
             ++source;
         }
     }
@@ -359,7 +359,7 @@ class EffectContext {
         return slot.block || slot.access == rhi::BindingAccess::storageRead || stored(slot.access);
     }
     [[nodiscard]] static std::wstring wide(std::string_view name) { return {name.begin(), name.end()}; }
-    void read(ID3D12Resource& image, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
+    void read(ID3D12Resource& image, DXGI_FORMAT format, rhi::Shape shape, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
         if (format == DXGI_FORMAT_UNKNOWN)
             return context.gpu->CreateShaderResourceView(&image, nullptr, at);
         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
@@ -367,6 +367,9 @@ class EffectContext {
         view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (image.GetDesc().SampleDesc.Count > 1) {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+        } else if (shape == rhi::Shape::layers) {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            view.Texture2DArray.MipLevels = view.Texture2DArray.ArraySize = UINT(-1);
         } else {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             view.Texture2D.MipLevels = UINT(-1);
@@ -395,7 +398,7 @@ class EffectContext {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter};
         for (const auto& slot : desc.slots) // Without what the programs alone depend on.
-            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .block = slot.block});
+            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block});
         for (const auto& known : shapes)
             if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter)
                 return known.root;
@@ -410,13 +413,17 @@ class EffectContext {
         for (const auto& slot : next.slots) {
             const auto [access, place] = std::pair(slot.access, slot.place);
             if (viewed(access))
-                views.push_back({access == store ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, place, 0,
+                views.push_back({access == store ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, place, slot.space,
                                  UINT(views.size())});
-            else if (addressed(slot))
+            else if (addressed(slot)) {
                 buffers.push_back(descriptor(slot.block       ? D3D12_ROOT_PARAMETER_TYPE_CBV
                                              : stored(access) ? D3D12_ROOT_PARAMETER_TYPE_UAV
                                                               : D3D12_ROOT_PARAMETER_TYPE_SRV, place));
-            else if (access == rhi::BindingAccess::sampler)
+                buffers.back().Descriptor.RegisterSpace = slot.space;
+            } else if (slot.compare) {
+                samplers.push_back(d3d12::sampler(place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
+                samplers.back().ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+            } else if (access == rhi::BindingAccess::sampler)
                 samplers.push_back(d3d12::sampler(place, filter, address));
             else
                 constants.Constants = {place, 0, next.words};

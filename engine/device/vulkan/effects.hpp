@@ -19,7 +19,7 @@ class EffectContext {
         SetLayout bindings;
         Layout layout;
         Program program;
-        Sampler sampler;
+        Sampler sampler, compare;
         std::vector<rhi::Slot> slots;
         VkDeviceSize constantBytes = 0;
     };
@@ -174,7 +174,9 @@ class EffectContext {
         std::vector<Slot> slots;
         for (const auto& slot : desc.slots) {
             slots.push_back({slot.number, type(slot.access), VK_SHADER_STAGE_COMPUTE_BIT});
-            if (slot.access == rhi::BindingAccess::sampler)
+            if (slot.compare)
+                made.compare = comparison();
+            else if (slot.access == rhi::BindingAccess::sampler)
                 made.sampler = sampler(desc);
         }
         made.bindings = descriptorLayout(d, slots);
@@ -274,7 +276,7 @@ class EffectContext {
                 bindBuffer(d, set, slot.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, tables.constants, index * tables.stride,
                            kernel.constantBytes);
             else if (slot.access == rhi::BindingAccess::sampler)
-                bindSampler(d, set, slot.number, kernel.sampler);
+                bindSampler(d, set, slot.number, slot.compare ? kernel.compare : kernel.sampler);
             else if (slot.access == sample)
                 bindTexture(d, set, slot.number, (source++)->view);
             else if (slot.access == store)
@@ -314,6 +316,14 @@ class EffectContext {
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         info.addressModeU = info.addressModeV = info.addressModeW = address;
         return Sampler::make(context.device, "Create Vulkan effect sampler", vkCreateSampler, &info);
+    }
+    [[nodiscard]] Sampler comparison() const {
+        VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        info.magFilter = info.minFilter = VK_FILTER_LINEAR;
+        info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        info.compareEnable = VK_TRUE;
+        info.compareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        return Sampler::make(context.device, "Create Vulkan effect comparison", vkCreateSampler, &info);
     }
     [[nodiscard]] static VkFormat native(rhi::Format format) {
         switch (format) {
