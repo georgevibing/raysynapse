@@ -42,3 +42,23 @@ test('every processor test of the device belongs to a target', t => {
   assert.deepEqual(unlisted(files), []);
   assert.deepEqual(unlisted(['engine/device/tests/passes/new-tests.cpp']), ['engine/device/tests/passes/new-tests.cpp']);
 });
+
+test('every test program of the engine that a build makes also runs with the others', () => {
+  const unregistered = list => {
+    const names = [...list.matchAll(/foreach\((\w+) IN ITEMS ([^)]+)\)([\s\S]*?)endforeach\(\)/g)]
+      .map(([, name, items, body]) => ({name, items: items.trim().split(/\s+/), body}));
+    const filled = pattern => [
+      ...[...list.matchAll(pattern)].map(([, name]) => name).filter(name => !name.includes('$')),
+      ...names.flatMap(({name, items, body}) => [...body.matchAll(pattern)].map(([, target]) => target)
+        .filter(target => target.includes('${' + name + '}'))
+        .flatMap(target => items.map(item => target.replace('${' + name + '}', item)))),
+    ];
+    const registered = new Set(filled(/add_test\(NAME ([^\s)]+)/g));
+    return filled(/add_executable\(([^\s)]+)/g).filter(name => name.endsWith('-tests') && !registered.has(name));
+  };
+  const list = text('engine/CMakeLists.txt');
+  assert.deepEqual(unregistered(list), []);
+  const without = list.replace(/(foreach\(test IN ITEMS[^)]*) engine-fsr31-schedule-tests/, '$1');
+  assert.notEqual(without, list);
+  assert.deepEqual(unregistered(without), ['engine-fsr31-schedule-tests']);
+});
