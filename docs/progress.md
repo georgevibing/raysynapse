@@ -33,7 +33,22 @@
 - **Colours of clusters on Vulkan.** `PictureLayer::clusters` was grey there from the start, because the pixel program was never told which draws come from clusters. The new picture case below found it.
 - **New picture cases.** The image profiles also draw the colours of clusters, rain with the roof on the other side, heat in the view of the window and behind glass, sparks where smoke had been, and a HUD sprite of a texture that an edit added.
 
-RESULTS
+**Pictures.** All 47 image profiles drew on Windows with an RTX 4090: Direct3D 12, Vulkan and WebGPU in Chromium. Of the pictures that existed before, 4,017 are byte-equal and 40 of the browser differ by one step of 255. The other 186 are new and have no earlier version. Between the three APIs the largest difference is 2 of 255, but for two sky pictures: `open-sky-1-cut` and `upscale-air-forward-held` fail in the browser, because one ray at a torn cloud edge lands on the other side of a rounding. The test places for their clouds change next. The validation layers of Vulkan and Direct3D 12 ran with all 47 profiles without an error. Direct3D 12 remarks in two of them that a clear colour differs from the hint of its image.
+
+**Speed.** One RTX 4090, processes in turn, the state before against the one after, milliseconds a frame:
+
+| Scene | API | Graphics card | Processor |
+|---|---|---|---|
+| Dense district | Direct3D 12 | 0.601 to 0.604 | 2.017 to 1.928 |
+| Dense district | Vulkan | 1.266 to 1.275 | 1.938 to 1.876 |
+| Dense district | WebGPU | 2.326 to 2.314 | 3.807 to 3.944 |
+| Game scene | Direct3D 12 | 7.937 to 7.703 | 4.704 to 4.641 |
+| Game scene | Vulkan | 7.206 to 7.205 | 5.051 to 4.970 |
+| Game scene | WebGPU | 5.538 to 5.546 | 3.275 to 3.310 |
+
+These are medians. Two differences came back in each run and are larger than the spread: 0.003 ms on Direct3D 12 and 0.009 ms on Vulkan, both on the graphics card in the district. The processor time of the browser there is inside its spread of 0.215 ms.
+
+**Recorder.** Direct3D 12 and Chromium 160 each recorded 6 sequences with 66 ticks, and the checks of both recordings pass.
 
 ## Write weather, smoke, fields and the choice of clusters once
 
