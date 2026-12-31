@@ -1790,35 +1790,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         return &target;
     }
 
-    // Light and integrate the fog of a view. Takes the heap and the compute root signature.
-    void fogVolume(d3d12::List& list, const passes::fog::Wanted& wanted, const d3d12::Resource& frame, UINT slot, d3d12::TargetView* offscreen,
-                   bool skyLit, passes::fog::Pending& pending) {
-        using namespace d3d12;
-        using Lent = EffectContext::Lent;
-        const auto read = [](EffectContext::Source source) {
-            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            return Lent{std::move(source), pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-        };
-        const auto room = [&](UINT64 offset) {
-            constexpr auto open = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            return Lent{{air.buffer().resource, DXGI_FORMAT_UNKNOWN, offset}, open, open};
-        };
-        decltype(fog)::Loans loans{.frame = {frame},
-                                   .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS}, .normals = read({surface(*raster, NORMALS, offscreen)}),
-                                   .volume = room(0), .samples = room(detail::fogSampleOffset)};
-        if (shadowDepth) {
-            loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
-            loans.pageDepth = read(EffectContext::depth(*shadowDepth.Get()));
-        }
-        if (skyLit) {
-            constexpr auto copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            loans.sky = Lent{{&openSky.shares()}, copy, copy};
-            loans.skyAt = passes::sky::shares::fog;
-        }
-        EffectContext::Recorder recorder(list, *effectContext);
-        fog.record(recorder, fog.prepare(*effectContext, slot, wanted, loans, pending), loans);
-    }
-
     // A frame until the graphics card has it. One that ends before, for example because there is no memory for something
     // that it needs, is given up: the next one can begin, and nothing counts on commands that never ran.
     struct Unsent {
@@ -2380,6 +2351,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case Loan::sunNormals: return picture(NORMALS, READ);
             case Loan::pages: return {EffectContext::depth(*shadowDepth.Get()), READ, READABLE};
             case Loan::pageTable: return {{localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES}, EffectContext::RESTS, EffectContext::RESTS};
+            case Loan::air: return {{air.buffer().resource}, written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS,
+                                    written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS};
+            case Loan::fogSamples: return {{air.buffer().resource, DXGI_FORMAT_UNKNOWN, detail::fogSampleOffset}, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
             case Loan::sky: return opened ? EffectContext::Lent{{&openSky.shares()}, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE} : EffectContext::Lent{};
             case Loan::clouds: return {{shade}, compute, compute};
             case Loan::clearSky: return {{noClouds.resource}, compute, compute};
@@ -2596,9 +2571,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 if (fog.ready() && !fogged)
                     fog.disable(outputSlot, fogWork);
                 if (states.fogVolume) {
-                    if (fogged) {
-                        fogVolume(list, passes::view::fogOf(packet, effects, frame, airView), slot.upload, outputSlot, offscreen, airPlan.clear, fogWork);
-                    }
+                    if (fogged)
+                        passes::scene::fog(sceneView, fog, passes::view::fogOf(packet, effects, frame, airView), airPlan.clear, fogWork);
                     if (airPlan.clear)
                         openSky.farAir(list, *air.buffer().resource.Get(), airs);
                     if (fogged || airPlan.clear)

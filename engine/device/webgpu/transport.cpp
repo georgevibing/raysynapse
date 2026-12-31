@@ -2399,6 +2399,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Loan::sunNormals: return {{.view = sun.normals.view}};
             case Loan::pages: return {{.view = pageTable ? pageArray : wgpu::TextureView{}}};
             case Loan::pageTable: return {{.buffer = pageTable}};
+            case Loan::air: return {{.buffer = air.buffer().buffer}};
+            case Loan::fogSamples: return {};
             case Loan::sky: return {{.buffer = opened ? openSky->shares() : wgpu::Buffer{}}};
             case Loan::clouds: return {{.buffer = shade}}; // The map goes away some time after the clouds.
             case Loan::clearSky: return {{.buffer = noClouds}};
@@ -2567,16 +2569,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 }
                 break;
             case fo::fog:
-                if (fogged) {
-                    decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData()}}, .normals = {{.view = sun.normals.view}},
-                                               .volume = {{.buffer = air.buffer().buffer}}};
-                    if (pageTable)
-                        loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
-                    if (opened)
-                        loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = passes::sky::shares::fog;
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    fog.record(recorder, fog.prepare(*effectContext, outputSlot, passes::view::fogOf(packet, effects, uniforms, airView), loans, fogWork), loans);
-                } else if (fog.ready())
+                if (fogged)
+                    passes::scene::fog(sceneView, fog, passes::view::fogOf(packet, effects, uniforms, airView), airPlan.clear, fogWork);
+                else if (fog.ready())
                     fog.disable(outputSlot, fogWork);
                 if (airPlan.clear)
                     openSky->farAir(encoder, air.buffer().buffer, airs);

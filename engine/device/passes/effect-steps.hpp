@@ -60,4 +60,19 @@ std::uint64_t bounce(View& view, Light& light, const Work& work, std::span<const
     return light.record(view.gpu(), recorder, loans, work);
 }
 
+// The fog of this view and the light in it. After the sun map, which it samples, and before the scene that reads its volume.
+// `sky`: an open sky lights it, which only the graphics card knows.
+template<RunsEffects View, class Fog, class Wanted, class Pending>
+void fog(View& view, Fog& volume, const Wanted& wanted, bool sky, Pending& pending) {
+    typename Fog::Loans loans{.frame = view.frame(), .lights = view.lent(Image::light), .normals = view.lent(Image::sunNormals),
+                              .pageTable = view.lent(Image::pageTable).source, .pageDepth = view.lent(Image::pages), .volume = view.lent(Image::air, true)};
+    if (const auto samples = view.lent(Image::fogSamples, true); given(samples))
+        loans.samples = samples;
+    if (sky)
+        loans.sky = view.lent(Image::sky), loans.skyAt = sky::shares::fog;
+    const auto work = volume.prepare(view.gpu(), view.slot(), wanted, loans, pending);
+    auto recorder = view.recorder();
+    volume.record(recorder, work, loans);
+}
+
 } // namespace engine::gpu::passes::scene

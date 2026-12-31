@@ -61,6 +61,8 @@ enum class Image : std::uint8_t {
     // These are empty in a frame or a game that has none, see given().
     pages,     // The layers of the shadow pages, and the table that finds a page in them.
     pageTable,
+    air,        // The volume that surfaces, glass and drops read, with the fog and the other parts of the air.
+    fogSamples, // A place in it for the light of one frame, on an API whose fog does not need a buffer of its own for that.
     sky,     // What an open sky gives to surfaces, see sky::shares.
     clouds,  // What they leave of the sun.
     clearSky // The same without clouds, for bounce light that knows them.

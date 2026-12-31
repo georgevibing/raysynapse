@@ -1494,21 +1494,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         {foreground, drops, linear && p.finishing->defocused(), planned.linear});
     const bool fogged = airPlan.fogged;
     passes::fog::Pending fogWork; // An abandoned list drops it.
-    decltype(p.fog)::Loans fogLoans;
-    decltype(p.fog)::Work fogSteps{};
-    if (fogged) {
-        auto& effect = *p.effectContext;
-        fogLoans = {.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)}, .normals = {effect.source(p.sun->a)},
-                    .volume = {effect.source(p.air.buffer()), true}};
-        if (p.pages) {
-            const auto [layers, serial] = p.pages->layers();
-            fogLoans.pageTable = effect.source(p.pages->table(flight)), fogLoans.pageDepth = {{.view = layers, .serial = serial}};
-        }
-        if (airPlan.clear)
-            fogLoans.sky = EffectContext::Lent{effect.source(*media.shares)}, fogLoans.skyAt = passes::sky::shares::fog;
-        fogSteps = p.fog.prepare(effect, view, passes::view::fogOf(packet, effects, frame, airView), fogLoans, fogWork);
-    } else if (p.fog.ready())
-        p.fog.disable(view, fogWork);
     passes::view::smoke(p.smoke, packet, effects, frame, airView, unsigned(p.samples), "Vulkan ran out of memory for the volume cells or smoke layer",
                         [&] { return p.volumes.reserve(p.shared(), p.smoke, *packet.volumes, packet.lamps.size(),
                                                        {packet.temporal.width, packet.temporal.height}); });
@@ -1670,6 +1655,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             return {{.view = layers, .serial = serial}};
         }
         case Loan::pageTable: return {effect.source(p.pages->table(flight))};
+        case Loan::air: return {effect.source(p.air.buffer()), written};
+        case Loan::fogSamples: return {};
         case Loan::sky: return {media.shares ? effect.source(*media.shares) : EffectContext::Source{}};
         case Loan::clouds: return {media.shadow ? effect.source(*media.shadow) : EffectContext::Source{}};
         case Loan::clearSky: return {p.clearSky.buffer ? effect.source(p.clearSky) : EffectContext::Source{}};
@@ -1863,11 +1850,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             }
             break;
         case fo::fog:
-            if (fogged) {
-                p.timing.pass("Fog");
-                EffectContext::Recorder recorder(cmd);
-                p.fog.record(recorder, fogSteps, fogLoans);
-            }
+            if (fogged)
+                passes::scene::fog(sceneView, p.fog, passes::view::fogOf(packet, effects, frame, airView), airPlan.clear, fogWork);
+            else if (p.fog.ready())
+                p.fog.disable(view, fogWork);
             if (airPlan.clear)
                 opened->farAir(cmd, p.air.buffer(), airView.table);
             break;

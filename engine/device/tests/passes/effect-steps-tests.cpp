@@ -3,6 +3,7 @@
 #include "../../passes/light-buffer.hpp"
 #include "../../passes/smoke.hpp"
 #include "../../passes/diffuse-light.hpp"
+#include "../../passes/fog-volume.hpp"
 #include "recorded.hpp"
 #include <algorithm>
 #include <iostream>
@@ -140,12 +141,47 @@ void bounce() {
     steps::bounce(view, traced, 3, rays);
     require(view.recorders == 2, "One recorder for each solve");
 }
+
+void fog() {
+    struct Fog {
+        using Loans = passes::fog::VolumePass<Recorded>::Loans;
+        std::optional<Loans> prepared;
+        bool recorded = false;
+        int prepare(Recorded&, unsigned view, int wanted, const Loans& loans, int& pending) {
+            require(view == 2 && !recorded, "The fog of another view, or too late");
+            prepared = loans, pending = wanted;
+            return 9;
+        }
+        void record(Recorded::Recorder&, int work, const Loans& loans) {
+            require(work == 9 && prepared && loans.volume.source == prepared->volume.source, "The fog records what it did not prepare");
+            recorded = true;
+        }
+    };
+    const auto record = [&](std::vector<Image> absent, bool sky, bool samples) {
+        TestView view;
+        view.absent = std::move(absent);
+        Fog volume;
+        int pending = 0;
+        steps::fog(view, volume, 4, sky, pending);
+        require(volume.recorded && pending == 4 && view.recorders == 1, "The fog is not there");
+        const auto& loans = *volume.prepared;
+        require(loans.frame == view.frame() && is(loans.lights.source, Image::light) && is(loans.normals.source, Image::sunNormals), "The fog has other light");
+        require(is(loans.pageTable, Image::pageTable) && is(loans.pageDepth.source, Image::pages), "The fog has other shadows");
+        require(is(loans.volume.source, Image::air) && loans.volume.written, "The fog goes to another volume");
+        require(samples ? loans.samples && is(loans.samples->source, Image::fogSamples) && loans.samples->written : !loans.samples,
+                "The fog has another place for its samples");
+        require(sky ? loans.sky && loans.sky->source.id == view.shares.id && loans.skyAt == 80 : !loans.sky, "The fog has the light of another sky");
+    };
+    record({}, true, true);
+    record({Image::fogSamples}, false, false); // An open sky that this view does not show gives it no light.
+}
 } // namespace
 
 int main() try {
     lights();
     smoke();
     bounce();
+    fog();
     std::cout << "Effect step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {
