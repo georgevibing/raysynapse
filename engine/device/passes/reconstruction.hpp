@@ -137,17 +137,19 @@ inline constexpr auto allocations = [] {
   return result;
 }();
 
+// Where the copies of each resource begin. GCC 11 takes no static constant in a constexpr function.
+inline constexpr auto firstCopies = [] {
+  std::array<unsigned, unsigned(Resource::result) + 1> offsets{};
+  offsets.fill(unsigned(allocations.size()));
+  for (unsigned i = 0; i != allocations.size(); ++i)
+    if (!allocations[i].slot.copy)
+      offsets[unsigned(allocations[i].slot.base)] = i;
+  return offsets;
+}();
+
 constexpr unsigned index(Resource name, unsigned previous) {
-  static constexpr auto first = [] {
-    std::array<unsigned, unsigned(Resource::result) + 1> offsets{};
-    offsets.fill(unsigned(allocations.size()));
-    for (unsigned i = 0; i != allocations.size(); ++i)
-      if (!allocations[i].slot.copy)
-        offsets[unsigned(allocations[i].slot.base)] = i;
-    return offsets;
-  }();
   auto slot = physical(name, previous);
-  const auto i = first[unsigned(slot.base)] + slot.copy;
+  const auto i = firstCopies[unsigned(slot.base)] + slot.copy;
   if (i >= allocations.size() || allocations[i].slot != slot)
     throw std::invalid_argument("Unbound FSR internal resource");
   return i;
