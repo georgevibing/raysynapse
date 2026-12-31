@@ -222,7 +222,6 @@ void Pipeline::adopt(const Quality& quality) {
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     geometryAsked = quality.virtualGeometry != 0;
-    fixedScene = quality.computeBend || quality.materialMaps;
     if (quality.diffuseGrid && quality.environment)
         distantLight = detail::environmentLobes(*quality.environment);
 }
@@ -1484,9 +1483,8 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     detail::checkThinLayout(scene, thinVertices, change, thinRanges);
     preparedOptions.call(detail::Option::Pipeline_edit);
     detail::checkBaked(scene, bakedLight, change.vertices);
-    if (!editable())
-        throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
-                               "Quality::materialMaps = false");
+    if (tracing())
+        throw std::logic_error("Scene edits need Tracing::raster");
     if (change.levelsOnly)
         return editLevels(change);
     const auto before = renderer.output().instances.size();

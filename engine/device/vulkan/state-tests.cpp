@@ -226,14 +226,13 @@ void versions(render::Scene& scene, const gpu::Config& config, const fs::path& o
     pipeline.setMaterialMaps({});
     require(!pipeline.selectMaterialMaps(version, true), "Reactivated stale material bindings");
     draw(pipeline, output, "reset");
-    // One question and one refusal on every graphics API, also for a scene that starts with nothing to draw.
+    // The table of options refuses, on every graphics API and also for a scene that starts with nothing to draw.
     const auto fixed = [](gpu::Pipeline& of) {
         require(!of.editable(), "Offered to edit a scene with live maps");
         try {
             (void)of.edit({});
-        } catch (const std::logic_error& refusal) {
-            require(std::string_view(refusal.what()) == "Scene edits need Tracing::raster, Quality::computeBend = false and "
-                                                        "Quality::materialMaps = false", refusal.what());
+        } catch (const std::invalid_argument& refusal) {
+            require(std::string_view(refusal.what()).starts_with("Pipeline::edit cannot be combined with Quality::materialMaps"), refusal.what());
             return;
         }
         throw std::runtime_error("Edited a scene with live maps");

@@ -64,9 +64,20 @@ static void checkCopiesInAtmosphere() {
     }
 }
 
+// Pipeline::editable answers from the table that refuses the edit.
+static void checkWhatTakesAnEdit() {
+    const auto edit = Option::Pipeline_edit;
+    const auto takes = rasterOptions({.photometric = true}), maps = rasterOptions({.photometric = true, .materialMaps = true}),
+               bend = rasterOptions({.computeBend = true, .photometric = true});
+    takes.call(edit);
+    if (!takes.takes(edit) || maps.takes(edit) || bend.takes(edit))
+        throw std::runtime_error("The table takes an edit that it refuses, or the other way round");
+}
+
 int main() try {
     checkProgrammableOptions();
     checkCopiesInAtmosphere();
+    checkWhatTakesAnEdit();
     constexpr unsigned size = unsigned(Option::count);
     static_assert(std::size(optionNames) == size);
     bool excluded[size][size]{};
