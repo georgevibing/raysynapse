@@ -22,6 +22,17 @@ On an RTX 4090 every picture that existed before is unchanged on Direct3D 12 and
 
 The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) runs an effect without a device. It refuses a missing order between dispatches, a read of something unwritten, and an image or a table that goes away while submitted work can use it.
 
+## Write ambient occlusion, the depth pyramid and the scene copy once
+
+31 December 2026. Rendering. Three more effects are one source each for Direct3D 12, Vulkan and WebGPU: [ambient occlusion](../engine/device/passes/ambient-occlusion.hpp), the [depth pyramid](../engine/device/passes/depth-pyramid.hpp) that clusters and hidden objects test against, and the [copy of the solid scene](../engine/device/passes/scene-copy.hpp) that glass reads. Vulkan also plans the light of a view with the shared [view plan](../engine/device/passes/view-plan.hpp).
+
+- **Ambient occlusion on Vulkan.** A view that changes its size makes its buffers again and starts the history of its shade again, as on the other two backends. The buffers only grew before.
+- **Memory of the pyramid.** It takes half as much again after a view grew, on every backend, and a larger view no longer waits for the frames before it.
+- **History of the pyramid.** A pyramid whose memory changed, or a camera whose depth direction changed, starts without the depth of the last frame. A browser window that grew and went back at once could read a wrong one before.
+- **One pyramid for a view on Vulkan.** Clusters and hidden objects each built their own from the same depth. A view with both on holds one buffer less, 2.8 MB at 1920 x 1080.
+- **Contact shadows on Vulkan.** They leave room for the longest list of probes, as light points do. An edit that adds probes can no longer take them away in play. Only a view close to the limit of a storage buffer decides differently.
+- **Copy for glass.** Vulkan measures the distance in it only when a surface reads it. The profiler calls the step "Opaque copy" on all three backends. On Direct3D 12 its time was part of "Transmissive".
+
 ## Write fog and outlines once and draw every scene through one loop
 
 31 December 2026. Rendering. [Volumetric fog](../engine/device/passes/fog-volume.hpp) and [outlines](../engine/device/passes/outline.hpp) are one source each for Direct3D 12, Vulkan and WebGPU. The draws of a scene also go through [one loop](../engine/device/passes/scene-draws.hpp) on all three: the sun map, shadow pages, the shelter from rain, depth, solid, thin and see-through surfaces, and the marks of an outline. Each backend keeps a small [recorder](../engine/device/rhi/draws.hpp) that leaves out what is bound already.
