@@ -65,16 +65,19 @@ class Pending {
 };
 
 // Memory that the processor fills and one submission reads. The first frames find out how much that is. A crowd that arrives
-// needs far more than the frames after it, so what no frame took for a while goes back. A large part goes with the submission
-// that reads it. Vulkan limits what frames in flight add, and one that stayed would make each of them wait.
+// needs far more than the frames after it, so what no frame took for a while goes back. A large part goes sooner. Vulkan
+// limits what frames in flight add, and one that nothing needs makes each of them wait until then.
 template<class Memory>
 class Staging {
   public:
     static constexpr std::uint64_t REST = 300;          // Submissions.
-    static constexpr std::uint64_t LARGE = 16ull << 20; // Bytes. Up to here a part stays that long.
+    static constexpr std::uint64_t LARGE = 16ull << 20; // Bytes. Above this a part stays for fewer of them.
+    // A world that streams takes the same few parts in turn, one more than there are frames in flight. With three of them, a
+    // window and 16 render targets that is every 4 * 17 submissions.
+    static constexpr std::uint64_t LARGE_REST = 68;
     void begin(std::uint64_t latest, auto&& finished) {
         parts.begin(latest);
-        parts.free(finished, [&](const Part& part, std::uint64_t serial) { return part.bytes > LARGE || serial + REST < latest; });
+        parts.free(finished, [&](const Part& part, std::uint64_t serial) { return serial + (part.bytes > LARGE ? LARGE_REST : REST) < latest; });
     }
     void submitted(std::uint64_t serial) { parts.submitted(serial); }
     // At least this many bytes. `make` returns new memory of a size.
