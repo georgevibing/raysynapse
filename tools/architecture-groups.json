@@ -84,15 +84,13 @@
     ]
   },
   {
-    "name": "Shadow pages and contact shadows",
-    "native": "Depth attachments, page copies and storage masks are native. Vulkan records pages on several threads.",
+    "name": "Shadow pages",
+    "native": "Depth attachments and page copies are native. Vulkan records pages on several threads.",
     "owner": ["engine/device/passes/pages.hpp", "engine/device/passes/lighting.hpp"],
-    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/contact-shadows-tests.cpp", "engine/device/vulkan/page-tests.cpp"],
-    "review": "A new page format, page order or contact reader.",
+    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/vulkan/page-tests.cpp"],
+    "review": "A new page format or page order.",
     "files": [
-      "d3d12/contact-shadows.hpp",
-      "vulkan/pages.cpp",
-      "webgpu/contact-shadows.hpp"
+      "vulkan/pages.cpp"
     ]
   },
   {
@@ -192,8 +190,8 @@
   {
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/light-points-tests.cpp"],
+    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"

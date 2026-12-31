@@ -7,6 +7,7 @@
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
 #include "../passes/pages.hpp"
+#include "../passes/contact-shadows.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -46,7 +47,6 @@
 #include "upscale-part.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
-#include "contact-shadows.hpp"
 #include "scatter.hpp"
 #include "reflections.hpp"
 #include "pictures.hpp"
@@ -141,7 +141,7 @@ struct Pipeline::Impl final : MapScene {
         if ((auxiliaryProbes || auxiliaryOcclusion) && !lightPoints.ready(samples))
             lightPoints.add(shared(), webgpu::OutputPass::SLOTS, samples, auxiliaryProbes, auxiliaryOcclusion);
         if (auxiliaryContacts && !contacts.ready(samples))
-            contacts.add(gpu, load, samples);
+            contacts.add(shared(), webgpu::OutputPass::SLOTS, samples);
         return depthReady;
     }
     void createPicks(bool later) {
@@ -221,7 +221,7 @@ struct Pipeline::Impl final : MapScene {
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     passes::lighting::PointPass<webgpu::EffectContext> lightPoints;
-    webgpu::ContactPass contacts; // Quality::contactShadows.
+    mx::ContactPass<webgpu::EffectContext> contacts;
     mx::Sequence cameraOrder;
     unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
     // Room for what the largest view so far keeps there.
@@ -912,7 +912,7 @@ struct Pipeline::Impl final : MapScene {
             if (quality.contactShadows)
                 for (const auto samples : {camera.samples, !quality.upscale && spareCamera ? spareCamera->samples : camera.samples})
                     if (!contacts.ready(samples))
-                        contacts.add(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, samples);
+                        contacts.add(shared(), webgpu::OutputPass::SLOTS, samples);
             if (quality.ambientOcclusion || quality.lobes) { // The lobed programs always declare the field.
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No occlusion");
                 occlusionLayout = true;
@@ -2530,7 +2530,7 @@ struct Pipeline::Impl final : MapScene {
     void acceptTargets(DisplayTargets& next, bool replacement) {
         for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -3461,7 +3461,8 @@ struct Pipeline::Impl final : MapScene {
         }
         cameraWork.shade(contactBinding(), [&](const auto& work) {
             steps(fo::contacts);
-            contacts.encode(queue, encoder, mixed.view.slot, mixed.view.samples, images.depth.view, localData, work);
+            webgpu::EffectContext::Recorder recorder(encoder);
+            contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, {{.view = images.depth.view}}, {{.buffer = localData}}, work);
         });
         if (points)
             cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {

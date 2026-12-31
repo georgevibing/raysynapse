@@ -19,7 +19,7 @@ struct Recorded {
     struct Item {
         rhi::State state = rhi::State::read;
         bool written = false; // Holds content.
-        bool dirty = false;   // Written since the last order.
+        std::string dirty{};  // The program that wrote it since the last order.
         bool alive = true;
         long used = never;
         std::uint64_t bytes = 0;
@@ -148,7 +148,7 @@ struct Recorded {
         std::vector<Work> work;
         std::vector<std::string> labels;
         bool open = false;
-        bool disjoint = false; // The dispatches of this effect write apart, or with atomics.
+        bool disjoint = false; // The dispatches of one program write apart, or with atomics.
 
         void begin(const char* name) {
             world.require(!open, "A scope opened inside another");
@@ -177,18 +177,18 @@ struct Recorded {
                 if (change.from == rhi::State::none)
                     item.written = false;
                 item.state = change.to;
-                item.dirty = false;
+                item.dirty.clear();
             }
         }
         void borrow(std::span<const Lent* const> list) {
             for (const auto* lent : list) {
                 world.require(lent->source.id < 0 && loans.emplace(lent->source.id, *lent).second, "A resource was lent twice");
-                dirty[lent->source.id] = false;
+                dirty[lent->source.id].clear();
             }
         }
         void again(const Lent& lent) {
             world.require(loans.contains(lent.source.id) && lent.written, "Nothing to order");
-            dirty[lent.source.id] = false;
+            dirty[lent.source.id].clear();
         }
         void give(std::span<const Lent* const> list) {
             for (const auto* lent : list)
@@ -213,7 +213,7 @@ struct Recorded {
                     next.writes.push_back(*id);
                 if (slot.block && *id > 0)
                     next.constants = world.items.at(*id).constants;
-                use(*id++, reads, writes);
+                use(*id++, reads, writes, kernel.file);
             }
             table.used = world.frame;
             work.push_back(std::move(next));
@@ -226,25 +226,29 @@ struct Recorded {
         }
 
       private:
-        void use(int id, bool reads, bool writes) {
+        void ordered(std::string& writer, bool writes, const std::string& program) const {
+            world.require(writer.empty() || (disjoint && writer == program), "A dispatch does not wait for the writes before it");
+            if (writes)
+                writer = program;
+        }
+        void use(int id, bool reads, bool writes, const std::string& program) {
             if (id < 0) { // Another part of the renderer orders what it only lends for reading.
                 const auto loan = loans.find(id);
                 world.require(!writes || (loan != loans.end() && loan->second.written), "An effect wrote what it did not borrow");
-                world.require(!dirty[id] || disjoint, "A dispatch does not wait for the writes before it");
-                dirty[id] |= writes;
+                ordered(dirty[id], writes, program);
                 return;
             }
             auto& item = world.items.at(id);
             world.require(item.alive, "A dispatch uses a resource that is gone");
             world.require(item.state == (writes ? rhi::State::write : rhi::State::read), "A resource is in the wrong state");
             world.require(!reads || item.written, "A dispatch reads what nothing wrote");
-            world.require(!item.dirty || disjoint, "A dispatch does not wait for the writes before it");
-            item.dirty |= writes, item.written |= writes;
+            ordered(item.dirty, writes, program);
+            item.written |= writes;
             item.used = world.frame;
         }
         World& world;
         std::map<int, Lent> loans;
-        std::map<int, bool> dirty;
+        std::map<int, std::string> dirty;
     };
 
     Kernel kernel(const rhi::KernelDesc& desc) {

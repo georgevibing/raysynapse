@@ -45,9 +45,6 @@
     "ClusterPass::widen": "GetDesc",
     "ClusterPass::wrote": "ResourceBarrier"
   },
-  "engine/device/d3d12/contact-shadows.hpp": {
-    "ContactPass::record": "CreateShaderResourceView Dispatch GetGPUVirtualAddress ResourceBarrier SetComputeRoot32BitConstants SetComputeRootDescriptorTable SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetPipelineState"
-  },
   "engine/device/d3d12/context.cpp": {
     "Context::Context": "As*2 CheckFeatureSupport*4 CreateCommandQueue CreateDXGIFactory2 CreateFence D3D12CreateDevice D3D12GetDebugInterface*2 EnableDebugLayer EnumAdapterByGpuPreference EnumWarpAdapter GetDesc1 GetTimestampFrequency Reset SetBreakOnSeverity*2 SetEnableGPUBasedValidation SetPageFaultEnablement",
     "Context::ahead": "Reset*2",
@@ -621,7 +618,6 @@
     "MaterialPass::bind": "pfn.setDepthWrite"
   },
   "engine/device/vulkan/occlusion.cpp": {
-    "Contacts::encode": "vkCmdPipelineBarrier",
     "Occlusion::Occlusion": "ref.vkCreateSampler",
     "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "depthOnlyPass": "ref.vkCreateRenderPass",
@@ -911,10 +907,6 @@
     "ComputePrograms::group": "CreateBindGroup",
     "ComputePrograms::kind": "CreateBindGroupLayout CreatePipelineLayout",
     "Readback::submitted": "GetConstMappedRange GetMapState MapAsync Unmap"
-  },
-  "engine/device/webgpu/contact-shadows.hpp": {
-    "ContactPass::add": "CreateBindGroupLayout CreateBuffer CreateComputePipeline CreatePipelineLayout",
-    "ContactPass::encode": "CreateBindGroup DispatchWorkgroups End SetBindGroup SetPipeline WriteBuffer"
   },
   "engine/device/webgpu/cull.cpp": {
     "CullPass::configure": "GetSize*4",

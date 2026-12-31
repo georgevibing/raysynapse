@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "../../passes/mixed.hpp"
+#include "../../passes/contact-shadows.hpp"
+#include "recorded.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 #include <iostream>
 
@@ -241,6 +242,70 @@ void contacts() {
             "A view without selected lamps still clears the reserved coverage");
 }
 
+void contactEffect() {
+    using test::Recorded;
+    Recorded gpu;
+    mx::ContactPass<Recorded> pass;
+    require(!pass.ready(1) && !pass.ready(4), "Contact shadows exist before they were asked for");
+    pass.add(gpu, 2, 1);
+    require(pass.ready(1) && !pass.ready(4) && gpu.kernels == 2, "One sample asked for other programs");
+    pass.add(gpu, 2, 4);
+
+    // The sun and a lamp, or neither of them.
+    detail::ContactPlan plan{};
+    plan.sun = true;
+    plan.count = 2;
+    for (auto& f : plan.frames) {
+        f.layout = {16, 257, 129, 1};
+        f.depth.x = 1;
+        f.fans[0] = {0, 0, 3, 2};
+        f.lamp.z = 2;
+    }
+    plan.frames[1].lamp.x = 1;
+    const auto draw = [&](unsigned view, unsigned samples, int depth, bool atomics = true) {
+        const mx::Contacts work({.slot = view, .samples = samples, .raster = {257, 129}, .output = {257, 129}}, &plan, 64 + 257 * 129 * 8);
+        Recorded::Recorder recorder(gpu);
+        recorder.disjoint = atomics;
+        pass.record(gpu, recorder, view, samples, {{depth}}, {{-2}, true}, work);
+        recorder.done();
+        return recorder.work;
+    };
+    const auto both = draw(1, 1, -1);
+    require(both.size() == 3 && both[0].kernel == "contact-clear" && both[1].kernel == "contact-shadows" &&
+                both[2].kernel == "contact-shadows", "The marches do not follow the clear");
+    for (const auto& step : both)
+        require(step.reads == std::vector<int>{-1, -2} && step.writes == std::vector<int>{-2}, "A march uses something else");
+    require(both[0].block<detail::ContactFrame>().lamp.x == 0 && both[1].block<detail::ContactFrame>().lamp.x == 0 &&
+                both[2].block<detail::ContactFrame>().lamp.x == 1, "A light marches with the constants of another one");
+    // Marches that did not write with atomics would have to wait for each other.
+    refuse([&] { (void)draw(0, 1, -1, false); });
+
+    // Each frame in flight fills the tables of its lights once. A steady view then fills nothing.
+    for (unsigned i = 0; i < 2 * Recorded::flights; ++i) {
+        gpu.next();
+        (void)draw(1, 1, -1);
+    }
+    const int steady = gpu.fills;
+    gpu.next();
+    (void)draw(1, 1, -1);
+    require(gpu.fills == steady && !gpu.waits, "A steady view binds again or waits");
+    gpu.next();
+    const auto four = draw(1, 4, -3);
+    require(gpu.fills == steady + 2 && four[0].kernel == "contact-clear4" && four[1].kernel == "contact-shadows4" &&
+                four[1].reads[0] == -3, "The view reads the old depth");
+    gpu.idle();
+    pass.release(1);
+    gpu.next();
+    (void)draw(1, 1, -1);
+    require(gpu.fills == steady + 4, "A released view kept its tables");
+
+    // A view without lights still clears what the camera reads.
+    plan.count = 0;
+    plan.sun = false;
+    gpu.next();
+    require(draw(1, 1, -1).size() == 1, "A view without lights did not clear its shade");
+}
+
 void readers() {
     engine::render::Scene scene;
     scene.materials.resize(2);
@@ -422,6 +487,7 @@ int main() try {
     attachments();
     views();
     contacts();
+    contactEffect();
     handoff();
     readers();
     std::cout << "Mixed camera recording, coverage and copy checks passed\n";

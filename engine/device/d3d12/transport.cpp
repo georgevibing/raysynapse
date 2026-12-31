@@ -6,6 +6,7 @@
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
 #include "../passes/pages.hpp"
+#include "../passes/contact-shadows.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -47,7 +48,6 @@
 #include "hidden.hpp"
 #include "../passes/visibility.hpp"
 #include "../passes/cluster-walk.hpp"
-#include "contact-shadows.hpp"
 #include "ray-shadows.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
@@ -1107,7 +1107,8 @@ struct Pipeline::Impl {
     passes::lighting::PointPass<d3d12::EffectContext> lightPoints;
     bool canPoint = false; // Quality::diffuseGrid or ambientOcclusion.
     LightPointState lastPoints;
-    d3d12::ContactPass contacts; // Quality::contactShadows.
+    mx::ContactPass<d3d12::EffectContext> contacts;
+    bool canTouch = false; // Quality::contactShadows.
     mx::Sequence cameraOrder;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
@@ -1509,10 +1510,8 @@ struct Pipeline::Impl {
             if ((quality.diffuseGrid || quality.ambientOcclusion) && !trace) {
                 canPoint = readableDepth = true;
             }
-            if (quality.contactShadows && !trace) {
-                contacts.create(context, config.shaderDirectory);
-                readableDepth = true;
-            }
+            if (quality.contactShadows && !trace)
+                canTouch = readableDepth = true;
             if (quality.rayShadows && !trace && context.raytracing) {
                 rayShadows.create(context, config.shaderDirectory);
                 readableDepth = true;
@@ -2447,6 +2446,7 @@ struct Pipeline::Impl {
         adoptColour(std::move(nextColour));
         scatter.release(0); // It also reads the old motion image.
         lightPoints.release(0);
+        contacts.release(0);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -2486,7 +2486,7 @@ struct Pipeline::Impl {
     void releaseTargets() {
         for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts);
         }
     }
 
@@ -2904,7 +2904,7 @@ struct Pipeline::Impl {
         const auto lightBegin = probeLight ? packet.pointsBegin() : lightPrefix;
         const bool shades = !rays && states.paged;
         const auto lightPlan = passes::view::lights(packet, effects, frame, {lightBegin, lightBegin, UINT64_MAX},
-            {.points = canPoint && shades, .contacts = contacts.created() && shades, .occlusion = occlusion.ready()},
+            {.points = canPoint && shades, .contacts = canTouch && shades, .occlusion = occlusion.ready()},
             [&] { return depthHolds(states, packet.opaque, {packet.instances, frame}, route, offscreen != nullptr); });
         const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = lightPlan;
         const auto atPoints = pointWork.selected;
@@ -2954,7 +2954,7 @@ struct Pipeline::Impl {
         if (points && !lightPoints.ready(samples))
             lightPoints.add(shared(), d3d12::OutputPass::SLOTS, samples, probeLight, occlusion.ready());
         if (contact && !contacts.ready(samples))
-            contacts.add(context, samples);
+            contacts.add(shared(), d3d12::OutputPass::SLOTS, samples);
         if (const auto bytes = lightPlan.bytes(packet, contact, bounceWork))
             reserveLight(bytes);
         if (contact)
@@ -3774,10 +3774,14 @@ struct Pipeline::Impl {
         if (contact || traced.any())
             timer.mark(list, StudioTimestamps::SHADE_START);
 #endif
+        const d3d12::EffectContext::Lent lentDepth{d3d12::EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+        const d3d12::EffectContext::Lent lentLight{{localData}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
         cameraWork.shade(contactBinding(), [&](const auto& work) {
-            const TimedPass pass(list, "Contact shadows");
             steps(fo::contacts);
-            contacts.record(context, list, mixed.view.slot, flightIndex, mixed.view.samples, depth, *localData.Get(), work);
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, lentDepth, lentLight, work);
         });
         if (traced.any()) {
             const TimedPass pass(list, "Trees for shadow rays");
@@ -3807,12 +3811,8 @@ struct Pipeline::Impl {
                 constants.view.temporal.z = 1;
 #endif
             cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
-                const d3d12::EffectContext::Lent z{d3d12::EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-                const d3d12::EffectContext::Lent light{{localData}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
                 d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                lightPoints.record(*effectContext, recorder, outputSlot, samples, z, light, constants,
+                lightPoints.record(*effectContext, recorder, outputSlot, samples, lentDepth, lentLight, constants,
                                    passes::lighting::draws(pointWork));
             });
         }

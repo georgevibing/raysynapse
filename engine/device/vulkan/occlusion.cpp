@@ -220,49 +220,6 @@ Pass depthOnlyPass(VkDevice device, VkFormat depth, VkSampleCountFlagBits sample
                       vkCreateRenderPass, &info);
 }
 
-Contacts::Contacts(Context& ctx, const Config& config, VkSampleCountFlagBits samples)
-    : device(ctx.device),
-      stride((std::max)(VkDeviceSize(256), ctx.properties.limits.minUniformBufferOffsetAlignment)) {
-    bindings =
-        descriptorLayout(device, {{0, uniform, compute}, {1, texture, compute}, {3, storage, compute}});
-    layout = pipelineLayout(device, {bindings});
-    const auto kernel = [&](std::string pass) {
-        const auto name = "contact-" + pass + (samples == VK_SAMPLE_COUNT_4_BIT ? "4.spv" : ".spv");
-        return computePipeline(ctx, layout, shader(device, config.shaderDirectory / name));
-    };
-    clear = kernel("clear");
-    march = kernel("shadows");
-    pool = descriptorPool(device, capacity * flights,
-                          {{uniform, capacity * flights},
-                           {texture, capacity * flights},
-                           {storage, capacity * flights}});
-    for (unsigned k = 0; k < flights; ++k) {
-        uniforms[k] = Buffer(ctx, stride * capacity, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-        for (unsigned i = 0; i < capacity; ++i) {
-            sets[k][i] = allocate(device, pool, bindings);
-            bindBuffer(device, sets[k][i], 0, uniform, uniforms[k], i * stride, sizeof(detail::ContactFrame));
-        }
-    }
-}
-
-VkDeviceSize Contacts::prepare(const Effects& effects, detail::Constants& frame, VkExtent2D extent,
-                               bool reverse, std::span<const uint32_t> lights,
-                               std::span<const uint32_t> pages, unsigned first, VkDeviceSize limit,
-                               unsigned flight) {
-    activeSlot = flight;
-    auto wanted = detail::contactShown(effects, frame, pages);
-    wanted = passes::mixed::contactLights(wanted, {extent.width, extent.height}, first < limit ? limit - first : 0);
-    active = wanted.any();
-    plan = {};
-    if (!active)
-        return 0;
-    if (lights.size_bytes() > first)
-        throw std::invalid_argument("Vulkan contact shadow storage overlaps the light list");
-    plan = detail::contactView(frame, effects, wanted, lights, pages, extent.width, extent.height, reverse,
-                               first / 4);
-    return first + detail::contactBytes(extent.width, extent.height, wanted.lamps);
-}
-
 void beginDepth(VkCommandBuffer cmd, VkRenderPass depthPass, VkFramebuffer frame, VkExtent2D extent,
                 bool reverse, bool load) {
     VkClearValue clearDepth{};
@@ -277,29 +234,6 @@ void beginDepth(VkCommandBuffer cmd, VkRenderPass depthPass, VkFramebuffer frame
     const VkViewport viewport{0, float(extent.height), float(extent.width), -float(extent.height), 0, 1};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &pass.renderArea);
-}
-
-void Contacts::encode(VkCommandBuffer cmd, const Image& depth, const Buffer& lights,
-                      const passes::mixed::Contacts& work) {
-    for (unsigned i = 0; i < work.frames.size(); ++i) {
-        uniforms[activeSlot].write(&work.frames[i], sizeof(detail::ContactFrame), size_t(i * stride));
-        bindTexture(device, sets[activeSlot][i], 1, depth.view);
-        bindBuffer(device, sets[activeSlot][i], 3, storage, lights);
-    }
-    // Only the checked tail changes. The light list and point field retain
-    // their own producer scopes and are never part of a contact dispatch.
-    const VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr,
-                                      VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                                      VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, lights.buffer,
-                                      work.coverage.offset, work.coverage.size};
-    // The marches write with atomics alone, so they need no order among themselves.
-    for (const auto& step : work.dispatches()) {
-        dispatch(cmd, layout, step.clear ? clear : march, sets[activeSlot][step.frame], step.x, step.y);
-        if (step.clear || &step == &work.dispatches().back())
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                 0, 0, nullptr, 1, &ready, 0, nullptr);
-    }
 }
 
 void restoreDepth(VkCommandBuffer cmd, const Image& depth) {

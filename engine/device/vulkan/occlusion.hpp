@@ -46,30 +46,4 @@ class Occlusion {
 Pass depthOnlyPass(VkDevice device, VkFormat depth, VkSampleCountFlagBits samples, bool load = false);
 void beginDepth(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, bool reverse, bool load = false);
 void restoreDepth(VkCommandBuffer, const Image& depth);
-// A view's light list and packed sun and lamp coverage share the scene buffer.
-class Contacts {
-    static constexpr unsigned capacity = 1u + detail::contactSlots;
-    static constexpr unsigned flights = Context::maxFlights;
-    VkDevice device;
-    SetLayout bindings;
-    Layout layout;
-    Program clear, march;
-    std::array<Buffer, flights> uniforms;
-    Pool pool;
-    std::array<std::array<VkDescriptorSet, capacity>, flights> sets{};
-    unsigned activeSlot = 0;
-    VkDeviceSize stride;
-    detail::ContactPlan plan{};
-    bool active = false;
-
-  public:
-    Contacts(Context&, const Config&, VkSampleCountFlagBits samples);
-    VkDeviceSize prepare(const Effects&, detail::Constants&, VkExtent2D, bool reverse,
-                         std::span<const uint32_t> lights, std::span<const uint32_t> pages, unsigned first,
-                         VkDeviceSize limit, unsigned flight = 0);
-    [[nodiscard]] bool enabled() const { return active; }
-    [[nodiscard]] unsigned lamps() const { return plan.count - unsigned(plan.sun); }
-    [[nodiscard]] const detail::ContactPlan& selected() const { return plan; }
-    void encode(VkCommandBuffer, const Image& depth, const Buffer& lights, const passes::mixed::Contacts&);
-};
 } // namespace engine::gpu::vk

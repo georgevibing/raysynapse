@@ -61,6 +61,7 @@ const owners = new Map([
   ['engine/device/passes/output.hpp', 'Output'],
   ['engine/device/passes/bloom.hpp', 'Bloom'],
   ['engine/device/passes/light-points.hpp', 'PointPass'],
+  ['engine/device/passes/contact-shadows.hpp', 'Contact shadows'],
   ['engine/device/passes/upscale-bridge.hpp', 'Upscaling inputs'],
   ['engine/device/passes/fog.hpp', 'Fog'],
   ['engine/device/passes/weather.hpp', 'Weather'],

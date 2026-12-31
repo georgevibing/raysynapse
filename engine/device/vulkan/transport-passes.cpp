@@ -3,6 +3,7 @@
 #include "debug-draw.hpp"
 #include "fog-pass.hpp"
 #include "weather-pass.hpp"
+#include "../passes/contact-shadows.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/submission.hpp"
 #include "../passes/volume.hpp"
@@ -173,7 +174,9 @@ struct TransportPasses::State {
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
     std::unique_ptr<Visibility> visibility;
     Pass windowOverlay, feedOverlay;
-    std::unique_ptr<Contacts> contacts;
+    mx::ContactPass<EffectContext> contacts;
+    bool lastContact = false;
+    unsigned lastContactLamps = 0;
     mx::Sequence cameraOrder;
     std::unique_ptr<RayShadowPass> rays;
     SetLayout sunBindings, sceneBindings, resolveBindings;
@@ -445,8 +448,8 @@ struct TransportPasses::State {
                 depthLoadPass = depthOnlyPass(d, depthType, samples, true);
         }
         if (quality.contactShadows)
-            contacts = std::make_unique<Contacts>(ctx, config, samples);
-        if (visibility || contacts || canPoint || queries)
+            contacts.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples));
+        if (visibility || quality.contactShadows || canPoint || queries)
             afterDepth =
                 colorPass(d, depthType, sampled, hdr, true, samples, split, split && lit, readDepth, true);
         outputPass = colorPass(d, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, output, true,
@@ -1023,7 +1026,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.points);
+        passes::released(i, p.openSky, p.points, p.contacts);
     }
     p.feeds = std::move(next);
 }
@@ -1334,11 +1337,11 @@ RayShadowState TransportPasses::rayShadows() const {
 }
 
 bool TransportPasses::contactShadows() const {
-    return state->contacts && state->contacts->enabled() && !rayShadows().drawn;
+    return state->lastContact;
 }
 
 unsigned TransportPasses::contactLamps() const {
-    return contactShadows() ? state->contacts->lamps() : 0;
+    return state->lastContactLamps;
 }
 
 Visibility* TransportPasses::visibility() const {
@@ -1609,10 +1612,17 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                            p.reserveLights(end, flight);
                                                    })
                                  : 0;
-    const auto contactBytes = passes::rays::contact(bool(p.contacts), rayShadows())
-                                  ? p.contacts->prepare(effects, frame, viewport, p.reversed, packet.lightWords,
-                                                        packet.shadowWords, shadow, limit, flight)
-                                  : 0;
+    const auto touching = passes::rays::contact(p.contacts.ready(unsigned(p.samples)), rayShadows())
+                              ? mx::contactLights(detail::contactShown(effects, frame, packet.shadowWords),
+                                                  {viewport.width, viewport.height}, shadow < limit ? limit - shadow : 0)
+                              : detail::ContactLights{};
+    const auto contactPlan = touching.any() ? detail::contactView(frame, effects, touching, packet.lightWords, packet.shadowWords,
+                                                                  viewport.width, viewport.height, p.reversed, shadow / 4)
+                                            : detail::ContactPlan{};
+    p.lastContact = touching.any();
+    p.lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
+    const VkDeviceSize contactBytes =
+        touching.any() ? shadow + detail::contactBytes(viewport.width, viewport.height, touching.lamps) : 0;
     const VkDeviceSize required = std::max<VkDeviceSize>(
         std::max(contactBytes, rayBytes), pointBytes ? scratch + pointBytes : 0);
     const Buffer* lights = &p.local[flight];
@@ -1673,7 +1683,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
          .output = {extent.width, extent.height}, .reverse = p.reversed, .points = bool(pointBytes),
          .traced = bool(rayBytes), .occlusion = p.occlusion && camera.field.active(), .current = camera.field.current(),
          .upscale = fsr, .spatial = upscale && !fsr, .linear = linear},
-        cameraInputs(), contactBytes ? &p.contacts->selected() : nullptr, lights->size);
+        cameraInputs(), contactBytes ? &contactPlan : nullptr, lights->size);
     mx::Recording cameraWork(p.cameraOrder, mixed, contactBinding());
     const auto meshBinding = [&] {
         return mr::Binding{cameraInputs(), {std::bit_cast<std::uint64_t>(geometry.vertices.buffer),
@@ -2096,7 +2106,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         cameraWork.shade(contactBinding(), [&](const auto& work) {
             p.timing.pass("Contact shadows");
             steps(fo::contacts);
-            p.contacts->encode(cmd, camera.scene.depth, *lights, work);
+            auto& effect = *p.effectContext;
+            EffectContext::Recorder recorder(cmd);
+            p.contacts.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)},
+                              {effect.source(*lights), true}, work);
         });
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (p.studio && (rayBytes || contactBytes))
