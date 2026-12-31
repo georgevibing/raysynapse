@@ -183,7 +183,6 @@ struct Check {
         ballMirrored = unsigned(b.mesh(ballShape, green, at({0, -ballRadius, 1})).index());
         interior = unsigned(b.mesh(b.geometry(render::plane(14, 4)), unlit("Interior", wallColour),
                                    at({0, 2, 0})).index());
-#ifndef KIT_CHECK_SSSR
         render::Material clear{.name = "Window", .roughness = .05f};
         clear.lobes.transmission = 1;
         clear.lobes.ior = 1;
@@ -203,7 +202,6 @@ struct Check {
             (opacity < .5f ? haze : soot) =
                 unsigned(b.mesh(b.geometry(render::plane(3, 3)), b.material(smoke), at({0, 1, 4})).index());
         }
-#endif
         scene = b.finish();
         // A uniform sky for the fallback: 0.3 in every direction.
         std::vector<glm::vec3> texels(64 * 32, glm::vec3(.3f));
@@ -227,14 +225,10 @@ struct Check {
             auto& atlas = config == lamp ? baked : indoor;
             if (atlas.rgba16f.empty())
                 bake(config == lamp);
-#ifdef KIT_CHECK_SSSR
-            q.environment = &atlas;
-#else
             if (distantSky.rgba16f.empty())
                 distantSky = materials::bakeEnvironment(1, 1, std::array{glm::vec3(.3f)}, 64, 64);
             q.environment = &distantSky;
             q.probeEnvironment = &atlas;
-#endif
         }
         if (config == msaa || config == cutout)
             q.sceneSamples = 4;
@@ -248,7 +242,6 @@ struct Check {
         q.differentialMotion = config == motion;
         if (config == fogged)
             q.fogTile = 8;
-#ifndef KIT_CHECK_SSSR
         gpu::ReflectionPlane surface{.center = {0, 0, -5}, .halfExtent = {20, 20}, .maxRoughness = .5f};
         q.lobes = config == through;
         if (config == planeSide)
@@ -268,7 +261,6 @@ struct Check {
             q.reflectionTechnique = gpu::ReflectionTechnique::screen;
         if (config >= plane)
             q.reflectionPlanes = {&surface, 1};
-#endif
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
 #ifndef __EMSCRIPTEN__
         std::cout << "reflection adapter " << pipeline->adapter() << std::endl;
@@ -335,7 +327,6 @@ struct Check {
     void draw(size_t i) {
         use(shots.at(i).config);
         shots[i].draw(*this);
-#ifndef KIT_CHECK_SSSR
         if (shots[i].config >= plane && shots[i].config != configs) {
             const auto state = pipeline->reflectionState();
             const auto& name = shots[i].name;
@@ -361,7 +352,6 @@ struct Check {
                 }
             }
         }
-#endif
     }
     std::string describe() const {
         std::string s = R"({"width":)" + std::to_string(width) + R"(,"height":)" + std::to_string(height) +
@@ -920,7 +910,6 @@ inline void Check::makeShots() {
             c.settleView(single(tilted(48)), fx);
         });
 
-#ifndef KIT_CHECK_SSSR
     // Runtime checks for formerly missing permutations. Force each program to create
     // its actual shader resources and draw the original mirror.
     for (auto [config, name] : std::array{std::pair{cutout, "cutouts"}, std::pair{integrated, "joint"},
@@ -952,9 +941,7 @@ inline void Check::makeShots() {
     });
     record(R"({"kind":"pixels","check":"room-distant","shot":"room-distant","other":"room-open","rows":[0,540],"maximum":2,"control":false})");
     record(R"({"kind":"pixels","check":"room-distant","shot":"room-dark","other":"room-open","rows":[0,540],"maximum":2,"control":true})");
-#endif
 
-#ifndef KIT_CHECK_SSSR
     // Reuse the frozen camera paths and negative controls. Check the original screen
     // technique separately, including the identical shot with a plane forced off.
     const auto repeat = [&](const std::string& name, Config config = plane) {
@@ -1125,7 +1112,6 @@ inline void Check::makeShots() {
                flag(name == "plane-pages-clear") + "}");
     }
     record(R"({"kind":"pixels","check":"plane-clip","shot":"plane-mirror","other":"plane-clear","rows":[0,540],"maximum":0,"control":true})");
-#endif
 
     // Refused combinations and settings name what to change. A refused draw keeps the pipeline:
     // the next good frame draws.

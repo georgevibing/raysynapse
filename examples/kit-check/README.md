@@ -643,22 +643,11 @@ Build with `-DKIT_CHECK_COST=ON` and run `kit-check --reflections-cost` for the 
 
 ### AMD FidelityFX SSSR 1.5 reference on Windows
 
-Use a separate x64 Visual Studio developer prompt with Ninja and the usual kit dependencies. This comparison uses the original renderer and today's fixture. Extract the baseline camera and engine from the local Git history to keep later lighting changes out of the reference. If that commit is missing from a shallow clone, fetch the earlier history first.
+The comparison in the [test log](../../docs/progress.md) used the renderer of commit `9a86bf2` with the scenes of commit `05d43548`. Today's scenes ask for features that this renderer does not have, and its own adapter fits no later renderer. So both stay in the Git history. To repeat it, check out the scenes and follow the section with this name in `examples/kit-check/README.md` there. It says how to extract the renderer, build AMD's code, take the 198 shots and grade them. If a commit is missing from a shallow clone, fetch the earlier history first.
 
 ```bat
-mkdir out\sssr-base
-git archive -o out/sssr-base.tar 9a86bf2 engine
-tar -xf out/sssr-base.tar -C out/sssr-base
-cmake -S examples/kit-check -B out/sssr-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DKIT_CHECK_SSSR=ON -DRAYSYNAPSE_ROOT=out/sssr-base
-cmake --build out/sssr-win --target kit-check
-out\sssr-win\player\kit-check.exe out/sssr-reference --reflections --debug > out/sssr-reference.log 2> out/sssr-reference.err
-set KIT_CHECK_SSSR_CAPTURE=out/sssr-reference
-node --test examples/kit-check/sssr.test.mjs
-node examples/kit-check/check.mjs --reflections out/sssr-reference
+git worktree add --detach out\sssr 05d43548
+cd out\sssr
 ```
 
-The [optional build](sssr.cmake) downloads the [pinned SDK](../../NOTICES.md#optional-windows-test-dependency), runs its bundled shader tools and builds AMD's D3D12 backend, SSSR and denoiser. Keep the option off for games, normal tests and browser builds. On a download or hash failure, check the source archive against the notice. If a camera insertion fails, check the archived revision and use a new build folder.
-
-The [capture test](sssr.test.mjs) verifies dispatch counts from `sssr.tsv` for all 198 shots, including zero dispatches with reflections off. Expect an RTX 4090, 3,988 submissions to SSSR and an empty error log. The final command grades the images separately and returns nonzero on any missed limit or ineffective control. Set `KIT_CHECK_REFLECTION_REFERENCE` to the matched D3D12 ray capture folder to grade the moving lamp and dark wall against it.
-
-The [adapter](sssr.hpp) supplies exposed colour, device depth, signed world normals, perceptual roughness and previous-minus-current UV motion before display mapping. At four samples the nearest covered sample supplies the inputs to one trace per pixel. Each view has its own denoiser history. A cut recreates that context after the queue drains. AMD's sample defaults use one ray per quad with variance-guided tracing. Thickness controls scale the default 0.015 by the ratio of the requested thickness to 0.3 m. The SDK has a fixed edge fade and assumes perspective rays. Its environment is a cube converted from the prefiltered atlas without room-box correction. Keep those differences visible when interpreting the orthographic, edge and baked-probe controls.
+AMD's sample uses one ray per quad with variance-guided tracing, a fixed edge fade and perspective rays. Its environment is a cube without the room box. Keep those differences in mind when you read its orthographic, edge and baked-probe results.

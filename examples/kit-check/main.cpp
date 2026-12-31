@@ -11,10 +11,7 @@
 
 #include "cost.hpp"
 #include "receiver.hpp"
-#ifndef KIT_CHECK_SSSR
-// The reflection reference uses the archived engine from before surface history.
 #include "temporal.hpp"
-#endif
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "baked.hpp"
@@ -80,12 +77,6 @@
 #include "dense-light-cost.hpp"
 #endif
 #include "lamps.hpp" // Last. Its timer brings in windows.h, which turns `small` and `near` into macros.
-
-#ifdef KIT_CHECK_SSSR
-namespace kit_sssr {
-unsigned dispatchCount = 0;
-}
-#endif
 
 namespace {
 using namespace engine;
@@ -2038,7 +2029,6 @@ int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
-#ifndef KIT_CHECK_SSSR
 int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     temporalcheck::Check check(root, debug);
 #ifdef KIT_CHECK_TEMPORAL_CEILING
@@ -2093,7 +2083,6 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     json << "]}\n";
     return json ? 0 : 1;
 }
-#endif
 
 int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
     std::ofstream log(out / "terrain.jsonl");
@@ -2256,10 +2245,6 @@ int main(int argc, char** argv) try {
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     const bool reflections = std::ranges::find(args, "--reflections") != args.end();
-#ifdef KIT_CHECK_SSSR
-    if (!reflections)
-        throw std::invalid_argument("AMD SSSR comparison builds require --reflections");
-#endif
     if (args.empty() || (firstHalf && secondHalf) ||
         args.size() != 1u + firstHalf + secondHalf + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors + baked + shade + traced + blended + painted + behind + keeps + sky + marks + focus + clusters + clusterLayer + culling + scroll + edits + denseLit + overlay + views ||
@@ -2558,28 +2543,11 @@ int main(int argc, char** argv) try {
     }
     if (reflections) {
         reflectcheck::Check check(root / "shaders", debug);
-#ifdef KIT_CHECK_SSSR
-        std::ofstream counts(out / "sssr.tsv");
-        counts << "shot\tdispatches\tadapter\n";
-#endif
         for (std::size_t i = 0; i < check.shots.size(); ++i) {
-#ifdef KIT_CHECK_SSSR
-            const auto prior = kit_sssr::dispatchCount;
-#endif
             check.draw(i);
             if (check.pipeline)
                 check.pipeline->capture(out / (check.shots[i].name + ".png"));
-#ifdef KIT_CHECK_SSSR
-            counts << check.shots[i].name << '\t' << kit_sssr::dispatchCount - prior << '\t'
-                   << check.pipeline->adapter() << std::endl;
-#endif
         }
-#ifdef KIT_CHECK_SSSR
-        if (!counts || !kit_sssr::dispatchCount)
-            throw std::runtime_error("Missing AMD SSSR dispatch evidence");
-        std::cout << "AMD FidelityFX SSSR 1.5 D3D12 dispatches " << kit_sssr::dispatchCount << ' '
-                  << check.pipeline->adapter() << '\n';
-#endif
         std::ofstream(out / "reflections.json") << check.describe();
         std::cout << "reflections " << check.shots.size() << " shots\n";
         return 0;
@@ -2588,10 +2556,8 @@ int main(int argc, char** argv) try {
         return bloomMain(root, out, debug);
     if (receivers)
         return receiver::run(root, out, debug);
-#ifndef KIT_CHECK_SSSR
     if (temporal)
         return temporalMain(root, out, debug);
-#endif
     if (vectors) {
         const auto rig = read(root / "robot.rig");
         for (unsigned step = 0; step < vectorcheck::names.size(); ++step) {

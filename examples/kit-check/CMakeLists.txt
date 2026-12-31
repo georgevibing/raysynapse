@@ -22,7 +22,7 @@ if((KIT_CHECK_RECORD_IDENTITIES OR KIT_CHECK_RECORD_FOREGROUND) AND NOT (KIT_CHE
 endif()
 set(kitEngine "${RAYSYNAPSE_ROOT}/engine")
 if(KIT_CHECK_RECORD_INPUTS)
-    if(KIT_CHECK_TEMPORAL_CEILING OR KIT_CHECK_FSR2 OR KIT_CHECK_SSSR OR KIT_CHECK_OUTPUT_HISTORY)
+    if(KIT_CHECK_TEMPORAL_CEILING OR KIT_CHECK_FSR2 OR KIT_CHECK_OUTPUT_HISTORY)
         message(FATAL_ERROR "Record the automatic temporal chart in a separate build without comparison options")
     endif()
     include(record/fixture.cmake)
@@ -39,7 +39,6 @@ option(KIT_CHECK_TEMPORAL_EFFECTS "Exercise 67% temporal views in --exposure and
 option(KIT_CHECK_TEMPORAL_CEILING "Capture the spatial reference for kit-check --temporal on Windows" OFF)
 set(KIT_CHECK_CEILING_GRID "8" CACHE STRING "Spatial samples along each axis for KIT_CHECK_TEMPORAL_CEILING (8 or 16)")
 option(KIT_CHECK_FSR2 "Measure AMD FSR 2.2.1 using kit-check --temporal on Windows D3D12" OFF)
-option(KIT_CHECK_SSSR "Measure AMD FidelityFX SSSR 1.5 using kit-check --reflections on Windows D3D12" OFF)
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)
     target_compile_definitions(engine-device PUBLIC ENGINE_STUDIO_BENCHMARK=1)
 endif()
@@ -67,18 +66,13 @@ if(KIT_CHECK_RECORD_INPUTS)
     target_include_directories(engine-device PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/record")
 endif()
 if(KIT_CHECK_TEMPORAL_CEILING)
-    if(NOT WIN32 OR KIT_CHECK_FSR2 OR KIT_CHECK_OUTPUT_HISTORY OR KIT_CHECK_SSSR)
-        message(FATAL_ERROR "Use a separate Windows build for KIT_CHECK_TEMPORAL_CEILING without FSR, SSSR or forced history")
+    if(NOT WIN32 OR KIT_CHECK_FSR2 OR KIT_CHECK_OUTPUT_HISTORY)
+        message(FATAL_ERROR "Use a separate Windows build for KIT_CHECK_TEMPORAL_CEILING without FSR or forced history")
     endif()
     if(NOT KIT_CHECK_CEILING_GRID MATCHES "^(8|16)$")
         message(FATAL_ERROR "Choose KIT_CHECK_CEILING_GRID=8 (64 samples) or 16 (256 samples)")
     endif()
     target_compile_definitions(kit-check PRIVATE KIT_CHECK_TEMPORAL_CEILING=${KIT_CHECK_CEILING_GRID})
-endif()
-if(KIT_CHECK_SSSR)
-    include(sssr.cmake)
-    kit_check_sssr()
-    target_compile_definitions(kit-check PRIVATE KIT_CHECK_SSSR=1)
 endif()
 if(KIT_CHECK_TEMPORAL_EFFECTS)
     target_compile_definitions(kit-check PRIVATE KIT_CHECK_TEMPORAL_EFFECTS=1)
@@ -197,7 +191,7 @@ add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E cop
 
 # Some pairs of --behind and --kept for a Windows computer without a graphics card: kit-check-host-shaders
 # (host-shaders.cpp), with no more programs than they need. CI builds it alone.
-if(WIN32 AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+if(WIN32 AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
     add_executable(kit-check-host-shaders EXCLUDE_FROM_ALL host-shaders.cpp)
     set_target_properties(kit-check-host-shaders PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/host-shaders-player")
     target_link_libraries(kit-check-host-shaders PRIVATE engine::device engine::stage)
@@ -215,7 +209,7 @@ if(WIN32 AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND 
 endif()
 
 # Posed bodies from clusters: kit-check-bodies (bodies.cpp), a small player of its own.
-if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
     set(bodyFolder "${CMAKE_CURRENT_BINARY_DIR}/bodies-player")
     set(bodyModels "${CMAKE_CURRENT_BINARY_DIR}/bodies")
     add_executable(kit-check-bodies bodies.cpp)
@@ -350,7 +344,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
 endif()
 
 # The open sky beside every other feature: kit-check-open-sky (open-sky.cpp), a small player of its own.
-if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
     set(skyFolder "${CMAKE_CURRENT_BINARY_DIR}/open-sky-player")
     add_executable(kit-check-open-sky open-sky.cpp)
     if(WIN32)
@@ -397,7 +391,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
 endif()
 
 # Rain, snow and wet ground in a street: kit-check-weather (weather.cpp), a small player of its own.
-if(COMMAND engine_stage_weather AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+if(COMMAND engine_stage_weather AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
     set(weatherFolder "${CMAKE_CURRENT_BINARY_DIR}/weather-player")
     add_executable(kit-check-weather weather.cpp)
     set_target_properties(kit-check-weather PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${weatherFolder}")
