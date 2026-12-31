@@ -182,7 +182,7 @@ test('directional contact reuse needs a filled receiver, valid histories and no 
   const host = read('d3d12/transport.cpp');
   assert.match(host, /queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0/);
   assert.match(host, /frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\)/);
-  assert.ok(host.indexOf('lightPoints.record(') < host.indexOf('lens.control.x = -1.f'));
+  assert.ok(host.indexOf('lightPoints.record(') < host.indexOf('mx::Reader::ambient, drawOcclusion'));
   const query = read('shaders/ambient-occlusion.slang');
   assert.match(query, /occlusion.control.x<0. && lightSet\[base\+3u\]==0u/);
   assert.match(query, /field=fromPoint\(pointStart\(\)\+pointStride\*index,n\)/);

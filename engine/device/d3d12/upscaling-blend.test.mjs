@@ -94,7 +94,7 @@ test('transmission and gas masks surround their existing draws with conservative
   const comparison = transport.indexOf('upPart->composite(list, base)');
   assert.ok(snapshot >= 0 && snapshot < transport.indexOf('VolumePass::Scene behind'));
   assert.ok(comparison > transport.indexOf('blendedSurfaces(packet.transparent)'));
-  assert.match(transport.slice(snapshot, transport.indexOf('VolumePass::Scene behind')), /bindScene\(\)/);
+  assert.match(transport.slice(snapshot, transport.indexOf('VolumePass::Scene behind')), /^upPart->snapshot\(list, base\); resumeCamera\(\);/);
   assert.match(transport.slice(comparison), /^[^;]*; \},\s*\[&\] \{ upPart->reflectionSnapshot\(list, base\); \},\s*\[&\] \{\s*passes::bridge::reactive\(smoke, pixels, passes::bridge::Coverage::draw,\s*\[&\]\(auto rect\) \{ upPart->reactive\(list, base, rect\); \}\);/);
   const shared = read('passes/upscale-bridge.hpp');
   const gas = body(shared, 'void reactive(');

@@ -3043,49 +3043,7 @@ struct Pipeline::Impl {
         if (!transfer)
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
-        if (opened) {
-            steps(fo::sky);
-            openSky.encode(context, list, &slot);
-            if (fsr && !upPart->prepareClouds(openSky.cloudInputs()))
-                return false;
-        }
-        if (localData) {
-            steps(fo::lights);
-            auto& stage = lightStage;
-            const Mapping mapped(*stage.Get());
-            // Each list has a separate ExecuteCommandLists. This buffer decays
-            // to COMMON between executions. The first copy promotes it to COPY_DEST.
-            lightUpload.record(pointsBegin, [&](auto words, size_t cursor, rhi::ByteRange output) {
-                std::memcpy(static_cast<std::byte*>(mapped.data()) + cursor, words.data(), words.size_bytes());
-                if (packet.diffuseOffset && output.offset == packet.diffuseBegin() && opened) {
-                    if (packet.distantWord) {
-                        const auto scale = packet.distantWord + packet.distantScale;
-                        std::memcpy(mapped.data() + 4ull * scale, &frame.reserved[0].w, sizeof(float));
-                    }
-                    if (openSky.shadow()) {
-                        const auto word = packet.diffuseOffset + packet.bounceFlags;
-                        const std::uint32_t flags = packet.lightWords[word] | packet.bounceClouds;
-                        std::memcpy(mapped.data() + 4ull * word, &flags, sizeof(flags));
-                    }
-                }
-                list.CopyBufferRegion(localData.Get(), output.offset, stage.Get(), cursor, output.size);
-                if (opened && packet.distantWord && output.offset == packet.diffuseBegin())
-                    list.CopyBufferRegion(localData.Get(), lightUpload.gridAddress(packet.distantWord, 16), &openSky.shares(), 0, 64);
-            });
-            if (shadowDepth) {
-                auto& upload = *pageStage.Get();
-                const Mapping data(upload);
-                std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
-                auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
-                pageWork.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t, unsigned layer, const detail::PageFrame& constant) {
-                    std::memcpy(transforms + layer * sizeof(constant), &constant, sizeof(constant));
-                });
-                list.CopyBufferRegion(localData.Get(), render::lights::MAX_BYTES, &upload, 0,
-                                      packet.shadowWords.size_bytes());
-            }
-            transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
-        }
-        auto* const shade = opened ? openSky.shadow() : nullptr; // Of clouds on everything.
+        ID3D12Resource* shade = nullptr; // Of clouds on everything.
         VolumePass::Inputs gas;
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
@@ -3093,62 +3051,11 @@ struct Pipeline::Impl {
             gasWork.submitted();
             fogWork.submitted();
         };
-        // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
-        passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
-                            [&] { return volumes.reserve(context, smoke, packet.lamps.size()); });
-        if (!smoke.jobs.empty()) {
-            gas.frame = slot.upload->GetGPUVirtualAddress();
-            gas.lights = localData.Get();
-            gas.sunMap = surface(*raster, NORMALS, offscreen).Get();
-            if (shadowDepth) {
-                gas.pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
-                gas.pageAtlas = shadowDepth.Get();
-                gas.pages = shadowDepth->GetDesc().DepthOrArraySize;
-            }
-            gas.clouds = opened ? openSky.shadow() : nullptr;
-            gas.owner = &slot;
-            gas.view = outputSlot;
-            gas.flight = flightIndex;
-            {
-                const TimedPass pass(list, "Fire and smoke");
-                steps(fo::smoke);
-                volumes.step(context, list, smoke, *packet.volumes, gas, gasWork);
-                if (opened)
-                    volumes.around(context, list, smoke, gas, openSky.shares(), OpenSkyPass::EVERYWHERE);
-            }
-        }
-        steps(fo::pose);
-        bool deformed = packet.bend.count != 0;
-        if (skinning.count || deformed) {
-            const TimedPass pass(list, skinning.count ? "Skinning" : "Bend");
-            // A skipped still pose keeps the resident tail and the current BLAS.
-            if (skinning.count) {
-                deformed = poseOwner && poseOwner->encode(context, list, slot.posing, *geometry.vertices.Get(),
-                    skin.offset(), skinning, poseView.reset, offscreen != nullptr, packet.pose);
-            } else
-                bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
-            if (deformed)
-                transition(list, *geometry.vertices.Get(),
-                           skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST,
-                           D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
-                               D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-        } else {
-            deformed = slot.updateVertices(list, geometry, streams.skin);
-        }
-#ifdef ENGINE_STUDIO_BENCHMARK
-        // The light phase builds the shadow map or updates the DXR hierarchy.
-        timer.mark(list, StudioTimestamps::LIGHT_START);
-#endif
-        if (deformed)
-            rayShadows.scene.posed();
-        if (rays) {
-            rays->setMasks(packet.masks);
-            {
-                const TimedPass pass(list, "Ray tracing structures");
-                steps(fo::trees);
-                rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
-            }
-        }
+        const auto cloudsOnBounce = [&] { return airName.empty() ? nullptr : shade ? shade : air.none(); };
+        bool deformed = false;
+        std::uint64_t snapshotBytes = 0;
+        const bool mirrorActive = packet.mirror.index != UINT32_MAX;
+        EffectContext::Source reflectedCamera{};
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
         const auto instances = upscaleForeground ? base + 3 * sizeof(frame) : resolveBase + sizeof(frame);
@@ -3158,14 +3065,6 @@ struct Pipeline::Impl {
         }
         if (feed)
             picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.texels(outputSlot).resource->GetGPUVirtualAddress() : 0);
-        auto* const cloudsOnBounce = airName.empty() ? nullptr : shade ? shade : air.none();
-        uint64_t snapshotBytes = 0;
-        if (technique != DiffuseTechnique::off) {
-            steps(fo::bounce);
-            const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
-            snapshotBytes = diffuse.encode(list, *effectContext, localData, slot.upload, cloudsOnBounce, bounceWork,
-                                           technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry);
-        }
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .slot = d3d12::Geometry::NUMBERS,
                                        .triangles = geometry.ibv, .numbers = geometry.numbersView};
@@ -3223,34 +3122,39 @@ struct Pipeline::Impl {
             if (states.pictures)
                 list.SetGraphicsRootDescriptorTable(states.pictures, from.gpu(pictures.base));
         };
+        // Gives back what was taken away since. Whatever draws the scene starts with it.
+        enum class Given { nothing, roots, all } given = Given::nothing;
         const auto bindScene = [&] {
-            list.SetGraphicsRootSignature(states.mesh.Get());
-            clearDrawFlags();
-            list.SetGraphicsRootConstantBufferView(FRAME, base);
-            list.SetGraphicsRootShaderResourceView(INSTANCES, instances);
-            if (localData)
-                list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
-            if (rays) {
-                list.SetGraphicsRootShaderResourceView(HIERARCHY, rays->address());
-                list.SetGraphicsRootShaderResourceView(VERTICES, geometry.vertices->GetGPUVirtualAddress());
-                list.SetGraphicsRootShaderResourceView(INDICES, geometry.indices->GetGPUVirtualAddress());
-                list.SetGraphicsRootShaderResourceView(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
+            if (given == Given::nothing) {
+                list.SetGraphicsRootSignature(states.mesh.Get());
+                clearDrawFlags();
+                list.SetGraphicsRootConstantBufferView(FRAME, base);
+                list.SetGraphicsRootShaderResourceView(INSTANCES, instances);
+                if (localData)
+                    list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
+                if (rays) {
+                    list.SetGraphicsRootShaderResourceView(HIERARCHY, rays->address());
+                    list.SetGraphicsRootShaderResourceView(VERTICES, geometry.vertices->GetGPUVirtualAddress());
+                    list.SetGraphicsRootShaderResourceView(INDICES, geometry.indices->GetGPUVirtualAddress());
+                    list.SetGraphicsRootShaderResourceView(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
+                }
+                if (states.occlusionField)
+                    list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
+                if (shadowDepth)
+                    list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
+                if (states.fogVolume)
+                    list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
+                if (picking) {
+                    list.SetGraphicsRootShaderResourceView(states.clusterRoot, picks.drawnAddress());
+                    list.SetGraphicsRootShaderResourceView(states.clusterRoot + 1, picks.poolAddress());
+                    list.SetGraphicsRootShaderResourceView(states.clusterRoot + 2, picks.treeAddress());
+                }
+                geometry.bind(list);
             }
-            if (states.occlusionField)
-                list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
-            if (shadowDepth)
-                list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
-            if (states.fogVolume)
-                list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
-            if (picking) {
-                list.SetGraphicsRootShaderResourceView(states.clusterRoot, picks.drawnAddress());
-                list.SetGraphicsRootShaderResourceView(states.clusterRoot + 1, picks.poolAddress());
-                list.SetGraphicsRootShaderResourceView(states.clusterRoot + 2, picks.treeAddress());
-            }
-            bindTables(active);
-            geometry.bind(list);
+            if (given != Given::all)
+                bindTables(active);
+            given = Given::all;
         };
-        bindScene();
         using Recorder = d3d12::SceneRecorder<>;
         const std::span<const render::Draw> triangles = packet.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : packet.ranges;
         auto* const tested = culling ? &packet.hidden : nullptr;
@@ -3322,12 +3226,185 @@ struct Pipeline::Impl {
                 layered(list, active, ids, shader, [&](auto part) { emit(part, first); });
             clearDrawFlags();
         };
+        const auto rtv = [&](UINT i) {
+            return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
+        };
+        const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear, bool keepDepth = false) {
+            for (UINT i = id; i <= id + 1; ++i)
+                transition(list, *surface(*raster, i, offscreen).Get(), READ, DRAWING);
+            const auto first = rtv(id);
+            const auto z = offscreen && zslot == 0 ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv + zslot);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            constexpr float black[4]{};
+            list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
+            list.ClearRenderTargetView(rtv(id + 1), black, 0, nullptr);
+            if (!keepDepth)
+                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, zslot == 0 ? mixed.clear : 1.f, 0, 0,
+                                           nullptr);
+        };
+        const auto finish = [&](UINT id) {
+            for (UINT i = id; i <= id + 1; ++i)
+                transition(list, *surface(*raster, i, offscreen).Get(), DRAWING, READ);
+        };
+        // `constants`: those of the view that the targets belong to.
+        const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
+            if (opened) {
+                openSky.draw(list, constants, samples, reverse, mirrored);
+                given = Given::nothing;
+            } else {
+                d3d12::EffectContext::Scene behind{list, DRAW, MATERIAL, active.gpu(skyMaps)};
+                sky.draw(behind, reverse);
+            }
+        };
+        // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
+        const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
+        const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
+        const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
+        const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
+        bool whole = mixed.prepass || recovery.active(); // Every surface has its depth before the solid pass shades.
+        const bool cutFirst = stock && cutsFirst && !inspect;
+        const std::optional<TransportStates::Sides> holes =
+            cutFirst ? std::optional(stock->shaded) : std::nullopt;
+        const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
+        const d3d12::EffectContext::Lent lentDepth{d3d12::EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+        const d3d12::EffectContext::Lent lentLight{{localData}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+        const auto drawOcclusion = [&] {
+            auto lens = occlusion.pending().lens(frame, reverse, packet.lampMoved, pointsBegin,
+                                                  occlusion.pending().traced() && localData ? localData->GetDesc().Width : 0);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_CONTACT_REUSE
+            if (occlusion.pending().traced()) {
+                // Only a completed probe pass fills the directional point rows. Traced contact
+                // never needs the horizon slice count. Reserve a negative value for this draw.
+                if (queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0 &&
+                    frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) &&
+                    packet.temporal.width < viewWidth && packet.temporal.height < viewHeight)
+                    lens.control.x = -1.f;
+            }
+#endif
+            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, both = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            const auto hits = queryContact ? diffuse.contactScene(geometry) : std::array<d3d12::Resource, 3>{};
+            const std::array<d3d12::EffectContext::Source, 3> trees{{{hits[0]}, {hits[1]}, {hits[2]}}};
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            occlusion.record(*effectContext, recorder, outputSlot,
+                             {.depth = lentDepth, .motion = {{surface(*raster, MOTION, offscreen)}, pixel, both}, .light = {{localData}, pixel, both},
+                              .clouds = {cloudsOnBounce() ? cloudsOnBounce() : localData.Get()}, .scene = std::span(trees).first(queryContact ? 3 : 0)}, lens);
+            list.SetDescriptorHeaps(1, heaps);
+            given = Given::roots;
+        };
+        if (opened) {
+            steps(fo::sky);
+            openSky.encode(context, list, &slot);
+            shade = openSky.shadow();
+            if (fsr && !upPart->prepareClouds(openSky.cloudInputs()))
+                return false;
+        }
+        if (localData) {
+            steps(fo::lights);
+            auto& stage = lightStage;
+            const Mapping mapped(*stage.Get());
+            // Each list has a separate ExecuteCommandLists. This buffer decays
+            // to COMMON between executions. The first copy promotes it to COPY_DEST.
+            lightUpload.record(pointsBegin, [&](auto words, size_t cursor, rhi::ByteRange output) {
+                std::memcpy(static_cast<std::byte*>(mapped.data()) + cursor, words.data(), words.size_bytes());
+                if (packet.diffuseOffset && output.offset == packet.diffuseBegin() && opened) {
+                    if (packet.distantWord) {
+                        const auto scale = packet.distantWord + packet.distantScale;
+                        std::memcpy(mapped.data() + 4ull * scale, &frame.reserved[0].w, sizeof(float));
+                    }
+                    if (shade) {
+                        const auto word = packet.diffuseOffset + packet.bounceFlags;
+                        const std::uint32_t flags = packet.lightWords[word] | packet.bounceClouds;
+                        std::memcpy(mapped.data() + 4ull * word, &flags, sizeof(flags));
+                    }
+                }
+                list.CopyBufferRegion(localData.Get(), output.offset, stage.Get(), cursor, output.size);
+                if (opened && packet.distantWord && output.offset == packet.diffuseBegin())
+                    list.CopyBufferRegion(localData.Get(), lightUpload.gridAddress(packet.distantWord, 16), &openSky.shares(), 0, 64);
+            });
+            if (shadowDepth) {
+                auto& upload = *pageStage.Get();
+                const Mapping data(upload);
+                std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
+                auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
+                pageWork.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t, unsigned layer, const detail::PageFrame& constant) {
+                    std::memcpy(transforms + layer * sizeof(constant), &constant, sizeof(constant));
+                });
+                list.CopyBufferRegion(localData.Get(), render::lights::MAX_BYTES, &upload, 0,
+                                      packet.shadowWords.size_bytes());
+            }
+            transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
+        }
+        // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
+        passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
+                            [&] { return volumes.reserve(context, smoke, packet.lamps.size()); });
+        if (!smoke.jobs.empty()) {
+            gas.frame = slot.upload->GetGPUVirtualAddress();
+            gas.lights = localData.Get();
+            gas.sunMap = surface(*raster, NORMALS, offscreen).Get();
+            if (shadowDepth) {
+                gas.pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
+                gas.pageAtlas = shadowDepth.Get();
+                gas.pages = shadowDepth->GetDesc().DepthOrArraySize;
+            }
+            gas.clouds = shade;
+            gas.owner = &slot;
+            gas.view = outputSlot;
+            gas.flight = flightIndex;
+            {
+                const TimedPass pass(list, "Fire and smoke");
+                steps(fo::smoke);
+                volumes.step(context, list, smoke, *packet.volumes, gas, gasWork);
+                if (opened)
+                    volumes.around(context, list, smoke, gas, openSky.shares(), OpenSkyPass::EVERYWHERE);
+            }
+        }
+        steps(fo::pose);
+        deformed = packet.bend.count != 0;
+        if (skinning.count || deformed) {
+            const TimedPass pass(list, skinning.count ? "Skinning" : "Bend");
+            // A skipped still pose keeps the resident tail and the current BLAS.
+            if (skinning.count) {
+                deformed = poseOwner && poseOwner->encode(context, list, slot.posing, *geometry.vertices.Get(),
+                    skin.offset(), skinning, poseView.reset, offscreen != nullptr, packet.pose);
+            } else
+                bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
+            if (deformed)
+                transition(list, *geometry.vertices.Get(),
+                           skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST,
+                           D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                               D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        } else {
+            deformed = slot.updateVertices(list, geometry, streams.skin);
+        }
+#ifdef ENGINE_STUDIO_BENCHMARK
+        // The light phase builds the shadow map or updates the DXR hierarchy.
+        timer.mark(list, StudioTimestamps::LIGHT_START);
+#endif
+        if (deformed)
+            rayShadows.scene.posed();
+        if (rays) {
+            rays->setMasks(packet.masks);
+            {
+                const TimedPass pass(list, "Ray tracing structures");
+                steps(fo::trees);
+                rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
+            }
+        }
+        if (technique != DiffuseTechnique::off) {
+            steps(fo::bounce);
+            const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
+            snapshotBytes = diffuse.encode(list, *effectContext, localData, slot.upload, cloudsOnBounce(), bounceWork,
+                                           technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry);
+        }
         if (shadowDepth && !pageWork.empty()) {
             steps(fo::pages);
             const auto matrices = pageStage->GetGPUVirtualAddress() + render::shadows::MAX_BYTES;
             // Pages outlive this view. Cut masks with the original maps so a
             // monitor feed bound for one target never reaches the shared pool.
             const auto& maps = offscreen ? heap : active;
+            bindScene();
             if (offscreen)
                 bindTables(maps);
             const auto side = packet.shadowWords.front();
@@ -3368,32 +3445,13 @@ struct Pipeline::Impl {
             transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             if (offscreen)
-                bindTables(active);
+                given = Given::roots;
             rounds.leave();
         }
-        const auto rtv = [&](UINT i) {
-            return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
-        };
-        const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear, bool keepDepth = false) {
-            for (UINT i = id; i <= id + 1; ++i)
-                transition(list, *surface(*raster, i, offscreen).Get(), READ, DRAWING);
-            const auto first = rtv(id);
-            const auto z = offscreen && zslot == 0 ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv + zslot);
-            list.OMSetRenderTargets(2, &first, TRUE, &z);
-            constexpr float black[4]{};
-            list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
-            list.ClearRenderTargetView(rtv(id + 1), black, 0, nullptr);
-            if (!keepDepth)
-                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, zslot == 0 ? mixed.clear : 1.f, 0, 0,
-                                           nullptr);
-        };
-        const auto finish = [&](UINT id) {
-            for (UINT i = id; i <= id + 1; ++i)
-                transition(list, *surface(*raster, i, offscreen).Get(), DRAWING, READ);
-        };
         if (!rays) {
             const TimedPass pass(list, "Reflective shadow map");
             steps(fo::sun);
+            bindScene();
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
             detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
@@ -3403,11 +3461,10 @@ struct Pipeline::Impl {
             });
             finish(NORMALS);
         }
-        if (fog.ready() && !fogged)
-            fog.disable(outputSlot, fogWork);
         steps(fo::air);
         if (const auto* const above = airPlan.work.shelter) {
             // The map of what keeps rain away. Its draws are those of a shadow page.
+            bindScene();
             const bool drawn = falling.shelter(context, list, outputSlot, *above, frame.temporal.z, frame.eyeTime.w, &slot, [&](List&, GpuAddress constants) {
                 list.SetGraphicsRootConstantBufferView(FRAME, constants);
                 rounds.leave();
@@ -3419,7 +3476,7 @@ struct Pipeline::Impl {
             if (strike.base.w > 0)
                 falling.shade(context, list, outputSlot, detail::shadeHead(above->place, packet.camera.eye, strike.base, strike.foot), drawn, &slot);
             if (drawn || strike.base.w > 0)
-                bindScene();
+                given = Given::nothing;
         }
         if (states.fogVolume) {
             air.begin(context, list, airs, fogged, &slot);
@@ -3431,6 +3488,10 @@ struct Pipeline::Impl {
                 falling.share(context, list, outputSlot, air, airs, airPlan.work, opened ? &openSky.shares() : nullptr,
                               OpenSkyPass::EVERYWHERE, &slot);
             air.open(list);
+        }
+        if (fog.ready() && !fogged)
+            fog.disable(outputSlot, fogWork);
+        if (states.fogVolume) {
             if (fogged) {
                 steps(fo::fog);
                 fogVolume(list, passes::view::fogOf(packet, effects, frame, airView), slot.upload, outputSlot, offscreen, airPlan.clear, fogWork);
@@ -3438,29 +3499,20 @@ struct Pipeline::Impl {
             if (airPlan.clear)
                 openSky.farAir(list, air.buffer(), airs);
             air.close(list);
-            list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
+            if (fogged || airPlan.clear) // They brought their own heaps.
+                given = Given::nothing;
+            if (given != Given::nothing)
+                list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
         }
         if (smoke.any()) {
             const TimedPass pass(list, "Light on smoke");
             steps(fo::smokeLight);
             volumes.shine(context, list, smoke, gas);
+            given = Given::nothing;
         }
-        if (smoke.any() || fogged || airPlan.clear) // They brought their own heaps.
-            bindScene();
-        // `constants`: those of the view that the targets belong to.
-        const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
-            if (opened) {
-                openSky.draw(list, constants, samples, reverse, mirrored);
-                bindScene();
-            } else {
-                d3d12::EffectContext::Scene behind{list, DRAW, MATERIAL, active.gpu(skyMaps)};
-                sky.draw(behind, reverse);
-            }
-        };
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
-        viewport(list, packet.temporal.width, packet.temporal.height);
         if (picking) {
             const TimedPass pass(list, "Pick clusters");
             steps(fo::clusters);
@@ -3470,6 +3522,8 @@ struct Pipeline::Impl {
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             TimedPass nearest(list, "Depth");
             steps(fo::visibility);
+            bindScene();
+            viewport(list, packet.temporal.width, packet.temporal.height);
             list.OMSetRenderTargets(0, nullptr, FALSE, &z);
             list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
             depthFirst(opaqueDraws, true);
@@ -3485,18 +3539,16 @@ struct Pipeline::Impl {
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
             hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
         }, [&](bool missing) {
-            bindTables(active);
+            given = Given::roots;
             if (missing) {
                 const TimedPass pass(list, "Depth");
+                bindScene();
                 depthFirst(opaqueDraws, true);
             }
             cameraWork.stored(cameraInputs(), mx::Producer::visibility);
         });
         if (reflecting) {
             auto& kept = reflectionView(outputSlot);
-            const auto& previous = kept.trace.past;
-            auto cfg = trace.constants(previous, packet.camera, effects.screenReflections, {packet.temporal.width, packet.temporal.height},
-                                       kept.trace.before.levels, accumulate, wetted);
             const auto capture = [&](auto&, std::span<const unsigned> visible, mr::Capture how) {
                 const bool mirror = how == mr::Capture::mirrored, after = how == mr::Capture::behind;
                 // What the plane cuts must not leave its depth, or it hides the reflection behind it.
@@ -3518,24 +3570,21 @@ struct Pipeline::Impl {
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
                 });
             };
-            const bool mirrorActive = packet.mirror.index != UINT32_MAX;
             std::optional<detail::Constants> mirrored;
             if (mirrorActive) {
                 if (!kept.radiance)
                     throw std::logic_error("Missing reflection plane target");
-                detail::mirrorTrace(cfg, packet.mirror, frame,
-                                    effects.reflections);
-                mirrored = detail::mirrorConstants(frame, packet.mirror, previous.source, reflectionCut);
+                mirrored = detail::mirrorConstants(frame, packet.mirror, kept.trace.past.source, reflectionCut);
             }
             steps(fo::surfaces);
-            const auto given = [&](EffectContext::Block& block, const detail::Constants& values) {
+            const auto written = [&](EffectContext::Block& block, const detail::Constants& values) {
                 return effectContext->write(block, std::as_bytes(std::span(&values, 1)), false);
             };
             const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
             auto plain = frame;
             plain.occlusion.y = -1;
-            const auto ownCamera = given(kept.surfaces, plain);
-            const auto reflectedCamera = mirrored ? given(kept.mirrored, *mirrored) : EffectContext::Source{};
+            const auto ownCamera = written(kept.surfaces, plain);
+            reflectedCamera = mirrored ? written(kept.mirrored, *mirrored) : EffectContext::Source{};
             const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                 {.points = points, .split = true, .covers = mr::separateDepth(bool(states.paged), inspect, effects.jointFiltering)},
                 [&](mr::Target target, const auto& emit, const auto&) {
@@ -3544,15 +3593,16 @@ struct Pipeline::Impl {
                         viewport(list, packet.mirror.size.x, packet.mirror.size.y);
                         kept.begin(list, reverse);
                         emit(list);
-                        kept.end(list);
-                        return viewport(list, packet.temporal.width, packet.temporal.height);
+                        return kept.end(list);
                     }
                     const TimedPass pass(list, "Reflection surfaces");
+                    viewport(list, packet.temporal.width, packet.temporal.height);
                     start(HDR, 0, glm::vec4(0), cameraWork.hasDepth());
                     emit(list);
                     finish(HDR);
                 },
                 [&](auto&, mr::Target target) {
+                    bindScene();
                     list.SetGraphicsRootConstantBufferView(FRAME, at(target == mr::Target::mirror ? reflectedCamera : ownCamera));
                 },
                 [&](auto&, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthFirst(ids, true, false, ahead); }, capture,
@@ -3562,7 +3612,14 @@ struct Pipeline::Impl {
                 });
             if (made != mx::Producer::none)
                 cameraWork.stored(cameraInputs(), made);
+        }
+        if (reflecting) {
             steps(fo::reflections);
+            auto& kept = reflectionView(outputSlot);
+            auto cfg = trace.constants(kept.trace.past, packet.camera, effects.screenReflections, {packet.temporal.width, packet.temporal.height},
+                                       kept.trace.before.levels, accumulate, wetted);
+            if (mirrorActive)
+                detail::mirrorTrace(cfg, packet.mirror, frame, effects.reflections);
             {
                 // The picture before this one. FSR writes it only after the trace has read it.
                 constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -3578,22 +3635,13 @@ struct Pipeline::Impl {
             if (packet.mirror.moving)
                 transition(list, *kept.motion.Get(), DRAWING, READ);
             reflectReady = true;
-            list.SetGraphicsRootConstantBufferView(FRAME, base);
-            bindTables(active);
+            given = Given::nothing; // The capture had another camera.
         }
+        whole |= cameraWork.hasDepth() || (mr::separateDepth(early, inspect, effects.jointFiltering) &&
+                                           detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
+        bindScene();
+        viewport(list, packet.temporal.width, packet.temporal.height);
         start(HDR, 0, glm::vec4(0), cameraWork.hasDepth());
-        // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
-        const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
-        const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
-        const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
-        const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = cameraWork.hasDepth() || mixed.prepass || recovery.active() ||
-                           (mr::separateDepth(early, inspect, effects.jointFiltering) &&
-                            detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
-        const bool cutFirst = stock && cutsFirst && !inspect;
-        const std::optional<TransportStates::Sides> holes =
-            cutFirst ? std::optional(stock->shaded) : std::nullopt;
-        const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
         const auto drawDepth = [&] {
             const TimedPass pass(list, "Depth");
             steps(fo::depth);
@@ -3608,14 +3656,11 @@ struct Pipeline::Impl {
         if (contact || traced.any())
             timer.mark(list, StudioTimestamps::SHADE_START);
 #endif
-        const d3d12::EffectContext::Lent lentDepth{d3d12::EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-        const d3d12::EffectContext::Lent lentLight{{localData}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
         cameraWork.shade(contactBinding(), [&](const auto& work) {
             steps(fo::contacts);
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
             contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, lentDepth, lentLight, work);
+            given = Given::roots;
         });
         if (traced.any()) {
             const TimedPass pass(list, "Trees for shadow rays");
@@ -3628,6 +3673,7 @@ struct Pipeline::Impl {
             cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] {
                 rayShadows.record(context, list, outputSlot, flightIndex, depth, *localData.Get(), geometry, active, *rayBatch, rayPlan);
             });
+            given = Given::roots;
         }
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (contact || traced.any())
@@ -3649,41 +3695,20 @@ struct Pipeline::Impl {
                 lightPoints.record(*effectContext, recorder, outputSlot, samples, lentDepth, lentLight, constants,
                                    passes::lighting::draws(pointWork));
             });
+            given = Given::roots;
         }
-        const auto drawOcclusion = [&] {
-            auto lens = occlusion.pending().lens(frame, reverse, packet.lampMoved, pointsBegin,
-                                                  occlusion.pending().traced() && localData ? localData->GetDesc().Width : 0);
-#ifdef RAYSYNAPSE_EXPERIMENTAL_CONTACT_REUSE
-            if (occlusion.pending().traced()) {
-                // Only a completed probe pass fills the directional point rows. Traced contact
-                // never needs the horizon slice count. Reserve a negative value for this draw.
-                if (queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0 &&
-                    frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) &&
-                    packet.temporal.width < viewWidth && packet.temporal.height < viewHeight)
-                    lens.control.x = -1.f;
-            }
-#endif
-            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, both = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            const auto hits = queryContact ? diffuse.contactScene(geometry) : std::array<d3d12::Resource, 3>{};
-            const std::array<d3d12::EffectContext::Source, 3> trees{{{hits[0]}, {hits[1]}, {hits[2]}}};
-            d3d12::EffectContext::Recorder recorder(list, *effectContext);
-            occlusion.record(*effectContext, recorder, outputSlot,
-                             {.depth = lentDepth, .motion = {{surface(*raster, MOTION, offscreen)}, pixel, both}, .light = {{localData}, pixel, both},
-                              .clouds = {cloudsOnBounce ? cloudsOnBounce : localData.Get()}, .scene = std::span(trees).first(queryContact ? 3 : 0)}, lens);
-            list.SetDescriptorHeaps(1, heaps);
-        };
         if (mixed.ambient == mx::Occlusion::current) {
             steps(fo::ambient);
             cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
             // Keep the new field out of earlier passes, including the depth prepass.
             if (states.occlusionField) {
                 cameraField = occlusion.field(outputSlot)->resource->GetGPUVirtualAddress();
-                list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
+                if (given != Given::nothing)
+                    list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
             }
         }
         const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(), true);
-        if (opaqueDepth.sampled)
-            bindTables(active);
+        bindScene();
         pointsDrawn = atPoints.probes;
         lastPoints = atPoints;
         lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
@@ -3753,6 +3778,7 @@ struct Pipeline::Impl {
             [&] {
                 if (pictured)
                     drawSky(base, false);
+                bindScene();
             },
             [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background(list, DRAW, reverse); });
         solids.end();
@@ -3781,6 +3807,7 @@ struct Pipeline::Impl {
         auto maskPlan = passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
                                                packet.upscale.active == UpscaleActive::dlss);
         const auto resumeCamera = [&] {
+            given = Given::nothing;
             bindScene();
             bindCamera();
             viewport(list, packet.temporal.width, packet.temporal.height);
@@ -3793,8 +3820,7 @@ struct Pipeline::Impl {
             openSky.over(context, list,
                          {offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), {rtv(HDR), rtv(MOTION)}, base,
                           air.address(), samples, reverse}, &slot);
-            bindScene();
-            bindCamera();
+            resumeCamera();
         }
         VolumePass::Scene behind;
         const auto drawGas = [&](std::size_t begin, std::size_t end) {
@@ -4084,6 +4110,7 @@ struct Pipeline::Impl {
             // the unjittered foreground and its independent depth/motion.
             const TimedPass pass(list, "Thin foreground");
             mirrorMoves = false;
+            given = Given::nothing;
             bindScene();
             if (fsr) {
                 if (states.upscaleCameras) states.upscaleCameras->begin(false);
@@ -4148,6 +4175,7 @@ struct Pipeline::Impl {
                     *effectContext, recorder, outputSlot, packet.outline, {frame.temporal.z, frame.eyeTime.w},
                     {&feedback}, {.view = shown}, composition.target.scale,
                     [&](auto&, const d3d12::EffectContext::Source& page) {
+                        given = Given::nothing;
                         bindScene();
                         list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
                         rounds.leave(); // A shape shows through what hides its object.

@@ -132,7 +132,7 @@ test('cold, cut and renderer-reset frames cannot sample the previous reflection 
     assert.match(plan, /attempt.index = cut \? 0u : previous.frame/);
     assert.match(plan, /reflectionConstants\(previous.source, usable,/);
     assert.match(record, /reflectionHistoryValid = trace.usable/);
-    assert.match(record, /mirrorConstants\(frame, packet.mirror, previous.source, reflectionCut\)/);
+    assert.match(record, /mirrorConstants\(frame, packet.mirror, kept.trace.past.source, reflectionCut\)/);
     assert.match(record, /maskPlan.begin\(reflectionHistoryValid, opened && pictured,\s*\[&\] \{ upPart->reflectionMask\(list, base\)/);
     const mask = record.indexOf('upPart->reflectionMask('), opaque = record.indexOf('solids.end()');
     const snapshot = record.indexOf('upPart->snapshot('), compare = record.indexOf('upPart->composite(');
