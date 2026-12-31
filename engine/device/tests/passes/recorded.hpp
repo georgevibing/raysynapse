@@ -376,11 +376,13 @@ struct Recorded {
                 take.constants.assign(give.constants.begin() + std::ptrdiff_t(from.at), give.constants.begin() + std::ptrdiff_t(from.at + bytes));
             work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}});
         }
-        void load(Recorded&, const Buffer& to, std::span<const rhi::Piece<Recorded>> pieces) {
+        void load(Recorded& gpu, const Buffer& to, std::span<const rhi::Piece<Recorded>> pieces) {
             auto& take = world.items.at(to.id);
             world.require(!inside, "Pieces inside a scope");
             world.require(take.alive && take.buffer && !take.fed && take.back == Item::no, "Pieces go into another buffer that the graphics card writes");
             world.require(take.fresh(world.frame) && std::exchange(take.opened, world.frame) != world.frame && take.rests(), "Pieces go into a buffer that the frame has used");
+            if (gpu.unstaged && !--gpu.unstaged)
+                throw std::runtime_error("Allocation failed");
             Work next{.kernel = "load", .writes = {to.id}};
             for (const auto& piece : pieces) {
                 const auto size = world.fits(take, piece);
@@ -1135,6 +1137,7 @@ struct Recorded {
     rhi::Pending<Own> retired;
     int fills = 0, waits = 0, kernels = 0, requests = 0;
     int refuse = 0; // The first, second or a later buffer from now on finds no memory.
+    int unstaged = 0; // Likewise what a list loads into one. An adapter needs memory for that too.
     bool full = false; // There is no room for tables.
     std::uint64_t places = 0; // Of image descriptors in all tables that were made.
 

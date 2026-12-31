@@ -2266,7 +2266,7 @@ struct Pipeline::Impl final : MapScene {
         for (unsigned i = 1; i < po::viewSlots; ++i) {
             if (mapping.ready())
                 mapping.forget(*effectContext, i);
-            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy, camera.post);
+            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, picks, sceneCopy, camera.post);
             if (spareCamera)
                 spareCamera->post.release(i);
         }

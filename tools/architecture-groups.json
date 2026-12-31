@@ -76,7 +76,6 @@
     "tests": ["engine/device/clusters-tests.cpp", "engine/device/tests/passes/cluster-tests.cpp", "engine/device/vulkan/clusters-tests.cpp"],
     "review": "A new step in the walk or another way to reserve its memory.",
     "files": [
-      "d3d12/clusters.hpp",
       "vulkan/clusters.cpp"
     ]
   },

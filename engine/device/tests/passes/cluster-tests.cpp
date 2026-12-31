@@ -490,7 +490,6 @@ void growth() {
     // A frame that is lost took nothing with it: the next one clears and brings all of it again.
     for (unsigned i = 0; i < Recorded::flights; ++i)
         all.frame(2);
-    const auto told = picks.last(0);
     Picking other;
     require(other.reserve() == Fit::yes, "There is memory for the lists");
     other.collect(2);
@@ -517,13 +516,14 @@ void growth() {
     all.frame(1, 2);
     for (unsigned i = 0; i < Recorded::flights; ++i)
         all.frame(1);
+    const auto fills = gpu.fills;
     const auto alive = gpu.alive();
-    picks.release(gpu, 2);
+    picks.release(2);
     for (unsigned i = 0; i < Recorded::flights; ++i)
-        gpu.next();
-    require(gpu.alive() == alive - 6, "A view that went away keeps its counters");
+        all.frame(1);
+    require(gpu.fills == fills, "A view that goes away costs the others something");
     all.frame(1, 2);
-    (void)told;
+    require(gpu.fills > fills && gpu.alive() == alive, "A view that comes back binds what it let go of, or takes new memory");
 }
 
 // A card with too little memory: views go on without clusters, rest, and ask again.
@@ -566,6 +566,53 @@ void refusals() {
     const glm::uvec2 wide{3840, 2160};
     require(picks.reserve(gpu, farthest, 0, store, wide, 1000, 10) == Fit::yes && picks.missing(0) == Short::depth, "An older depth is enough to go on");
     require(picks.reserve(gpu, farthest, 1, store, wide, 1000, 10) == Fit::no && picks.missing(1) == Short::depth, "Another view has none");
+}
+
+// A frame that finds no memory for what it uploads is lost. The next ones rest and then draw all that it should have.
+void unsent() {
+    for (const bool answers : {true, false})
+        for (const int which : {1, 2})
+            for (const bool first : {true, false}) {
+                Picking all({.answers = answers});
+                auto& [gpu, picks, farthest, store, scene, instances, choices, lists, vp, work, objects, depth, looks, cut, blind] = all;
+                blind = true;
+                if (!first)
+                    all.frame(2);
+                require(all.reserve() == Fit::yes, "There is memory for the lists");
+                all.collect(2);
+                all.begin();
+                gpu.unstaged = which; // The objects, or what the turns begin with.
+                bool lost = false;
+                try {
+                    all.record();
+                } catch (const std::runtime_error&) {
+                    lost = true;
+                }
+                gpu.abandon();
+                require(lost && picks.isShort(), "A frame without its uploads went through");
+                unsigned views = 0;
+                while (all.reserve() != Fit::yes && ++views < 1000) { // Levels draw, and maybe pages come.
+                    picks.feed(gpu, store, 0);
+                    Recorded::Recorder recorder(gpu);
+                    picks.record(gpu, recorder, store, objects);
+                    recorder.done(), gpu.next(), picks.submitted(gpu, store);
+                }
+                require(views == passes::visibility::MemoryWait::pause && !picks.isShort(), "The views did not rest after a lost frame, or never draw again");
+                all.frame(2);
+                const std::string turn = "ccSRPGBIDr";
+                same(all.steps(), (first ? "lzl" : "ll") + turn + turn + turn, "The frame after a lost one");
+                all.frame(2);
+                same(all.steps(), "ll" + turn + turn + turn, "The frame after that");
+            }
+    // Whatever else loses a frame says nothing about memory, so the next one draws.
+    Picking all;
+    all.frame(1);
+    require(all.reserve() == Fit::yes, "There is memory for the lists");
+    all.collect(1);
+    all.begin();
+    all.gpu.abandon();
+    all.frame(1);
+    require(!all.picks.isShort() && all.picks.finished(0).empty(), "A frame that was never sent has no counters");
 }
 
 // A browser answers some frames later, and draws detail levels until then.
@@ -621,6 +668,7 @@ int main() try {
     rounds();
     growth();
     refusals();
+    unsent();
     answers();
     early();
     std::cout << "Cluster pages, turns, rounds, growth, lost frames and full cards passed\n";

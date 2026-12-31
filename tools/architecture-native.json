@@ -22,24 +22,6 @@
     "Capture::record": "CopyTextureRegion GetCopyableFootprints GetDesc",
     "Capture::save": "Commit*2 CreateEncoder CreateNewFrame CreateStream GetDesc Initialize*2 InitializeFromFilename SetPixelFormat SetSize WritePixels*2"
   },
-  "engine/device/d3d12/clusters.hpp": {
-    "ClusterPass::argumentBytes": "GetDesc",
-    "ClusterPass::begin": "CopyBufferRegion",
-    "ClusterPass::bind": "GetGPUVirtualAddress*5 SetComputeRootConstantBufferView SetComputeRootShaderResourceView*2 SetComputeRootSignature SetComputeRootUnorderedAccessView",
-    "ClusterPass::bytes": "GetDesc",
-    "ClusterPass::drawnAddress": "GetGPUVirtualAddress",
-    "ClusterPass::lend": "GetDesc GetGPUVirtualAddress",
-    "ClusterPass::pick": "CopyBufferRegion*2",
-    "ClusterPass::poolAddress": "GetGPUVirtualAddress",
-    "ClusterPass::prepare": "GetDesc*2",
-    "ClusterPass::record": "ExecuteIndirect SetPipelineState",
-    "ClusterPass::report": "CopyBufferRegion*2",
-    "ClusterPass::reserve": "GetDesc",
-    "ClusterPass::run": "Dispatch SetPipelineState",
-    "ClusterPass::treeAddress": "GetGPUVirtualAddress",
-    "ClusterPass::widen": "GetDesc",
-    "ClusterPass::wrote": "ResourceBarrier"
-  },
   "engine/device/d3d12/context.cpp": {
     "Context::Context": "As*2 CheckFeatureSupport*4 CreateCommandQueue CreateDXGIFactory2 CreateFence D3D12CreateDevice D3D12GetDebugInterface*2 EnableDebugLayer EnumAdapterByGpuPreference EnumWarpAdapter GetDesc1 GetTimestampFrequency Reset SetBreakOnSeverity*2 SetEnableGPUBasedValidation SetPageFaultEnablement",
     "Context::ahead": "Reset*2",
@@ -286,7 +268,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*6 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*15 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*6 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",

@@ -1,6 +1,6 @@
 #pragma once
 // Quality::virtualGeometry, the part both backends share: which meshes are on the graphics card, and the
-// lists of one frame. shaders/clusters.slang walks them. webgpu/clusters.hpp and d3d12/clusters.hpp hold the
+// lists of one frame. shaders/clusters.slang walks them. passes/clusters.hpp and vulkan/clusters.cpp hold the
 // buffers and record the passes.
 
 #include "../render/clusters.hpp"

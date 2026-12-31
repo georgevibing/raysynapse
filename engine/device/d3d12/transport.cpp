@@ -53,9 +53,8 @@
 #include "targets.hpp"
 #include "upscale-part.hpp"
 #include "upscale/transport-owner.hpp"
-#include "clusters.hpp"
+#include "../passes/clusters.hpp"
 #include "../passes/visibility.hpp"
-#include "../passes/cluster-walk.hpp"
 #include "ray-shadows.hpp"
 #include "lobes.hpp"
 #include "pictures.hpp"
@@ -1095,17 +1094,15 @@ struct Pipeline::Impl {
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
-    d3d12::ClusterPass picks;
+    passes::selection::ClusterPass<d3d12::EffectContext> picks;
     clusters::Current standing;
-    std::unique_ptr<clusters::Constants> clusterFrame;
     // The depth that both of them test against, and Quality::occlusionCulling.
     passes::visibility::DepthPyramid<d3d12::EffectContext> farthest;
     passes::visibility::HiddenObjects<d3d12::EffectContext> hiding;
-    d3d12::ComPtr<ID3D12CommandSignature> hidingDraws;
-    static constexpr passes::selection::Walk<d3d12::Pipeline> clusterWalk{};
+    d3d12::ComPtr<ID3D12CommandSignature> gatheredDraws; // The commands of both.
     std::string cullingReason;
-    // Neither asks for memory again in the frames after it found none, unless the scene changes.
-    passes::visibility::MemoryWait pickWait, hideWait;
+    // Culling asks for no memory in the frames after it found none, unless the scene changes. So do clusters by themselves.
+    passes::visibility::MemoryWait hideWait;
     std::vector<unsigned> own, stand;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastDiffuseTail = 0;
@@ -1311,17 +1308,16 @@ struct Pipeline::Impl {
                 clusterReason = obstacle;
             } else {
                 clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
-                clusterFrame = std::make_unique<clusters::Constants>();
-                picks.create(context, config.shaderDirectory);
+                picks.open({.paced = false}, po::viewSlots); // A second round costs next to nothing here.
+                picks.add(shared(), false);
             }
         }
         if (const auto* obstacle = detail::cullingObstacle(quality, scene, config.shaderDirectory))
             cullingReason = obstacle;
-        else {
+        else
             hiding.add(shared(), po::viewSlots, false);
-            hidingDraws = d3d12::indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
-        }
         if (picks.ready() || hiding.ready()) {
+            gatheredDraws = d3d12::indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
             farthest.add(shared(), po::viewSlots, 1, false);
             if (quality.sceneSamples == 4 || (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == 4))
                 farthest.add(shared(), po::viewSlots, 4, false);
@@ -1837,9 +1833,8 @@ struct Pipeline::Impl {
     SceneStorage edit(const render::SceneEdit& change) {
         using namespace d3d12;
         requireUsable();
-        pickWait.retry();
         hideWait.retry();
-        picks.edited();
+        picks.retry(farthest);
         if (rays || sets || bent)
             throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
                                    "Quality::materialMaps = false");
@@ -2134,12 +2129,13 @@ struct Pipeline::Impl {
         if (colour)
             colour->copy.release(0);
     }
-    // Room for the depth pyramid of a view. The test for hidden objects would hold on to a shorter one.
-    [[nodiscard]] rhi::Fit reservePyramid(unsigned slot, glm::uvec2 pixels) {
+    // Asks for room for the depth pyramid of a view. What tests against it would hold on to a shorter one.
+    template<class Ask>
+    [[nodiscard]] rhi::Fit reservePyramid(unsigned slot, Ask&& ask) {
         const auto* const old = farthest.has(slot) ? farthest.texels(slot).resource.Get() : nullptr;
-        const auto fit = farthest.reserve(shared(), slot, pixels);
+        const auto fit = ask();
         if (old && farthest.texels(slot).resource.Get() != old)
-            hiding.release(slot);
+            passes::released(slot, hiding, picks);
         return fit;
     }
     // At an edit boundary only. Do not overwrite descriptors or release a view
@@ -2435,7 +2431,7 @@ struct Pipeline::Impl {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             adaptive.release(i);
 #endif
-            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding);
+            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, picks);
             unbindResolve(i);
             if (colour)
                 colour->copy.release(i);
@@ -2709,7 +2705,6 @@ struct Pipeline::Impl {
         passes::lost(rays, diffuse, rayShadows.scene, volumes, falling);
         if (frame.opened)
             openSky.lost();
-        picks.lost(frame.view, frame.flight);
         if (frame.view)
             views->failed = false; // Nothing of it was sent.
     }
@@ -3003,21 +2998,20 @@ struct Pipeline::Impl {
             bends.prepare(shared(), outputSlot, packet.bend, skin.offset(), geometry.vertices->GetDesc().Width);
         if (hiding.ready())
             hiding.collect(shared(), outputSlot);
-        if (feed) {
-            auto& looks = clusterFrame->views;
-            passes::visibility::views(looks, frame.vp, pixels, packet.changes, [&] { return packet.shadowWords.front(); });
-            pickWait.refuse(); // Unless this returns.
-            picks.prepare(context, shared(), outputSlot, flightIndex, *feed, packet.picked, looks, pixels, clusterWalk);
-            pickWait.retry();
-        }
-        if (culling && !(reservePyramid(outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
+        const bool looks = (picking || culling) &&
+                           reservePyramid(outputSlot, [&] { return farthest.reserve(shared(), outputSlot, pixels); }) == rhi::Fit::yes;
+        if (culling && !(looks && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
             hideWait.refuse(packet.hidden); // Every object draws.
             culling = false;
         }
         if (picking || culling)
-            seen = farthest.begin(shared(), outputSlot, pixels, reverse, frame.vp, packet.view.reset);
+            seen = farthest.begin(shared(), outputSlot, pixels, reverse, frame.vp, packet.view.reset, looks);
         if (culling)
             hiding.begin(shared(), outputSlot, packet.hidden, frame.vp, pixels, reverse, seen);
+        if (picking)
+            picks.begin(shared(), *packet.store, farthest, {outputSlot, packet.picked, frame.vp, pixels, samples, reverse, seen, 0, looks});
+        else if (feed)
+            picks.feed(shared(), *feed, outputSlot);
         const bool upscaleForeground = fsr && widths;
         const auto foreground = [&] {
             return passes::temporal::Feedback::foreground(frame, viewWidth, viewHeight,
@@ -3069,9 +3063,8 @@ struct Pipeline::Impl {
             farthest.keep(recorder, outputSlot);
         }
         if (feed) {
-            pickWait.refuse(); // Without memory for the copies this frame is lost, and the next ones rest.
-            picks.begin(list, shared(), outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.texels(outputSlot).resource->GetGPUVirtualAddress() : 0);
-            pickWait.retry();
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            picks.record(*effectContext, recorder, *feed, {slot.upload, DXGI_FORMAT_UNKNOWN, instances - base});
         }
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .slot = d3d12::Geometry::NUMBERS,
@@ -3081,10 +3074,12 @@ struct Pipeline::Impl {
             const UINT size = 4 * packet.hidden.places();
             drawSources.expected = {listed.resource->GetGPUVirtualAddress() + listed.offset, size, 4};
             drawSources.counted = {objects.resource->GetGPUVirtualAddress(), size, 4};
-            drawSources.tested = {hidingDraws.Get(), commands.resource.Get()};
+            drawSources.tested = {gatheredDraws.Get(), commands.resource.Get()};
         }
-        if (picking)
-            picks.lend(drawSources);
+        if (picking) {
+            drawSources.collected = {picks.indices.buffer().resource->GetGPUVirtualAddress(), UINT(picks.indices.bytes()), DXGI_FORMAT_R32_UINT};
+            drawSources.gathered = {gatheredDraws.Get(), picks.args.buffer().resource.Get()};
+        }
         const auto setPoints = [&](UINT value) {
             drawSources.flags = value;
             list.SetGraphicsRoot32BitConstant(DRAW, value, 2);
@@ -3093,7 +3088,7 @@ struct Pipeline::Impl {
             drawSources.flags = 0;
             list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
         };
-        const passes::visibility::Recovery recovery{picking && picks.again(outputSlot, flightIndex), culling};
+        const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(standing, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
         // Any buffer serves while the field is off: the shader reads it only with a strength.
         D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
@@ -3153,9 +3148,9 @@ struct Pipeline::Impl {
                 if (states.fogVolume)
                     list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
                 if (picking) {
-                    list.SetGraphicsRootShaderResourceView(states.clusterRoot, picks.drawnAddress());
-                    list.SetGraphicsRootShaderResourceView(states.clusterRoot + 1, picks.poolAddress());
-                    list.SetGraphicsRootShaderResourceView(states.clusterRoot + 2, picks.treeAddress());
+                    const std::array corners{&picks.drawn, &picks.pool.pages, &picks.pool.tree};
+                    for (UINT i = 0; i < corners.size(); ++i)
+                        list.SetGraphicsRootShaderResourceView(states.clusterRoot + i, corners[i]->buffer().resource->GetGPUVirtualAddress());
                 }
                 geometry.bind(list);
             }
@@ -3167,7 +3162,7 @@ struct Pipeline::Impl {
         const std::span<const render::Draw> triangles = packet.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : packet.ranges;
         auto* const tested = culling ? &packet.hidden : nullptr;
         const passes::GatheredDraws gathered{standing, unsigned(packet.picked.parts[clusters::PICTURE].bins.size()),
-                                             picking ? picks.argumentBytes() : 0, own, stand};
+                                             picking ? picks.args.bytes() : 0, own, stand};
         const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
         const auto drawWith = [&](const d3d12::Descriptors& maps, std::span<const unsigned> ids, const TransportStates::Sides& pipelines,
                                   FrameStats::Pass* counts = nullptr, std::span<const render::Draw> ranges = {}) {
@@ -3487,8 +3482,8 @@ struct Pipeline::Impl {
                     });
                 };
                 pageWork.turns(picking ? &packet.picked : nullptr, [&](unsigned turn) {
-                    const TimedPass pass(list, "Pick clusters for shadows");
-                    picks.pick(list, outputSlot, flightIndex, turn, instances, clusterWalk);
+                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
+                    picks.pick(*effectContext, recorder, turn);
                 }, [&](const auto& pages) {
                     pages.record(render, [&](const auto& batch) { copyPages(list, batch); });
                 });
@@ -3569,8 +3564,8 @@ struct Pipeline::Impl {
 #endif
                 break;
             case fo::clusters: {
-                const TimedPass pass(list, "Pick clusters");
-                picks.pick(list, outputSlot, flightIndex, clusters::PICTURE, instances, clusterWalk);
+                d3d12::EffectContext::Recorder recorder(list, *effectContext);
+                picks.pick(*effectContext, recorder, clusters::PICTURE);
                 break;
             }
             case fo::visibility:
@@ -3588,8 +3583,8 @@ struct Pipeline::Impl {
                     farthest.record(*effectContext, recorder, outputSlot, samples,
                                     {d3d12::EffectContext::depth(image), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE});
                 }, [&] {
-                    const TimedPass pass(list, "Pick clusters again");
-                    picks.pickAgain(list, outputSlot, flightIndex, instances, clusterWalk);
+                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
+                    picks.pickAgain(*effectContext, recorder);
                 }, [&] {
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
@@ -4258,7 +4253,7 @@ struct Pipeline::Impl {
             }
             timed.sent(slot.serial);
             if (feed)
-                picks.committed(shared(), outputSlot, flightIndex, *feed);
+                picks.submitted(*effectContext, *feed);
             lightBuffer.submitted(*effectContext);
             diffuse.submitted(technique, slot.serial, deformed);
             rayShadows.scene.submitted(context, slot.serial);
@@ -4688,20 +4683,16 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
     return impl_->terrainLayers.paint(slot, {column, row, columns, rows}, rgba);
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
-std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }
+std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return impl_->picks.finished(slot); }
 const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early) {
     auto& my = *impl_;
-    if (const auto* const wait = my.pickWait.next(clusters::SHORT))
-        return wait;
-    my.farthest.retry();
-    if ((early || my.reservePyramid(slot, pixels) == rhi::Fit::yes) && my.picks.reserve(my.context, my.shared(), *my.clusterStore, pixels, detail, objects, early))
-        return nullptr;
-    my.pickWait.refuse();
-    return clusters::SHORT;
+    const auto fit = my.reservePyramid(slot, [&] { return my.picks.reserve(my.shared(), my.farthest, slot, *my.clusterStore, pixels, detail, objects, early); });
+    geometryStale |= my.picks.widened();
+    return fit == rhi::Fit::yes ? nullptr : clusters::SHORT;
 }
 bool Pipeline::geometryBegun() const { return impl_->picks.begun(); }
-const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
-unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) { return impl_->picks.holds(impl_->context, objects, share); }
+const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.room(); }
+unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) { return impl_->picks.holds(impl_->shared(), objects, share); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits(unsigned) {
     if (const auto* const wait = impl_->hideWait.next())

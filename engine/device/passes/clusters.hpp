@@ -185,7 +185,7 @@ class ClusterPass {
     // Once for each frame of a view that draws from clusters, before it records: takes what an earlier one found, chooses the pages
     // that come and how each turn begins.
     void begin(Gpu& gpu, clusters::Store& store, const visibility::DepthPyramid<Gpu>& farthest, const ClusterFrame& frame) {
-        denied = Short::lists; // Unless this returns. Without memory for what it uploads the frame is lost, and the views rest.
+        const auto before = std::exchange(denied, Short::lists); // Unless this returns. A frame without memory for it is lost, and the views rest.
         const auto& lists = frame.lists;
         auto& eye = eyes.at(frame.view);
         collect(gpu, store, frame.view);
@@ -242,7 +242,7 @@ class ClusterPass {
         if (QUEUES + queues.size() > waiting.bytes()) // holds() keeps every turn below its share.
             throw std::logic_error("The first queues of a frame are longer than their buffer");
         now.farthest = gpu.source(farthest.texels(frame.view));
-        denied = Short::none;
+        denied = before;
     }
     // Instead, for a frame that draws nothing from clusters but brings pages in for later ones.
     void feed(Gpu& gpu, clusters::Store& store, unsigned view) {
@@ -252,7 +252,7 @@ class ClusterPass {
     }
     // As soon as the frame records: the pages that come, and what each turn begins with. `instances` are those of the scene.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const clusters::Store& store, const typename Gpu::Source& instances) {
-        denied = Short::lists; // As in begin().
+        const auto before = std::exchange(denied, Short::lists); // As in begin(). It needs memory for what it uploads.
         pool.record(gpu, recorder, store, now.lists);
         if (now.lists) {
             now.instances = instances;
@@ -271,7 +271,7 @@ class ClusterPass {
                 recorder.load(gpu, counters.buffer(), std::array{rhi::Piece<Gpu>{.size = ASKS + now.asks, .pack = rhi::Pack::rows(4, none)}});
             }
         }
-        denied = Short::none;
+        denied = before;
     }
     // Picks what a turn draws. The draws of the turn before must be recorded already. The picture is the last one.
     void pick(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned turn) {
@@ -317,12 +317,8 @@ class ClusterPass {
         }
         now = {};
     }
-    // A view goes away. Submitted work must not read what it bound.
-    void release(Gpu& gpu, unsigned view) {
-        auto& eye = eyes.at(view);
-        for (auto& back : eye.results)
-            back.counts.release(gpu);
-        eye = {};
+    // Lets go of what a view bound: it goes away, or gets another depth pyramid. Its counters stay for the next one.
+    void release(unsigned view) {
         for (auto* tables : {&walks, &plans, &writes})
             tables->release(view);
     }
