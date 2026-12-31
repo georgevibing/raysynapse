@@ -14,6 +14,7 @@
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
+#include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -34,7 +35,6 @@
 #include "outline.hpp"
 #include "debug-draw.hpp"
 #include "output.hpp"
-#include "fog.hpp"
 #include "volumes.hpp"
 #include "air.hpp"
 #include "open-sky.hpp"
@@ -1230,7 +1230,7 @@ struct Pipeline::Impl {
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads what the
     // fog and the open sky put into `air`, or a header that says off.
     d3d12::AirVolume air;
-    d3d12::FogPass fog;
+    passes::fog::VolumePass<d3d12::EffectContext> fog;
     d3d12::VolumePass volumes; // Quality::volumes.
     detail::VolumeFrame smoke; // What it does for the view being recorded.
     passes::sky::PicturePass<d3d12::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
@@ -1587,8 +1587,8 @@ struct Pipeline::Impl {
         if (primary.states.fogVolume)
             air.create(context);
         if (quality.fogTile)
-            fog.create(context, config.shaderDirectory, d3d12::airPrefix(quality), quality.shadowPages != 0, *primary.states.mesh.Get(),
-                       quality.sceneSamples, quality.fogTile, quality.fogSlices);
+            fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, d3d12::OutputPass::SLOTS, d3d12::airPrefix(quality),
+                       quality.shadowPages != 0, quality.fogTile, quality.fogSlices);
         if (quality.weather) {
             if (quality.environment)
                 skyAround = detail::environmentLobes(*quality.environment);
@@ -2669,35 +2669,33 @@ struct Pipeline::Impl {
         return &target;
     }
 
-    // Light and integrate the view's fog. Before the scene pass, with its heap bound.
-    void fogVolume(d3d12::List& list, const Packet& packet, const Effects& effects, const passes::weather::Camera& airPlan,
-                   const detail::Constants& frame, const d3d12::Descriptors& active, D3D12_GPU_VIRTUAL_ADDRESS base, UINT slot,
-                   glm::uvec2 size, d3d12::TargetView* offscreen, std::uint32_t parts, passes::fog::Pending& pending) {
+    // Light and integrate the fog of a view. Takes the heap and the compute root signature.
+    void fogVolume(d3d12::List& list, const passes::fog::Wanted& wanted, const d3d12::Resource& frame, UINT slot, d3d12::TargetView* offscreen,
+                   bool skyLit, passes::fog::Pending& pending) {
         using namespace d3d12;
-        FogPass::Inputs in;
-        in.frame = base;
-        in.lights = localData->GetGPUVirtualAddress();
-        in.sunMap = active.gpu(raster->srv + NORMALS);
-        in.textures = {surface(*raster, NORMALS, offscreen).Get(), localData.Get()};
+        using Lent = EffectContext::Lent;
+        const auto read = [](EffectContext::Source source) {
+            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            return Lent{std::move(source), pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+        };
+        const auto room = [&](UINT64 offset) {
+            constexpr auto open = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            return Lent{{&air.buffer(), DXGI_FORMAT_UNKNOWN, offset}, open, open};
+        };
+        decltype(fog)::Loans loans{.frame = {frame},
+                                   .lights = read({localData}), .normals = read({surface(*raster, NORMALS, offscreen)}),
+                                   .volume = room(0), .samples = room(detail::fogSampleOffset)};
         if (shadowDepth) {
-            in.pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
-            in.pageAtlas = active.gpu(RESERVED + 1);
-            in.textures.push_back(shadowDepth.Get());
+            loans.pageTable = {localData, DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
+            loans.pageDepth = read(EffectContext::depth(*shadowDepth.Get()));
         }
-        in.owner = offscreen ? static_cast<const void*>(&offscreen->flights[offscreen->cursor])
-                             : static_cast<const void*>(&slots[cursor]);
-        in.ambient = airPlan.ambient;
-        in.gain = frame.reserved[1].x;
-        in.cut = passes::view::History::cutsFog(packet.effectCut);
-        in.volume = &air.buffer();
-        in.parts = parts;
-        if (airPlan.clear) {
-            in.around = &openSky.shares();
-            in.aroundAt = OpenSkyPass::FOG;
+        if (skyLit) {
+            constexpr auto copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            loans.sky = Lent{{&openSky.shares()}, copy, copy};
+            loans.skyAt = OpenSkyPass::FOG;
         }
-        if (airPlan.work.misty)
-            in.weather = airPlan.work.medium.air;
-        fog.record(context, list, slot, effects.fog, packet.camera, size, in, pending);
+        EffectContext::Recorder recorder(list, *effectContext);
+        fog.record(recorder, fog.prepare(*effectContext, slot, wanted, loans, pending), loans);
     }
 
     // A frame until the graphics card has it. One that ends before, for example because there is no memory for something
@@ -3555,9 +3553,8 @@ struct Pipeline::Impl {
                               OpenSkyPass::EVERYWHERE, &slot);
             air.open(list);
             if (fogged) {
-                const TimedPass pass(list, "Fog");
                 steps(fo::fog);
-                fogVolume(list, packet, effects, airPlan, frame, active, base, outputSlot, pixels, offscreen, airs.bits, fogWork);
+                fogVolume(list, passes::view::fogOf(packet, effects, frame, airView), slot.upload, outputSlot, offscreen, airPlan.clear, fogWork);
             }
             if (airPlan.clear)
                 openSky.farAir(context, list, air.buffer(), airs, &slot);
@@ -3570,7 +3567,7 @@ struct Pipeline::Impl {
             volumes.shine(context, list, smoke, gas);
             rebind();
         }
-        if (airPlan.clear) // The far air brought its own heap.
+        if (fogged || airPlan.clear) // They brought their own heaps.
             rebind();
         // `constants`: those of the view that the targets belong to.
         const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
@@ -3913,7 +3910,7 @@ struct Pipeline::Impl {
         if (pictured)
             drawSky(base, false);
         if (fogged) // The background has no surface to carry the fog in front of it.
-            fog.background(list, DRAW, reverse);
+            fog.background({list, DRAW, MATERIAL}, reverse);
         else if (misty)
             falling.background(list, DRAW, reverse);
         solids.end();

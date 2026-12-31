@@ -35,6 +35,18 @@ struct Inputs {
     std::uint32_t parts;
 };
 
+// What the plan of a view asks of its fog.
+struct Wanted {
+    const Fog& medium;
+    const render::Perspective& camera;
+    glm::uvec2 size;
+    float gain;
+    bool cut;
+    glm::vec3 ambient;
+    std::uint32_t parts;             // That lie behind the froxels, AirTable::bits.
+    detail::WeatherAirFrame weather; // Joins the fog where its last value is above zero.
+};
+
 struct Plan {
     glm::uvec3 grid;
     detail::FogBasis basis;

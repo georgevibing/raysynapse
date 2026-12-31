@@ -13,6 +13,9 @@ class Pages {
     Pages(Context&, const Config&, const Quality&, const Geometry&);
     ~Pages();
     void bind(VkDescriptorSet, unsigned flight = 0) const;
+    // For the tables of effects: the page table, then all layers of the depth and the number of their image.
+    [[nodiscard]] const Buffer& table(unsigned flight) const;
+    [[nodiscard]] std::pair<VkImageView, std::uint64_t> layers() const;
     void rebind(const Geometry&) noexcept;
     void rebind(const Buffer& instances, unsigned flight) noexcept;
     void prepare(std::span<const uint32_t>, std::span<const render::shadows::Update>, unsigned flight = 0);

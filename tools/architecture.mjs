@@ -64,6 +64,7 @@ const owners = new Map([
   ['engine/device/passes/contact-shadows.hpp', 'Contact shadows'],
   ['engine/device/passes/upscale-bridge.hpp', 'Upscaling inputs'],
   ['engine/device/passes/fog.hpp', 'Fog'],
+  ['engine/device/passes/fog-volume.hpp', 'Fog'],
   ['engine/device/passes/weather.hpp', 'Weather'],
 ]);
 const device = 'engine/device/';

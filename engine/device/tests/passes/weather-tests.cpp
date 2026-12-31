@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "../../passes/fog.hpp"
+#include "../../passes/fog-volume.hpp"
 #include "../../passes/weather.hpp"
 #include "../../pipeline.hpp"
 #include "recorded.hpp"
@@ -464,6 +464,108 @@ void lentScratch() {
     refuse("A resource was returned in another state", true, false);
 }
 
+// The fog of one view as an adapter records it. The sky, the pages and the room for samples are on loan where a view has them.
+struct FogView {
+    using Recorded = engine::gpu::test::Recorded;
+    using Fog = fog::VolumePass<Recorded>;
+    enum Loan { frame = -9, lights, normals, table, atlas, air, room, sky };
+    Recorded gpu;
+    Fog pass;
+    Recorded::Recorder recorder{gpu};
+    Fog::Loans loans{.frame = {frame}, .lights = {{lights}}, .normals = {{normals}}, .volume = {{air}, true}};
+    engine::gpu::Fog medium{.extinction = .1f, .distance = 30};
+    engine::render::Perspective camera{};
+
+    explicit FogView(bool pages = false, bool lent = false, bool lit = false) {
+        pass.create(gpu, {4}, 3, lent ? "sky-" : "", pages, 8, 16);
+        check(gpu.kernels == 4, "the programs of the fog");
+        if (pages)
+            loans.pageTable = {table}, loans.pageDepth = {{atlas, engine::gpu::rhi::Shape::layers}};
+        if (lent)
+            loans.samples = Recorded::Lent{{room}, true};
+        if (lit)
+            loans.sky = Recorded::Lent{{sky}}, loans.skyAt = 80;
+    }
+    // Returns the programs in their order.
+    std::string draw(unsigned view, glm::uvec2 size, bool cut = false, bool submitted = true) {
+        const auto first = recorder.work.size();
+        fog::Pending pending;
+        const fog::Wanted wanted{medium, camera, size, 2, cut, glm::vec3(.5f), 0, {}};
+        pass.record(recorder, pass.prepare(gpu, view, wanted, loans, pending), loans);
+        recorder.done();
+        if (submitted)
+            pending.submitted();
+        gpu.next();
+        std::string steps;
+        for (auto i = first; i < recorder.work.size(); ++i)
+            steps += (steps.empty() ? "" : " ") + recorder.work[i].kernel;
+        return steps;
+    }
+    [[nodiscard]] detail::FogFrame constants() const { return recorder.work.back().block<detail::FogFrame>(); }
+};
+
+void sharedFog() {
+    constexpr glm::uvec2 size{64, 32};
+    FogView window;
+    constexpr auto plain = "fog-inject fog-integrate", blended = "fog-inject fog-temporal fog-integrate";
+    check(window.gpu.alive() == 0, "fog that never ran holds memory");
+    check(window.draw(0, size) == plain, "the first frame has no history");
+    const auto scratch = window.gpu.alive();
+    check(window.draw(0, size) == blended && window.gpu.alive() == scratch + 2, "a steady view keeps a pair");
+    check(window.constants().temporal.w == 0 && window.constants().ambient == glm::vec4(.5f, .5f, .5f, 1), "a new pair has nothing to blend");
+    check(window.draw(0, size) == blended && window.constants().temporal.w > 0, "the third frame blends");
+    // Each frame reads what the one before wrote, and the volume takes the blended medium.
+    const auto step = [&](unsigned back) { return window.recorder.work[window.recorder.work.size() - back]; };
+    const auto written = step(2).writes.at(0);
+    check(step(1).reads.at(1) == written && step(1).writes == std::vector<int>{FogView::air}, "the volume takes the blended medium");
+    (void)window.draw(0, size);
+    check(step(2).reads.at(1) == written && step(2).writes.at(0) != written, "the history is the frame before");
+    // A steady view binds nothing again and allocates nothing.
+    for (unsigned k = 0; k < 6; ++k)
+        (void)window.draw(0, size);
+    const auto fills = window.gpu.fills;
+    const auto alive = window.gpu.alive();
+    for (unsigned k = 0; k < 6; ++k)
+        (void)window.draw(0, size);
+    check(window.gpu.fills == fills && window.gpu.alive() == alive && window.gpu.waits == 0, "a steady view fills tables, allocates or waits");
+    // A frame that never reached the graphics card does not count.
+    const auto before = window.constants().temporal;
+    (void)window.draw(0, size, false, false);
+    const auto lost = window.constants().temporal;
+    (void)window.draw(0, size);
+    check(window.constants().temporal == lost && lost != before, "an abandoned frame moved the sequence on");
+    check(window.draw(0, size, true) == blended && window.constants().temporal.w == 0, "a cut blended the old medium");
+    // Another view has its own history. A smaller size gives the pair back after a wait, and a larger one makes room.
+    check(window.draw(1, size) == plain && window.gpu.waits == 0, "a render target took the fog of the window");
+    check(window.draw(0, {32, 32}) == plain && window.gpu.waits == 1 && window.gpu.alive() == alive - 2 + 3, "a new size kept the old pair");
+    check(window.draw(0, {128, 64}) == plain && window.gpu.waits == 2, "a larger view wrote beyond the samples");
+    // Off records nothing. The next frame starts again.
+    fog::Pending off;
+    const auto recorded = window.recorder.work.size();
+    window.pass.disable(1, off);
+    off.submitted();
+    check(window.recorder.work.size() == recorded, "fog that is off recorded work");
+    window.gpu.idle();
+    window.pass.release(1);
+    window.pass.release(0);
+    check(window.gpu.alive() == 1, "a view that is gone holds memory");
+
+    // Where the caller lends room for the samples, a pair needs no scratch and takes that of the first frame.
+    FogView sky(true, true, true);
+    check(sky.draw(0, size) == "patch sky-fog-pages-inject sky-fog-integrate", "the light of the sky comes first");
+    const auto single = sky.gpu.alive();
+    check(sky.draw(0, size) == "patch sky-fog-pages-inject sky-fog-temporal sky-fog-integrate" && sky.gpu.alive() == single + 1, "the scratch became history");
+    const auto& work = sky.recorder.work;
+    check(work[work.size() - 3].writes == std::vector<int>{FogView::room, FogView::air} && work[work.size() - 2].reads.at(2) == FogView::room, "the samples lie in the air");
+    check(sky.draw(0, size) == "patch sky-fog-pages-inject sky-fog-temporal sky-fog-integrate" && sky.gpu.waits == 0, "a lent room had to wait");
+    try {
+        window.pass.validate({4096, 4096}, 1 << 20, "Vulkan");
+        check(false, "a volume beyond one binding passed");
+    } catch (const std::invalid_argument& issue) {
+        check(std::string_view(issue.what()).contains("exceed the Vulkan storage buffer limit"), "the reason names the limit");
+    }
+}
+
 } // namespace
 
 // Fog and smoke without a weather plan, as Vulkan has them, scatter the same light as the plan's own.
@@ -480,6 +582,7 @@ int main() {
         sharedConstants();
         shadowReader();
         lentScratch();
+        sharedFog();
         history();
         abandonedFog();
         abandonedAtmosphere();

@@ -3,6 +3,7 @@
 #include "lighting.hpp"
 #include "mixed.hpp"
 #include "occlusion.hpp"
+#include "view-constants.hpp"
 #include "volume.hpp"
 #include "weather.hpp"
 
@@ -103,6 +104,13 @@ template<class Packet, class Effects, class Constants>
          .lightning = sky.lightning, .gain = frame.reserved[1].x, .scale = effects.environmentScale,
          .skyScale = frame.reserved[0].w}, around);
     return {camera, camera.layout(camera.fogged ? froxels : 0, sky.cloudy)};
+}
+// What the fog of a view with air shows. It refers to the packet and the settings.
+template<class Packet, class Effects, class Constants>
+[[nodiscard]] fog::Wanted fogOf(const Packet& packet, const Effects& effects, const Constants& frame, const Air& air) {
+    return {effects.fog, packet.camera, {packet.temporal.width, packet.temporal.height}, frame.reserved[1].x,
+            History::cutsFog(packet.effectCut), air.camera.ambient, air.table.bits,
+            air.camera.work.misty ? air.camera.work.medium.air : detail::WeatherAirFrame{}};
 }
 // Moves the smoke on to this view. `reserve` makes room for its cells, so call this after what cannot do without memory.
 // When it refuses, the view draws without smoke and a later one tries fewer cells.

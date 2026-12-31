@@ -266,6 +266,8 @@ void Pages::bind(VkDescriptorSet set, unsigned flight) const {
     bindSampler(p.device, set, 9, p.compare);
     bindSampler(p.device, set, 10, p.nearest);
 }
+const Buffer& Pages::table(unsigned flight) const { return state->tables[flight]; }
+std::pair<VkImageView, std::uint64_t> Pages::layers() const { return {state->array, state->active.serial}; }
 void Pages::rebind(const Geometry& geometry) noexcept {
     rebind(geometry.instances, 0);
 }

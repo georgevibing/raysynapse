@@ -65,9 +65,9 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     }
     // The effects of the view in one list, each once.
     const listed = accept.match(/passes::submitted\(serial, ([^;]+)\);/)?.[1].split(/,\s*/) ?? [];
-    assert.deepEqual(listed, ['upscale', 'p.trace', 'p.rays', 'overlay', 'camera.medium', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
+    assert.deepEqual(listed, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
       'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'test', 'picks', 'p.diffuse', 'camera.reflection']);
-    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|medium|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|test|picks|p\.diffuse|camera\.reflection)(?:->|\.)submitted\(/,
+    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|fogWork|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|test|picks|p\.diffuse|camera\.reflection)(?:->|\.)submitted\(/,
       'An effect of the list is published twice');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),
@@ -116,17 +116,17 @@ test('WebGPU camera and surface retries submit a prefix without changing the per
 });
 
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
-  const scene = [...record.matchAll(/\b(gasWork\.submitted|fogWork\.submitted|weatherRecording\.submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.encode|lastPass->draw|ScenePass::submit)\s*\(/g)]
+  const scene = [...record.matchAll(/\b(gasWork\.submitted|fogWork\.submitted|weatherRecording\.submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
     .map(match => match[1]);
   assert.deepEqual(scene.slice(0, 5), ['gasWork.submitted', 'fogWork.submitted', 'weatherRecording.submitted', 'queue.Submit', 'submittedScene']);
   const gas = scene.indexOf('volumes.step');
-  const fog = scene.indexOf('fog.encode');
+  const fog = scene.indexOf('fog.record');
   assert.ok(scene.indexOf('sendUnseen') < gas && gas < fog && fog < scene.lastIndexOf('sendUnseen'),
     'Exercise a wait both before simulation and after the medium is encoded');
   assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene']);
   assert.equal(scene.filter(step => step === 'submittedScene').length, 2);
   assert.match(record, /volumes\.step\([^;]+,\s*gasWork\);/);
-  assert.match(record, /fog\.encode\([^;]+,\s*fogWork\);/);
+  assert.match(record, /fog\.record\([^;]+,\s*fogWork\), loans\);/);
 });
 
 test('WebGPU commits the field and the reserved snapshot exactly once after full submission', () => {

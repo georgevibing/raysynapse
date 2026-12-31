@@ -37,7 +37,7 @@ if(ENGINE_VULKAN)
         vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp vulkan/focus.cpp
         vulkan/deform.cpp vulkan/occlusion.cpp vulkan/debug-draw.cpp vulkan/outline.cpp vulkan/diffuse.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp vulkan/visibility.cpp
-        vulkan/fog-pass.cpp vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
+        vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/field.cpp vulkan/particles.cpp
         vulkan/weather-pass.cpp vulkan/weather-drops.cpp
         vulkan/open-sky.cpp vulkan/cloud-layer.cpp vulkan/sky-graph.cpp

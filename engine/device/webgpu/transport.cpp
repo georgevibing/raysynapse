@@ -15,6 +15,7 @@
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
+#include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -40,7 +41,6 @@
 #include "outline.hpp"
 #include "debug-draw.hpp"
 #include "output.hpp"
-#include "fog.hpp"
 #include "volumes.hpp"
 #include "air.hpp"
 #include "parts.hpp"
@@ -494,7 +494,8 @@ struct Pipeline::Impl final : MapScene {
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: what the fog and the open sky put there, or a header that says off.
     webgpu::AirVolume air;
-    webgpu::FogPass fog;
+    passes::fog::VolumePass<webgpu::EffectContext> fog;
+    std::uint64_t storageLimit = 0; // Of one binding.
     webgpu::VolumePass volumes; // Quality::volumes.
     detail::VolumeFrame smoke;  // What it does for the view being recorded.
     passes::sky::PicturePass<webgpu::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
@@ -961,14 +962,14 @@ struct Pipeline::Impl final : MapScene {
             }
             if (!atmosphere.view)
                 air.create(gpu);
-            if (quality.fogTile)
-                fog.create(gpu,
-                           {shader(cfg.shaderDirectory, quality.shadowPages ? "fog-pages-inject" : "fog-inject"),
-                            shader(cfg.shaderDirectory, "fog-temporal"), shader(cfg.shaderDirectory, "fog-integrate"),
-                            shader(cfg.shaderDirectory, "fog-sky-vs"),
-                            shader(cfg.shaderDirectory, "fog-sky-ps")},
-                           sceneLayout, quality.shadowPages != 0, quality.sceneSamples, quality.fogTile,
-                           quality.fogSlices);
+            if (quality.fogTile) {
+                wgpu::Limits limits;
+                if (gpu.GetLimits(&limits) != wgpu::Status::Success)
+                    throw std::runtime_error("WebGPU device limits unavailable for Quality::fogTile");
+                storageLimit = std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
+                fog.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, webgpu::OutputPass::SLOTS, "", quality.shadowPages != 0,
+                           quality.fogTile, quality.fogSlices);
+            }
             if (quality.volumes)
                 volumes.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, quality.shadowPages != 0,
                                quality.sceneSamples, quality.volumes);
@@ -1382,11 +1383,10 @@ struct Pipeline::Impl final : MapScene {
                                   const wgpu::Buffer& constants = {}, const wgpu::TextureView& velocity = {}) const {
         const auto& cameraFrame = constants ? constants : frame;
         if (pageTable) {
-            const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
             return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
                               bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                               bind(6, skyLit ? openSky->atlas() : environment.view), bind(7, pageTable),
-                              bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare),
+                              bind(8, pageArray), bind(9, pageCompare),
                               bind(10, pageNearest));
         }
         return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
@@ -1505,12 +1505,15 @@ struct Pipeline::Impl final : MapScene {
 
     unsigned pageSide = 0;
     Image pageDepth, pageStill; // pageStill holds the depth of what stands still, with Quality::movingShadows.
+    wgpu::TextureView pageArray; // All layers of pageDepth.
     void allocatePages(unsigned count, unsigned side, bool keepStill) {
         const auto usage = keepStill ? ATTACH | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst : ATTACH;
         pageDepth = image({side, side, count}, DEPTH, usage, "Shadow pages");
         pageSide = side;
         if (keepStill)
             pageStill = image({side, side, count}, DEPTH, usage, "Shadow pages that stand still");
+        const wgpu::TextureViewDescriptor all{.dimension = wgpu::TextureViewDimension::e2DArray};
+        pageArray = pageDepth.texture.CreateView(&all);
         pageLayers.clear();
         for (unsigned i = 0; i < count; ++i) {
             const wgpu::TextureViewDescriptor layer{
@@ -1885,7 +1888,7 @@ struct Pipeline::Impl final : MapScene {
         checkMaps();
         if (!w || !h)
             throw std::invalid_argument("Invalid pipeline extent");
-        fog.validateExtent(w, h);
+        fog.validate({w, h}, storageLimit, "WebGPU");
         // Render targets keep their own size, images and history.
         if (!configure(w, h, camera.samples))
             return;
@@ -2556,7 +2559,7 @@ struct Pipeline::Impl final : MapScene {
         if (gpu.GetLimits(&supported) != wgpu::Status::Success)
             throw std::runtime_error("WebGPU device limits unavailable");
         detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
-        for (const auto& target : list) fog.validateExtent(target.width, target.height);
+        for (const auto& target : list) fog.validate({target.width, target.height}, storageLimit, "WebGPU");
         const auto budgets = shareBudget(list, lazyRaster ? 1 : camera.samples);
         if (!list.empty() && bent)
             throw std::logic_error("Display targets require Quality::computeBend = false");
@@ -3079,10 +3082,8 @@ struct Pipeline::Impl final : MapScene {
         webgpu::VolumePass::Inputs gas;
         if (!smoke.jobs.empty()) {
             gas = {.frame = frame, .lights = localData, .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
-            if (pageTable) {
-                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-                gas.pageAtlas = pageDepth.texture.CreateView(&array);
-            }
+            if (pageTable)
+                gas.pageAtlas = pageArray;
             if (opened)
                 gas.clouds = openSky->shadow();
             steps(fo::smoke);
@@ -3162,28 +3163,18 @@ struct Pipeline::Impl final : MapScene {
         if (airPlan.sharing())
             falling->share(queue, encoder, outputSlot, air, airs, airPlan.work, opened ? openSky->shares() : wgpu::Buffer{},
                            webgpu::OpenSkyPart::EVERYWHERE);
-        if (fog.ready()) {
-            webgpu::FogPass::Inputs in{.frame = frame, .lights = localData, .pageTable = pageTable,
-                                       .normals = sun.normals.view};
-            if (pageTable) {
-                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-                in.pageAtlas = pageDepth.texture.CreateView(&array);
-                in.pageCompare = pageCompare;
-            }
-            in.ambient = airPlan.ambient;
-            in.gain = uniforms.reserved[1].x;
-            in.cut = passes::view::History::cutsFog(packet.effectCut);
-            in.volume = air.buffer();
-            in.parts = airs.bits;
-            if (opened) {
-                in.around = openSky->shares();
-                in.aroundAt = webgpu::OpenSkyPart::FOG;
-            }
-            if (misty)
-                in.weather = airPlan.work.medium.air;
+        if (fogged) {
+            decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData}}, .normals = {{.view = sun.normals.view}},
+                                       .volume = {{.buffer = air.buffer()}}};
+            if (pageTable)
+                loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
+            if (opened)
+                loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = webgpu::OpenSkyPart::FOG;
             steps(fo::fog);
-            fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera, viewSize, in, fogWork);
-        }
+            webgpu::EffectContext::Recorder recorder(encoder);
+            fog.record(recorder, fog.prepare(*effectContext, outputSlot, passes::view::fogOf(packet, effects, uniforms, airView), loans, fogWork), loans);
+        } else if (fog.ready())
+            fog.disable(outputSlot, fogWork);
         if (airPlan.clear)
             openSky->farAir(queue, encoder, air.buffer(), airs);
         steps(fo::smokeLight);
@@ -3560,7 +3551,7 @@ struct Pipeline::Impl final : MapScene {
                  if (pictured)
                      drawSky(cmds, false);
                  if (fogged) // The background has no surface to carry the fog in front of it.
-                     fog.background(cmds, reverse);
+                     fog.background({cmds}, reverse);
                  else if (misty)
                      falling->background(cmds, reverse);
                  if (!split)
@@ -3812,10 +3803,8 @@ struct Pipeline::Impl final : MapScene {
         const auto drawDrops = [&] {
             const auto& plan = airPlan.work.drops;
             webgpu::WeatherPart::Lights in{.frame = frame, .lights = localData, .pageTable = pageTable, .air = air.buffer(), .normals = sun.normals.view, .pageCompare = pageCompare};
-            if (pageTable) {
-                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-                in.pageAtlas = pageDepth.texture.CreateView(&array);
-            }
+            if (pageTable)
+                in.pageAtlas = pageArray;
             if (opened)
                 in.around = openSky->shares();
             falling->drops(queue, encoder, plan, in, feedback, linearTarget);

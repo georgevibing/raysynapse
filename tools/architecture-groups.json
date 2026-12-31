@@ -142,13 +142,13 @@
   {
     "name": "Fog, weather and shared air",
     "native": "Storage buffers and depth reads inside a pass are native.",
-    "owner": ["engine/device/passes/fog.hpp", "engine/device/passes/weather.hpp"],
+    "owner": ["engine/device/passes/fog.hpp", "engine/device/passes/fog-volume.hpp", "engine/device/passes/weather.hpp"],
     "tests": ["engine/device/tests/passes/weather-tests.cpp", "engine/device/fog-tests.cpp", "engine/device/weather-frame-tests.cpp", "engine/device/vulkan/fog-tests.cpp", "engine/device/vulkan/weather-tests.cpp"],
     "review": "A new reader of the air buffer or another weather pass.",
     "files": [
-      "d3d12/air.hpp", "d3d12/fog.hpp", "d3d12/weather.hpp",
-      "vulkan/fog-pass.cpp", "vulkan/weather-air.hpp", "vulkan/weather-drops.cpp", "vulkan/weather-pass.cpp",
-      "webgpu/air.hpp", "webgpu/fog.hpp", "webgpu/weather.hpp"
+      "d3d12/air.hpp", "d3d12/weather.hpp",
+      "vulkan/weather-air.hpp", "vulkan/weather-drops.cpp", "vulkan/weather-pass.cpp",
+      "webgpu/air.hpp", "webgpu/weather.hpp"
     ]
   },
   {

@@ -313,10 +313,10 @@ inline std::uint64_t fogVolumeBytes(glm::uvec3 grid) {
 }
 // The last binding also carries the scene header. Test by division before multiplying by
 // the number of columns so even an invalid extent cannot wrap the requested byte count.
-inline void validateFogStorage(glm::uvec3 grid, std::uint64_t limit) {
+inline void validateFogStorage(glm::uvec3 grid, std::uint64_t limit, const std::string& api = "WebGPU") {
     constexpr auto header = fogSampleOffset;
     if (!grid.z || limit < header || std::uint64_t(grid.x) * grid.y > (limit - header) / (8ull * grid.z))
-        throw std::invalid_argument("Quality::fogTile and Quality::fogSlices exceed the WebGPU storage buffer "
+        throw std::invalid_argument("Quality::fogTile and Quality::fogSlices exceed the " + api + " storage buffer "
                                     "limit of " + std::to_string(limit) +
                                     " bytes for this view. Increase fogTile or reduce fogSlices.");
 }

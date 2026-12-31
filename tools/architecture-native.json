@@ -140,12 +140,6 @@
     "FocusPass::record": "Dispatch DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetComputeRoot32BitConstants SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable*2 SetGraphicsRootSignature SetPipelineState*2",
     "FocusPass::releaseDepth": "Reset"
   },
-  "engine/device/d3d12/fog.hpp": {
-    "FogPass::background": "DrawInstanced SetGraphicsRoot32BitConstant SetPipelineState",
-    "FogPass::historyBytes": "GetDesc",
-    "FogPass::record": "CopyBufferRegion*2 Dispatch*3 GetDesc*2 GetGPUVirtualAddress*7 SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*2 SetComputeRootShaderResourceView*5 SetComputeRootSignature SetComputeRootUnorderedAccessView*3 SetPipelineState*3",
-    "FogPass::volumeBytes": "GetDesc"
-  },
   "engine/device/d3d12/geometry.cpp": {
     "Geometry::collect": "GetDesc Reset",
     "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*10 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
@@ -362,7 +356,6 @@
     "Pipeline::Impl::configureViews": "GetResourceAllocationInfo",
     "Pipeline::Impl::copyPages": "CopyTextureRegion ResourceBarrier",
     "Pipeline::Impl::edit": "CreateShaderResourceView",
-    "Pipeline::Impl::fogVolume": "GetGPUVirtualAddress*2",
     "Pipeline::Impl::giveUp": "Close",
     "Pipeline::Impl::historyPair": "GetDesc GetResourceAllocationInfo",
     "Pipeline::Impl::layered": "SetGraphicsRootDescriptorTable*2",
@@ -573,11 +566,6 @@
   },
   "engine/device/vulkan/focus.cpp": {
     "Focus::Camera::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass"
-  },
-  "engine/device/vulkan/fog-pass.cpp": {
-    "FogPass::Camera::encode": "vkCmdPipelineBarrier",
-    "FogPass::background": "vkCmdBindPipeline vkCmdDraw",
-    "publish": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/geometry.cpp": {
     "Geometry::bind": "vkAllocateDescriptorSets vkUpdateDescriptorSets",
@@ -981,14 +969,6 @@
     "FocusPass::layout": "CreateBindGroupLayout",
     "FocusPass::release": "Destroy*2"
   },
-  "engine/device/webgpu/fog.hpp": {
-    "FogPass::background": "Draw SetPipeline",
-    "FogPass::create": "CreateBindGroupLayout CreateBuffer CreateComputePipeline*3 CreatePipelineLayout CreateRenderPipeline GetLimits",
-    "FogPass::encode": "CopyBufferToBuffer CreateBindGroup*3 CreateBuffer*2 Destroy*2 DispatchWorkgroups*3 End GetSize SetBindGroup*3 SetPipeline*3 WriteBuffer",
-    "FogPass::historyBytes": "GetSize",
-    "FogPass::release": "Destroy",
-    "FogPass::volumeBytes": "GetSize"
-  },
   "engine/device/webgpu/hidden.hpp": {
     "HiddenPass::begin": "WriteBuffer*3",
     "HiddenPass::close": "WriteBuffer*3",
@@ -1160,8 +1140,8 @@
     "beginPass": "BeginComputePass BeginRenderPass"
   },
   "engine/device/webgpu/transport.cpp": {
-    "Pipeline::Impl::Impl": "CreateSampler*3 GetAdapterInfo GetLimits",
-    "Pipeline::Impl::allocatePages": "CreateView",
+    "Pipeline::Impl::Impl": "CreateSampler*3 GetAdapterInfo GetLimits*2",
+    "Pipeline::Impl::allocatePages": "CreateView*2",
     "Pipeline::Impl::bindDiffuse": "GetBindGroupLayout",
     "Pipeline::Impl::bindPictures": "SetBindGroup",
     "Pipeline::Impl::buildTargets": "CreateCommandEncoder CreateTexture CreateView*2 End Finish",
@@ -1175,7 +1155,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*3 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer*2 CreateCommandEncoder CreateView*4 Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetStencilReference SetVertexBuffer*2 SetViewport*3 Submit WriteBuffer*9",
+    "Pipeline::Impl::record": "CopyBufferToBuffer*2 CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetStencilReference SetVertexBuffer*2 SetViewport*3 Submit WriteBuffer*9",
     "Pipeline::Impl::reserveLight": "CopyBufferToBuffer CreateCommandEncoder GetSize*2",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
@@ -1183,7 +1163,6 @@
     "Pipeline::Impl::restoreStock": "PopErrorScope PushErrorScope",
     "Pipeline::Impl::retireUpscaleBytes": "OnSubmittedWorkDone",
     "Pipeline::Impl::sceneColour": "CreateView",
-    "Pipeline::Impl::shadingGroup": "CreateView",
     "Pipeline::Impl::solveDiffuse": "DispatchWorkgroups End SetBindGroup SetPipeline",
     "Pipeline::Impl::stockBytes": "GetHeight GetWidth",
     "Pipeline::Impl::updatePages": "CopyTextureToTexture End SetBindGroup SetViewport WriteBuffer*2",
