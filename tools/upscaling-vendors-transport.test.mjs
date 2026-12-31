@@ -390,8 +390,8 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
     'prepareEffects must be shared by both vendor and built-in FSR paths without duplication');
   assert.equal((transport.match(/view\.reflectionHistory != view\.part->result\(\)/g) ?? []).length, 1,
     'reflection history rebinding must exist in one shared block');
-  assert.equal((transport.match(/p\.atmosphereSky\.createAtmosphere\(/g) ?? []).length, 1,
-    'atmosphereSky creation must live inside the shared prepareEffects block');
+  assert.equal((transport.match(/p\.sky\.createAtmosphere\(/g) ?? []).length, 1,
+    'the atmosphere behind an upscaled camera must be made inside the shared prepareEffects block');
   assert.match(transport, /if \(vendor\) \{\s*upPart->submitted\(\{\}, slot\.serial\);/);
 
   // Context destroys vendorOwner last; Display stops vendors before releasing the swap chain.
