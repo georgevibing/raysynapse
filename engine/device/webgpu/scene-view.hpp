@@ -66,6 +66,8 @@ class SceneView : public Lends {
         marks.SetViewport(0, float(below.top), float(below.part.width), float(below.part.height), 0, 1);
         return drawing.emplace(marks, *sources);
     }
+    // Those of the next draws in this place.
+    void triangles(const wgpu::Buffer& next) { sources->triangles = &next; }
     // For what draws in the open pass without the recorder.
     [[nodiscard]] const wgpu::RenderPassEncoder& pass() const { return marks; }
     Programs* programs(gpu::rhi::Look look, const gpu::passes::material::Program& shader, std::span<const unsigned> run) {

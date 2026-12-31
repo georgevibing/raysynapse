@@ -476,14 +476,15 @@ class ScenePass {
     wgpu::TextureView uploadMap(const render::Texture& source) const;
     wgpu::TextureView uploadLayers(std::span<const render::Texture> layers) const;
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
+    // For the passes of a host.
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               gpu::FrameStats::Pass* stats = nullptr, const Beside& beside = {},
-              std::span<const render::Draw> ranges = {}, const wgpu::Buffer* split = nullptr) const;
+              std::span<const render::Draw> ranges = {}) const;
     template<class Places, class Looks, class Lends> friend class SceneView;
     // What the graphics card collected, borrowed until the next view.
     [[nodiscard]] gpu::passes::GatheredDraws gathering() const;
     // One recorder can take several lists that follow each other in a pass. It binds nothing twice.
-    [[nodiscard]] DrawSources sources(const wgpu::Buffer* split = nullptr) const;
+    [[nodiscard]] DrawSources sources() const;
     // The programs of one list. Each side is asked for at its first use, once: that starts a compiler or counts what is missing.
     struct Chosen {
         const Sides* sides = nullptr;
@@ -492,8 +493,6 @@ class ScenePass {
     };
     // Fills the empty surface of a material. It stays empty while there is no program for it.
     void surfaceOf(Chosen& programs, unsigned material, bool collects, gpu::rhi::Surface<SceneRecorder>& bound) const;
-    void draw(SceneRecorder& to, std::span<const unsigned> ids, const Sides& pipelineSet, gpu::FrameStats::Pass* stats = nullptr,
-              const Beside& beside = {}, std::span<const render::Draw> ranges = {}) const;
     // Set while a view shows a layer of the picture. See gpu::detail::layerParts. Every camera program
     // is then replaced by the same one with these parts. The browser compiles it when it is first drawn,
     // and the camera program draws until then.

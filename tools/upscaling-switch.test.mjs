@@ -192,7 +192,7 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
     // The surfaces below a mirrored view, in its pass.
     assert.match(view, /Recorder& next\([^)]*\) \{[^}]*marks\.SetViewport\(0, float\(below\.top\), float\(below\.part\.width\), float\(below\.part\.height\), 0, 1\);/);
     const late = source.slice(source.indexOf('case fo::front:'), source.indexOf('case fo::masks:'));
-    assert.match(late, /sceneView\.open\(\{\.label = needColour \? "Transmissive and transparent"/);
+    assert.match(late, /passes::scene::front\(sceneView,/);
     assert.doesNotMatch(late, /beginPass|SetViewport/);
   };
   const transport = clean(read('engine/device/webgpu/transport.cpp')), view = clean(read('engine/device/webgpu/scene-view.hpp'));

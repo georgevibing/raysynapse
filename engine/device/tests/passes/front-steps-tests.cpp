@@ -60,18 +60,21 @@ struct Run {
     std::vector<std::pair<Look, std::vector<unsigned>>> drawn;
     std::vector<steps::Behind> behind; // Of each S and F.
     std::vector<rhi::Opening> opened;
+    std::vector<std::pair<Look, int>> asked; // For programs, with the shader.
 };
 struct Options {
     std::vector<unsigned> opaque{solid}, blended{};
     Place place = Place::camera;
     steps::Blending how{};
     bool keepsDepth = false, apart = true;
+    std::vector<std::pair<Look, int>> absent{};
 };
 
 Run record(World& world, const Options& options) {
     Run run;
     const steps::Shaders shaders{world.scene, options.apart, world.route};
     RecordedScene view(shaders, {.draws = world.scene.draws});
+    view.absent = options.absent;
     const auto copies = mx::copies(world.scene, options.opaque, options.blended, world.seeing, world.route, true, true, options.how.counted);
     std::vector<unsigned> solids;
     world.held.begin();
@@ -100,6 +103,7 @@ Run record(World& world, const Options& options) {
                  },
                  [&] { follow(), run.events += 'M'; });
     view.close(), view.done(), follow();
+    run.asked = view.asked;
     for (const auto& pass : view.passes) {
         run.opened.push_back(pass.opening);
         Look look{};
@@ -138,6 +142,13 @@ void kinds() {
     const auto lights = record(world, {.blended = {emitter, blend}, .how = {.emitters = true}});
     require(lights.drawn == Drawn{{Look::emitter, {emitter}}, {Look::blended, {blend}}}, "An emitter drops the history of what is behind it");
     require(record(world, {.blended = {emitter, blend}}).drawn == Drawn{{Look::blended, {emitter, blend}}}, "Without a program of its own it blends like the rest");
+    world.scene.materials[emitter].shader = 1;
+    const auto own = record(world, {.blended = {emitter, blend}, .how = {.emitters = true}});
+    require(own.drawn == lights.drawn && own.asked == decltype(own.asked){{Look::emitter, 1}, {Look::blended, -1}}, "A lamp keeps the light of its shader");
+    require(record(world, {.blended = {emitter, blend}, .how = {.emitters = true}, .absent = {{Look::emitter, 1}}}).drawn ==
+                Drawn{{Look::blended, {emitter}}, {Look::blended, {blend}}},
+            "A lamp blends like the rest until its program is there");
+    world.scene.materials[emitter].shader = -1;
     const auto halves = record(world, {.blended = {emitter, blend}, .how = {.halves = true}});
     require(halves.drawn == Drawn{{Look::blended, {emitter, blend}}, {Look::coverage, {emitter, blend}}}, "One half of the samples after the other");
     const auto counted = record(world, {.opaque = {glass}, .blended = {emitter, blend}, .how = {.counted = true, .emitters = true}});

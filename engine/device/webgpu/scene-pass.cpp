@@ -1290,20 +1290,9 @@ gpu::ProgramState ScenePass::programs() const {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     gpu::FrameStats::Pass* stats, const Beside& beside, std::span<const render::Draw> ranges, const Buffer* split) const {
-    const auto from = sources(split);
+                     gpu::FrameStats::Pass* stats, const Beside& beside, std::span<const render::Draw> ranges) const {
+    const auto from = sources();
     SceneRecorder to(pass, from);
-    draw(to, ids, pipelineSet, stats, beside, ranges);
-}
-DrawSources ScenePass::sources(const Buffer* split) const {
-    // Only camera programs read the numbers and the baked light.
-    return {&vertices, split && *split ? split : &indices, &numbers, baked ? &baked : nullptr,
-            &showing.listed, &showing.counted, &showing.arguments,
-            &collected.indices, &collected.arguments, &collected.corners};
-}
-gpu::passes::GatheredDraws ScenePass::gathering() const { return {collected.now, collected.bins, collected.argumentBytes, own, stand}; }
-void ScenePass::draw(SceneRecorder& to, std::span<const unsigned> ids, const Sides& pipelineSet, gpu::FrameStats::Pass* stats,
-                     const Beside& beside, std::span<const render::Draw> ranges) const {
     const auto gathered = gathering();
     Chosen programs{&pipelineSet, beside};
     gpu::passes::record(to, {!ranges.empty() ? ranges : !chosen.empty() ? chosen : draws, instanceRuns, showing.plan, stats, &gathered}, ids,

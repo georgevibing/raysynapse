@@ -34,11 +34,7 @@ struct TemporalBuffers {
 struct SceneColour {
     gpu::passes::transparency::SceneCopy<EffectContext>::Picture picture;
     // The transmissive pass's group 0, cached separately for each occlusion read buffer.
-    struct Binding {
-        unsigned generation{};
-        wgpu::Buffer field;
-        wgpu::BindGroup group;
-    };
+    using Binding = ReflectionImages::Binding;
     std::array<Binding, 3> samples;
     std::array<std::array<Binding, 3>, 2> travel; // One group per feedback write and AO read pair.
     std::array<Binding, 3> seen;                  // For host shaders that look behind their surface.

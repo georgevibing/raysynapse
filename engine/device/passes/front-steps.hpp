@@ -27,23 +27,19 @@ struct Blending {
 template<HasPrograms View>
 void blended(View& view, typename View::Recorder& to, const Shaders& shaders, Draws ids, std::span<const render::Instance> instances,
              const Blending& how, FrameStats::Pass* counts) {
-    static constexpr material::Program stock{-1, -1, false};
-    const auto plain = [&](Draws part) {
+    const auto emit = [&](Draws part, bool lamp) {
         shaders.runs(part, [&](Draws run, const material::Program& shader) {
-            draw(view, to, how.counted ? rhi::Look::layers : rhi::Look::blended, shader, run, counts);
+            // The light of a lamp is what its shader gives, so its lobes add nothing. Without that program it blends like the rest.
+            if (!lamp || !draw(view, to, rhi::Look::emitter, {shader.host, shader.host, false}, run, counts))
+                draw(view, to, how.counted ? rhi::Look::layers : rhi::Look::blended, shader, run, counts);
         });
     };
     if (how.emitters && !how.counted)
-        detail::splitEmitters(ids, instances, [&](Draws part, bool own) {
-            if (own)
-                draw(view, to, rhi::Look::emitter, stock, part, counts);
-            else
-                plain(part);
-        });
+        detail::splitEmitters(ids, instances, emit);
     else
-        plain(ids);
+        emit(ids, false);
     if (how.halves)
-        draw(view, to, rhi::Look::coverage, stock, ids, counts);
+        draw(view, to, rhi::Look::coverage, {-1, -1, false}, ids, counts);
 }
 
 struct Front {
