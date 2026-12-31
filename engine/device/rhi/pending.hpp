@@ -37,7 +37,11 @@ class Pending {
         return &best->thing;
     }
     void free(auto&& finished) {
-        std::erase_if(all, [&](const Entry& each) { return !each.recorded && finished(each.serial); });
+        free(finished, [](const Thing&, std::uint64_t) { return true; });
+    }
+    // Only what `spare` names, by the thing and its last submission.
+    void free(auto&& finished, auto&& spare) {
+        std::erase_if(all, [&](const Entry& each) { return !each.recorded && finished(each.serial) && spare(each.thing, each.serial); });
     }
     [[nodiscard]] std::size_t size() const { return all.size(); }
     void each(auto&& visit) const {
@@ -61,14 +65,16 @@ class Pending {
 };
 
 // Memory that the processor fills and one submission reads. The first frames find out how much that is. A crowd that arrives
-// needs far more than the frames after it, so what no frame took for a while goes back.
+// needs far more than the frames after it, so what no frame took for a while goes back. A large part goes with the submission
+// that reads it. Vulkan limits what frames in flight add, and one that stayed would make each of them wait.
 template<class Memory>
 class Staging {
   public:
-    static constexpr std::uint64_t REST = 300; // Submissions.
+    static constexpr std::uint64_t REST = 300;          // Submissions.
+    static constexpr std::uint64_t LARGE = 16ull << 20; // Bytes. Up to here a part stays that long.
     void begin(std::uint64_t latest, auto&& finished) {
         parts.begin(latest);
-        parts.free([&](std::uint64_t serial) { return serial + REST < latest && finished(serial); });
+        parts.free(finished, [&](const Part& part, std::uint64_t serial) { return part.bytes > LARGE || serial + REST < latest; });
     }
     void submitted(std::uint64_t serial) { parts.submitted(serial); }
     // At least this many bytes. `make` returns new memory of a size.

@@ -41,7 +41,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
-- Direct3D 12 and Vulkan give back the upload memory of a large load after 300 submissions. They kept it until the program ended.
+- Direct3D 12 and Vulkan give back the upload memory of a large load after 300 submissions, and a part above 16 MB as soon as the graphics card has read it. They kept it until the program ended.
 - On Direct3D 12 a resolve of your own that you turn off with `Effects::resolve.enabled` gives way to the stock one, as on Vulkan and in a browser.
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) were too dark.
 - In a browser with [upscaling](docs/upscaling.md), a new set of [render targets](docs/display.md) no longer restarts the history of the window, which could show as a short flicker when a monitor or a portrait opened.

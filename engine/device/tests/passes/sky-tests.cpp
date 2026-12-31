@@ -1187,6 +1187,19 @@ void pending() {
     done = latest, small(1);
     check(large.expired(), "The memory of a large load stays for good");
     done = latest;
+    // Two whole pictures in one frame. Their memory goes back once they were read, and a part that is not large stays.
+    engine::gpu::rhi::Staging<unsigned> pictures;
+    constexpr auto LARGE = decltype(pictures)::LARGE;
+    const auto load = [&](std::uint64_t bytes) { return pictures.take(bytes, finished, [&](std::uint64_t) { return ++made; }); };
+    pictures.begin(latest, finished), load(LARGE + 1), load(LARGE + 1), pictures.submitted(++latest);
+    pictures.begin(latest, finished);
+    check(pictures.extra() == 2 * LARGE, "The memory of a picture went before the graphics card read it");
+    done = latest, pictures.begin(latest, finished);
+    const auto part = load(LARGE);
+    check(!pictures.extra(), "The memory of a picture stays when nothing reads it any more");
+    pictures.submitted(++latest), done = latest, pictures.begin(latest, finished);
+    check(load(LARGE) == part, "A part that every frame can use goes away");
+    pictures.submitted(++latest), done = latest;
     const std::weak_ptr<int> last = held;
     frame(0, 0, 1, End::lost);
     check(!last.expired(), "A frame lost what it gave up while it was recorded");
