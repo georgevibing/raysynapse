@@ -67,20 +67,6 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         Shared::lost();
     }
 
-    // First in the frame of a view: whatever else reads the light of the sky comes after it. The caller binds its own
-    // heap again.
-    void encode(List& list) {
-        prepare(*effects);
-        EffectContext::Recorder recorder(list, *effects);
-        record(*effects, recorder);
-    }
-    // The clear air of the view that encode() started, behind the froxels of `air`, which is open for unordered writes.
-    // The caller binds its own heap again.
-    void farAir(List& list, ID3D12Resource& air, const detail::AirTable& table) {
-        EffectContext::Recorder recorder(list, *effects);
-        constexpr auto open = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        Shared::farAir(*effects, recorder, {{&air}, open, open}, table);
-    }
     // After the opaque draws, with the targets of the scene set. The caller binds its own heap and root signature again.
     void draw(List& list, GpuAddress scene, unsigned samples, bool reversed, bool plain) {
         EffectContext::Scene open{.list = list, .frame = scene};

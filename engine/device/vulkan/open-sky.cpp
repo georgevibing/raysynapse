@@ -117,17 +117,15 @@ void OpenSkyPass::plan(unsigned slot, const render::OpenSky& sky, const render::
         frame = framebuffer(context.device, overlay, color.extent, std::array{color.view, motion.view, surfaces.view});
 }
 
-void OpenSkyPass::encode(VkCommandBuffer cmd) {
-    EffectContext::Recorder recorder(cmd);
-    record(effects, recorder);
-    share(cmd);
+void OpenSkyPass::encode(EffectContext& gpu, EffectContext::Recorder& recorder) {
+    record(gpu, recorder);
+    share(recorder.commands());
 }
 
-void OpenSkyPass::farAir(VkCommandBuffer cmd, const vk::Buffer& air, const detail::AirTable& table) {
-    share(cmd);
-    EffectContext::Recorder recorder(cmd);
-    Shared::farAir(effects, recorder, {effects.source(air), true}, table);
-    share(cmd);
+void OpenSkyPass::farAir(EffectContext& gpu, EffectContext::Recorder& recorder, const EffectContext::Lent& air, const detail::AirTable& table) {
+    share(recorder.commands());
+    Shared::farAir(gpu, recorder, air, table);
+    share(recorder.commands());
 }
 
 void OpenSkyPass::draw(VkCommandBuffer cmd, bool mirrored) {

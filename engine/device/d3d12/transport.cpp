@@ -2460,7 +2460,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
-                openSky.encode(list);
+                passes::scene::sky(sceneView, openSky);
                 shade = openSky.shadow();
                 if (fsr && !upPart->steps().take(openSky.cloudInputs()))
                     return false;
@@ -2569,7 +2569,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     if (fogged)
                         passes::scene::fog(sceneView, fog, passes::view::fogOf(packet, effects, frame, airView), airPlan.clear, fogWork);
                     if (airPlan.clear)
-                        openSky.farAir(list, *air.buffer().resource.Get(), airs);
+                        passes::scene::farAir(sceneView, openSky, airs);
                     if (fogged || airPlan.clear)
                         transition(list, *air.buffer().resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, EffectContext::RESTS);
                 }

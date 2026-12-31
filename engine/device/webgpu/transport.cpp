@@ -2492,7 +2492,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
-                openSky->encode(encoder);
+                passes::scene::sky(sceneView, *openSky);
                 shade = openSky->shadow();
                 if (fsr && !upPart->take(openSky->cloudInputs()))
                     return false;
@@ -2556,7 +2556,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 else if (fog.ready())
                     fog.disable(outputSlot, fogWork);
                 if (airPlan.clear)
-                    openSky->farAir(encoder, air.buffer().buffer, airs);
+                    passes::scene::farAir(sceneView, *openSky, airs);
                 break;
             case fo::smokeLight:
                 passes::scene::smokeLight(sceneView, volumes, smoke);

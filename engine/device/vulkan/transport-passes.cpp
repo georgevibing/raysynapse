@@ -1700,8 +1700,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
         case fo::sky:
-            p.timing.pass("Sky light");
-            opened->encode(cmd);
+            passes::scene::sky(sceneView, *opened);
             break;
         case fo::lights:
             p.timing.pass("Light uploads"); // The copies have no pass of their own.
@@ -1812,7 +1811,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             else if (p.fog.ready())
                 p.fog.disable(view, fogWork);
             if (airPlan.clear)
-                opened->farAir(cmd, p.air.buffer(), airView.table);
+                passes::scene::farAir(sceneView, *opened, airView.table);
             break;
         case fo::smokeLight:
             passes::scene::smokeLight(sceneView, p.volumes, p.smoke);

@@ -177,6 +177,7 @@ class EffectContext {
       public:
         // With a timer the effect names its passes. Otherwise whoever records it has done so.
         explicit Recorder(VkCommandBuffer commands, PassTimer* timer = nullptr) : cmd(commands), timing(timer) {}
+        [[nodiscard]] VkCommandBuffer commands() const { return cmd; }
         void patch(const Block& block, VkDeviceSize at, const Lent& from, VkDeviceSize offset, VkDeviceSize bytes) {
             const VkBufferCopy region{from.source.offset + offset, block.place + at, bytes};
             vkCmdCopyBuffer(cmd, from.source.buffer, block.buffer.buffer, 1, &region);

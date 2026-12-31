@@ -74,15 +74,10 @@ class OpenSkyPass final : public OpenSkyPart {
         tables.plan(slot, sky, camera, in, [&] { return tables.want(*effects); });
     }
     // First in the frame of a view: whatever else reads the light of the sky comes after it.
-    void encode(const wgpu::CommandEncoder& encoder) override {
-        tables.prepare(*effects);
-        EffectContext::Recorder recorder(encoder);
-        tables.record(*effects, recorder);
-    }
+    void encode(EffectContext& shared, EffectContext::Recorder& recorder) override { tables.encode(shared, recorder); }
     // The clear air of the view that encode() started, behind the froxels of `air`.
-    void farAir(const wgpu::CommandEncoder& encoder, const wgpu::Buffer& air, const gpu::detail::AirTable& table) override {
-        EffectContext::Recorder recorder(encoder);
-        tables.farAir(*effects, recorder, {{.buffer = air}}, table);
+    void farAir(EffectContext& shared, EffectContext::Recorder& recorder, const EffectContext::Lent& air, const gpu::detail::AirTable& table) override {
+        tables.farAir(shared, recorder, air, table);
     }
     // After the opaque draws, with the scene's group set. Later draws bind their own maps again. `plain`: a view that
     // has no clouds of its own, such as the one in a mirror, shows those of the whole sky.

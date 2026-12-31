@@ -46,8 +46,8 @@ struct OpenSkyPart {
     [[nodiscard]] virtual gpu::detail::FlashHead strike() const = 0;
     virtual void release(unsigned slot) = 0;
     virtual void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) = 0;
-    virtual void encode(const wgpu::CommandEncoder& encoder) = 0;
-    virtual void farAir(const wgpu::CommandEncoder& encoder, const wgpu::Buffer& air, const gpu::detail::AirTable& table) = 0;
+    virtual void encode(EffectContext& effects, EffectContext::Recorder& recorder) = 0;
+    virtual void farAir(EffectContext& effects, EffectContext::Recorder& recorder, const EffectContext::Lent& air, const gpu::detail::AirTable& table) = 0;
     virtual void draw(const wgpu::RenderPassEncoder& pass, unsigned samples, bool reversed, bool plain) = 0;
     virtual void over(const wgpu::CommandEncoder& encoder, const wgpu::BindGroup& scene, const wgpu::TextureView& colour, const wgpu::TextureView& motion,
                       const wgpu::TextureView& depth, glm::uvec2 size, unsigned samples, bool reversed) = 0;
