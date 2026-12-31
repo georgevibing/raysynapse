@@ -140,6 +140,47 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     draw("recreated");
     draw("ready");
 }
+
+// Four samples, a floor that may become a mirror and a reconstructed view:
+// the trace then reads a mirror of one sample. Wet ground adds its own
+// version of that program, for the mirror and for the picture before.
+void wetHistory(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::markerOverFloor();
+    const gpu::ReflectionPlane floor{.center = {0, -.55f, .25f}, .halfExtent = {2.5f, 1.75f}};
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .sceneSamples = 4,
+                            .photometric = true,
+                            .weather = true,
+                            .outputPass = true,
+                            .screenReflections = true,
+                            .temporalScale = gpu::TemporalScale::percent67,
+                            .temporalHistory = gpu::TemporalHistory::output,
+                            .reflectionPlanes = {&floor, 1}});
+    auto view = gpu::test::camera(config);
+    view.sampling = engine::render::Sampling::temporal;
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    effects.groundWater.wetness = 1;
+    const auto draw = [&](const char* name, Technique expected, gpu::ReflectionQuality quality) {
+        effects.reflections = expected == Technique::off ? 0.f : 1.f;
+        effects.screenReflections.quality = quality;
+        pipeline.reset();
+        for (unsigned i = 0; i < 3; ++i)
+            pipeline.draw(view, light, effects);
+        const auto state = pipeline.reflectionState();
+        std::printf("Wet history %s: technique %s\n", name, gpu::reflectionName(state.technique));
+        if (state.technique != expected || pipeline.weatherState().sheltered != (effects.groundWater.wetness > 0))
+            throw std::runtime_error(std::string("Unexpected wet reflection in ") + name);
+        pipeline.capture(output / ("reflection-wet-history-" + std::string(name) + ".png"));
+    };
+    using Level = gpu::ReflectionQuality;
+    draw("off", Technique::off, Level::high);
+    draw("mirror", Technique::planar, Level::high);
+    draw("screen", Technique::screen, Level::low);
+    effects.groundWater.wetness = 0;
+    draw("dry", Technique::screen, Level::low);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -148,6 +189,7 @@ int main(int argc, char** argv) try {
         check(config, argv[2], samples);
         retry(config, argv[2], samples);
     }
+    wetHistory(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Screen reflections: %s\n", e.what());

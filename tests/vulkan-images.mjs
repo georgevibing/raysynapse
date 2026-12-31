@@ -1335,6 +1335,28 @@ function diffuse(load) {
       }
     if (darker < 70) throw new Error(`${traced.path} only ${darker} pixels of probe contact shade`);
   }
+  // A sunlit red shelf that no camera sees lights the wall around x=122.
+  // The same light with a closed layer of clouds over it.
+  const without = get('cloud-off');
+  for (const mode of ['shared', 'probes']) {
+    const clear = patch(get('sun-' + mode), 122), image = get('cloud-' + mode), under = patch(image, 122);
+    if (clear < 35 || under > clear / 3)
+      throw new Error(`${image.path} clouds took too little of the bounced sun, ${under} of ${clear}`);
+    if (compare(image, without, 255) < 8) throw new Error(`${image.path} no bounced light under clouds`);
+  }
+  // The card again, at every pixel and at the light points of a larger view.
+  for (const [name, control, scale] of [['cloud-contact', 'cloud-control', 1], ['cloud-points', 'cloud-points-off', 2]]) {
+    const traced = load('diffuse-' + name, 384 * scale, 256 * scale);
+    const open = load('diffuse-' + control, 384 * scale, 256 * scale);
+    let darker = 0;
+    for (let y = 84 * scale; y < 150 * scale; ++y)
+      for (let x = 155 * scale; x < 251 * scale; ++x) {
+        if (x >= 177 * scale && x < 229 * scale) continue;
+        const i = 4 * (y * traced.width + x) + 1;
+        if (open.data[i] - traced.data[i] > 4) ++darker;
+      }
+    if (darker < 70 * scale * scale) throw new Error(`${traced.path} only ${darker} pixels of contact shade under clouds`);
+  }
 }
 
 // At 3 m, the vertical field is 3 m high. The red panel is at y=-.1,
@@ -1381,6 +1403,11 @@ function reflections(load) {
     checkMirror(small('resized'), 1, 1);
     checkMirror(small('ready'), 1, 1);
   }
+  // Wet ground, four samples and a mirror of one sample, all in one trace.
+  checkMirror(load('reflection-wet-history-off'), -1, 0);
+  for (const name of ['mirror', 'screen', 'dry']) checkMirror(load('reflection-wet-history-' + name), -1, -1);
+  if (!compare(load('reflection-wet-history-screen'), load('reflection-wet-history-dry'), 255))
+    throw new Error('Wet and dry reflections with history are identical');
 }
 
 function upscalePlanar(load) {

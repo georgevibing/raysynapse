@@ -1026,6 +1026,8 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     _engine_compare_pipeline(diffuse diffuse)
     engine_stage_ambient_occlusion(engine-vulkan-diffuse)
     engine_stage_diffuse_grid(engine-vulkan-diffuse)
+    engine_stage_output(engine-vulkan-diffuse)
+    engine_stage_open_sky(engine-vulkan-diffuse)
     _engine_compare_pipeline(reflections reflection)
     engine_stage_reflections(engine-vulkan-reflections)
     engine_stage_output(engine-vulkan-reflections)
