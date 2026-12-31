@@ -98,10 +98,10 @@ class EffectContext {
         void patch(const Block& block, VkDeviceSize at, const Lent& from, VkDeviceSize offset, VkDeviceSize bytes) {
             const VkBufferCopy region{from.source.offset + offset, block.place + at, bytes};
             vkCmdCopyBuffer(cmd, from.source.buffer, block.buffer.buffer, 1, &region);
-            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER}; // A table belongs to compute programs, so no other reads it.
+            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             ready.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &ready, 0, nullptr,
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 1, &ready, 0, nullptr,
                                  0, nullptr);
         }
         void begin(const char*) {}
