@@ -117,6 +117,24 @@ test('ARC-02: shared passes, graph and hardware interface do not ask which API o
   assert.equal(check('engine/device/vulkan/list.hpp', '#ifdef ENGINE_VULKAN\n#endif'), '');
 });
 
+test('ARC-02: a shared step does not ask for an API by its name', () => {
+  const check = (file, text) => guard([[file, text]], [], [[file, 'Lighting']]).join('\n');
+  for (const file of ['engine/device/passes/light-steps.hpp', 'engine/device/passes/light.cpp', 'engine/device/graph/order.hpp', 'engine/device/rhi/list.hpp'])
+    for (const [name, text] of [
+      ['vulkan', 'template<Api api> void light() { if (api == vulkan) return; }'],
+      ['vulkan', 'if constexpr (api == Api::vulkan) return;'],
+      ['d3d12', 'const bool traced = (api & frame::d3d12) != 0;'],
+      ['webgpu', 'switch (api) { case frame::Api::webgpu: return; default: break; }'],
+      ['vulkanAgain', 'using enum frame::Api; constexpr auto late = vulkanAgain;'],
+      ['captureLeads', 'if (api & frame::captureLeads) return;'],
+    ]) assert.match(check(file, text), new RegExp('^ARC-02 ' + file + ': ask the adapter for a trait or a hook .*instead of testing for ' + name + '$', 'm'), text);
+  // Handing the API on, comments and text are fine. So are the order itself and an adapter that says which one it is.
+  const step = 'engine/device/passes/light-steps.hpp';
+  assert.equal(check(step, 'template<Api api> bool walk() { return record<api>(); }\n// See captureLeads. Vulkan runs vulkan first.\nconst char* text = "vulkan";'), '');
+  assert.equal(check('engine/device/passes/frame-order.hpp', 'if (api & captureLeads) return; auto steps = order<vulkan>;'), '');
+  assert.equal(check('engine/device/vulkan/list.hpp', 'void draw() { frame::record<frame::vulkan>(); }'), '');
+});
+
 test('ARC-05: a native command in shared code is told the shared way', () => {
   for (const command of ['vkCmdDispatch(cmd, 1, 1, 1)', 'list->Dispatch(1, 1, 1)', 'pass.DispatchWorkgroups(1)']) {
     const issue = guard([[owner[0], 'void light() { ' + command + '; }']], [], [owner]).join('\n');
@@ -136,7 +154,7 @@ test('ARC-05: native classification follows the operation, count, scope and adap
   assert.equal(check(code), '');
   assert.equal(check('// c->Draw();\n' + code.replace('Dispatch', ' /* comment */ Dispatch\n')
     + '\nconst char* text = R"msg(list->Draw();)msg";'), '');
-  assert.match(check(code.replace(body, body + ' list->Dispatch(2,2,2);')), /Light::record.*Dispatch\*2/);
+  assert.match(check(code.replace(body, body + ' list->Dispatch(2,2,2);')), /Light::record.*-Dispatch \+Dispatch\*2; \*2 counts the calls\)/);
   assert.match(check(code.replace('Dispatch', 'ExecuteIndirect')), /Light::record.*ExecuteIndirect/);
   assert.match(check(code.replace(body, 'auto call = &Alias::Dispatch; list->SetPipelineState(pso);')),
     /Light::record.*-Dispatch \+ref\.Dispatch/);

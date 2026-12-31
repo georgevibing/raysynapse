@@ -156,6 +156,21 @@ const native = /\b(?:Vk[A-Z]\w*|VK_\w+|D3D12\w*|ID3D12\w+|(?:I?DXGI|WGPU)\w+|wgp
 const graphics = /\b(?:Vk[A-Z]\w*|vk(?:Cmd|Create|Destroy|Allocate|Free|Queue|Get|Map|Bind|Begin|End|Update|Reset|Wait)\w*|I?D3D12\w*|I?DXGI\w+|WGPU\w+|wgpu[A-Z]\w*)\b|\bnavigator\s*\.\s*gpu\b/;
 // What a build targets. Shared layers get a capability or an argument instead, so that one source serves all three APIs.
 const platform = /\b(?:ENGINE_(?:EXPERIMENTAL_)?(?:VULKAN|D3D12|WEBGPU|WEB)(?:_\w+)?|__EMSCRIPTEN\w*__|_WIN(?:32|64)|__(?:ANDROID|linux|APPLE|unix)__)(?!\w)/;
+// The names that frame-order.hpp gives to the APIs, and to groups of them, for the order of the steps. Other shared code
+// takes a trait or a hook instead. Read when it is needed, because CI loads this file without the sources beside it.
+const order = device + 'passes/frame-order.hpp';
+let apis;
+function apiName(code) {
+  if (!apis) {
+    const text = stripComments(read(order));
+    const names = [...(/\benum\s+Api\b[^{]*\{([^}]*)\}/.exec(text)?.[1] ?? '').matchAll(/(\w+)\s*=/g)].map(m => m[1]);
+    for (const [, list] of text.matchAll(/\bconstexpr\s+Api\s+([^;]*);/g))
+      names.push(...[...list.matchAll(/(\w+)\s*=/g)].map(m => m[1]));
+    if (!backends.every(name => names.includes(name))) throw Error('Name every graphics API in ' + order);
+    apis = new RegExp('\\b(?:' + names.filter(name => name !== 'every').join('|') + ')\\b');
+  }
+  return apis.exec(code)?.[0];
+}
 // Commands that every API has are written once.
 const sharedWay = ', or record it through engine/device/rhi/compute.hpp or rhi/effects.hpp';
 // Names of options, not of commands.
@@ -318,8 +333,10 @@ function compareNative(file, current, registered, report) {
     const now = found.split(' ').filter(Boolean);
     const changes = [...old.filter(op => !now.includes(op)).map(op => '-' + op),
       ...now.filter(op => !old.includes(op)).map(op => '+' + op)];
-    report('ARC-05', file, (found ? 'review' : 'remove stale') + ' native operations in ' + scope +
-      ' for tools/architecture-native.json (' + (changes.join(' ') || 'use sorted, unique operations') + ')');
+    const forms = [['*', '*2 counts the calls'], ['ref.', 'ref. is a function taken by its name'], ['pfn.', 'pfn. is a call through a pointer']]
+      .filter(([form]) => changes.some(op => op.includes(form))).map(([, meaning]) => '; ' + meaning).join('');
+    report('ARC-05', file, (found ? 'review' : 'remove stale') + ' native operations in ' + scope + (scope === '@file' ? ', outside a function,' : '') +
+      ' for tools/architecture-native.json (' + (changes.join(' ') || 'use sorted, unique operations') + forms + ')');
   }
 }
 
@@ -361,6 +378,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
       report('ARC-05', file, 'write native names out instead of pasting tokens');
     if (layers.includes(here) && platform.test(bare))
       report('ARC-02', file, 'take a capability or an argument from the adapter instead of testing ' + platform.exec(bare)[0]);
+    const asked = layers.includes(here) && file !== order && apiName(bare.replace(/^\s*#\s*include\b.*$/gm, ''));
+    if (asked) report('ARC-02', file, 'ask the adapter for a trait or a hook that names the difference instead of testing for ' + asked);
     const refs = [];
     edges.set(file, refs);
     if (script.test(file)) {

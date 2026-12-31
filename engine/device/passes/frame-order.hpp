@@ -10,9 +10,9 @@
 
 // The steps of one view, from the sky to the finished scene, and what must come before what. What a game has edited is
 // copied before the first one. Vulkan also records a field there, the other two after the last one. record() walks them in
-// the one order that all APIs share, and an adapter says what a step is. A new step gets its name, its rules and its place
-// in the order here first, then its case in every adapter. What makes a picture of the scene, from the resolve to the last
-// pass, has its order in output.hpp.
+// the order that all APIs share, with one difference that captureLeads explains. frame-steps.hpp says once for all of them
+// what a step does. A new step gets its name, its rules and its place in the order here first, then its case there. What
+// makes a picture of the scene, from the resolve to the last pass, has its order in output.hpp.
 namespace engine::gpu::passes::frame {
 
 enum class Step : std::uint8_t {
@@ -149,7 +149,8 @@ template <Api api> inline constexpr auto order = [] {
 static_assert(shared.size() == names.size() && broken(order<d3d12>, d3d12).empty() && broken(order<webgpu>, webgpu).empty() &&
               broken(order<vulkan>, vulkan).empty() && broken(order<vulkanAgain>, vulkanAgain).empty());
 
-// What a view has. A step that is not here comes in every view, and its adapter knows whether there is work.
+// What a view has. A step that is not here comes in every view, and its case in frame-steps.hpp or the adapter's before()
+// knows whether there is work.
 struct Has {
     bool sky = false, lights = false, bounce = false, pages = false, sun = false, clusters = false, reflections = false;
     bool skin = false, clouds = false;
