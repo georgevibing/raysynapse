@@ -123,7 +123,7 @@ test('native borrowed finish inputs release with the provider and retire descrip
     assert.throws(() => borrowedInputs(prepare.replaceAll('view.foreground->lastUse', 'p.viewFence(slot)'), record, focus));
     assert.throws(() => borrowedInputs(prepare.replace('p.focus.releaseDepth(slot, view.part->result());', ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
-    assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot);', ''), focus));
+    assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot, occluder);', ''), focus));
 });
 
 test('native linear finishing borrows the previous GPU exposure without a new state buffer', () => {
