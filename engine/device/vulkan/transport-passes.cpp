@@ -383,9 +383,6 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             throw std::invalid_argument("Vulkan open sky requires independentBlend");
         if (copies && split)
             throw std::invalid_argument("Vulkan scene copies require independentBlend");
-        if (copies && quality.atmosphere)
-            throw std::invalid_argument(
-                "Vulkan scene copies require the photometric camera without an atmosphere atlas");
         if (quality.occlusionCulling && !hiding.ready())
             hiding.add(shared(), 1 + unsigned(maxTargets), false);
         if (hiding.ready() || quality.virtualGeometry)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "raster-options.hpp"
+#include "../render/atmosphere.hpp"
 #include <iostream>
 #include <limits>
 #include <tuple>
@@ -41,8 +42,31 @@ static void checkProgrammableOptions() {
     refuse(frameOptions(rasterOptions({.photometric = true}), fx, false), "Effects::resolve");
 }
 
+// What copies the scene, glass or a host shader that looks behind its surface, has no place for the copy beside the picture of an
+// atmosphere: see cameraTable in passes/scene-table.hpp. Every device relies on this refusal.
+static void checkCopiesInAtmosphere() {
+    const engine::render::atmosphere::Atlas air;
+    Quality copies[2]{{.photometric = true}, {.photometric = true}};
+    copies[0].lobes = true;
+    copies[1].shaders = {"behind"};
+    for (auto& quality : copies) {
+        rasterOptions(quality).check();
+        quality.atmosphere = &air;
+        try {
+            rasterOptions(quality).check();
+        } catch (const std::invalid_argument& error) {
+            const std::string_view message = error.what();
+            if (message.contains("Quality::atmosphere") && message.contains(quality.lobes ? "Quality::lobes" : "Quality::shaders"))
+                continue;
+            throw;
+        }
+        throw std::runtime_error("Accepted a copy of the scene in an atmosphere");
+    }
+}
+
 int main() try {
     checkProgrammableOptions();
+    checkCopiesInAtmosphere();
     constexpr unsigned size = unsigned(Option::count);
     static_assert(std::size(optionNames) == size);
     bool excluded[size][size]{};

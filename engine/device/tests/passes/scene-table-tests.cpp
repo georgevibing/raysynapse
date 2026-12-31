@@ -47,9 +47,9 @@ void settings() {
     same("Pages with ambient occlusion", cameraTable(quality, false, false), depth + sun + lit + pages + fog + field + mirror + moved);
     quality.ambientOcclusion = false, quality.lobes = true;
     same("Pages with lobes", cameraTable(quality, false, false), depth + sun + lit + pages + fog + field + mirror + copy + moved);
-    quality.atmosphere = &air;
-    same("Lobes in an atmosphere", cameraTable(quality, false, false), depth + sun + lit + pages + ", 11 atmosphereAtlas" + field);
-    quality.lobes = false, quality.shadowPages = 0;
+    quality.atmosphere = &air, quality.lobes = false; // Together they are refused, see raster-options-tests.cpp.
+    same("Pages in an atmosphere", cameraTable(quality, false, false), depth + sun + lit + pages + ", 11 atmosphereAtlas");
+    quality.shadowPages = 0;
     same("An atmosphere", cameraTable(quality, false, false), depth + sun + lit + ", 11 atmosphereAtlas");
     same("Rays in an atmosphere", cameraTable(quality, true, false), depth + lit + ", 11 atmosphereAtlas");
     same("The sun map in an atmosphere", sunTable(quality), depth + ", 11 atmosphereAtlas");
