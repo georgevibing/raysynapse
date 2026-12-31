@@ -1289,6 +1289,12 @@ gpu::ProgramState ScenePass::programs() const {
     return state;
 }
 
+DrawSources ScenePass::sources() const {
+    // Only camera programs read the numbers and the baked light.
+    return {&vertices, &indices, &numbers, baked ? &baked : nullptr, &showing.listed, &showing.counted, &showing.arguments,
+            &collected.indices, &collected.arguments, &collected.corners};
+}
+gpu::passes::GatheredDraws ScenePass::gathering() const { return {collected.now, collected.bins, collected.argumentBytes, own, stand}; }
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
                      gpu::FrameStats::Pass* stats, const Beside& beside, std::span<const render::Draw> ranges) const {
     const auto from = sources();
