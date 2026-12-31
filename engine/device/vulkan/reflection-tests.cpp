@@ -218,7 +218,8 @@ void appears(const gpu::Config& config, const fs::path& output, bool mirror) {
     auto view = gpu::test::camera(config);
     const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
     gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = mirror ? 1.f : 0.f, .shadows = false};
-    effects.screenReflections.quality = gpu::ReflectionQuality::high;
+    if (mirror) // A pipeline without reflections refuses settings for them.
+        effects.screenReflections.quality = gpu::ReflectionQuality::high;
     struct Tile : engine::render::ScenePolicy {
         void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
             style.clusters = id ? engine::render::clusters::NONE : 0u;
@@ -226,10 +227,15 @@ void appears(const gpu::Config& config, const fs::path& output, bool mirror) {
         }
     };
     const auto draw = [&](const char* name, unsigned frames, unsigned shown) {
-        for (unsigned i = 0; i < 600 && (i < frames || gpu::test::clustersComing(pipeline)); ++i) {
+        const auto frame = [&] {
             gpu::test::nextFrame();
             pipeline.draw(view, light, effects, Tile{});
-        }
+        };
+        frame();
+        for (unsigned i = 0; i < 600 && gpu::test::clustersComing(pipeline); ++i)
+            frame();
+        for (unsigned i = 1; i < frames; ++i) // The counts are those of a frame a few back.
+            frame();
         const auto state = pipeline.reflectionState();
         const auto g = pipeline.virtualGeometry();
         std::printf("Mirror of clusters %s: %s, %u draws, %u clusters\n", name, gpu::reflectionName(state.technique), g.draws, g.clusters);
@@ -246,12 +252,11 @@ void appears(const gpu::Config& config, const fs::path& output, bool mirror) {
     const unsigned hidden = 0;
 #endif
     draw(mirror ? "behind" : "covered", 8, hidden);
-    if (mirror) {
-        view.camera.eye = {0, 1, 3};
-        view.camera.forward = glm::normalize(middle - view.camera.eye);
+    view.camera.eye = {0, 1, 3};
+    view.camera.forward = glm::normalize(middle - view.camera.eye);
+    if (mirror)
         draw("appear", 1, 1);
-        draw("stay", 8, 1);
-    }
+    draw(mirror ? "stay" : "open", 8, 1);
     gpu::clusters::Second::rest = usual;
 }
 } // namespace
