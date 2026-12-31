@@ -22,6 +22,22 @@ On an RTX 4090 every picture that existed before is unchanged on Direct3D 12 and
 
 The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) runs an effect without a device. It refuses a missing order between dispatches, a read of something unwritten, and an image or a table that goes away while submitted work can use it.
 
+## Write fog and outlines once and draw every scene through one loop
+
+31 December 2026. Rendering. [Volumetric fog](../engine/device/passes/fog-volume.hpp) and [outlines](../engine/device/passes/outline.hpp) are one source each for Direct3D 12, Vulkan and WebGPU. The draws of a scene also go through [one loop](../engine/device/passes/scene-draws.hpp) on all three: the sun map, shadow pages, the shelter from rain, depth, solid, thin and see-through surfaces, and the marks of an outline. Each backend keeps a small [recorder](../engine/device/rhi/draws.hpp) that leaves out what is bound already.
+
+- **Outlines in a browser.** An outline that a game showed before its programs were ready held the page while they compiled. The view now draws without outlines until they are ready.
+- **Outlines on Vulkan.** A frame with an outline no longer waits for the frame before it.
+- **Clustered objects on Vulkan.** They draw after the other objects of a list, as on the other two backends. Only surfaces at exactly the same depth could change places.
+- **A browser writes behind the graphics card.** Each view takes turns between two sets of constants, so writing the next frame does not wait for the last one.
+
+**Two pictures change on purpose.**
+
+- **Same noise for reflected rays on every backend.** The pattern that spreads reflected rays multiplied large numbers with fractions, and a browser rounded them differently from the native builds. In 8 of 40 pictures 35 pixels differed, by up to 180/255. The pattern counts in whole numbers now. All 44 pictures of the reflection test agree within 1/255 between Vulkan, Direct3D 12 and WebGPU. The change moves the noise itself: on each native backend 11 of 43 earlier pictures change, in 544 pixels, 88 of them by more than 2/255 and the largest by 44/255. The mean of a picture changes by less than 0.0004/255. Mirrors under upscaling change by 1/255 in at most 10 pixels of a picture.
+- **Cutouts with several samples on Vulkan.** With `Quality::sampleCutouts` the motion, the noise and the fog of a surface started up to 0.4 pixels beside the centre of its pixel. They start at the centre now, as on Direct3D 12.
+
+The raw HDR picture of the focus blur compares between the native backends again, with a limit of two half-float steps in at most 16 of its 165,888 values. Measured are 7.
+
 ## Write contact shadows and the picture behind a scene once
 
 31 December 2026. Rendering. Two more parts are one source each for Direct3D 12, Vulkan and WebGPU, over the same [interface](../engine/device/rhi/effects.hpp) as bloom and light points: [contact shadows](../engine/device/passes/contact-shadows.hpp) and the [picture behind a scene](../engine/device/passes/sky-picture.hpp), a panorama or a plain atmosphere. No setting, state or picture changes.
