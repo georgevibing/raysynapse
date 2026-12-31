@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {FailedCheck, runChecks} from './vulkan-checks.mjs';
+import {compareHdr} from './vulkan-hdr.mjs';
 
 const pass = name => ({name, check: () => 'ok'});
 function fail(name, step, status = 1, signal = null) {
@@ -67,4 +68,20 @@ test('the browser page draws every default profile except the native ones', () =
   const paged = [...cmake.matchAll(/^\s*_engine_compare_(?:program|pipeline)\((\S+) /gm)].map(m => m[1]);
   assert(paged.includes('compare') && paged.includes('clusters'));
   assert.deepEqual(list('profiles').filter(name => !paged.includes(name)), list('nativeOnly'));
+});
+
+test('raw HDR maps of two APIs part by one half-float step, and after the focus blur by two in a few values', () => {
+  const step = 2 ** -10; // From 1 to 2.
+  const differ = (name, values, steps) => {
+    const scRGB = new Float32Array(288 * 192 * 3).fill(1.25), other = scRGB.slice();
+    for (let i = 0; i < values; ++i) other[7 * i] += steps * step;
+    compareHdr(new Map([[name, {scRGB: other}]]), new Map([[name, {scRGB}]]));
+  };
+  const scene = 'output-hdr-scene', focus = 'output-hdr-focus';
+  differ(focus, 16, 2);
+  assert.throws(() => differ(focus, 17, 1), /output-hdr-focus scRGB differed in more than 16 values/);
+  assert.throws(() => differ(focus, 1, 3), /output-hdr-focus scRGB at RGB index 0 differed by more than 2 FP16 steps/);
+  assert.throws(() => differ(focus, 1, NaN), /more than 2 FP16 steps/);
+  differ(scene, 5000, 1);
+  assert.throws(() => differ(scene, 1, 2), /output-hdr-scene scRGB at RGB index 0 differed by more than 1 FP16 step/);
 });

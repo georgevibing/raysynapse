@@ -41,9 +41,7 @@ export function checkHdr(load, compare, checkPixel, edge, layers, toggled) {
   compare(layers, get('layers'), 1);
   const focus = get('focus');
   toggled([focus, scene, get('focus-again')], [142, 47, 211, 129], 4, .35);
-  // The blur rounds to half floats several times, so two compilers may part by more than the last bit. Check its raw
-  // values against its own preview only. The previews of two APIs still compare.
-  linear({...focus}, 2);
+  linear(focus, 2);
   // Unlit 0.5 cd/m² and a card with red 0.8 + 2.0 cd/m². The lift above
   // the ordinary Reinhard curve is cubic in its strongest channel.
   const exposed = n => {
@@ -79,15 +77,27 @@ export function checkHdr(load, compare, checkPixel, edge, layers, toggled) {
   console.log('Checked five raw scRGB maps, paper white, HDR clipping and the SDR feed');
 }
 
+// The display stores binary16, so two APIs may part by one step at this magnitude. After the focus blur a few values part
+// by more. Measured on 31 December 2026 on an RTX 4090, Vulkan against Direct3D 12: 7 of 165,888 values differ, 6 by one
+// step and 1 by two. The scene without the blur, its resized copy and both pictures with an interface are equal in every
+// value, so the difference comes from the programs of the blur. Which of their operations rounds it is not known.
+// These limits are for native APIs. The canvas of a browser holds sRGB-encoded half floats, so there the scene differs in
+// all 165,888 values without the blur, by at most 2.94 steps, and in 165,884 with it, by at most 3.03. In the codes of
+// that canvas 5,006 and 4,516 values differ, each by one.
+const focused = {steps: 2, most: 16};
+
 export function compareHdr(actual, expected) {
   for (const [name, image] of actual) {
     if (!image.scRGB) continue;
     const reference = expected.get(name).scRGB;
+    const {steps, most} = name === 'output-hdr-focus' ? focused : {steps: 1, most: Infinity};
+    let differ = 0;
     for (let i = 0; i < reference.length; ++i) {
-      // The display stores binary16. Allow at most one step at this magnitude.
+      if (image.scRGB[i] === reference[i]) continue;
       const unit = 2 ** Math.max(-24, Math.floor(Math.log2(Math.max(reference[i], image.scRGB[i]))) - 10);
-      if (Math.abs(image.scRGB[i] - reference[i]) > unit)
-        throw new Error(`${name} scRGB at RGB index ${i} differed by more than one FP16 step`);
+      if (!(Math.abs(image.scRGB[i] - reference[i]) <= steps * unit))
+        throw new Error(`${name} scRGB at RGB index ${i} differed by more than ${steps} FP16 step${steps > 1 ? 's' : ''}`);
+      if (++differ > most) throw new Error(`${name} scRGB differed in more than ${most} values`);
     }
   }
 }
