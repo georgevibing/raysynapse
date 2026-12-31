@@ -81,9 +81,9 @@ class PassTimer {
             return;
         if (!queries) {
             const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, SLOTS * QUERIES, 0};
-            check(context.gpu->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)), "Create pass times");
             readback = context.buffer(SLOTS * QUERIES * sizeof(UINT64), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK,
                                       L"Pass times readback");
+            check(context.gpu->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)), "Create pass times");
             for (UINT i = 0; i < SLOTS; ++i)
                 slots[i].first = i * QUERIES;
         }

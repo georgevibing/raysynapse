@@ -46,7 +46,7 @@ class DepthPyramid {
         if (auto& first = cover[samples > 1]; !first)
             first = samples > 1 ? program("depth-pyramid4", coverSlots<true>, 0) : program("depth-pyramid", coverSlots<false>, 0);
     }
-    [[nodiscard]] bool ready() const { return covers.ready(); }
+    [[nodiscard]] bool ready() const { return levels.ready(); } // The last that all kinds of depth share.
     // Whether a view with this many samples has its programs, and why it never will.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu, unsigned samples) const {
         const auto& first = cover[samples > 1];

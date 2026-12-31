@@ -338,6 +338,33 @@ void replaced() {
     require(player.made == 1 && !player.gpu.kept(), "A table keeps joints that a longer buffer replaced");
 }
 
+// A crowd with a dispatch for each actor, of which more come into view.
+void crowd() {
+    constexpr unsigned most = 200;
+    Tail tail(4 * most);
+    for (unsigned i = 4; i < 4 * most; ++i)
+        tail.vertices()[i] = tail.vertices()[i % 4];
+    const auto weights = stiff(4);
+    std::vector<render::SkinActor> actors;
+    for (unsigned i = 0; i < most; ++i)
+        actors.push_back({tail.vertices().subspan(4 * i, 4), weights, 1, 4 + 4 * i});
+    const Skin setup(tail.scene, actors, Skin::Rest::fixedScene, Skin::Output::separate, Skin::Weights::shared);
+    const auto shown = [](unsigned count) { return render::SkinNeed{false, {{0, 4 * count}}}; };
+    for (int which = 1; which < 6; ++which) {
+        Player player(setup, tail.scene);
+        for (const unsigned count : {129u, most, 40u}) { // The buffers of 129 have room for all.
+            require(player.pose(true, 0, shown(count)) && player.calls.size() == count, "An actor has no dispatch");
+            player.send();
+        }
+        Player other(setup, tail.scene);
+        other.gpu.refuseOther = which; // Tables for 64 dispatches at once, then their constants.
+        reject<std::runtime_error>("Allocation failed", [&] { (void)other.pose(true, 0, shown(most)); });
+        other.drop();
+        require(other.pose(true, 0, shown(most)) && other.calls.size() == most, "A crowd stays away after one refusal");
+        other.send();
+    }
+}
+
 // Memory that is not there, for a cast that needs more.
 void refusals() {
     Tail tail(8);
@@ -485,6 +512,7 @@ int main() try {
         growing(browser);
     }
     replaced();
+    crowd();
     refusals();
     for (const auto output : {Skin::Output::separate, Skin::Output::scene})
         for (const auto format : {Skin::Weights::full, Skin::Weights::compact})

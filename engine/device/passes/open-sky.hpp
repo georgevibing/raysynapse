@@ -231,9 +231,9 @@ class OpenSky {
         }
         if (!mine.looks.ready())
             mine.looks.create(gpu, 1, LOOKS, lookSlots, 0);
-        if (clouds.mayFlash && !std::exchange(mine.stormy, true)) { // Before the first bolt, which must not wait.
+        if (clouds.mayFlash && !mine.stormy) { // Before the first bolt, which must not wait.
             mine.bolts = gpu.buffer({.bytes = BOLTS_SIZE, .label = "Lightning", .written = true});
-            bytes += BOLTS_SIZE;
+            mine.stormy = true, bytes += BOLTS_SIZE;
         }
         if (!clouds.bolts.empty())
             gpu.write(mine.bolts, 0, std::as_bytes(std::span(clouds.bolts)));

@@ -46,22 +46,25 @@ class BouncePass {
     [[nodiscard]] bool ready() const { return tables.ready(); }
     // The other programs of the probes, or those of the surface grid. Asking again costs nothing.
     void add(Gpu& gpu, bool probes) {
-        if (std::exchange(probes ? probing : surface, true))
+        auto& there = probes ? probing : surface;
+        if (there)
             return;
         if (probes)
             kernels[snapshot] = make(gpu, snapshot);
         else
             for (const auto one : {seed, step, back, filter, wide})
                 kernels[one] = make(gpu, one);
+        there = true;
     }
     // The program that follows hardware rays in the place of the first step, on an API that has one.
     void addTraced(Gpu& gpu, bool probes) {
-        if (std::exchange(tracing[probes], true))
+        if (tracing[probes])
             return;
         if (!tracedTables.ready())
             tracedTables.create(gpu, 1, 1, bounceSlots, 0);
         traced[probes] = gpu.kernel({.file = (air + (probes ? "diffuse-field-trace" : "diffuse-trace")).c_str(),
                                      .entry = programs[probes ? field : seed].entry, .label = "Bounce light", .slots = bounceSlots});
+        tracing[probes] = true;
     }
 
     // Let go of what the last solves read, or only of the scene of hardware rays. Submitted work must not read it.

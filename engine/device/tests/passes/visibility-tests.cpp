@@ -981,6 +981,16 @@ void pyramids() {
     Recorded gpu;
     vis::DepthPyramid<Recorded> farthest;
     require(!farthest.ready() && !farthest.bytes() && !farthest.any(), "A pyramid exists before anything asked for it");
+    for (const int which : {1, 2, 3}) {
+        gpu.refuseOther = which;
+        try {
+            farthest.add(gpu, VIEWS, 1, false);
+            require(false, "A pyramid needs a program and two tables");
+        } catch (const std::runtime_error&) {
+        }
+        require(!farthest.ready(), "Half a pyramid is ready");
+    }
+    gpu.kernels = 0;
     farthest.add(gpu, VIEWS, 1, false);
     require(farthest.ready() && gpu.kernels == 2 && !gpu.alive() && !gpu.requests && !gpu.fills, "Views without a test must cost nothing");
     require(farthest.state(gpu, 1) == rhi::Compiled::ready && farthest.state(gpu, 4) == rhi::Compiled::coming, "Four samples have no program yet");
@@ -1047,6 +1057,15 @@ void pyramids() {
     // The window grows on a card that is nearly full. The test for hidden objects asks in the same frame, waits, and gets the
     // memory of the old pyramid.
     vis::HiddenObjects<Recorded> hiding;
+    for (const int which : {1, 4, 5, 6}) {
+        gpu.refuseOther = which;
+        try {
+            hiding.add(gpu, VIEWS, false);
+            require(false, "The test for hidden objects needs three programs and three tables");
+        } catch (const std::runtime_error&) {
+        }
+        require(!hiding.ready(), "Half of the test for hidden objects is ready");
+    }
     hiding.add(gpu, VIEWS, false);
     gpu.next();
     require(hiding.reserve(gpu, 1, 64, 2) == Fit::yes, "There is memory for the lists");

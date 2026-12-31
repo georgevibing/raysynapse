@@ -452,7 +452,15 @@ void storm() {
     player.frame();
     const auto calm = player.gpu.alive();
     player.sky.clouds.storms[0] = {.x = 9000, .z = -9000, .radius = 5000, .flashes = 30};
+    const auto quiet = player.pass.memory();
+    player.gpu.refuse = 1;
+    player.plan();
+    refused("Allocation failed", [&] { player.pass.prepare(player.gpu); });
+    player.lose();
+    check(player.pass.memory() == quiet, "A buffer that was refused counts");
     player.frame();
+    check(std::ranges::any_of(player.gpu.world->items, [](const auto& each) { return each.second.alive && each.second.fed && each.second.bytes == boltMost * sizeof(BoltPiece); }),
+          "A refused buffer does not come again");
     check(player.pass.mayFlash() && player.pass.work.clouds.bolts.empty() && player.gpu.alive() > calm, "The first bolt waits for its buffer");
     const auto held = player.pass.memory();
     player.gpu.idle();

@@ -300,15 +300,15 @@ class Skins {
         if (calls.size() > eye.calls) {
             // As many as the first tables take. A body has another number of runs in most frames in which its detail changes.
             const auto more = std::bit_ceil(std::max<std::size_t>(calls.size(), TABLES));
+            while (eye.tables.size() * TABLES < more) {
+                rhi::LiveTables<Gpu> next;
+                next.create(gpu, 1, TABLES, skinSlots, 0);
+                eye.tables.push_back(std::move(next));
+            }
             auto next = gpu.block({more * STEP, LABEL});
             if (eye.constants)
                 gpu.retire(std::move(*eye.constants)), forget(eye);
             eye.constants = std::move(next), eye.calls = more;
-        }
-        while (eye.tables.size() * TABLES < calls.size()) {
-            rhi::LiveTables<Gpu> next;
-            next.create(gpu, 1, TABLES, skinSlots, 0);
-            eye.tables.push_back(std::move(next));
         }
     }
     void leave(Gpu& gpu) {

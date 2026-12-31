@@ -179,6 +179,25 @@ void life() {
                 fires.at("volume-advect").block<VolumeStep>().control.w == 1, "A new fire in the old place");
 }
 
+// A table that cannot be filled costs its frame alone.
+void tables() {
+    for (const int which : {1, 2, 20}) {
+        Fires fires;
+        fires.add(7);
+        fires.pass_time();
+        fires.gpu.refuseOther = which;
+        try {
+            (void)fires.view();
+            require(false, "The cells of a fire fill fewer tables");
+        } catch (const std::runtime_error& issue) {
+            require(issue.what() == "Allocation failed"sv, issue.what());
+        }
+        fires.gpu.abandon();
+        fires.pass_time();
+        require(fires.view() && fires.count("volume-advect") && fires.count("sky-volume-light-pages") == 1, "A fire stays away after one refusal");
+    }
+}
+
 void refusal() {
     Fires fires;
     auto& gpu = fires.gpu;
@@ -521,6 +540,7 @@ int main() {
     try {
         life();
         refusal();
+        tables();
         later();
     hazeLater();
         abandoned();

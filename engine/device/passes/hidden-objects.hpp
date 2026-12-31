@@ -50,7 +50,7 @@ class HiddenObjects {
         writes.create(gpu, views, 1, drawSlots, 0);
         eyes.resize(views);
     }
-    [[nodiscard]] bool ready() const { return tests.ready(); }
+    [[nodiscard]] bool ready() const { return !eyes.empty(); }
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu) const { return std::max({gpu.state(testing), gpu.state(starting), gpu.state(drawing)}); }
 
     // Before a frame of a view: whether there is memory to test so many objects of a scene with so many Plan::words(). Asks for

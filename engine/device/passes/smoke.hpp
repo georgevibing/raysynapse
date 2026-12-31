@@ -302,8 +302,8 @@ class SmokePass {
             ask(gpu, s, job.cells);
         }
         const auto fit = s.held->state();
-        if (fit == rhi::Fit::yes && !std::exchange(s.bound, true))
-            tables(gpu, job.slot);
+        if (fit == rhi::Fit::yes && !s.bound)
+            tables(gpu, job.slot), s.bound = true;
         return fit;
     }
     static void ask(Gpu& gpu, Volume& s, glm::uvec3 n) {

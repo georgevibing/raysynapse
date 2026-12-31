@@ -93,10 +93,11 @@ class DisplayPass {
     [[nodiscard]] bool canMeter() const { return measures; }
     // Before an HDR window shows anything.
     void enableHdr(Gpu& gpu) {
-        if (std::exchange(extended, true))
+        if (extended)
             return;
         screen.target = rhi::Format::rgba16f;
         shows[true] = gpu.screen(screen);
+        extended = true;
     }
 
     // For every frame of a view, before the scene: the gain that the scene stores its light at. An automatic view takes
@@ -134,8 +135,8 @@ class DisplayPass {
             view.picture = gpu.image({.size = size, .format = rhi::Format::rgba16f, .label = "Linear display", .drawn = true});
             view.size = size;
         }
-        if (!std::exchange(view.made, true))
-            view.frame = gpu.block({.bytes = sizeof(detail::OutputFrame), .label = "Output and exposure"});
+        if (!view.made) // Only then is it: one that was refused is asked for again.
+            view.frame = gpu.block({.bytes = sizeof(detail::OutputFrame), .label = "Output and exposure"}), view.made = true;
         view.source = history ? *history : gpu.source(*view.picture);
         view.glow = finish.pyramid ? gpu.source(bloom.prepare(gpu, slot, size)) : view.source;
         shown = finish.frame(camera, exposure.pre, exposure.scale, restarts, slot, size, headroom, white, exposure.frames(),

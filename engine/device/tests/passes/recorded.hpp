@@ -823,6 +823,7 @@ struct Recorded {
     };
 
     Kernel kernel(const rhi::KernelDesc& desc) {
+        other();
         ++kernels;
         bool depth = false, compare = false;
         for (const auto& slot : desc.slots) {
@@ -1040,6 +1041,7 @@ struct Recorded {
             retire(std::move(part));
     }
     Block block(const rhi::BufferDesc& desc) {
+        other();
         Block made;
         for (auto& part : made.parts)
             part = Buffer(make(desc.bytes), {}, world), world->items.at(part.id).corners = desc.corners, world->items.at(part.id).block = true;
@@ -1087,10 +1089,12 @@ struct Recorded {
     Tables tables(const rhi::TableBudget& budget) {
         if (full)
             throw std::length_error("No room for tables");
+        other();
         places += std::uint64_t(budget.tables) * rhi::places(budget.slots);
         return {std::vector<Tables::Table>(budget.tables), rhi::resources(budget.slots), budget.constantBytes};
     }
     void fill(Tables& tables, unsigned index, const Kernel& kernel, std::span<const Source> sources) {
+        other();
         auto& table = tables.tables.at(index);
         world->require(!world->busy(table.used), "A table was replaced while submitted work could read it");
         world->require(sources.size() == rhi::resources(kernel.slots) && sources.size() <= tables.width &&
@@ -1177,6 +1181,7 @@ struct Recorded {
     int fills = 0, waits = 0, kernels = 0, requests = 0;
     int refuse = 0; // The first, second or a later buffer from now on finds no memory.
     int refuseImage = 0; // Likewise of the images.
+    int refuseOther = 0; // Likewise of the programs, the blocks, the tables and what fills one.
     int unstaged = 0; // Likewise what a list loads into one. An adapter needs memory for that too.
     bool full = false; // There is no room for tables.
     std::uint64_t places = 0; // Of image descriptors in all tables that were made.
@@ -1187,6 +1192,10 @@ struct Recorded {
         retired.begin(std::uint64_t(world->frame));
         ++world->frame, world->recording = false;
         collect();
+    }
+    void other() {
+        if (refuseOther && !--refuseOther)
+            throw std::runtime_error("Allocation failed");
     }
     // As the native ones: what is retired still takes memory, so a refusal waits for it.
     [[nodiscard]] bool roomFor(std::uint64_t more) {

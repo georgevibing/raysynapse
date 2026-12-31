@@ -144,6 +144,17 @@ void bounceEffect() {
     require(!bounce.ready(), "Bounce light exists before it was asked for");
     bounce.create(gpu, "sky-", true);
     require(bounce.ready() && gpu.kernels == 1, "Asking for bounce light makes more than its largest program");
+    const auto fails = [&](int which, const auto& add) { // A missing file, for example.
+        gpu.refuseOther = which;
+        try {
+            add();
+        } catch (const std::runtime_error&) {
+            gpu.kernels = 1;
+            return;
+        }
+        require(false, "A program that cannot be made is missing");
+    };
+    fails(3, [&] { bounce.add(gpu, false); }), fails(1, [&] { bounce.add(gpu, true); }), fails(2, [&] { bounce.addTraced(gpu, false); });
     bounce.add(gpu, false), bounce.add(gpu, false);
     require(gpu.kernels == 6, "The surface grid asked for other programs");
     bounce.add(gpu, true), bounce.add(gpu, true);

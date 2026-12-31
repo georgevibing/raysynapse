@@ -247,6 +247,38 @@ void encodings() {
     require(show.shown->display.x == 0, "A render target has no HDR");
 }
 
+// Whatever a frame does not get, the next one asks for again and draws.
+void memory() {
+    const auto effects = asks(true, true);
+    for (int which = 1;; ++which) {
+        Show show(1);
+        const auto wanted = names(show.draw(effects));
+        Show again(1);
+        again.gpu.refuseOther = which;
+        try {
+            again.draw(effects);
+            require(which > 2, "The first frame of a view asks for nothing");
+            break;
+        } catch (const std::runtime_error& error) {
+            require(error.what() == std::string_view("Allocation failed"), error.what());
+        }
+        again.gpu.abandon();
+        require(names(again.draw(effects)) == wanted, "A view stays away after one refusal");
+    }
+    Show show(1);
+    show.gpu.refuseOther = 1;
+    try {
+        show.pass.enableHdr(show.gpu);
+        require(false, "HDR needs no program");
+    } catch (const std::runtime_error& error) {
+        require(error.what() == std::string_view("Allocation failed"), error.what());
+    }
+    const auto made = show.gpu.kernels;
+    show.pass.enableHdr(show.gpu);
+    require(show.gpu.kernels == made + 1, "A refused HDR program does not come again");
+    show.draw(effects, {64, 64}, {.high = true});
+}
+
 void refusals() {
     const auto refused = [](const char* what, auto&& call) {
         try {
@@ -281,6 +313,7 @@ int main() try {
     readings();
     views();
     encodings();
+    memory();
     refusals();
     std::cout << "Exposure and display checks passed\n";
 } catch (const std::exception& error) {
