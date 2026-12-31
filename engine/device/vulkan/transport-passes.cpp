@@ -1584,8 +1584,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     opaque = p.late.partition(opaque, p.solidDraws, source, route, p.seeing, lobes, copy, blur);
     const bool foreground = po::foreground(!p.thin.draws.features.empty(), temporal, fsr);
     const detail::Holes cutOut(packet.instances, frame);
-    const auto limit = p.context.properties.limits.maxStorageBufferRange;
-    const unsigned scratch = p.diffuse ? bounce.scratch : render::lights::MAX_BYTES;
     const auto depthHolds = [&] {
         using Status = detail::PointDepthSupport;
         const auto asked = std::span<const unsigned>(packet.opaque).first(p.holes ? 0 : packet.opaque.size());
@@ -1593,19 +1591,21 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                         [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
     };
     // Decide at full capacity, so that a later edit of the scene cannot disable light points or contact shadows.
-    const passes::lighting::Room room{scratch, bounce.fullPrefix, limit};
-    const bool probed = p.diffuse && bounce.rounds;
-    const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, probed);
-    const auto pointPlan = passes::lighting::points(effects, {viewport.width, viewport.height}, occlude, p.canPoint, probed,
-                                                    p.occlusion.ready(), room, depthHolds);
+    const passes::lighting::Room room{p.diffuse ? bounce.scratch : render::lights::MAX_BYTES, bounce.fullPrefix,
+                                      p.context.properties.limits.maxStorageBufferRange};
+    const auto lightPlan = passes::view::lights(packet, effects, frame, room,
+        {.points = p.canPoint, .contacts = p.contacts.ready(unsigned(p.samples)), .occlusion = p.occlusion.ready()}, depthHolds,
+        mx::CoverageAddress::bounded32);
+    const auto& [occlude, pointPlan, occluder, touching, pointsBegin, contactBegin] = lightPlan;
     const auto pointBytes = pointPlan.bytes;
     const auto pointFrame = detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), viewport.width, viewport.height, p.reversed,
-                                               probed ? bounce.grid / 4 : 0, scratch / 4, occlude, unsigned(frame.direction.w));
+                                               p.diffuse && bounce.rounds ? bounce.grid / 4 : 0, unsigned(pointsBegin / 4), occlude,
+                                               unsigned(frame.direction.w));
     const auto points = pointPlan.selected;
-    const auto shadow = unsigned(mx::coverageStart(scratch + pointBytes, mx::CoverageAddress::bounded32));
     const auto rayBytes = p.rays ? p.rays->prepare(geometry, packet.instances,
                                                    {packet.casters, packet.rayLevels, packet.choices}, effects, frame,
-                                                   viewport, p.reversed, packet.lightWords, packet.shadowWords, shadow,
+                                                   viewport, p.reversed, packet.lightWords, packet.shadowWords,
+                                                   unsigned(contactBegin),
                                                    [&](VkDeviceSize end) {
                                                        if (p.diffuse)
                                                            p.diffuse->reserve(p.context, end);
@@ -1613,35 +1613,28 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                            p.reserveLights(end, flight);
                                                    })
                                  : 0;
-    const auto touching = passes::rays::contact(p.contacts.ready(unsigned(p.samples)), rayShadows())
-                              ? mx::contactLights(detail::contactShown(effects, frame, packet.shadowWords),
-                                                  {viewport.width, viewport.height}, room.remaining(shadow))
-                              : detail::ContactLights{};
-    const auto contactPlan = touching.any() ? detail::contactView(frame, effects, touching, packet.lightWords, packet.shadowWords,
-                                                                  viewport.width, viewport.height, p.reversed, shadow / 4)
-                                            : detail::ContactPlan{};
-    p.lastContact = touching.any();
+    const bool contact = passes::rays::contact(touching.any(), rayShadows());
+    const auto contactPlan = contact ? lightPlan.contact(frame, packet, effects, p.reversed) : detail::ContactPlan{};
+    p.lastContact = contact;
     p.lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-    const VkDeviceSize contactBytes =
-        touching.any() ? shadow + detail::contactBytes(viewport.width, viewport.height, touching.lamps) : 0;
-    const VkDeviceSize required = std::max<VkDeviceSize>(
-        std::max(contactBytes, rayBytes), pointBytes ? scratch + pointBytes : 0);
+    const passes::lighting::Bounce bounceWork(bounce.cells, bounce.rounds, bounce.wide,
+                                              p.context.properties.limits.maxComputeWorkGroupCount[0]);
+    const auto required = std::max<VkDeviceSize>(lightPlan.bytes(packet, contact, bounceWork), rayBytes);
     const Buffer* lights = &p.local[flight];
     if (p.diffuse)
         lights = &p.diffuse->prepare(p.context, bounce, packet.lightWords, required, sceneSet, media.shadow,
                                      media.shares, frame.reserved[0].w, flight);
     else
         p.writeLights(packet.lightWords, required, flight);
-    if (pointBytes && scratch + pointBytes > lights->size)
+    if (pointBytes && pointsBegin + pointBytes > lights->size)
         throw std::logic_error("Vulkan light points require a reserved light buffer tail");
-    const auto occluder = passes::occlusion::choose(pointPlan, occlude, p.occlusion.ready(), packet.mirror.index != UINT32_MAX);
     detail::OcclusionFrame lens;
     if (p.occlusion.ready()) {
-        frame.occlusion = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), occlude, occluder, scratch);
+        frame.occlusion = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), occlude, occluder, pointsBegin);
         const auto* const field = p.occlusion.field(view);
         bindBuffer(p.context.device, sceneSet, 13, storage, field ? *field : p.noOcclusion);
         if (p.occlusion.running())
-            lens = p.occlusion.pending().lens(frame, p.reversed, bounce.lampMoved, scratch, lights->size);
+            lens = p.occlusion.pending().lens(frame, p.reversed, bounce.lampMoved, pointsBegin, lights->size);
     }
     // Targets with a monitor material never read their own output. A later
     // camera without a monitor material can see all earlier completed feeds.
@@ -1678,17 +1671,17 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                           fsr ? imageId(upscale->feedback()) : 0};
     };
     const auto contactBinding = [&]() -> mx::Binding {
-        if (!contactBytes) return {};
+        if (!contact) return {};
         const auto& z = camera.scene.depth;
         return {imageId(z), std::bit_cast<std::uint64_t>(z.view), {z.extent.width, z.extent.height},
-                unsigned(z.sampleCount), std::bit_cast<std::uint64_t>(lights->buffer), lights->size, shadow, frame.contact};
+                unsigned(z.sampleCount), std::bit_cast<std::uint64_t>(lights->buffer), lights->size, contactBegin, frame.contact};
     };
     const mx::Camera mixed(
         {.slot = view, .samples = unsigned(p.samples), .raster = {viewport.width, viewport.height},
          .output = {extent.width, extent.height}, .reverse = p.reversed, .points = bool(pointBytes),
          .traced = bool(rayBytes), .occlusion = p.occlusion.running(), .current = p.occlusion.current(),
          .upscale = fsr, .spatial = upscale && !fsr, .linear = linear},
-        cameraInputs(), contactBytes ? &contactPlan : nullptr, lights->size);
+        cameraInputs(), contact ? &contactPlan : nullptr, lights->size);
     mx::Recording cameraWork(p.cameraOrder, mixed, contactBinding());
     const auto meshBinding = [&] {
         return mr::Binding{cameraInputs(), {std::bit_cast<std::uint64_t>(geometry.vertices.buffer),
@@ -2124,7 +2117,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             cameraWork.stored(cameraInputs(), mx::Producer::fill);
         }
 #ifdef ENGINE_STUDIO_BENCHMARK
-        if (p.studio && (rayBytes || contactBytes))
+        if (p.studio && (rayBytes || contact))
             p.studio->mark(cmd, StudioTimer::shade);
 #endif
         if (rayBytes) {
@@ -2141,7 +2134,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                               {effect.source(*lights), true}, work);
         });
 #ifdef ENGINE_STUDIO_BENCHMARK
-        if (p.studio && (rayBytes || contactBytes))
+        if (p.studio && (rayBytes || contact))
             p.studio->mark(cmd, StudioTimer::shaded);
 #endif
         if (pointBytes) {

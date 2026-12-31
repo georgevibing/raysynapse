@@ -66,14 +66,16 @@ struct Lights {
     }
 };
 // `holds` tells whether the camera draws the depth that points stand on. It is asked only for a view that wants them.
+// `address` is how the graphics API binds the shade.
 template<class Packet, class Effects, class Constants, class Holds>
 [[nodiscard]] Lights lights(const Packet& packet, const Effects& effects, const Constants& frame, const lighting::Room& room,
-                            const LightPrograms& has, Holds&& holds) {
+                            const LightPrograms& has, Holds&& holds,
+                            mixed::CoverageAddress address = mixed::CoverageAddress::packed) {
     const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
     const bool probes = packet.diffuseField != 0;
     const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, probes);
     const auto points = lighting::points(effects, size, occlude, has.points, probes, has.occlusion, room, holds);
-    const auto shade = mixed::coverageStart(room.first + points.bytes);
+    const auto shade = mixed::coverageStart(room.first + points.bytes, address);
     const auto touching = has.contacts ? mixed::contactLights(contactShown(effects, frame, packet.shadowWords), {size.x, size.y},
                                                               room.remaining(shade))
                                        : detail::ContactLights{};

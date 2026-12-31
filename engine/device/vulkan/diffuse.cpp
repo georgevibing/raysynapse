@@ -69,10 +69,7 @@ const Buffer& DiffusePass::prepare(Context& ctx, const DiffuseWork& work, std::s
     const auto& limits = ctx.properties.limits;
     const li::Upload plan(words, work.offset, work.trees, work.grid, work.scratch, work.triangles, work.destination);
     plan.checkPatches(work.flagsWord, work.distantWord, work.scaleWord);
-    const li::Bounce bounce(work.cells, work.rounds, work.wide, limits.maxComputeWorkGroupCount[0]);
     required = (std::max)(required, VkDeviceSize(plan.prefixBytes()));
-    if (work.offset)
-        required = (std::max)(required, VkDeviceSize(work.scratch + bounce.scratch()));
     detail::requireBuffer(required, limits.maxStorageBufferRange, "Vulkan lights and diffuse grid");
     activeSlot = flight;
     retained[flight].reset();

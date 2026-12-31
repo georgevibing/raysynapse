@@ -117,6 +117,19 @@ void lights() {
     require(sun.touching.sun && !sun.touching.lamps && sun.shade == on.shade, "A short buffer lost the sun");
     require(!plan(on.shade + marks / 2 - 4).touching.any(), "Contacts exceed the buffer");
 
+    // An API that binds the shade by itself wants it on 256 bytes past 64 MiB. Where the longest probe list leaves no room
+    // behind it, neither effect starts, although the list of this frame would leave enough.
+    constexpr std::uint64_t far = (64u << 20) + 8;
+    const auto bound = [&](std::uint64_t full, std::uint64_t limit) {
+        return view::lights(f.packet, f.effects, frame, {far, full, limit}, {true, true, true}, [] { return true; },
+                            passes::mixed::CoverageAddress::bounded32);
+    };
+    const auto apart = bound(far, UINT32_MAX);
+    require(apart.points.bytes && apart.touching.any() && apart.shade % 256 == 0 && apart.shade >= far + apart.points.bytes,
+            "The shade cannot be bound");
+    const auto full = bound(UINT32_MAX - 4096, UINT32_MAX);
+    require(!full.points.bytes && !full.touching.any(), "A longer probe list would take the shade away");
+
     // Depth that does not hold, or a missing program, leaves occlusion to a field.
     require(plan(open, {true, true, true}, false).occluder.source == passes::occlusion::Source::field, "Points stand on missing depth");
     const auto bare = plan(open, {false, false, false});

@@ -30,6 +30,7 @@ class DiffusePass {
                 std::string_view airPrefix = {});
     // Raster and shadow profile changes keep the same scene and shared CPU cache.
     void retain(const DiffusePass& previous) noexcept { live = previous.live; }
+    // `required` holds the last step of the probes too. See passes::view::Lights::bytes.
     const Buffer& prepare(Context&, const DiffuseWork&, std::span<const uint32_t> words,
                           VkDeviceSize required, VkDescriptorSet scene, const Buffer* cloudShadow = nullptr,
                           const Buffer* skyShares = nullptr, float skyScale = 1.f, unsigned flight = 0);
