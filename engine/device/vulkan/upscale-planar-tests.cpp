@@ -123,7 +123,8 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
 
 // A sheet over the scene begins to blend during play. Direct3D 12 and browsers compile a program for it first and drop the
 // frames of the meantime, some of which had already copied the scene for the glass. The next picture starts its history
-// again, so its floor has no reflections. It must not show what the copy left in the image of the last picture.
+// again, so its floor has no reflections. It must not show what the copy left in the image of the last picture. The last
+// picture begins with a cut, so that its edges are sampled alike with and without dropped frames.
 void late(const gpu::Config& config, const fs::path& output) {
     auto scene = gpu::test::markerOverFloor();
     scene.materials.push_back({.name = "glass", .roughness = .05f});
@@ -151,13 +152,13 @@ void late(const gpu::Config& config, const fs::path& output) {
     const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
     const gpu::Effects effects{.indirect = 0, .reflections = 1, .shadows = false};
     unsigned frame = 0;
-    const auto draw = [&](const char* name, unsigned frames) {
+    const auto draw = [&](const char* name, unsigned frames, bool cut) {
         unsigned waited = 0;
         bool dropped = false;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
         for (unsigned shown = 0; shown < frames;) {
             view.time = float(frame + 1) / 60;
-            view.cut = !frame;
+            view.cut = cut && !shown;
             gpu::FrameStats::Totals stats{};
             pipeline.draw(view, light, effects, render::ScenePolicy{}, nullptr, &stats);
             const auto& up = pipeline.upscaleState();
@@ -178,10 +179,10 @@ void late(const gpu::Config& config, const fs::path& output) {
         std::printf("Late sheet %s after %u frames that did not show\n", name, waited);
         pipeline.capture(output / (std::string("upscale-planar-late-") + name + ".png"));
     };
-    draw("before", 8);
+    draw("before", 8, true);
     scene.materials[3].blend = true;
-    draw("first", 1);
-    draw("after", 8);
+    draw("first", 1, false);
+    draw("after", 8, true);
 }
 } // namespace
 
