@@ -35,7 +35,8 @@ class EffectContext {
         View array; // Of an image with a single layer, whose own view is flat.
         std::vector<View> levels; // Of an image with several.
         std::vector<Framebuffer> frames; // Likewise, for draws.
-        // A level with a second target. A camera has two that take turns, such as those of its history.
+        // A level with a second target. A camera has two that take turns, such as those of its history. Another one takes the
+        // place of the older, whose framebuffer stays until submitted work is over.
         struct Pair {
             std::uint64_t second = 0;
             unsigned level = 0;
@@ -408,6 +409,8 @@ class EffectContext {
         auto known = std::ranges::find_if(image.pairs, same);
         if (known == image.pairs.end()) {
             known = image.pairs.begin() + (image.oldest ^= 1u);
+            if (known->second) // This frame may have used it as well.
+                replaced.emplace_back(std::move(known->frame), context.submittedSerial() + 1);
             const VkImageView first = image.levels.empty() ? image.view : image.levels.at(level).value;
             known->frame = framebuffer(context.device, both, extent(image, level), std::array{first, second.view});
             known->second = second.serial, known->level = level;
@@ -558,7 +561,9 @@ class EffectContext {
 
   private:
     void collect() {
-        std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });
+        const auto over = [&](const auto& old) { return context.finished(old.second); };
+        std::erase_if(retired, over);
+        std::erase_if(replaced, over);
     }
     [[nodiscard]] static VkDescriptorType type(rhi::BindingAccess access) {
         using enum rhi::BindingAccess;
@@ -678,6 +683,7 @@ class EffectContext {
     std::map<unsigned, Marking> markings; // By their samples.
     unsigned current = 0;
     std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.
+    std::vector<std::pair<Framebuffer, std::uint64_t>> replaced; // Likewise.
 };
 
 } // namespace engine::gpu::vk
