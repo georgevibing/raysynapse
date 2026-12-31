@@ -96,7 +96,7 @@ ${step}
                                     {viewWidth, viewHeight});`;
     win(layered, observed('                ' + layered, 'layerCopy', stride + 'u'));
   }
-  const settled = '        if (preparedTrace)\n            reflect.submitted(reflectionView(outputSlot).trace, trace);';
+  const settled = '        if (reflect.ready() && profile.screenReflections)\n            reflect.submitted(reflectionView(outputSlot).trace, trace);';
   win(settled, `        if (states.post && probe.header.isChart()) {
             context.wait(slot.serial);
             kit_record::read(*inputCopy.Get(), probe);${foreground ? `
