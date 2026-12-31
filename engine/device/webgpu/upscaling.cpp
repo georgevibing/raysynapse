@@ -246,7 +246,7 @@ struct Fsr31::Impl {
         const auto make = [&](ResourceRequest request) { auto a = allocator->allocate(request); next->bytes += a.bytes; return a; };
         reconstruction::requestStorage(render, output, tier,
             [&](const auto& info, unsigned copy, const reconstruction::Storage& spec) {
-                ResourceRequest req{.label = "FSR " + std::string(info.name) + " " + std::to_string(copy)};
+                ResourceRequest req{.label = std::string(info.name) + " " + std::to_string(copy)};
                 if (spec.bufferBytes) {
                     req.kind = ResourceRequest::Kind::buffer;
                     req.bufferUsage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;

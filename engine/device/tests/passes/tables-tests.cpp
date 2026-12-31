@@ -13,6 +13,7 @@
 #include "../../passes/field-simulation.hpp"
 #include "../../passes/focus.hpp"
 #include "../../passes/fog-volume.hpp"
+#include "../../passes/fsr31.hpp"
 #include "../../passes/hidden-objects.hpp"
 #include "../../passes/light-points.hpp"
 #include "../../passes/open-sky.hpp"
@@ -153,6 +154,12 @@ int main() {
         count("Fog", [](auto& gpu) {
             passes::fog::VolumePass<Recorded> pass;
             pass.create(gpu, {.samples = 4}, cameras, "sky-", true, 8, 64);
+        });
+        count("FSR 3.1", [](auto& gpu) {
+            passes::reconstruction::Programs<Recorded> programs;
+            programs.create(gpu, UpscaleFormatTier::wide);
+            for (unsigned view = 0; view < cameras; ++view)
+                (void)passes::reconstruction::View<Recorded>().prepare(gpu, programs, {1280, 720}, {2560, 1440});
         });
         count("Hidden objects", [](auto& gpu) {
             passes::visibility::HiddenObjects<Recorded> pass;

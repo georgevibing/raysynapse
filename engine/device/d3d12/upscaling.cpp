@@ -188,7 +188,7 @@ struct Fsr31::Impl {
                     : imageDesc(spec.size.width, spec.size.height, format(spec.format),
                                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                                 UINT16(spec.levels));
-                result.push_back({info.resource, copy, "FSR " + std::string(info.name) + " " + std::to_string(copy), desc});
+                result.push_back({info.resource, copy, std::string(info.name) + " " + std::to_string(copy), desc});
             });
         result.push_back({R::color, 0, "FSR frame constants", bufferDesc(frameStride * FRAME_COUNT + context.reach(D3D12_HEAP_TYPE_UPLOAD),
                           D3D12_RESOURCE_FLAG_NONE), D3D12_HEAP_TYPE_UPLOAD});

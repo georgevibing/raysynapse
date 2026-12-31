@@ -55,7 +55,7 @@ struct alignas(16) Constants {
     float minDisocclusionAccumulation{-1.0f/3};
     std::uint32_t invertedDepth{},reset{},padding0{};
     std::array<std::int32_t,2> sceneAttachmentSize{},padding1{};
-    std::array<float,4> padding2{};
+    std::array<float,4> startInfo{}; // padding2 in the shader. After a reset a copy takes the first frameInfo from here.
 };
 static_assert(sizeof(Constants)==192 && offsetof(Constants,sceneAttachmentSize)==160);
 
@@ -87,24 +87,24 @@ enum class Format : std::uint8_t {
 enum class ExtentKind : std::uint8_t {render,output,half,quarter,eighth,sixtyFourth,one,lockWords,renderWords};
 struct ResourceInfo {Resource resource; std::string_view name; Format narrow,wide; ExtentKind extent; unsigned copies;};
 inline constexpr ResourceInfo resourceInfos[]{
-    {Resource::previousAccumulation,"accumulation",Format::r8Unorm,Format::rgba8Unorm,ExtentKind::render,2},
-    {Resource::previousLuma,"luma",Format::r16Float,Format::rgba16Float,ExtentKind::render,2},
-    {Resource::farthestDepth,"farthest-depth/instability",Format::r16Float,Format::rgba16Float,ExtentKind::render,1},
-    {Resource::shadingChange,"shading-change",Format::r8Unorm,Format::rgba8Unorm,ExtentKind::half,1},
-    {Resource::locks,"locks",Format::u32,Format::u32,ExtentKind::lockWords,1},
-    {Resource::previousColorHistory,"color-history",Format::rgba16Float,Format::rgba16Float,ExtentKind::output,2},
-    {Resource::shadingMip0,"shading-pyramid-0",Format::rg16Float,Format::rgba16Float,ExtentKind::half,1},
-    {Resource::shadingMip1,"shading-pyramid-1",Format::rg16Float,Format::rgba16Float,ExtentKind::quarter,1},
-    {Resource::shadingMip2,"shading-pyramid-2",Format::rg16Float,Format::rgba16Float,ExtentKind::eighth,1},
-    {Resource::lumaSummary,"luma-summary",Format::rg16Float,Format::rgba16Float,ExtentKind::sixtyFourth,1},
-    {Resource::farthestDepthMip1,"farthest-depth-mip1",Format::r16Float,Format::rgba16Float,ExtentKind::half,1},
-    {Resource::previousLumaHistory,"luma-history",Format::rgba16Float,Format::rgba16Float,ExtentKind::render,2},
-    {Resource::dilatedReactive,"dilated-reactive",Format::rgba8Unorm,Format::rgba8Unorm,ExtentKind::render,1},
-    {Resource::dilatedDepth,"dilated-depth",Format::r32Float,Format::r32Float,ExtentKind::render,1},
-    {Resource::dilatedMotion,"dilated-motion",Format::rg16Float,Format::rgba16Float,ExtentKind::render,1},
-    {Resource::reconstructedDepth,"reconstructed-depth",Format::u32,Format::u32,ExtentKind::renderWords,1},
-    {Resource::frameInfo,"frame-info",Format::float4,Format::float4,ExtentKind::one,1},
-    {Resource::result,"result",Format::rgba16Float,Format::rgba16Float,ExtentKind::output,1}
+    {Resource::previousAccumulation,"FSR accumulation",Format::r8Unorm,Format::rgba8Unorm,ExtentKind::render,2},
+    {Resource::previousLuma,"FSR luma",Format::r16Float,Format::rgba16Float,ExtentKind::render,2},
+    {Resource::farthestDepth,"FSR farthest-depth/instability",Format::r16Float,Format::rgba16Float,ExtentKind::render,1},
+    {Resource::shadingChange,"FSR shading-change",Format::r8Unorm,Format::rgba8Unorm,ExtentKind::half,1},
+    {Resource::locks,"FSR locks",Format::u32,Format::u32,ExtentKind::lockWords,1},
+    {Resource::previousColorHistory,"FSR color-history",Format::rgba16Float,Format::rgba16Float,ExtentKind::output,2},
+    {Resource::shadingMip0,"FSR shading-pyramid-0",Format::rg16Float,Format::rgba16Float,ExtentKind::half,1},
+    {Resource::shadingMip1,"FSR shading-pyramid-1",Format::rg16Float,Format::rgba16Float,ExtentKind::quarter,1},
+    {Resource::shadingMip2,"FSR shading-pyramid-2",Format::rg16Float,Format::rgba16Float,ExtentKind::eighth,1},
+    {Resource::lumaSummary,"FSR luma-summary",Format::rg16Float,Format::rgba16Float,ExtentKind::sixtyFourth,1},
+    {Resource::farthestDepthMip1,"FSR farthest-depth-mip1",Format::r16Float,Format::rgba16Float,ExtentKind::half,1},
+    {Resource::previousLumaHistory,"FSR luma-history",Format::rgba16Float,Format::rgba16Float,ExtentKind::render,2},
+    {Resource::dilatedReactive,"FSR dilated-reactive",Format::rgba8Unorm,Format::rgba8Unorm,ExtentKind::render,1},
+    {Resource::dilatedDepth,"FSR dilated-depth",Format::r32Float,Format::r32Float,ExtentKind::render,1},
+    {Resource::dilatedMotion,"FSR dilated-motion",Format::rg16Float,Format::rgba16Float,ExtentKind::render,1},
+    {Resource::reconstructedDepth,"FSR reconstructed-depth",Format::u32,Format::u32,ExtentKind::renderWords,1},
+    {Resource::frameInfo,"FSR frame-info",Format::float4,Format::float4,ExtentKind::one,1},
+    {Resource::result,"FSR result",Format::rgba16Float,Format::rgba16Float,ExtentKind::output,1}
 };
 
 enum class BindingKind : std::uint8_t {sampled,storageTexture,readBuffer,writeBuffer,atomicBuffer};

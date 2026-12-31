@@ -69,6 +69,7 @@ const owners = new Map([
   ['engine/device/passes/scene-copy.hpp', 'Transparency'],
   ['engine/device/passes/scatter.hpp', 'Skin light'],
   ['engine/device/passes/reconstruction.hpp', 'Reconstruction'],
+  ['engine/device/passes/fsr31.hpp', 'Reconstruction'],
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
   ['engine/device/passes/resolve.hpp', 'Camera resolve'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
