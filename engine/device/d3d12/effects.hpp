@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../rhi/effects.hpp"
+#include "../rhi/pending.hpp"
 #include "../rhi/worker.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
@@ -218,17 +219,17 @@ class EffectContext {
         void load(EffectContext& gpu, const Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces) {
             auto& target = *to.resource.Get();
             const auto bytes = rhi::gathered(pieces);
-            const auto [memory, first] = bytes ? gpu.stage(bytes) : std::pair<ID3D12Resource*, UINT64>{};
+            auto* const memory = bytes ? gpu.stage(bytes) : nullptr;
             std::optional<Mapping> mapped;
             if (memory)
                 mapped.emplace(*memory);
             move(target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); // Its first use in this list. See order().
             flush();
             // Each copy is over before the next one begins, as long as the state stays the same.
-            rhi::gather(pieces, [&](UINT64 at, const auto& piece) { piece.put({mapped->data() + first + at, std::size_t(piece.length())}); },
+            rhi::gather(pieces, [&](UINT64 at, const auto& piece) { piece.put({mapped->data() + at, std::size_t(piece.length())}); },
                         [&](const auto& piece, UINT64 at, bool) {
                             list.CopyBufferRegion(&target, piece.at, piece.from ? piece.from->resource.Get() : memory,
-                                                  piece.from ? piece.from->offset : first + at, piece.length());
+                                                  piece.from ? piece.from->offset : at, piece.length());
                         });
             move(target, D3D12_RESOURCE_STATE_COPY_DEST, to.rest);
             flush();
@@ -440,12 +441,13 @@ class EffectContext {
     // Before the first effect of a frame, with the frame whose submission has completed.
     void begin(unsigned flight) {
         current = flight;
+        staging.begin(context.latest()), retired.begin(context.latest());
         collect();
-        stages[current].used = 0, stages[current].full.clear();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
     // After the frame was sent.
     void submitted(UINT64 serial) {
+        staging.submitted(serial), retired.submitted(serial);
         returning([&](Return& back) { back = {Return::sent, current, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
@@ -714,7 +716,7 @@ class EffectContext {
   private:
     void retire(Resource&& old) {
         if (old)
-            retired.emplace_back(std::move(old), context.latest());
+            retired.retire(std::move(old), context.latest());
     }
     [[nodiscard]] std::shared_ptr<Return> back(const rhi::BufferDesc& desc) {
         return desc.returned ? returns.emplace_back(std::make_shared<Return>()) : nullptr;
@@ -743,26 +745,16 @@ class EffectContext {
         return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 desc.numbers ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS};
     }
-    // Where the processor puts what this frame copies. The first frames find out how much that is.
-    struct Stage {
-        Resource memory;
-        UINT64 size = 0, used = 0;
-        std::vector<Resource> full; // This frame reads them as well.
-    };
-    std::array<Stage, flights> stages;
-    [[nodiscard]] std::pair<ID3D12Resource*, UINT64> stage(UINT64 bytes) {
-        auto& own = stages[current];
-        if (own.size - own.used < bytes) {
-            const auto size = std::bit_ceil(own.used + bytes);
-            auto larger = context.buffer(size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"What a frame loads");
-            own.full.push_back(std::exchange(own.memory, std::move(larger)));
-            own.size = size, own.used = 0;
-        }
-        return {own.memory.Get(), std::exchange(own.used, own.used + bytes)};
+    rhi::Staging<Resource> staging; // Where the processor puts what a frame copies.
+    [[nodiscard]] ID3D12Resource* stage(UINT64 bytes) {
+        return staging.take(bytes, finished(), [&](UINT64 room) {
+            return context.buffer(room, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"What a frame loads");
+        }).Get();
     }
-    void collect() {
-        std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });
+    [[nodiscard]] auto finished() const {
+        return [this](UINT64 serial) { return context.finished(serial); };
     }
+    void collect() { retired.free(finished()); }
     // Images are in descriptor tables. Buffers go by address, so another buffer needs no descriptor.
     [[nodiscard]] static bool viewed(rhi::BindingAccess access) {
         return access == rhi::BindingAccess::sample || access == rhi::BindingAccess::store;
@@ -910,7 +902,7 @@ class EffectContext {
     ComPtr<ID3D12CommandSignature> counted; // One dispatch.
     std::vector<Shape> shapes;
     unsigned current = 0;
-    std::vector<std::pair<Resource, std::uint64_t>> retired; // With the submission that may still read it.
+    rhi::Pending<Resource> retired;
 };
 
 } // namespace engine::gpu::d3d12

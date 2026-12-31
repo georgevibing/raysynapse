@@ -565,7 +565,7 @@ void asked() {
     const auto first = gpu.source(lists.buffer());
     require(both(300) == Fit::yes && gpu.requests == 2 && gpu.source(lists.buffer()) == first, "Shorter lists must keep what is there");
 
-    // A frame that uses a buffer cannot lose it. Later frames can, and nothing waits.
+    // A frame that uses a buffer keeps it to its end, and nothing waits.
     constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::storageWrite}};
     const auto program = gpu.kernel({.file = "write", .slots = slots});
     auto tables = gpu.tables({1, slots});
@@ -579,10 +579,8 @@ void asked() {
     recorder.dispatch(program, tables, 0, {1, 1});
     order(rhi::State::write, rhi::State::read);
     recorder.end();
-    reject<std::logic_error>("A buffer gave way after its frame used it", [&] { (void)both(500); });
-    gpu.next();
     require(both(500) == Fit::yes && gpu.retired.size() == 1 && !gpu.waits, "A longer buffer must not wait");
-    for (unsigned i = 1; i < Recorded::flights; ++i) {
+    for (unsigned i = 0; i < Recorded::flights; ++i) {
         require(gpu.retired.size() == 1, "Submitted work lost its buffer");
         gpu.next();
     }

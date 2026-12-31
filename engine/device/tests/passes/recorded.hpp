@@ -45,6 +45,7 @@ struct Recorded {
         bool fed = false;                 // One that the processor writes.
         long wrote = never;               // The last frame in which it did.
         enum { no, free, recorded, sent } back = no; // Of one that returns.
+        long retired = never;             // The frame that gave it up. It can still use it, and no later one.
         long opened = never;              // The last frame that ordered this buffer.
         long cleared = never;             // The last frame that cleared it, until something uses it. A clear does not open it.
         [[nodiscard]] bool fresh(long frame) const { return used != frame || cleared == frame; }
@@ -78,6 +79,10 @@ struct Recorded {
         void require(bool ok, const char* message) const {
             if (!ok || !fault.empty())
                 throw std::logic_error(ok ? fault : message);
+        }
+        void use(Item& item) const {
+            require(item.retired == never || item.retired == frame, "A frame uses what an earlier one gave up");
+            item.used = frame;
         }
         [[nodiscard]] bool busy(long used) const { return used > idle && used + long(flights) > frame; }
         // The length of a piece for this buffer.
@@ -205,7 +210,7 @@ struct Recorded {
             if (backdrop.beside) {
                 auto& item = card.items.at(backdrop.beside);
                 card.require(item.alive && item.written() && item.rests(), "A backdrop reads a picture that is not there");
-                item.used = card.frame;
+                card.use(item);
             }
             draws.push_back({backdrop.desc.pixel, backdrop.desc.over, reversed, backdrop.beside});
         }
@@ -256,7 +261,7 @@ struct Recorded {
             else
                 world.require(std::exchange(take.opened, world.frame) != world.frame && take.used != world.frame && take.rests(), "A copy into a buffer that the frame has used");
             take.parts[0].written = true;
-            give.used = take.used = world.frame;
+            world.use(give), world.use(take);
             if (!give.constants.empty())
                 take.constants.assign(give.constants.begin() + std::ptrdiff_t(from.at), give.constants.begin() + std::ptrdiff_t(from.at + bytes));
             work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}});
@@ -275,7 +280,7 @@ struct Recorded {
                         auto& give = world.items.at(piece.from->id);
                         settled(give, 0);
                         world.require(piece.from->at + size <= give.bytes, "A piece reads what its source does not have");
-                        give.used = world.frame;
+                        world.use(give);
                     }
                     next.reads.push_back(piece.from->id);
                 }
@@ -283,7 +288,7 @@ struct Recorded {
                 next.pieces.push_back(loaded(piece));
             }
             world.require(take.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
-            take.used = world.frame, take.cleared = never;
+            world.use(take), take.cleared = never;
             work.push_back(std::move(next));
         }
         void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
@@ -299,7 +304,7 @@ struct Recorded {
                                   "Two ranges meet in a lent buffer");
             }
             dirty[to.source.id] = "copy";
-            give.used = world.frame;
+            world.use(give);
             work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.source.id}, .regions{regions.begin(), regions.end()}});
         }
         // What a function writes, in the parts that one with little memory asks for.
@@ -334,7 +339,7 @@ struct Recorded {
             auto& item = world.items.at(own.id);
             world.require(!open, "A clear inside a scope");
             world.require(item.alive && item.zeroed && item.rests(), "A clear of what was not made for it");
-            item.write(true), item.used = item.cleared = world.frame;
+            world.use(item), item.write(true), item.cleared = world.frame;
             work.push_back({.kernel = "zero", .writes = {own.id}});
         }
         void copy(const Image& from, const Image& to, const rhi::Copy& box) {
@@ -343,7 +348,7 @@ struct Recorded {
             covers(in, box.from, box, 0);
             settled(in, 0);
             into(out, box);
-            in.used = world.frame;
+            world.use(in);
             work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}});
         }
         void copy(const Source& from, const Image& to, const rhi::Copy& box) {
@@ -354,7 +359,7 @@ struct Recorded {
             world.require(out.shape != rhi::Shape::layers, "Rows go into a flat image or a volume");
             settled(in, 0);
             into(out, box);
-            in.used = world.frame, in.cleared = never;
+            world.use(in), in.cleared = never;
             work.push_back({.kernel = "fill", .reads = {from.id}, .writes = {to.id}});
         }
         void end() {
@@ -419,7 +424,7 @@ struct Recorded {
             world.require(!std::ranges::contains(tables.tables.at(index).bound, counts.id), "A dispatch binds the buffer that counts its groups");
             world.require(item.alive && item.indirect && (item.fed || item.parts[0].state == rhi::State::arguments), "A dispatch counts its groups in a buffer without that state");
             world.require(item.parts[0].written && offset % 4 == 0 && offset + 12 <= std::min(counts.bytes, item.bytes - counts.at), "A dispatch reads counts that are not there");
-            item.used = world.frame;
+            world.use(item);
             step(kernel, tables, index).counts = counts.id;
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
@@ -479,7 +484,7 @@ struct Recorded {
             world.require(item.copied, "A copy between images that do not fit");
             covers(item, box.to, box, box.level);
             settled(item, box.level);
-            item.used = world.frame;
+            world.use(item);
         }
         void replace(int id, rhi::Extent size, unsigned samples, unsigned level) {
             auto& item = world.items.at(id);
@@ -487,7 +492,7 @@ struct Recorded {
             world.require(item.rests(), "A draw starts from another state");
             world.require(size.width <= std::max(1u, item.size.width >> level) && size.height <= std::max(1u, item.size.height >> level),
                           "A draw reaches past its target");
-            item.parts.at(level).written = true, item.used = world.frame;
+            item.parts.at(level).written = true, world.use(item);
         }
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
@@ -548,7 +553,7 @@ struct Recorded {
                 ordered(part.dirty, writes, program);
                 part.written |= writes;
             }
-            item.used = world.frame, item.cleared = never;
+            world.use(item), item.cleared = never;
         }
         World& world;
         int marking = 0; // The image of the open marks.
@@ -698,7 +703,8 @@ struct Recorded {
         return {reinterpret_cast<const T*>(bytes.data()), bytes.size() / sizeof(T)};
     }
     void retire(Own&& old) {
-        world->require(old.id && world->items.at(old.id).used != world->frame, "A buffer gave way after its frame used it");
+        world->require(old.id, "Nothing was given up");
+        world->items.at(old.id).retired = world->frame;
         retired.push_back(std::move(old));
     }
     void retire(Block&& old) {
@@ -828,7 +834,10 @@ struct Recorded {
     void turn() {
         world->require(true, "");
         ++world->frame;
-        std::erase_if(retired, [&](const auto& old) { return !world->busy(world->items.at(old.id).used); });
+        std::erase_if(retired, [&](const auto& old) {
+            const auto& item = world->items.at(old.id);
+            return !world->busy(std::max(item.used, item.retired));
+        });
     }
     int make(std::uint64_t bytes) {
         world->items[++world->made] = {.bytes = bytes};

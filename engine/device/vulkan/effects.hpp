@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../rhi/effects.hpp"
+#include "../rhi/pending.hpp"
 #include "../transport.hpp"
 #include "graphics.hpp"
 #include <algorithm>
@@ -179,14 +180,14 @@ class EffectContext {
             wait(to.buffer, 0, VK_WHOLE_SIZE, wrote, VK_ACCESS_TRANSFER_WRITE_BIT, reading | moving | drawn(to), moving);
             flush();
             const auto bytes = rhi::gathered(pieces);
-            const auto [memory, start] = bytes ? gpu.stage(bytes) : std::pair<Buffer*, VkDeviceSize>{};
-            rhi::gather(pieces, [&](VkDeviceSize at, const auto& piece) { put(*memory, start + at, piece); },
+            auto* const memory = bytes ? gpu.stage(bytes) : nullptr;
+            rhi::gather(pieces, [&](VkDeviceSize at, const auto& piece) { put(*memory, at, piece); },
                         [&](const auto& piece, VkDeviceSize at, bool over) {
                             if (over) {
                                 wait(to.buffer, piece.at, piece.length(), VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, moving, moving);
                                 flush();
                             }
-                            const VkBufferCopy region{piece.from ? piece.from->offset : start + at, piece.at, piece.length()};
+                            const VkBufferCopy region{piece.from ? piece.from->offset : at, piece.at, piece.length()};
                             vkCmdCopyBuffer(cmd, piece.from ? piece.from->buffer : memory->buffer, to.buffer, 1, &region);
                         });
             wait(to.buffer, 0, VK_WHOLE_SIZE, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, moving, reading);
@@ -409,12 +410,13 @@ class EffectContext {
     // Before the first effect of a frame, with the frame whose submission has completed.
     void begin(unsigned flight) {
         current = flight;
+        staging.begin(context.submittedSerial()), retired.begin(context.submittedSerial());
         collect();
-        stages[current].used = 0, stages[current].full.clear();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
     // After the frame was sent.
     void submitted(std::uint64_t serial) {
+        staging.submitted(serial), retired.submitted(serial);
         returning([&](Return& back) { back = {Return::sent, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
@@ -510,7 +512,7 @@ class EffectContext {
         if (known == image.pairs.end()) {
             known = image.pairs.begin() + (image.oldest ^= 1u);
             if (known->second) // This frame may have used it as well.
-                replaced.emplace_back(std::move(known->frame), context.submittedSerial() + 1);
+                retired.retire({.frame = std::move(known->frame)}, context.submittedSerial());
             const VkImageView first = image.levels.empty() ? image.view : image.levels.at(level).value;
             known->frame = framebuffer(context.device, both, extent(image, level), std::array{first, second.view});
             known->second = second.serial, known->level = level;
@@ -589,8 +591,8 @@ class EffectContext {
             return {};
         }
     }
-    void retire(Buffer&& old) { retired.push_back({.buffer = std::move(old), .serial = context.submittedSerial()}); }
-    void retire(Image&& old) { retired.push_back({.image = std::move(old), .serial = context.submittedSerial()}); }
+    void retire(Buffer&& old) { retired.retire({.buffer = std::move(old)}, context.submittedSerial()); }
+    void retire(Image&& old) { retired.retire({.image = std::move(old)}, context.submittedSerial()); }
     void retire(Block&& old) { retire(std::move(old.buffer)); }
     void write(Buffer& buffer, VkDeviceSize at, std::span<const std::byte> bytes) {
         if (at + bytes.size() > buffer.stride)
@@ -725,26 +727,14 @@ class EffectContext {
                 visit(*back);
     }
     std::vector<std::shared_ptr<Return>> returns;
-    // Where the processor puts what this frame copies. The first frames find out how much that is.
-    struct Stage {
-        Buffer memory;
-        VkDeviceSize used = 0;
-        std::vector<Buffer> full; // This frame reads them as well.
-    };
-    std::array<Stage, flights> stages;
-    [[nodiscard]] std::pair<Buffer*, VkDeviceSize> stage(VkDeviceSize bytes) {
-        auto& own = stages[current];
-        if (own.memory.size - own.used < bytes) {
-            Buffer larger(context, std::bit_ceil(own.used + bytes), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-            own.full.push_back(std::exchange(own.memory, std::move(larger)));
-            own.used = 0;
-        }
-        return {&own.memory, std::exchange(own.used, own.used + bytes)};
+    rhi::Staging<Buffer> staging; // Where the processor puts what a frame copies.
+    [[nodiscard]] Buffer* stage(VkDeviceSize bytes) {
+        return &staging.take(bytes, finished(), [&](VkDeviceSize room) { return Buffer(context, room, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); });
     }
-    void collect() {
-        std::erase_if(retired, [&](const auto& old) { return context.finished(old.serial); });
-        std::erase_if(replaced, [&](const auto& old) { return context.finished(old.second); });
+    [[nodiscard]] auto finished() const {
+        return [this](std::uint64_t serial) { return context.finished(serial); };
     }
+    void collect() { retired.free(finished()); }
     [[nodiscard]] static VkDescriptorType type(rhi::BindingAccess access) {
         using enum rhi::BindingAccess;
         switch (access) {
@@ -872,10 +862,9 @@ class EffectContext {
     struct Retired {
         Buffer buffer{};
         Image image{};
-        std::uint64_t serial = 0; // Of the submission that may still read them.
+        Framebuffer frame{};
     };
-    std::vector<Retired> retired;
-    std::vector<std::pair<Framebuffer, std::uint64_t>> replaced; // Likewise.
+    rhi::Pending<Retired> retired;
 };
 
 } // namespace engine::gpu::vk

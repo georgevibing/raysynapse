@@ -322,15 +322,17 @@ concept EffectDevice =
         // An image that holds these texels for good, its finest level first.
         { gpu.picture(ImageDesc{}, bytes) } -> std::same_as<typename Gpu::Image>;
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
-        // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` frees
-        // what it takes once submitted work is over, also images and blocks. Nothing of this frame may have used it.
+        // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` takes
+        // what goes away, also images and blocks, and frees it when nothing reads it any more. The frame that is being recorded
+        // may have used it and still can. No later one can.
         { gpu.request(BufferDesc{}) } -> std::same_as<typename Gpu::Request>;
         { request.state() } -> std::same_as<Fit>;
         gpu.retire(std::move(request.buffer));
         gpu.retire(gpu.image(ImageDesc{}));
         gpu.retire(gpu.block(BufferDesc{}));
         // Into this frame's bytes of a buffer that was made `written`, in steps of four. The frame reads what they hold when
-        // it is submitted, so its last draw can still change them. Nothing orders them, and they start as anything.
+        // it is submitted, so its last draw can still change them. Nothing orders them, and they start as anything. Such a
+        // buffer belongs to one view, because each view counts its frames in flight for itself.
         gpu.write(request.buffer, std::uint64_t(0), bytes);
         // Pieces of the processor for a buffer before the first frame that uses it, which then rests in `read`. A native API
         // takes `loadedAtOnce` bytes of memory for them at most and waits for the copies. Without that memory it throws, and
@@ -356,8 +358,9 @@ concept EffectDevice =
         gpu.fill(tables, 0u, kernel, bound);
         // The same holds for the constants. A browser orders these writes by itself.
         gpu.constants(tables, 0u, bytes);
-        // Constants that several steps read, or more than 256 bytes. Each frame in flight has its own. `write` returns what
-        // a table of this frame binds. With `patched` the graphics card then writes a part of them.
+        // Constants that several steps read, or more than 256 bytes. Each frame in flight has its own, so a block belongs
+        // to one view as well. `write` returns what a table of this frame binds. With `patched` the graphics card then writes a
+        // part of them.
         { gpu.block(BufferDesc{}) } -> std::same_as<typename Gpu::Block>;
         { gpu.write(block, bytes, true) } -> std::same_as<typename Gpu::Source>;
         // Some of the bytes of such a source, or of a buffer. They start at a multiple of 256, for a copy between buffers at one of four.

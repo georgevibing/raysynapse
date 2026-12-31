@@ -296,10 +296,12 @@ class EffectContext {
         : device(owner), modules(std::move(source)), screens(std::move(drawn)) {}
     void begin(unsigned turn) {
         current = turn;
+        retired.clear(), recording = true;
         returning([](const auto& back) { back->state = Return::free; }); // Its frame was abandoned.
     }
     // After the frame was sent.
     void submitted() {
+        retired.clear(), recording = false;
         returning([](const auto& back) {
             back->state = Return::sent;
             back->buffer.MapAsync(wgpu::MapMode::Read, 0, wgpu::kWholeMapSize, wgpu::CallbackMode::AllowSpontaneous,
@@ -468,8 +470,13 @@ class EffectContext {
         buffer.back->state = Return::free;
         return true;
     }
-    // The browser itself lets submitted work finish.
-    static void retire(auto&& old) { old = {}; }
+    // The browser itself lets submitted work finish, but takes no work with something in it that is gone.
+    void retire(Buffer&& old) { retire(Retired{.buffer = std::move(old)}); }
+    void retire(Image&& old) { retire(Retired{.image = std::move(old)}); }
+    void retire(Block&& old) {
+        for (auto& turn : old.turns)
+            retire(std::move(turn.buffer));
+    }
     [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
         Block made;
         for (auto& turn : made.turns)
@@ -574,6 +581,14 @@ class EffectContext {
             device.GetQueue().WriteBuffer(to.buffer, part.at, part.pack.call ? packed.data() : part.bytes.data(), std::size_t(size));
         });
     }
+    struct Retired {
+        Buffer buffer{};
+        Image image{};
+    };
+    void retire(Retired&& old) {
+        if (recording)
+            retired.push_back(std::move(old));
+    }
     // The copies that this frame recorded.
     void returning(auto&& visit) {
         std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
@@ -654,6 +669,8 @@ class EffectContext {
     Modules modules;
     Screens screens;
     unsigned current = 0;
+    std::vector<Retired> retired; // By the frame that is being recorded.
+    bool recording = true;        // The first frame may have begun before this was made.
 };
 
 } // namespace engine::webgpu

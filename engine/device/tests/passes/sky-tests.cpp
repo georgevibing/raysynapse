@@ -2,6 +2,7 @@
 #include "../../../materials/sky.hpp"
 #include "../../passes/sky.hpp"
 #include "../../passes/sky-picture.hpp"
+#include "../../rhi/pending.hpp"
 #include "../../rhi/worker.hpp"
 #include "../../transport.hpp"
 #include "recorded.hpp"
@@ -906,18 +907,114 @@ void retiring() {
         recorder.order(std::array{Change{.image = &map, .from = State::write, .to = State::read}});
         recorder.end();
     };
-    record();
-    refused("a map that this frame wrote", [&] { gpu.retire(std::move(map)); }, "after its frame used it");
-    gpu.next();
     const auto before = gpu.alive();
+    record();
     gpu.retire(std::exchange(map, image(16)));
     gpu.retire(std::exchange(block, gpu.block({512, "Constants"})));
+    for (unsigned i = 1; i < Recorded::flights; ++i)
+        gpu.next();
     check(gpu.alive() == before + 1 + int(Recorded::flights), "what submitted work reads went away");
     record();
     for (unsigned i = 0; i <= Recorded::flights; ++i)
         gpu.next();
     check(gpu.alive() == before && recorder.parts == std::vector<std::string>{"Draw", "Draw"}, "what nothing reads any more stayed");
     refused("a part outside of a scope", [&] { recorder.part("Alone"); }, "outside of a scope");
+
+    // A frame can still use what it gave up, and the next one cannot.
+    const auto buffer = [&] { return gpu.buffer({.bytes = 16, .label = "Bytes", .zeroed = true}); };
+    using Piece = engine::gpu::rhi::Piece<Recorded>;
+    auto old = buffer();
+    const auto from = gpu.source(old);
+    recorder.zero(old);
+    gpu.next();
+    gpu.retire(std::move(old));
+    const auto grown = buffer(), late = buffer();
+    recorder.load(gpu, grown, std::array{Piece{.from = &from, .size = 16}});
+    gpu.next();
+    refused("bytes that an earlier frame gave up", [&] { recorder.load(gpu, late, std::array{Piece{.from = &from, .size = 16}}); }, "earlier one gave up");
+}
+// The graphics card is some submissions behind, and looks at the memory of a frame when it gets there. Views count their frames
+// for themselves, so nothing here asks for such a number.
+void pending() {
+    using Memory = std::shared_ptr<std::vector<unsigned>>;
+    struct Sent {
+        std::uint64_t serial;
+        std::vector<std::pair<Memory, unsigned>> loads;
+        std::vector<std::weak_ptr<int>> uses;
+    };
+    std::uint32_t seed = 3;
+    const auto random = [&](std::uint32_t below) { return (seed = seed * 1664525 + 1013904223) / 65536 % below; };
+    engine::gpu::rhi::Staging<Memory> staging;
+    engine::gpu::rhi::Pending<std::shared_ptr<int>> retired;
+    std::vector<Sent> queue;
+    std::uint64_t latest = 0, done = 0;
+    unsigned made = 0, value = 0;
+    auto held = std::make_shared<int>();
+    const auto finished = [&](std::uint64_t serial) { return serial <= done; };
+    const auto run = [&] { // The first submission of the queue.
+        for (const auto& [memory, wrote] : queue.front().loads)
+            check(std::ranges::count(*memory, wrote) == std::ptrdiff_t(memory->size()), "The processor wrote over bytes that a sent frame reads");
+        for (const auto& use : queue.front().uses)
+            check(!use.expired(), "Something went away that a sent frame uses");
+        done = queue.front().serial;
+        queue.erase(queue.begin());
+    };
+    enum class End { sent, partly, lost }; // Only the first is reported.
+    const auto frame = [&](unsigned loads, unsigned bytes, unsigned gives, End end) {
+        staging.begin(latest), retired.begin(latest);
+        retired.free(finished);
+        Sent next{latest + 1, {}, {}};
+        for (unsigned i = 0; i < loads; ++i) {
+            const auto& memory = staging.take(bytes, finished, [&](std::uint64_t room) {
+                ++made;
+                return std::make_shared<std::vector<unsigned>>(room);
+            });
+            check(memory->size() >= bytes, "Too little memory for a frame");
+            std::ranges::fill(*memory, ++value);
+            next.loads.emplace_back(memory, value);
+        }
+        next.uses.push_back(held);
+        for (unsigned i = 0; i < gives; ++i) {
+            retired.retire(std::exchange(held, std::make_shared<int>()), latest);
+            retired.free(finished);
+            next.uses.push_back(held);
+        }
+        if (end == End::lost)
+            return;
+        queue.push_back(std::move(next));
+        ++latest;
+        if (end == End::sent) {
+            staging.submitted(latest), retired.submitted(latest);
+            if (gives) // Between two frames.
+                retired.retire(std::exchange(held, std::make_shared<int>()), latest), retired.free(finished);
+        }
+    };
+    const auto drain = [&] {
+        while (!queue.empty())
+            run();
+    };
+    // Two views with three frames in flight each.
+    for (unsigned i = 0; i < 2000; ++i) {
+        frame(1 + random(2), 1 + random(64), random(3), std::array{End::sent, End::sent, End::partly, End::lost}[random(4)]);
+        while (queue.size() > random(7))
+            run();
+    }
+    // Then nothing grows any more, also when no frame gets out.
+    drain();
+    const auto steady = [&](End end) {
+        for (unsigned i = 0; i < 20; ++i)
+            frame(1, 64, 0, end), drain();
+        const auto before = made;
+        for (unsigned i = 0; i < 100; ++i)
+            frame(1, 64, 0, end), drain();
+        check(made == before, "A steady frame asks for memory again");
+    };
+    steady(End::sent), steady(End::partly), steady(End::lost);
+    const std::weak_ptr<int> last = held;
+    frame(0, 0, 1, End::lost);
+    check(!last.expired(), "A frame lost what it gave up while it was recorded");
+    frame(0, 0, 0, End::lost);
+    check(last.expired() && retired.empty(), "A frame that was given up keeps its memory");
 }
 // Programs compile one after the other beside the frames. A pipeline that goes away waits for the one that is being made.
 void worker() {
@@ -984,6 +1081,7 @@ int main() {
         loaded();
     loadedBefore();
         retiring();
+        pending();
         worker();
         std::puts("sky schedule: ok");
         return 0;
