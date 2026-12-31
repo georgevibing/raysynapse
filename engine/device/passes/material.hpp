@@ -149,6 +149,24 @@ class Surfaces {
         });
     }
 
+    // Blended surfaces in their order. `emitter` draws a run of filtered emitters where they have a program of their own.
+    template<class Instance, class Emitter, class Draw>
+    void blended(Draws ids, std::span<const Instance> instances, bool apart, Emitter&& emitter, Draw&& draw) const {
+        const auto plain = [&](Draws part) {
+            detail::splitShaders(part, scene, programs != 0, lobes, [&](Draws run, int shader) {
+                draw(run, Program{shader, lobes.host(shader), lobes.lobed(shader)});
+            });
+        };
+        if (!apart)
+            return plain(ids);
+        detail::splitEmitters(ids, instances, [&](Draws part, bool own) {
+            if (own)
+                emitter(part);
+            else
+                plain(part);
+        });
+    }
+
     // Blended panes, held readers and independently drawn thin pieces
     // prevent the reflection surface depth from covering this camera.
     [[nodiscard]] bool covers(bool eligible, Draws all, Draws ordinary, Draws panes) const {

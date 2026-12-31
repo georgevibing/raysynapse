@@ -320,6 +320,35 @@ void solids() {
     require(drawn(true, false, true) == "surfaces rest sky mist", "Strips of the foreground wait for the finished picture");
 }
 
+// Blended surfaces keep their order, whatever program draws them.
+void blending() {
+    Scene s;
+    mx::Sequence queue;
+    const auto plan = camera();
+    mx::Recording work(queue, plan, {});
+    std::vector<engine::render::Instance> instances(7);
+    for (auto& instance : instances)
+        instance.detail.w = 0;
+    instances[1].detail.w = instances[2].detail.w = 2;
+    static constexpr unsigned ids[]{0, 5, 3, 1, 2, 4};
+    const auto drawn = [&](std::size_t programs, bool apart) {
+        const mr::Surfaces pass(work, {11, 12, 13}, s.scene, programs, s.route, s.seeing);
+        std::string order;
+        const auto add = [&](mr::Draws run) {
+            for (auto id : run)
+                order += char('0' + id);
+        };
+        pass.blended(mr::Draws(ids), std::span(std::as_const(instances)), apart, [&](mr::Draws run) { order += "e", add(run), order += ' '; },
+                     [&](mr::Draws run, mr::Program program) { order += std::to_string(program.shader), order += ':', add(run), order += ' '; });
+        return order;
+    };
+    require(drawn(0, false) == "-1:053124 ", "A backend that picks a program for each draw gets one run");
+    require(drawn(0, true) == "-1:053 e12 -1:4 ", "Emitters left their place");
+    const auto all = drawn(4, true);
+    require(all.find("e12 ") != std::string::npos && all.find("5") < all.find("3") && all.find("3") < all.find("e12") && all.find("e12") < all.find(":4"),
+            "Programs changed the order of blended surfaces");
+}
+
 // The capture for reflections, with the draws of `Scene`: 0 and 5 are solid, 1 sees what is behind it, 3 is glass.
 void captures() {
     Scene data;
@@ -799,6 +828,7 @@ void sceneCopy() {
 int main() try {
     materialPasses();
     solids();
+    blending();
     captures();
     sceneCopy();
     layersView();

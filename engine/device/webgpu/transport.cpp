@@ -3280,28 +3280,16 @@ struct Pipeline::Impl final : MapScene {
         const auto blendedSurfaces = [&](const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> some) {
             if (some.empty())
                 return;
-            const auto blendedDraws = [&](std::span<const unsigned> ids) {
-                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                    if (shader >= 0) {
-                        const auto index = size_t(shader);
-                        layered(cmds, run, shader, [&](auto part) {
-                            draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
-                                 transparentStats, route.lobed(shader));
-                        });
-                    } else {
-                        draw(cmds, run, inspect ? solid(run) : camera.blends, transparentStats);
-                    }
+            materialPass.blended(some, std::span(std::as_const(packet.instances)), camera.emitters && !inspect,
+                [&](auto ids) { draw(cmds, ids, *camera.emitters, transparentStats); },
+                [&](auto run, mr::Program program) {
+                    if (program.shader < 0)
+                        return draw(cmds, run, inspect ? solid(run) : camera.blends, transparentStats);
+                    const auto index = size_t(program.shader);
+                    layered(cmds, run, program.shader, [&](auto part) {
+                        draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended, transparentStats, program.lobed);
+                    });
                 });
-            };
-            if (camera.emitters && !inspect)
-                detail::splitEmitters(some, std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
-                                          if (emitter)
-                                              draw(cmds, ids, *camera.emitters, transparentStats);
-                                          else
-                                              blendedDraws(ids);
-                                      });
-            else
-                blendedDraws(some);
             if (alternate)
                 draw(cmds, some, *alternate, transparentStats);
         };

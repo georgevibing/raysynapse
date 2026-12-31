@@ -289,19 +289,6 @@ unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& sce
                                 "lights::Options::tileSize");
     return words.size() > begin ? begin : 0;
 }
-// Split the blended draws where a filtered emitter (filterEmissiveSphere) starts or ends. Its light is
-// integrated over the pixel in every frame, so it must not enter the history of the surface behind it.
-template <class Instance, class Emit>
-void splitEmitters(std::span<const unsigned> ids, std::span<const Instance> instances, Emit&& emit) {
-    size_t first = 0;
-    for (size_t i = 1; i <= ids.size(); ++i) {
-        const bool emitter = instances[ids[first]].detail.w == 2;
-        if (i < ids.size() && (instances[ids[i]].detail.w == 2) == emitter)
-            continue;
-        emit(ids.subspan(first, i - first), emitter);
-        first = i;
-    }
-}
 // Distance of a draw along the view, as DrawQueue sorts the blended ones.
 inline float drawDistance(const render::Scene& scene, std::span<const render::Instance> instances, const render::Perspective& camera,
                           unsigned id) {

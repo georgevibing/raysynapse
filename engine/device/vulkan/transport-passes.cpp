@@ -2230,18 +2230,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         const auto emitBlend = [&](std::span<const unsigned> part, const State::Sides& pair) {
             drawWith(to, part, p.sceneLayout, pair, stats ? &stats->transparent : nullptr);
         };
-        if (!p.split && p.invalidated) {
-            detail::splitEmitters(ids, std::span(packet.instances), [&](auto part, bool emitter) {
-                if (fsr)
-                    emitBlend(part, emitter ? p.scaled->emitters : p.scaled->blends);
-                else
-                    emitBlend(part, emitter ? *p.invalidated : p.blends);
-            });
-        } else {
-            emitBlend(ids, p.blends);
-            if (p.alternate)
-                emitBlend(ids, *p.alternate);
-        }
+        const bool apart = !p.split && p.invalidated;
+        materialPass.blended(ids, std::span(std::as_const(packet.instances)), apart,
+                             [&](auto part) { emitBlend(part, fsr ? p.scaled->emitters : *p.invalidated); },
+                             [&](auto part, mr::Program) { emitBlend(part, apart && fsr ? p.scaled->blends : p.blends); });
+        if (!apart && p.alternate)
+            emitBlend(ids, *p.alternate);
     };
     tx::Prefix prefix;
     auto maskPlan = passes::bridge::masks(fsr, bool(copy), cloudy, smoke, reflecting);

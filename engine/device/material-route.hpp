@@ -66,6 +66,20 @@ void holdLobes(std::span<const unsigned> ids, const render::Scene& scene, std::v
         emit(ids.subspan(first));
 }
 
+// Split the blended draws where a filtered emitter (filterEmissiveSphere) starts or ends. Its light is
+// integrated over the pixel in every frame, so it must not enter the history of the surface behind it.
+template <class Instance, class Emit>
+void splitEmitters(std::span<const unsigned> ids, std::span<const Instance> instances, Emit&& emit) {
+    size_t first = 0;
+    for (size_t i = 1; i <= ids.size(); ++i) {
+        const bool emitter = instances[ids[first]].detail.w == 2;
+        if (i < ids.size() && (instances[ids[i]].detail.w == 2) == emitter)
+            continue;
+        emit(ids.subspan(first, i - first), emitter);
+        first = i;
+    }
+}
+
 // Split an ordered pass where the program changes. Instanced runs share a material, so a split never divides one.
 // Emit receives the program of LobeRoute.
 template <class Emit>

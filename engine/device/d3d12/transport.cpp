@@ -3875,34 +3875,32 @@ struct Pipeline::Impl {
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             viewport(list, packet.temporal.width, packet.temporal.height);
         };
-        const auto blendedDraws = [&](std::span<const unsigned> ids) {
-            detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                if (shader >= 0) {
-                    const auto& host = states.hosts[size_t(shader)];
-                    layered(list, active, run, shader, [&](auto part) {
-                        draw(part, host.colour(reflecting, inspect, true), transparentStats);
-                    });
-                } else {
+        const auto blendedRun = [&](std::span<const unsigned> run, mr::Program program) {
+            if (program.shader >= 0) {
+                const auto& host = states.hosts[size_t(program.shader)];
+                layered(list, active, run, program.shader, [&](auto part) {
+                    draw(part, host.colour(reflecting, inspect, true), transparentStats);
+                });
+                return;
+            }
 #ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
-                    // This stock blend has no prepass cutout. The second draw word is unused here.
-                    // Leave the points word zero so ordinary shader variants retain the full lookup.
-                    bool fitView = passes::temporal::Feedback::recoversEdges(frame.finishBloom.w);
+            // This stock blend has no prepass cutout. The second draw word is unused here.
+            // Leave the points word zero so ordinary shader variants retain the full lookup.
+            bool fitView = passes::temporal::Feedback::recoversEdges(frame.finishBloom.w);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                    // Native by request. A reduced view can also rasterize at full size on restart.
-                    fitView |= profile.temporalScale == TemporalScale::native && packet.temporal.scale == TemporalScale::native &&
-                               packet.temporal.width == viewWidth && packet.temporal.height == viewHeight;
+            // Native by request. A reduced view can also rasterize at full size on restart.
+            fitView |= profile.temporalScale == TemporalScale::native && packet.temporal.scale == TemporalScale::native &&
+                       packet.temporal.width == viewWidth && packet.temporal.height == viewHeight;
 #endif
-                    const bool allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;
-                    if (allowFit)
-                        list.SetGraphicsRoot32BitConstant(DRAW, 4u, 1);
+            const bool allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;
+            if (allowFit)
+                list.SetGraphicsRoot32BitConstant(DRAW, 4u, 1);
 #endif
-                    draw(run, inspect ? solid : states.blended, transparentStats);
+            draw(run, inspect ? solid : states.blended, transparentStats);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
-                    if (allowFit)
-                        list.SetGraphicsRoot32BitConstant(DRAW, 0u, 1);
+            if (allowFit)
+                list.SetGraphicsRoot32BitConstant(DRAW, 0u, 1);
 #endif
-                }
-            });
         };
         const auto blendedSurfaces = [&](std::span<const unsigned> some) {
             if (some.empty())
@@ -3913,15 +3911,8 @@ struct Pipeline::Impl {
                 const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
                 list.OMSetRenderTargets(UINT(targets.size()), targets.data(), FALSE, &z);
             }
-            if (states.emitters && !inspect)
-                detail::splitEmitters(some, std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
-                    if (emitter)
-                        draw(ids, *states.emitters, transparentStats);
-                    else
-                        blendedDraws(ids);
-                });
-            else
-                blendedDraws(some);
+            materialPass.blended(some, std::span(std::as_const(packet.instances)), states.emitters && !inspect,
+                                 [&](auto ids) { draw(ids, *states.emitters, transparentStats); }, blendedRun);
             if (states.alternate)
                 draw(some, *states.alternate, transparentStats);
         };
