@@ -255,8 +255,9 @@ void anAdapterHasItsOwnPrograms() {
     f.thin = true;
     all = f.list();
     constexpr pr::Version scaled{.scaled = true};
-    require(find(all, Look::emitter, {}, scaled)->state.colours[1].blend == pr::Blend::forget && find(all, Look::emitter, {}, scaled)->state.colours[1].writes == pr::Channels::all,
-            "An upscaler gets no motion behind an emitter");
+    for (const auto surface : {pr::Surface{}, pr::Surface{0}})
+        require(find(all, Look::emitter, surface, scaled)->state.colours[1].writes == pr::Channels::none && find(all, Look::emitter, surface)->state.colours[1].writes == pr::Channels::all,
+                "An upscaler keeps the motion behind an emitter, and no other picture does");
     require(find(all, Look::thin) && !find(all, Look::thin, {}, scaled), "Thin parts have no program for an upscaler without the trait");
     f.traits.thinScaled = true;
     require(find(f.list(), Look::thin, {}, scaled), "The trait brings it");

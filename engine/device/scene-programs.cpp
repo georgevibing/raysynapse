@@ -154,9 +154,8 @@ State state(const Settings& of, Look look, Surface s, Version v) {
         two();
     }
     if (v.scaled && (Names::blends(look) || look == Look::thin)) {
-        // The motion and the depth of the solid surface behind stay, also behind an emitter.
-        if (!of.traits.hostEmitters || look != Look::emitter)
-            made.colours[1].writes = Channels::none;
+        // The motion and the depth of the solid surface behind stay, also behind an emitter. Its mask says how much it covers.
+        made.colours[1].writes = Channels::none;
         made.colours[2] = {Colour::mask, Blend::most, Channels::redGreen};
         made.targets = 3;
     }

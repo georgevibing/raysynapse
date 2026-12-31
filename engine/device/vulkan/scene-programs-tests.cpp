@@ -97,7 +97,8 @@ void depthAndColourFollowTheEntry() {
                 motion.dstAlphaBlendFactor == VK_BLEND_FACTOR_ONE,
             "An emitter drops the motion behind it and keeps the depth beside that");
     f.quality.upscale = Upscale{UpscaleMode::quality};
-    const vk::SceneState scaled(f.entry(Look::blended, {.scaled = true}), false, vertex, pixel);
+    const vk::SceneState scaled(f.entry(Look::blended, {.scaled = true}), false, vertex, pixel), light(f.entry(Look::emitter, {.scaled = true}), false, vertex, pixel);
+    require(light.parts.colours[1].colorWriteMask == 0, "An emitter leaves the motion behind it to an upscaler");
     require(scaled.parts.colours.size() == 3 && scaled.parts.colours[2].colorBlendOp == VK_BLEND_OP_MAX && scaled.parts.colours[2].colorWriteMask == 3, "The larger mark of an upscaler stays");
 }
 } // namespace

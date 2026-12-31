@@ -370,6 +370,7 @@ function upscaleMaterials(load) {
   wireEnergy(moved, 192, 84, 0);
   wireEnergy(moved, 256, 84, .25);
   wireEnergy(moved, 256, 128, .25);
+  compare(get('lamps'), get('lamps-away'), 6); // What moves behind a far lamp keeps its motion.
 }
 
 function thinGeometry(load) {
