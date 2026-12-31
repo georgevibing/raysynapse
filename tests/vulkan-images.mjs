@@ -1506,6 +1506,16 @@ function outline(load) {
     checkPixel(hosts, 240, 128, green, 'fill beside the hole');
     checkPixel(hosts, 259, 128, yellow, 'line inside the hole');
     checkPixel(hosts, 288, 128, black, 'open hole');
+    // A target of half the size has the card from x=64 to x=128 and the line as wide.
+    const bare = get('target-off'), target = get('target-on');
+    checkPixel(bare, 80, 64, black, 'black occluder on the target');
+    checkPixel(bare, 112, 64, [188, 188, 188, 255], 'white card on the target');
+    checkPixel(bare, 131, 64, black, 'no line on the target');
+    checkPixel(target, 80, 64, [128, 0, 0, 255], 'hidden fill on the target');
+    checkPixel(target, 60, 64, [255, 0, 255, 255], 'hidden line on the target');
+    checkPixel(target, 112, 64, green, 'visible fill on the target');
+    checkPixel(target, 131, 64, yellow, 'visible line on the target');
+    checkPixel(target, 137, 64, black, 'outside the line on the target');
     if (samples === 1) single = on;
     else {
       let changed = 0;
@@ -2150,6 +2160,8 @@ function outputPass(load) {
   toggled(compact, [160, 60, 185, 120], 4, .2);
   const layers = get('layers'), focus = get('focus');
   toggled([focus, get('reset'), get('focus-again')], [142, 47, 211, 129], 4, .35);
+  const targets = ['focus', 'sharp', 'focus-again'].map(name => get('target-' + name));
+  toggled(targets, [79, 32, 113, 72], 4, .35);
   checkPixel(layers, 48, 96, [42, 50, 82, 255], 'single layer');
   checkPixel(layers, 177, 88, [54, 80, 144, 255], 'overlapping layers');
   let sharpened = 0, glow = 0, spread = 0;
@@ -2161,7 +2173,7 @@ function outputPass(load) {
   if (sharpened < 80) throw new Error(`${sharp.path} sharpening changed only ${sharpened} pixels`);
   if (glow < 150) throw new Error(`${bloom.path} pyramid glow reached only ${glow} background pixels`);
   if (spread < 100) throw new Error(`${focus.path} defocused foreground spread over only ${spread} pixels`);
-  checkHdr(load, compare, checkPixel, edge, layers);
+  checkHdr(load, compare, checkPixel, edge, layers, toggled);
 }
 
 function deformation(load) {
@@ -2212,7 +2224,7 @@ function deformation(load) {
 }
 
 function occlusion(load) {
-  for (const profile of ['ambient', 'ambient4', 'contact']) {
+  for (const profile of ['ambient', 'ambient4', 'contact', 'contact4', 'contact-lamp']) {
     const get = name => load(`occlusion-${profile}-${name}`);
     const off = get('off'), on = get('on');
     compare(off, get('reset'), 0);

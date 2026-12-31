@@ -33,12 +33,17 @@ function linear(image, scale) {
   return result;
 }
 
-export function checkHdr(load, compare, checkPixel, edge, layers) {
+export function checkHdr(load, compare, checkPixel, edge, layers, toggled) {
   const get = name => load('output-hdr-' + name, 288, 192);
   const scene = get('scene'), resized = load('output-hdr-resized', 253, 171);
   for (const name of ['fallback', 'off']) compare(edge, get(name), 0);
   for (const name of ['rejected', 'restored']) compare(scene, get(name), 0);
   compare(layers, get('layers'), 1);
+  const focus = get('focus');
+  toggled([focus, scene, get('focus-again')], [142, 47, 211, 129], 4, .35);
+  // The blur rounds to half floats several times, so two compilers may part by more than the last bit. Check its raw
+  // values against its own preview only. The previews of two APIs still compare.
+  linear({...focus}, 2);
   // Unlit 0.5 cd/m² and a card with red 0.8 + 2.0 cd/m². The lift above
   // the ordinary Reinhard curve is cubic in its strongest channel.
   const exposed = n => {
@@ -71,7 +76,7 @@ export function checkHdr(load, compare, checkPixel, edge, layers) {
   }
   const blend = [.8, .1, .2].map((c, i) => encode(.5 * (decode(c) + decode(clear[i]))));
   checkPixel(hud, 184, 96, [...blend, 255], 'linear HUD blend', 1);
-  console.log('Checked four raw scRGB maps, paper white, HDR clipping and the SDR feed');
+  console.log('Checked five raw scRGB maps, paper white, HDR clipping and the SDR feed');
 }
 
 export function compareHdr(actual, expected) {

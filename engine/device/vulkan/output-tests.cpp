@@ -208,6 +208,29 @@ void check(const gpu::Config& config, const fs::path& output) {
     if (pipeline.focusBlur() != gpu::FocusTechnique::layered)
         throw std::runtime_error("The layered focus did not return");
     std::puts("State focus-layered on output-focus, off output-reset, again output-focus-again");
+    // The same focus on a target that meters its own light. The window shows its pixels one to one.
+    pipeline.setTargets({&feed, 1});
+    auto metered = effects;
+    metered.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = 1.f / 60};
+    target.cut = true;
+    const auto drawTarget = [&](const char* name, float defocus) {
+        metered.finish.defocus = defocus;
+        pipeline.renderTo(0, target, {}, metered);
+        if (pipeline.focusBlur() != (defocus > 0 ? gpu::FocusTechnique::layered : gpu::FocusTechnique::none))
+            throw std::runtime_error(std::string("Unexpected focus technique on the target in ") + name);
+        gpu::Hud panel;
+        panel.target(0, {8, 8, 144, 96});
+        pipeline.present(panel, {0, 0, 0, 1});
+        pipeline.capture(output / (std::string("output-") + name + ".png"));
+        const auto reading = pipeline.exposure(0);
+        if (!reading || !(reading->gain > 0 && reading->gain < .5f))
+            throw std::runtime_error(std::string("Expected a metered gain below 0.5 in ") + name);
+        std::printf("Target metered EV100 %.4f, gain %.5f in %s\n", reading->metered, reading->gain, name);
+    };
+    drawTarget("target-focus", 24);
+    drawTarget("target-sharp", 0);
+    drawTarget("target-focus-again", 24);
+    pipeline.setTargets({});
     effects.finish = {};
     gpu::test::checkHdr(pipeline, config, output);
 #ifdef ENGINE_VULKAN

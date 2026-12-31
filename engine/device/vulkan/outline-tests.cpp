@@ -81,6 +81,25 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     scene.updateWorld();
     selected.enabled = false;
     draw("unmarked", 0);
+
+    // The same card in a target of half the size, which the window shows one to one.
+    const gpu::RenderTarget feed{192, 128};
+    pipeline.setTargets({&feed, 1});
+    auto small = view;
+    small.width = feed.width;
+    small.height = feed.height;
+    for (const bool marked : {false, true}) {
+        selected.enabled = marked;
+        pipeline.renderTo(0, small, light, effects, selected);
+        const auto state = pipeline.outlineState();
+        if (state.draws != (marked ? 1u : 0u) || state.samples != samples || (state.area.z != 0) != marked ||
+            state.area.x + state.area.z > feed.width || state.area.y + state.area.w > feed.height)
+            throw std::runtime_error("Unexpected outline count, samples or bounds on the target");
+        gpu::Hud panel;
+        panel.target(0, {0, 0, 192, 128});
+        pipeline.present(panel, {0, 0, 0, 1});
+        pipeline.capture(output / ("outline-" + std::to_string(samples) + (marked ? "-target-on.png" : "-target-off.png")));
+    }
 }
 
 struct Both : render::ScenePolicy {

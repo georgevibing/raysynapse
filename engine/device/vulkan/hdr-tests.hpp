@@ -47,8 +47,15 @@ inline void checkHdr(Pipeline& pipeline, const Config& config, const std::filesy
     } catch (const std::invalid_argument&) {
         save("rejected");
     }
+    effects.finish = {.focusDistance = 3, .defocus = 24};
+    draw("focus", true);
+    if (pipeline.focusBlur() != FocusTechnique::layered)
+        throw std::runtime_error("Expected layered focus in HDR");
+    effects.finish = {};
     effects.finish.debug = Finish::layers;
     draw("layers");
+    effects.finish = {.focusDistance = 3, .defocus = 24};
+    draw("focus-again");
     effects.finish = {};
 
     // Render a feed while the display is HDR. Its content must remain SDR,
