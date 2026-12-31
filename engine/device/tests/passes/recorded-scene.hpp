@@ -45,13 +45,13 @@ class RecordedScene {
         passes.back().calls = std::move(recorder->calls);
         recorder.reset();
     }
-    const Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) {
+    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) {
         require(!run.empty(), "A program for nothing");
         require(split.apart || shader.shader == -1, "A list that stays whole has no shader");
         asked.emplace_back(look, shader.shader);
         return std::ranges::contains(absent, asked.back()) ? nullptr : &(found = {look, shader.shader});
     }
-    void surface(const Programs& programs, unsigned number, bool gathered, rhi::Surface<Recorder>& surface) const {
+    void surface(Programs& programs, unsigned number, bool gathered, rhi::Surface<Recorder>& surface) const {
         require(recorder.has_value(), "A surface without an open place");
         require(!surface.program.id && !surface.table.id, "A surface that is not empty");
         const auto& material = split.scene.materials.at(number);

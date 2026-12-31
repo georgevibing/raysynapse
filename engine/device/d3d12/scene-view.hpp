@@ -26,7 +26,7 @@ template<class Bind, class Places, class Looks, class Surfaces>
 class SceneView {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = std::array<Pipeline, 2>; // One-sided and two-sided.
+    using Programs = const std::array<Pipeline, 2>; // One-sided and two-sided.
     struct Frame {
         List& list;
         const DrawSources& sources;
@@ -58,8 +58,8 @@ class SceneView {
         turn(DRAWS, READS);
         pass.reset();
     }
-    const Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) { return looks(look, shader, run); }
-    void surface(const Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
+    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) { return looks(look, shader, run); }
+    void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         surfaces(programs, material, gathered, bound);
     }
     [[nodiscard]] passes::SceneDraws draws() const { return list; }

@@ -44,9 +44,11 @@
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
 #include "draws.hpp"
+#include "scene-view.hpp"
 #include "submission-check.hpp"
 #include "next-window.hpp"
 #include "../passes/debug-draw.hpp"
+#include "../passes/scene-steps.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
 #include "targets.hpp"
@@ -2749,10 +2751,8 @@ struct Pipeline::Impl final : MapScene {
         const FeedScope feeds(materials, display.monitor, ownFeed);
         const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
                               const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
-                              wgpu::Color clear, bool keepDepth = false, bool drawnDepth = false) {
-            std::array colors{attachment(a), attachment(b)};
-            colors[0].clearValue = clear;
-            colors[1].clearValue = {0, 0, 0, 0};
+                              bool keepDepth = false, bool drawnDepth = false) {
+            const std::array colors{attachment(a), attachment(b)};
             // Quality::lobes: keep depth for the transmissive pass.
             const wgpu::RenderPassDepthStencilAttachment depthTarget{
                 .view = z,
@@ -2762,12 +2762,11 @@ struct Pipeline::Impl final : MapScene {
                 .depthStoreOp = keepDepth || (z.Get() == images.depth.view.Get() &&
                                               mixed.opaque(drawnDepth, false).store == graph::Store::store)
                                     ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard,
-                .depthClearValue = z.Get() == images.depth.view.Get() || (images.reflect && z.Get() == images.reflect->depth.view.Get())
-                                       ? mixed.clear : 1.f};
+                .depthClearValue = mixed.clear};
             const wgpu::RenderPassDescriptor desc{.label = label,
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),
-                                                  .depthStencilAttachment = z ? &depthTarget : nullptr};
+                                                  .depthStencilAttachment = &depthTarget};
             auto commands = beginPass(encoder, desc);
             commands.SetBindGroup(0, bindings);
             emit(commands);
@@ -2926,6 +2925,23 @@ struct Pipeline::Impl final : MapScene {
         const bool cloudy = opened && pictured && openSky->marched();
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
+        // The steps of passes/scene-steps.hpp draw through this.
+        const auto gathered = gathering();
+        SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered},
+                            [&](const rhi::Opening& opening) -> ScenePlace {
+                                switch (opening.place) {
+                                case rhi::Place::sun: return {sun.normals.view, sun.flux.view, sun.depth.view, light};
+                                default: throw std::logic_error("The scene does not draw there yet");
+                                }
+                            },
+                            [&](rhi::Look look, const mr::Program& program, std::span<const unsigned>) -> Chosen {
+                                switch (look) {
+                                case rhi::Look::sun: return {program.shader < 0 ? &lightStates : &hosts[size_t(program.shader)].light, beside(program.shader)};
+                                default: return {};
+                                }
+                            });
+        static_assert(passes::scene::SceneView<decltype(sceneView)>);
+        const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -2983,13 +2999,7 @@ struct Pipeline::Impl final : MapScene {
                 break;
             }
             case fo::sun:
-                pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
-                     [&](auto& cmds) {
-                         detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                             draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light, nullptr, beside(shader));
-                         });
-                     },
-                     {0, 0, 0, 0});
+                passes::scene::sun(sceneView, shaders, packet.shadows[0]);
                 break;
             case fo::air: // After the sun map, which the fog samples, and before the scene that reads the volume.
                 if (air.ready()) {
@@ -3081,10 +3091,10 @@ struct Pipeline::Impl final : MapScene {
                     [&](mr::Target target, const auto& emit, const auto& keeps) {
                         if (target == mr::Target::mirror)
                             pass(joined ? "Mirror and front surfaces" : "Mirrored view", sun.mirror, reflection->radiance.view,
-                                 reflection->motion.view, reflection->depth.view, emit, {0, 0, 0, 0});
+                                 reflection->motion.view, reflection->depth.view, emit);
                         else
                             pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view, emit,
-                                 {0, 0, 0, 0}, keeps(), cameraWork.hasDepth());
+                                 keeps(), cameraWork.hasDepth());
                     },
                     [&](auto& cmds, mr::Target target) {
                         if (target == mr::Target::mirror)
@@ -3226,7 +3236,7 @@ struct Pipeline::Impl final : MapScene {
                          if (!split)
                              blendedSurfaces(cmds, packet.transparent);
                      },
-                     {0, 0, 0, 0}, opaqueDepth.store == graph::Store::store, opaqueDepth.load == graph::Load::load);
+                     opaqueDepth.store == graph::Store::store, opaqueDepth.load == graph::Load::load);
                 if (cameraPending())
                     return false; // Keep the submitted picture until its biased camera programs are ready.
                 break;
@@ -3496,10 +3506,7 @@ struct Pipeline::Impl final : MapScene {
                 foregroundShading = cached.group;
             }
             pass("Thin foreground", foregroundShading, images.hdr.view, images.motion.view, images.depth.view,
-                 [&](auto& cmds) {
-                     drawThin(cmds, true);
-                 },
-                 {0, 0, 0, 0});
+                 [&](auto& cmds) { drawThin(cmds, true); });
             webgpu::EffectContext::Recorder recorder(encoder);
             camera.post.foreground(*effectContext, recorder, outputSlot, images.write, into, lends(1 - images.write, feedback),
                                    {.view = linear ? linearTarget : output}, {viewWidth, viewHeight});

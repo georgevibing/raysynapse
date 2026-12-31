@@ -26,7 +26,7 @@ template<class Places, class Looks>
 class SceneView {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = MaterialPass; // Holds those of every shader and finds the one of a material by itself.
+    using Programs = const MaterialPass; // Holds those of every shader and finds the one of a material by itself.
     struct Frame {
         const Context& context;
         const VkCommandBuffer& commands; // Those of the frame can go on in others.
@@ -52,8 +52,8 @@ class SceneView {
         recorder.reset();
         vkCmdEndRenderPass(from.commands);
     }
-    const Programs* programs(rhi::Look look, const passes::material::Program&, std::span<const unsigned>) { return looks(look); }
-    void surface(const Programs& programs, unsigned material, bool, rhi::Surface<Recorder>& bound) const {
+    Programs* programs(rhi::Look look, const passes::material::Program&, std::span<const unsigned>) { return looks(look); }
+    void surface(Programs& programs, unsigned material, bool, rhi::Surface<Recorder>& bound) const {
         vk::surface(bound, programs, layout, from.geometry, from.materials, material, from.lobes);
     }
     [[nodiscard]] passes::SceneDraws draws() const { return list; }

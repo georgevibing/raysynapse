@@ -669,6 +669,10 @@
   "engine/device/webgpu/scene-pass.hpp": {
     "ScenePass::adapterName": "GetAdapterInfo"
   },
+  "engine/device/webgpu/scene-view.hpp": {
+    "SceneView::close": "End",
+    "SceneView::open": "SetBindGroup SetViewport"
+  },
   "engine/device/webgpu/submission-check.hpp": {
     "SubmissionCheck::close": "PopErrorScope",
     "SubmissionCheck::enclose": "PushErrorScope"

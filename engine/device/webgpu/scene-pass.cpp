@@ -1416,9 +1416,10 @@ DrawSources ScenePass::sources(const Buffer* split) const {
             &showing.listed, &showing.counted, &showing.arguments,
             &collected.indices, &collected.arguments, &collected.corners};
 }
+gpu::passes::GatheredDraws ScenePass::gathering() const { return {collected.now, collected.bins, collected.argumentBytes, own, stand}; }
 void ScenePass::draw(SceneRecorder& to, std::span<const unsigned> ids, const Sides& pipelineSet, gpu::FrameStats::Pass* stats,
                      const Beside& beside, std::span<const render::Draw> ranges) const {
-    const gpu::passes::GatheredDraws gathered{collected.now, collected.bins, collected.argumentBytes, own, stand};
+    const auto gathered = gathering();
     Chosen programs{&pipelineSet, beside};
     gpu::passes::record(to, {!ranges.empty() ? ranges : !chosen.empty() ? chosen : draws, instanceRuns, showing.plan, stats, &gathered}, ids,
                         [&](unsigned material, bool collects, auto& bound) { surfaceOf(programs, material, collects, bound); });

@@ -28,6 +28,9 @@
 namespace engine::gpu::rhi {
 template<class To> struct Surface; // draws.hpp
 }
+namespace engine::gpu::passes {
+struct GatheredDraws; // scene-draws.hpp
+}
 namespace engine::webgpu {
 constexpr auto HDR = wgpu::TextureFormat::RGBA16Float;
 constexpr auto VELOCITY = wgpu::TextureFormat::RG16Float;
@@ -258,6 +261,7 @@ wgpu::RenderPassColorAttachment attachment(const wgpu::TextureView& view, bool l
 
 struct DrawSources; // draws.hpp
 class SceneRecorder;
+template<class Places, class Looks> class SceneView; // scene-view.hpp
 class TerrainLayerSet;
 // What the programs of one run of draws read beside the maps of a material. At most one of these.
 struct Beside {
@@ -463,11 +467,14 @@ class ScenePass {
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               gpu::FrameStats::Pass* stats = nullptr, const Beside& beside = {},
               std::span<const render::Draw> ranges = {}, const wgpu::Buffer* split = nullptr) const;
+    template<class Places, class Looks> friend class SceneView;
+    // What the graphics card collected, borrowed until the next view.
+    [[nodiscard]] gpu::passes::GatheredDraws gathering() const;
     // One recorder can take several lists that follow each other in a pass. It binds nothing twice.
     [[nodiscard]] DrawSources sources(const wgpu::Buffer* split = nullptr) const;
     // The programs of one list. Each side is asked for at its first use, once: that starts a compiler or counts what is missing.
     struct Chosen {
-        const Sides* sides;
+        const Sides* sides = nullptr;
         Beside beside{};
         std::array<const Prepared*, 2> of{};
     };
