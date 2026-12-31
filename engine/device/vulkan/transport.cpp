@@ -8,6 +8,7 @@
 #include "transport-passes.hpp"
 #include "device-watch.hpp"
 #include "raster-switch.hpp"
+#include "scene-update.hpp"
 #include <type_traits>
 #include "ray-shadow-pass.hpp"
 #include "ray-transport.hpp"

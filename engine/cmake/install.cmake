@@ -35,7 +35,7 @@ install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         REGEX "device/vulkan/(field|output|raster-switch|ray-shadow-pass|scene-effects)[.]hpp$" EXCLUDE
         REGEX "device/d3d12/(adaptive-resolve|diffuse|hidden|ray-shadows)[.]hpp$" EXCLUDE
         REGEX "device/webgpu/(submission-check|parts)[.]hpp$" EXCLUDE
-        REGEX "device/(d3d12|webgpu|vulkan)/upscale-part[.]hpp$|device/vulkan/transport-passes[.]hpp$|device/d3d12/upscale/(steps|vendor-part)[.]hpp$" EXCLUDE
+        REGEX "device/(d3d12|webgpu|vulkan)/upscale-part[.]hpp$|device/vulkan/(transport-passes|scene-update)[.]hpp$|device/d3d12/upscale/(steps|vendor-part)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|webgpu)/(open-sky|fog|contact-shadows|sky|reflections|targets|view-image|terrain-layers|next-window)[.]hpp$" EXCLUDE
         REGEX "device/vulkan/(test-scene|test-sky|hdr-tests|cluster-panel|light-surfaces|reflection|reflection-scene|depth-pass|page-marks|open-sky|terrain)[.]hpp$" EXCLUDE
         REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|navigation/(air|map|notes|overview|sort|test-scenes|tile|walkers).hpp$|text/test-font.hpp$" EXCLUDE)

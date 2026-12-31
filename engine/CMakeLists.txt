@@ -269,6 +269,13 @@ if(BUILD_TESTING)
         target_sources(engine-stream-schedule-tests PRIVATE device/passes/stream.cpp device/forward.cpp device/lighting.cpp)
         target_link_libraries(engine-stream-schedule-tests PRIVATE engine::render)
     endif()
+    add_executable(engine-scene-data-tests device/tests/passes/scene-data-tests.cpp)
+    if(TARGET engine-device)
+        target_link_libraries(engine-scene-data-tests PRIVATE engine::device)
+    else()
+        target_sources(engine-scene-data-tests PRIVATE device/passes/scene-data.cpp device/passes/stream.cpp)
+        target_link_libraries(engine-scene-data-tests PRIVATE engine::render)
+    endif()
     add_executable(engine-particle-schedule-tests device/tests/passes/particle-tests.cpp)
     # A standalone engine has no generator. Native repository builds also
     # compare the self-contained JavaScript tables with the C++ schedules.
@@ -289,7 +296,7 @@ if(BUILD_TESTING)
     foreach(test IN ITEMS engine-rhi-import-tests engine-rhi-compute-tests engine-rhi-graphics-tests
                           engine-rhi-storage-tests ${offscreen} engine-render-graph-tests engine-picture-file-tests engine-capture-tool-tests engine-marker-tests
                           engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests engine-forward-device-schedule-tests
-                          engine-particle-schedule-tests engine-particle-batch-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
+                          engine-particle-schedule-tests engine-particle-batch-schedule-tests engine-scene-data-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests engine-fsr31-schedule-tests engine-baked-light-schedule-tests

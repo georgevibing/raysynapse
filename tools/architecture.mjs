@@ -42,6 +42,8 @@ const owners = new Map([
   ['engine/device/passes/cull.hpp', 'Forward views'],
   ['engine/device/passes/frame-order.hpp', 'Order of the steps of a view'],
   ['engine/device/passes/mixed.hpp', 'Camera depth and composition'],
+  ['engine/device/passes/scene-data.hpp', 'Geometry streaming'],
+  ['engine/device/passes/scene-data.cpp', 'Geometry streaming'],
   ['engine/device/passes/stream.hpp', 'Geometry streaming'],
   ['engine/device/passes/stream.cpp', 'Geometry streaming'],
   ['engine/device/passes/deform.hpp', 'Geometry streaming'],

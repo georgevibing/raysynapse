@@ -80,8 +80,8 @@
   {
     "name": "Geometry, terrain and deformation",
     "native": "Upload memory, copy ranges and vertex buffer states are native.",
-    "owner": ["engine/device/passes/stream.hpp", "engine/device/passes/baked-light.hpp", "engine/device/passes/deform.hpp", "engine/device/passes/terrain-layers.hpp", "engine/device/passes/pictures.hpp"],
-    "tests": ["engine/device/tests/passes/stream-tests.cpp", "engine/device/tests/passes/baked-light-tests.cpp", "engine/device/tests/passes/terrain-layers-tests.cpp", "engine/device/tests/passes/pictures-tests.cpp", "engine/device/vulkan/streaming-tests.cpp", "engine/device/vulkan/deformation-tests.cpp", "engine/device/vulkan/terrain-tests.cpp"],
+    "owner": ["engine/device/passes/scene-data.hpp", "engine/device/passes/stream.hpp", "engine/device/passes/baked-light.hpp", "engine/device/passes/deform.hpp", "engine/device/passes/terrain-layers.hpp", "engine/device/passes/pictures.hpp"],
+    "tests": ["engine/device/tests/passes/scene-data-tests.cpp", "engine/device/tests/passes/stream-tests.cpp", "engine/device/tests/passes/baked-light-tests.cpp", "engine/device/tests/passes/terrain-layers-tests.cpp", "engine/device/tests/passes/pictures-tests.cpp", "engine/device/vulkan/streaming-tests.cpp", "engine/device/vulkan/deformation-tests.cpp", "engine/device/vulkan/terrain-tests.cpp"],
     "review": "A new upload path or a new consumer of posed vertices.",
     "files": [
       "d3d12/bend.cpp", "d3d12/geometry.cpp", "d3d12/geometry.hpp", "d3d12/terrain-layers.hpp",
