@@ -117,7 +117,11 @@ test('WebGPU camera and surface retries submit a prefix without changing the per
 });
 
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
-  const scene = [...record.matchAll(/\b(gasWork\.submitted|fogWork\.submitted|weatherRecording\.submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
+  // A step that returns false ends the walk, and the view then hands over what it has.
+  const step = record.slice(record.indexOf('const auto recordStep = '), record.indexOf('fo::record<fo::webgpu>('));
+  assert.equal(step.match(/return false;/g).length, 1);
+  assert.match(record, /if \(!fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\);/);
+  const scene = [...record.replace(step, step.replace('return false;', 'return sendUnseen();')).matchAll(/\b(gasWork\.submitted|fogWork\.submitted|weatherRecording\.submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
     .map(match => match[1]);
   assert.deepEqual(scene.slice(0, 5), ['gasWork.submitted', 'fogWork.submitted', 'weatherRecording.submitted', 'queue.Submit', 'submittedScene']);
   const gas = scene.indexOf('volumes.step');

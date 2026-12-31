@@ -116,7 +116,7 @@ test('clouds borrow the snapshot only after the preceding reflections were compa
   // Both transports give their facts to one shared plan, which keeps the receiver depth for a
   // reflection also when nothing else needs the snapshot.
   assert.match(nativeTransport, /passes::bridge::masks\(fsr, needColour, cloudy, smoke\.any\(\), reflecting,/);
-  assert.match(webTransport, /passes::bridge::masks\(fsr, needColour, cloudy, smoky, reflections\)/);
+  assert.match(webTransport, /passes::bridge::masks\(fsr, needColour, cloudy, smoke\.any\(\), reflections\)/);
   assert.match(bridgePlan, /snapshot\(reconstruct && \(compare \|\| save\)\)/, 'reflections keep their receiver depth without a compositor');
   assert.match(bridgePlan, /if \(history\)\s*read\(\);\s*if \(sky\)\s*drift\(\);\s*if \(snapshot\)\s*copy\(\);/);
 });

@@ -1802,7 +1802,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                         camera.scene.b.view, camera.history[1 - camera.write].view, flightImports.field);
     auto cmd = flightPlan.waitedAll ? p.timing.begin() : p.timing.beginSlot(flight);
     p.shared().open();
-    fo::Order<fo::vulkan> steps;
     Pages::Recording pageRecording(p.context, picks || last ? nullptr : p.pages, constants, geometry, lobes);
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
@@ -1925,288 +1924,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                     .light = {effect.source(*lights)},
                                                     .clouds = effect.source(media.shadow ? *media.shadow : p.noOcclusion)}, lens);
     };
-    if (opened) {
-        p.timing.pass("Sky light");
-        steps(fo::sky);
-        opened->encode(cmd);
-    }
-    if (bounced) {
-        p.timing.pass("Light uploads");
-        steps(fo::lights);
-        auto& effect = p.shared();
-        EffectContext::Recorder recorder(cmd);
-        const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
-        p.lightBuffer.record(effect, recorder, packet, lights->size,
-                             {.sky = media.shares ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = media.shadow && p.clearSky.buffer});
-    }
-    if (advance) {
-        p.timing.pass("Fire and smoke");
-        steps(fo::smoke);
-        p.volumes->step(cmd, *packet.volumes, gasWork);
-    }
-#ifdef ENGINE_STUDIO_BENCHMARK
-    if (p.studio)
-        p.studio->mark(cmd, StudioTimer::light);
-#endif
-    if (flightPlan.stagePending && !geometry.pending.empty()) {
-        p.timing.pass("Geometry edits");
-        steps(fo::edits);
-        auto& stage = p.pendingStage[flight];
-        geometry.stageEdits(stage);
-        VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        before.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-        before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd,
-                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
-        geometry.copyEdits(cmd, stage);
-        VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
-                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-                              VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             0, 1, &after, 0, nullptr, 0, nullptr);
-    }
-    const bool posing = p.skins.posing(), deforms = posing || (geometry.deformation && geometry.deformation->active());
-    if (deforms) {
-        p.timing.pass("Deformation");
-        if (p.context.inFlight()) {
-            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-            ready.dstAccessMask =
-                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-            VkPipelineStageFlags prior = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
-                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                         VK_PIPELINE_STAGE_TRANSFER_BIT;
-            if (p.context.rayQueries)
-                prior |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-            vkCmdPipelineBarrier(cmd, prior,
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
-                                 &ready, 0, nullptr, 0, nullptr);
-        }
-    }
-    steps(fo::pose);
-    if (posing) {
-        EffectContext::Recorder recorder(cmd);
-        p.skins.record(p.shared(), recorder, Skins::tail(p.shared(), geometry.vertices, geometry.skin.offset(), geometry.skin.bindPose().size()));
-        // Vertex fetch, ray inputs, the next pose and a scene copy can all read these bytes.
-        VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        ready.srcAccessMask = p.skins.direct() ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
-        ready.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-        vkCmdPipelineBarrier(cmd, p.skins.direct() ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
-    }
-    geometry.use(cmd);
-    if (p.trace) {
-        p.timing.pass("Ray tracing structures");
-        steps(fo::trees);
-        p.trace->encode(cmd);
-    }
-    if (p.rays && p.rays->pending()) {
-        p.timing.pass("Ray acceleration structures");
-        steps(fo::trees);
-#ifdef ENGINE_STUDIO_BENCHMARK
-        if (p.studio)
-            p.studio->mark(cmd, StudioTimer::trees);
-#endif
-        p.rays->build(cmd);
-#ifdef ENGINE_STUDIO_BENCHMARK
-        if (p.studio)
-            p.studio->mark(cmd, StudioTimer::built);
-#endif
-    }
-    if (indirect) {
-        p.timing.pass("Bounce light");
-        steps(fo::bounce);
-        auto& effect = p.shared();
-        EffectContext::Recorder recorder(cmd);
-        p.bounce.record(effect, recorder, {.frame = effect.source(p.constants[flight]), .light = {effect.source(*lights), true},
-                                           .clouds = effect.source(media.shadow ? *media.shadow : p.clearSky)},
-                        passes::lighting::Bounce(packet.diffuseCells, packet.diffuseField, packet.diffuseWide));
-    }
-    if (p.pages && p.pages->changed()) {
-        p.timing.pass("Shadow pages");
-        steps(fo::pages);
-        if (const auto middle = pageRecording.commands()) {
-            cmd = p.timing.split(middle);
-            geometry.bindMesh(cmd);
-        } else {
-            const Pages::Clusters taken{picks, rounds, gathered};
-            p.pages->encode(cmd, frame, geometry, lobes, picks ? &taken : nullptr);
-            rounds.leave();
-        }
-    }
-    if (!p.trace) {
-        p.timing.pass("Reflective shadow map");
-        steps(fo::sun);
-        beginPass(cmd, p.sunPass, p.sun->frame, p.sun->a.extent, {}, true);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sunLayout, 0, 1, &lightSet, 0,
-                                nullptr);
-        draw(packet.shadows[0], p.sunLayout, p.light, nullptr);
-        vkCmdEndRenderPass(cmd);
-    }
-    if (p.weather) {
-        p.timing.pass("Weather");
-        steps(fo::air);
-        p.weather->encode(cmd, geometry);
-    }
-    if (fogged) {
-        p.timing.pass("Fog");
-        steps(fo::fog);
-        EffectContext::Recorder recorder(cmd);
-        p.fog.record(recorder, fogSteps, fogLoans);
-    }
-    if (airPlan.clear)
-        opened->farAir(cmd, p.weather->volume(), p.weather->table());
-    if (smoke) {
-        p.timing.pass("Light on smoke");
-        steps(fo::smokeLight);
-        p.volumes->shine(cmd);
-    }
-
-#ifdef ENGINE_STUDIO_BENCHMARK
-    if (p.studio)
-        p.studio->mark(cmd, StudioTimer::scene);
-#endif
-    if (picks) {
-        p.timing.pass("Pick clusters");
-        steps(fo::clusters);
-        picks->camera(cmd);
-    }
-    if (reflecting) {
-        steps(fo::surfaces);
-        const auto capture = [&](VkCommandBuffer, std::span<const unsigned> ids, mr::Capture) {
-            Recorder to(p.context, cmd, drawSources);
-            detail::drawOpaque(
-                ids, cutOut, fsr ? p.scaled->solids : p.solids, p.cutouts,
-                [&](auto part, const State::Sides& pair) {
-                    drawWith(to, part, p.sceneLayout, pair, nullptr);
-                },
-                effects.jointFiltering ? &p.integrated.value() : nullptr);
-        };
-        // The first depth of this view follows and replaces that of the capture. See fo::captureLeads.
-        (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
-            [&](mr::Target target, const auto& emit, const auto&) {
-                if (target == mr::Target::mirror) {
-                    p.timing.pass("Mirrored view");
-                    camera.reflection->beginMirror(*p.reflections, cmd, packet.mirror);
-                } else {
-                    p.timing.pass("Reflection surfaces");
-                    beginPass(cmd, p.scenePass, camera.scene.frame, viewport, {}, true, p.reversed ? 0.f : 1.f);
-                }
-                emit(cmd);
-                if (p.split) {
-                    vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-                    vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-                }
-                vkCmdEndRenderPass(cmd);
-            },
-            [&](VkCommandBuffer, mr::Target target) {
-                const bool mirror = target == mr::Target::mirror;
-                startScene();
-                if (!mirror) { // Neither the second round of the clusters nor the object test of this view has run yet.
-                    rounds.camera(gpu::clusters::Current::Rounds::first);
-                    rounds.untested();
-                }
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1,
-                                        &(mirror ? p.reflections->mirrorSets : p.reflections->surfaceSets)[flight], 0, nullptr);
-            },
-            [](VkCommandBuffer, auto, auto) {}, capture, [&](VkCommandBuffer) { drawSky(true); });
-        started = false;
-    }
-    if (reflecting) {
-        p.timing.pass("Trace reflections");
-        steps(fo::reflections);
-        auto& effect = *p.effectContext;
-        // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
-        const auto& before = previous ? upscale->feedback() : camera.history[1 - camera.write];
-        camera.reflection->encode(effect, *p.reflections, cmd,
-                                  {{effect.source(camera.scene.a)}, {effect.source(camera.scene.b)}, {effect.source(before)}}, camera.write);
-    }
-    rounds.recover([&] {
-        p.timing.pass("Visibility depth");
-        steps(fo::visibility);
-        if (test)
-            drawSources.numbers = p.numbers.buffer;
-        drawDepth(false);
-    }, [&] {
-        p.timing.pass("Depth pyramid");
-        auto& effect = *p.effectContext;
-        EffectContext::Recorder recorder(cmd);
-        p.farthest.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)});
-    }, [&] {
-        p.timing.pass("Recover clusters");
-        picks->recover(cmd);
-    }, [&] {
-        p.timing.pass("Occlusion culling");
-        EffectContext::Recorder recorder(cmd);
-        p.hiding.record(*p.effectContext, recorder, p.farthest.texels(view));
-    }, [&](bool missing) {
-        if (missing) {
-            p.timing.pass("Depth");
-            drawDepth(true);
-        }
-        if (recovery.reload)
-            cameraWork.stored(cameraInputs(), mx::Producer::visibility);
-    });
-    if (cameraWork.needsDepth()) {
-        p.timing.pass("Depth");
-        steps(fo::depth);
-        drawDepth(false);
-        cameraWork.stored(cameraInputs(), mx::Producer::fill);
-    }
-#ifdef ENGINE_STUDIO_BENCHMARK
-    if (p.studio && (rayBytes || contact))
-        p.studio->mark(cmd, StudioTimer::shade);
-#endif
-    cameraWork.shade(contactBinding(), [&](const auto& work) {
-        p.timing.pass("Contact shadows");
-        steps(fo::contacts);
-        auto& effect = *p.effectContext;
-        EffectContext::Recorder recorder(cmd);
-        p.contacts.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)},
-                          {effect.source(*lights), true}, work);
-    });
-    if (rayBytes) {
-        p.timing.pass("Ray shadows");
-        steps(fo::rays);
-        cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] { p.rays->encode(cmd); });
-    }
-#ifdef ENGINE_STUDIO_BENCHMARK
-    if (p.studio && (rayBytes || contact))
-        p.studio->mark(cmd, StudioTimer::shaded);
-#endif
-    if (pointBytes) {
-        p.timing.pass("Light points");
-        steps(fo::points);
-        cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
-            auto& effect = *p.effectContext;
-            const auto& z = camera.scene.depth;
-            EffectContext::Recorder recorder(cmd);
-            p.points.record(effect, recorder, view, unsigned(p.samples), {effect.source(z)}, {effect.source(*lights), true},
-                            pointFrame, passes::lighting::draws(pointPlan));
-        });
-    }
-    if (mixed.ambient == mx::Occlusion::current) {
-        p.timing.pass("Ambient occlusion");
-        steps(fo::ambient);
-        cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
-    }
-    const bool matchingCoverage = mr::separateDepth(
-        p.context.setDepthWrite && p.holes && !test && !picks, inspect, effects.jointFiltering);
-    const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(),
-                                               copy || smoke || blur || cloudy, matchingCoverage);
-    if (opaqueDepth.load == graph::Load::load)
-        restoreDepth(cmd, camera.scene.depth);
-    startScene();
-    p.timing.pass("Opaque");
-    steps(fo::opaque);
-    beginPass(cmd, opaqueDepth.load == graph::Load::load ? p.afterDepth : p.scenePass, camera.scene.frame,
-              viewport, {}, true, opaqueDepth.clear);
     const auto drawThin = [&](bool marked) {
         p.thin.draw(cmd, geometry, marked, [&](auto ids, auto splitRanges) {
             draw(ids, p.sceneLayout,
@@ -2219,43 +1936,337 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto blended = [&](std::span<const unsigned> ids, const State::Sides& pair) {
         draw(ids, p.sceneLayout, pair, stats ? &stats->transparent : nullptr);
     };
-    mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
-        [&] {
-            // Only a complete, unfiltered depth pass covers both solid and alpha-tested
-            // draws. Keep the same depth comparison and preserve all partial paths.
-            const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
-            Recorder to(p.context, cmd, drawSources);
-            materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
-                detail::drawOpaque(
-                    run, cutOut,
-                    inspect         ? p.layers.value()
-                    : fsr           ? (points.probes ? p.scaled->pointSolids.value() : p.scaled->solids)
-                    : points.probes ? p.pointSolids.value()
-                                    : p.solids,
-                    inspect ? p.maskedLayers : p.cutouts,
-                    [&](auto ids, const State::Sides& pair) {
-                        drawWith(to, ids, p.sceneLayout, pair, stats ? &stats->opaque : nullptr, prepassed);
-                    },
-                    effects.jointFiltering && !inspect ? &p.integrated.value() : nullptr);
-            });
-            if (test) {
-                drawSources.numbers = VK_NULL_HANDLE;
-                rounds.untested();
-                p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
-                p.hiding.close(*p.effectContext, *plan);
+    const auto shading = [&]([[maybe_unused]] bool ends) {
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (p.studio)
+            p.studio->mark(cmd, ends ? StudioTimer::shaded : StudioTimer::shade);
+#endif
+    };
+    const bool posing = p.skins.posing(), deforms = posing || (geometry.deformation && geometry.deformation->active());
+    const auto recordStep = [&](fo::Step step) {
+        switch (step) {
+        case fo::sky:
+            p.timing.pass("Sky light");
+            opened->encode(cmd);
+            break;
+        case fo::lights: {
+            p.timing.pass("Light uploads");
+            auto& effect = p.shared();
+            EffectContext::Recorder recorder(cmd);
+            const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
+            p.lightBuffer.record(effect, recorder, packet, lights->size,
+                                 {.sky = media.shares ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = media.shadow && p.clearSky.buffer});
+            break;
+        }
+        case fo::smoke:
+            if (advance) {
+                p.timing.pass("Fire and smoke");
+                p.volumes->step(cmd, *packet.volumes, gasWork);
             }
-        },
-        drawThin,
-        [&] {
-            drawSky();
-            if (inspect && !packet.transparent.empty())
-                p.timing.pass("Transparent");
-            if (inspect)
-                blended(packet.transparent, p.layers.value());
-            if (p.split)
-                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-        },
-        [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.weather->background(cmd, p.reversed); });
+            break;
+        case fo::edits:
+#ifdef ENGINE_STUDIO_BENCHMARK
+            if (p.studio)
+                p.studio->mark(cmd, StudioTimer::light);
+#endif
+            if (flightPlan.stagePending && !geometry.pending.empty()) {
+                p.timing.pass("Geometry edits");
+                auto& stage = p.pendingStage[flight];
+                geometry.stageEdits(stage);
+                VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                before.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd,
+                                     VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
+                geometry.copyEdits(cmd, stage);
+                VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
+                                      VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     0, 1, &after, 0, nullptr, 0, nullptr);
+            }
+            break;
+        case fo::pose:
+            if (deforms) {
+                p.timing.pass("Deformation");
+                if (p.context.inFlight()) {
+                    VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                    ready.dstAccessMask =
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                    VkPipelineStageFlags prior = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                                 VK_PIPELINE_STAGE_TRANSFER_BIT;
+                    if (p.context.rayQueries)
+                        prior |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                    vkCmdPipelineBarrier(cmd, prior,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                                         &ready, 0, nullptr, 0, nullptr);
+                }
+            }
+            if (posing) {
+                EffectContext::Recorder recorder(cmd);
+                p.skins.record(p.shared(), recorder, Skins::tail(p.shared(), geometry.vertices, geometry.skin.offset(), geometry.skin.bindPose().size()));
+                // Vertex fetch, ray inputs, the next pose and a scene copy can all read these bytes.
+                VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                ready.srcAccessMask = p.skins.direct() ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
+                ready.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+                vkCmdPipelineBarrier(cmd, p.skins.direct() ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
+            }
+            geometry.use(cmd);
+            break;
+        case fo::trees:
+            if (p.trace) {
+                p.timing.pass("Ray tracing structures");
+                p.trace->encode(cmd);
+            }
+            if (p.rays && p.rays->pending()) {
+                p.timing.pass("Ray acceleration structures");
+#ifdef ENGINE_STUDIO_BENCHMARK
+                if (p.studio)
+                    p.studio->mark(cmd, StudioTimer::trees);
+#endif
+                p.rays->build(cmd);
+#ifdef ENGINE_STUDIO_BENCHMARK
+                if (p.studio)
+                    p.studio->mark(cmd, StudioTimer::built);
+#endif
+            }
+            break;
+        case fo::bounce: {
+            p.timing.pass("Bounce light");
+            auto& effect = p.shared();
+            EffectContext::Recorder recorder(cmd);
+            p.bounce.record(effect, recorder, {.frame = effect.source(p.constants[flight]), .light = {effect.source(*lights), true},
+                                               .clouds = effect.source(media.shadow ? *media.shadow : p.clearSky)},
+                            passes::lighting::Bounce(packet.diffuseCells, packet.diffuseField, packet.diffuseWide));
+            break;
+        }
+        case fo::pages:
+            p.timing.pass("Shadow pages");
+            if (const auto middle = pageRecording.commands()) {
+                cmd = p.timing.split(middle);
+                geometry.bindMesh(cmd);
+            } else {
+                const Pages::Clusters taken{picks, rounds, gathered};
+                p.pages->encode(cmd, frame, geometry, lobes, picks ? &taken : nullptr);
+                rounds.leave();
+            }
+            break;
+        case fo::sun:
+            p.timing.pass("Reflective shadow map");
+            beginPass(cmd, p.sunPass, p.sun->frame, p.sun->a.extent, {}, true);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sunLayout, 0, 1, &lightSet, 0,
+                                    nullptr);
+            draw(packet.shadows[0], p.sunLayout, p.light, nullptr);
+            vkCmdEndRenderPass(cmd);
+            break;
+        case fo::air:
+            if (p.weather) {
+                p.timing.pass("Weather");
+                p.weather->encode(cmd, geometry);
+            }
+            break;
+        case fo::fog:
+            if (fogged) {
+                p.timing.pass("Fog");
+                EffectContext::Recorder recorder(cmd);
+                p.fog.record(recorder, fogSteps, fogLoans);
+            }
+            if (airPlan.clear)
+                opened->farAir(cmd, p.weather->volume(), p.weather->table());
+            break;
+        case fo::smokeLight:
+            if (smoke) {
+                p.timing.pass("Light on smoke");
+                p.volumes->shine(cmd);
+            }
+#ifdef ENGINE_STUDIO_BENCHMARK
+            if (p.studio)
+                p.studio->mark(cmd, StudioTimer::scene);
+#endif
+            break;
+        case fo::clusters:
+            p.timing.pass("Pick clusters");
+            picks->camera(cmd);
+            break;
+        case fo::surfaces: {
+            const auto capture = [&](VkCommandBuffer, std::span<const unsigned> ids, mr::Capture) {
+                Recorder to(p.context, cmd, drawSources);
+                detail::drawOpaque(
+                    ids, cutOut, fsr ? p.scaled->solids : p.solids, p.cutouts,
+                    [&](auto part, const State::Sides& pair) {
+                        drawWith(to, part, p.sceneLayout, pair, nullptr);
+                    },
+                    effects.jointFiltering ? &p.integrated.value() : nullptr);
+            };
+            // The first depth of this view follows and replaces that of the capture. See fo::captureLeads.
+            (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
+                [&](mr::Target target, const auto& emit, const auto&) {
+                    if (target == mr::Target::mirror) {
+                        p.timing.pass("Mirrored view");
+                        camera.reflection->beginMirror(*p.reflections, cmd, packet.mirror);
+                    } else {
+                        p.timing.pass("Reflection surfaces");
+                        beginPass(cmd, p.scenePass, camera.scene.frame, viewport, {}, true, p.reversed ? 0.f : 1.f);
+                    }
+                    emit(cmd);
+                    if (p.split) {
+                        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                    }
+                    vkCmdEndRenderPass(cmd);
+                },
+                [&](VkCommandBuffer, mr::Target target) {
+                    const bool mirror = target == mr::Target::mirror;
+                    startScene();
+                    if (!mirror) { // Neither the second round of the clusters nor the object test of this view has run yet.
+                        rounds.camera(gpu::clusters::Current::Rounds::first);
+                        rounds.untested();
+                    }
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1,
+                                            &(mirror ? p.reflections->mirrorSets : p.reflections->surfaceSets)[flight], 0, nullptr);
+                },
+                [](VkCommandBuffer, auto, auto) {}, capture, [&](VkCommandBuffer) { drawSky(true); });
+            started = false;
+            break;
+        }
+        case fo::reflections: {
+            p.timing.pass("Trace reflections");
+            auto& effect = *p.effectContext;
+            // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
+            const auto& before = previous ? upscale->feedback() : camera.history[1 - camera.write];
+            camera.reflection->encode(effect, *p.reflections, cmd,
+                                      {{effect.source(camera.scene.a)}, {effect.source(camera.scene.b)}, {effect.source(before)}}, camera.write);
+            break;
+        }
+        case fo::visibility:
+            rounds.recover([&] {
+                p.timing.pass("Visibility depth");
+                if (test)
+                    drawSources.numbers = p.numbers.buffer;
+                drawDepth(false);
+            }, [&] {
+                p.timing.pass("Depth pyramid");
+                auto& effect = *p.effectContext;
+                EffectContext::Recorder recorder(cmd);
+                p.farthest.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)});
+            }, [&] {
+                p.timing.pass("Recover clusters");
+                picks->recover(cmd);
+            }, [&] {
+                p.timing.pass("Occlusion culling");
+                EffectContext::Recorder recorder(cmd);
+                p.hiding.record(*p.effectContext, recorder, p.farthest.texels(view));
+            }, [&](bool missing) {
+                if (missing) {
+                    p.timing.pass("Depth");
+                    drawDepth(true);
+                }
+                if (recovery.reload)
+                    cameraWork.stored(cameraInputs(), mx::Producer::visibility);
+            });
+            break;
+        case fo::depth:
+            if (cameraWork.needsDepth()) {
+                p.timing.pass("Depth");
+                drawDepth(false);
+                cameraWork.stored(cameraInputs(), mx::Producer::fill);
+            }
+            break;
+        case fo::contacts:
+            shading(false);
+            cameraWork.shade(contactBinding(), [&](const auto& work) {
+                p.timing.pass("Contact shadows");
+                auto& effect = *p.effectContext;
+                EffectContext::Recorder recorder(cmd);
+                p.contacts.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)},
+                                  {effect.source(*lights), true}, work);
+            });
+            shading(true);
+            break;
+        case fo::rays:
+            shading(false);
+            p.timing.pass("Ray shadows");
+            cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] { p.rays->encode(cmd); });
+            shading(true);
+            break;
+        case fo::points:
+            p.timing.pass("Light points");
+            cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
+                auto& effect = *p.effectContext;
+                const auto& z = camera.scene.depth;
+                EffectContext::Recorder recorder(cmd);
+                p.points.record(effect, recorder, view, unsigned(p.samples), {effect.source(z)}, {effect.source(*lights), true},
+                                pointFrame, passes::lighting::draws(pointPlan));
+            });
+            break;
+        case fo::ambient:
+            p.timing.pass("Ambient occlusion");
+            cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
+            break;
+        case fo::opaque: {
+            const bool matchingCoverage = mr::separateDepth(
+                p.context.setDepthWrite && p.holes && !test && !picks, inspect, effects.jointFiltering);
+            const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(),
+                                                       copy || smoke || blur || cloudy, matchingCoverage);
+            if (opaqueDepth.load == graph::Load::load)
+                restoreDepth(cmd, camera.scene.depth);
+            startScene();
+            p.timing.pass("Opaque");
+            beginPass(cmd, opaqueDepth.load == graph::Load::load ? p.afterDepth : p.scenePass, camera.scene.frame,
+                      viewport, {}, true, opaqueDepth.clear);
+            mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
+                [&] {
+                    // Only a complete, unfiltered depth pass covers both solid and alpha-tested
+                    // draws. Keep the same depth comparison and preserve all partial paths.
+                    const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
+                    Recorder to(p.context, cmd, drawSources);
+                    materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
+                        detail::drawOpaque(
+                            run, cutOut,
+                            inspect         ? p.layers.value()
+                            : fsr           ? (points.probes ? p.scaled->pointSolids.value() : p.scaled->solids)
+                            : points.probes ? p.pointSolids.value()
+                                            : p.solids,
+                            inspect ? p.maskedLayers : p.cutouts,
+                            [&](auto ids, const State::Sides& pair) {
+                                drawWith(to, ids, p.sceneLayout, pair, stats ? &stats->opaque : nullptr, prepassed);
+                            },
+                            effects.jointFiltering && !inspect ? &p.integrated.value() : nullptr);
+                    });
+                    if (test) {
+                        drawSources.numbers = VK_NULL_HANDLE;
+                        rounds.untested();
+                        p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
+                        p.hiding.close(*p.effectContext, *plan);
+                    }
+                },
+                drawThin,
+                [&] {
+                    drawSky();
+                    if (inspect && !packet.transparent.empty())
+                        p.timing.pass("Transparent");
+                    if (inspect)
+                        blended(packet.transparent, p.layers.value());
+                    if (p.split)
+                        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                },
+                [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.weather->background(cmd, p.reversed); });
+            break;
+        }
+        }
+        return true;
+    };
+    (void)fo::record<fo::vulkan>({.sky = opened != nullptr, .lights = bounced, .bounce = indirect, .pages = p.pages && p.pages->changed(),
+                                    .sun = !p.trace, .clusters = picks != nullptr, .reflections = reflecting}, mixed, recordStep); // It never ends early.
     const auto distance = [&](unsigned id) {
         return detail::drawDistance(source, packet.instances, packet.camera, id);
     };

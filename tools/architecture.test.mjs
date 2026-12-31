@@ -111,7 +111,7 @@ test('ARC-02: shared passes, graph and hardware interface do not ask which API o
       ['ENGINE_VULKAN', 'inline constexpr bool native = ENGINE_VULKAN;'],
     ]) assert.match(check(file, text), new RegExp('^ARC-02 ' + file + ': .*instead of testing ' + macro + '$', 'm'), text);
     // Switches of tests, comments and text name no API that is built.
-    assert.equal(check(file, '#ifdef ENGINE_CHECK_FRAME_ORDER\n#endif\n#ifdef RHI_TEST_FAILURES\n#endif\n' +
+    assert.equal(check(file, '#ifdef RHI_TEST_FAILURES\n#endif\n' +
       '// ENGINE_VULKAN\nconst char* text = "_WIN32"; int ENGINE_WEBBING = 0;'), '');
   }
   assert.equal(check('engine/device/vulkan/list.hpp', '#ifdef ENGINE_VULKAN\n#endif'), '');

@@ -247,12 +247,8 @@ if(BUILD_TESTING)
     target_link_libraries(engine-terrain-layers-tests PRIVATE engine::render)
     add_executable(engine-visibility-schedule-tests device/tests/passes/visibility-tests.cpp)
     target_link_libraries(engine-visibility-schedule-tests PRIVATE engine::render)
-    if(NOT EMSCRIPTEN) # It reads the sources of the adapters.
-        add_executable(engine-frame-order-tests device/tests/passes/frame-order-tests.cpp)
-        target_compile_features(engine-frame-order-tests PRIVATE cxx_std_23)
-        target_compile_definitions(engine-frame-order-tests PRIVATE "ENGINE_DEVICE_SOURCES=\"${CMAKE_CURRENT_SOURCE_DIR}/device\"")
-        add_test(NAME engine-frame-order-tests COMMAND engine-frame-order-tests)
-    endif()
+    add_executable(engine-frame-order-tests device/tests/passes/frame-order-tests.cpp)
+    target_link_libraries(engine-frame-order-tests PRIVATE engine::render)
     add_executable(engine-stream-schedule-tests device/tests/passes/stream-tests.cpp)
     if(TARGET engine-device)
         target_link_libraries(engine-stream-schedule-tests PRIVATE engine::device)
@@ -277,7 +273,8 @@ if(BUILD_TESTING)
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
                           engine-output-schedule-tests engine-display-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
-                          engine-terrain-layers-tests engine-upscale-policy-tests)
+                          engine-terrain-layers-tests engine-upscale-policy-tests
+                          engine-frame-order-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)
         if(EMSCRIPTEN)
             target_compile_options(${test} PRIVATE -fexceptions)

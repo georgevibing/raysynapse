@@ -38,13 +38,17 @@ function keepsWork(record) {
   assert.ok(begun >= 0 && shown > begun);
   const recording = record.slice(begun, shown), given = body(recording, 'const auto sendUnseen = [&]');
   assert.match(given, /encoder\.Finish\(\)[\s\S]*queue\.Submit\(1, &begun\)[\s\S]*return false;/);
-  assert.doesNotMatch(recording.replace(given, ''), /return false/);
+  // A step only ends the walk over the steps. The view hands over behind it.
+  const step = body(recording, 'const auto recordStep = [&](fo::Step step)');
+  assert.doesNotMatch(recording.replace(given, '').replace(step, ''), /return false/);
+  assert.match(recording, /fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\)/);
   assert.match(recording, /cameraPending\(\)\)\s*return sendUnseen\(\)/);
 }
 test('a browser frame that waits hands over what it renewed for later frames', () => {
   const record = body(clean(read('webgpu/transport.cpp')), 'bool record(');
   keepsWork(record);
-  assert.throws(() => keepsWork(record.replace('return sendUnseen()', 'return false')), /return false/);
+  for (const [i, refusal] of [...record.matchAll(/return sendUnseen\(\)/g)].entries())
+    assert.throws(() => keepsWork(record.slice(0, refusal.index) + 'return false' + record.slice(refusal.index + refusal[0].length)), /return false/, 'refusal ' + i);
   assert.match(body(clean(read('d3d12/transport.cpp')), 'void giveUp(const Unsent& frame)'), /openSky\.lost\(/);
 });
 test('nonphotometric requests cannot prepare providers or temporal resolve', () => {

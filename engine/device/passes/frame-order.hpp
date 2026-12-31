@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "mixed.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
-#include <stdexcept>
-#include <string>
 #include <string_view>
 
-// The steps of one view, from its first command to its solid surfaces, and what must come before what. Each adapter
-// records them in a sequence of its own. Those may differ wherever no rule below binds them, and a rule that holds for
-// one API alone says why. A new step gets its name and its rules here first, then its place in every adapter.
+// The steps of one view, from its first command to its solid surfaces, and what must come before what. record() walks
+// them in the one order that all APIs share, and an adapter says what a step is. A new step gets its name, its rules and
+// its place in the order here first, then its case in every adapter.
 namespace engine::gpu::passes::frame {
 
 enum class Step : std::uint8_t {
@@ -18,7 +18,7 @@ enum class Step : std::uint8_t {
     lights,      // The copy of the light list.
     smoke,       // Fire and smoke move on, and lamps follow their fires.
     bounce,      // Light probes and bounce light.
-    edits,       // Edited vertices, where the list of the view copies them.
+    edits,       // Edited vertices, where the list of the view copies them. The others copy them before the view.
     pose,        // Skinned and bent vertices.
     trees,       // Ray structures of the camera and of traced shadows.
     pages,       // Shadow pages and cascades.
@@ -104,31 +104,69 @@ inline constexpr std::array rules{
     Rule{depth, ambient, every, "Occlusion reads the camera depth"},
     Rule{depth, rays, every, "Shadow rays start on the camera depth"},
     Rule{depth, contacts, every, "Contact shadows march over the camera depth"},
-    // Points, traced shadows and contact shadows have no order among themselves. Each writes its own part of one buffer.
+    // Points, traced shadows and contact shadows are free among themselves. Each writes its own part of one buffer.
     Rule{points, ambient, every, "Occlusion of the same view is read at its light points"},
 };
 
-// What an adapter reports while it records a view. It costs nothing unless the build checks it, and builds with tests do.
-#ifdef ENGINE_CHECK_FRAME_ORDER
-inline constexpr bool checking = true;
-#else
-inline constexpr bool checking = false;
-#endif
-template <Api api, bool checks = checking> class Order {
-    std::uint32_t done = 0;
-
-  public:
-    constexpr void operator()(Step step) {
-        if constexpr (checks) {
-            if (done >> unsigned(opaque) & 1)
-                throw std::logic_error("The step " + std::string(names[std::size_t(step)]) + " of a view comes after its solid surfaces, which show what the steps before have made");
+// The first rule that these steps break. Empty when they keep all.
+constexpr std::string_view broken(std::span<const Step> steps, Api api) {
+    for (std::size_t i = 0; i < steps.size(); ++i)
+        for (const auto step : steps.subspan(i + 1)) {
+            if (steps[i] == opaque)
+                return "The solid surfaces show what the steps before them have made";
             for (const auto& rule : rules)
-                if (rule.before == step && rule.on & api && done >> unsigned(rule.after) & 1)
-                    throw std::logic_error("The step " + std::string(names[std::size_t(step)]) + " of a view comes after " +
-                                           std::string(names[std::size_t(rule.after)]) + ". " + std::string(rule.reason));
-            done |= 1u << unsigned(step);
+                if (rule.on & api && rule.after == steps[i] && rule.before == step)
+                    return rule.reason;
+        }
+    return {};
+}
+
+inline constexpr std::array shared{sky, lights, smoke, edits, pose, trees, bounce, pages, sun, air, fog, smokeLight, clusters,
+                                   visibility, surfaces, reflections, depth, contacts, rays, points, ambient, opaque};
+template <Api api> inline constexpr auto order = [] {
+    auto steps = shared;
+    if (api & captureLeads) {
+        const auto first = std::ranges::find(steps, visibility);
+        std::rotate(first, first + 1, first + 3); // Behind the capture and its trace.
+    }
+    return steps;
+}();
+static_assert(shared.size() == names.size() && broken(order<d3d12>, d3d12).empty() && broken(order<webgpu>, webgpu).empty() &&
+              broken(order<vulkan>, vulkan).empty());
+
+// What a view has. A step that is not here comes in every view, and its adapter knows whether there is work.
+struct Has {
+    bool sky = false, lights = false, bounce = false, pages = false, sun = false, clusters = false, reflections = false;
+    bool contacts = false, rays = false, points = false, ambient = false; // As the camera has them.
+
+    constexpr bool operator()(Step step) const {
+        switch (step) {
+        case Step::sky: return sky;
+        case Step::lights: return lights;
+        case Step::bounce: return bounce;
+        case Step::pages: return pages;
+        case Step::sun: return sun;
+        case Step::clusters: return clusters;
+        case Step::surfaces:
+        case Step::reflections: return reflections;
+        case Step::contacts: return contacts;
+        case Step::rays: return rays;
+        case Step::points: return points;
+        case Step::ambient: return ambient;
+        default: return true;
         }
     }
 };
+// Records a view. `act` gets each step in turn and returns false when the view ends there, as record() then does.
+template <Api api, class Act> constexpr bool record(const Has& has, Act&& act, std::span<const Step> steps = order<api>) {
+    return std::ranges::all_of(steps, [&](Step step) { return !has(step) || act(step); });
+}
+template <Api api, class Act> bool record(Has has, const mixed::Camera& camera, Act&& act) {
+    has.contacts = camera.contacts.count != 0;
+    has.rays = camera.view.traced;
+    has.points = camera.view.points;
+    has.ambient = camera.ambient == mixed::Occlusion::current;
+    return record<api>(has, act);
+}
 
 } // namespace engine::gpu::passes::frame
