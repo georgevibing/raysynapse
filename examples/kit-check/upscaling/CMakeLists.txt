@@ -23,7 +23,7 @@ endif()
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." CACHE PATH "RaySynapse checkout")
 get_filename_component(RAYSYNAPSE_ROOT "${RAYSYNAPSE_ROOT}" ABSOLUTE)
 if(KIT_CHECK_UPSCALING_NATIVE_REPLAY)
-    # Link the actual graph and its device/program primitives. No renderer
+    # Link the shared graph and its device/program primitives. No renderer
     # transport, bridge, window, authored scene or vendor adapter participates.
     if(NOT TARGET engine::render)
         add_subdirectory("${RAYSYNAPSE_ROOT}/engine" "${CMAKE_CURRENT_BINARY_DIR}/engine")
@@ -31,8 +31,7 @@ if(KIT_CHECK_UPSCALING_NATIVE_REPLAY)
     add_executable(upscaling-native-replay native-replay.cpp recorded.cpp
         "${RAYSYNAPSE_ROOT}/engine/device/upscaling/plan.cpp"
         "${RAYSYNAPSE_ROOT}/engine/device/d3d12/context.cpp"
-        "${RAYSYNAPSE_ROOT}/engine/device/d3d12/pipeline.cpp"
-        "${RAYSYNAPSE_ROOT}/engine/device/d3d12/upscaling.cpp")
+        "${RAYSYNAPSE_ROOT}/engine/device/d3d12/pipeline.cpp")
     target_compile_features(upscaling-native-replay PRIVATE cxx_std_23)
     target_compile_definitions(upscaling-native-replay PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     target_link_libraries(upscaling-native-replay PRIVATE engine::render d3d12 dxgi dxguid psapi)

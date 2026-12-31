@@ -11,8 +11,11 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '../../..');
 const out = resolve(root, 'out/upscaling-1c');
 const localPort = resolve(root, 'out/em-cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/emdawnwebgpu.port.py');
+const glm = [process.env.GLM_SOURCE, ...['core', 'portable'].map(name => resolve(root, `out/${name}/_deps/glm-src`))]
+  .find(path => path && existsSync(resolve(path, 'glm/glm.hpp')));
 const link = process.argv.includes('--link');
 if (process.argv.slice(2).some(arg => arg !== '--link')) throw new Error('Usage: build-replay.mjs [--link]');
+if (!glm) throw new Error('Missing GLM. Configure the repository in out/core or set GLM_SOURCE; no download attempted');
 if (!existsSync(localPort)) throw new Error(`Missing cached Dawn port: ${localPort}; no download attempted`);
 mkdirSync(resolve(out, 'tmp'), { recursive: true });
 const env = { ...process.env, EMSDK_QUIET: '1', EM_CACHE: resolve(root, 'out/em-cache'), EM_FROZEN_CACHE: '1',
@@ -34,17 +37,17 @@ function run(name, command, args, extraEnv = {}) {
   if (result.status !== 0 || result.error) process.exit(result.status || 1);
 }
 const args = ['-std=c++23', '-O2', '-fexceptions', '-Wall', '-Wextra', '-Wpedantic',
-  `--use-port=${localPort}:opt_level=2`, '-DRAYSYNAPSE_UPSCALE_REPLAY_STANDALONE'];
+  `--use-port=${localPort}:opt_level=2`, '-Wno-missing-designated-field-initializers', '-isystem', glm];
 if (link) {
   const compiler = process.env.SLANGC || resolve(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
   if (!existsSync(compiler)) throw new Error(`Missing local Slang compiler: ${compiler}; no download attempted`);
   run('contracts', process.execPath, ['--test', resolve(root, 'tools/upscaling.test.mjs')],
     { SLANGC: compiler, UPSCALING_WGSL_DIR: '', UPSCALING_WGSL_OUT: resolve(out, 'shaders') });
-  args.push('replay.test.o', 'recorded.o', 'plan.o', 'upscaling.o', '--preload-file', 'shaders@/upscaling',
+  args.push('replay.test.o', 'recorded.o', 'plan.o', 'scene-pass.o', '--preload-file', 'shaders@/upscaling',
     '-sMODULARIZE=1', '-sEXPORT_ES6=1', '-sALLOW_MEMORY_GROWTH=1', '-sMAXIMUM_MEMORY=268435456', '-sEXIT_RUNTIME=1',
     '-sASSERTIONS=1', '-sENVIRONMENT=web', '-o', 'upscaling-replay.mjs');
 } else {
   args.push('-c', ...['examples/kit-check/upscaling/replay.test.cpp', 'examples/kit-check/upscaling/recorded.cpp',
-    'engine/device/upscaling/plan.cpp', 'engine/device/webgpu/upscaling.cpp'].map(file => resolve(root, file)));
+    'engine/device/upscaling/plan.cpp', 'engine/device/webgpu/scene-pass.cpp'].map(file => resolve(root, file)));
 }
 run(link ? 'link' : 'compile', 'em++', args);

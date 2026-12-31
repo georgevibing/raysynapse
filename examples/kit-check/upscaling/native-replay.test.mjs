@@ -142,13 +142,15 @@ test('exportReplay writes browser-compatible port-narrow files that pass and fai
   }
 });
 
-test('native replay source links d3d12/upscaling alone with balanced states and all nine narrow shaders', () => {
+test('native replay source runs the shared upscaler alone with balanced states and all nine narrow shaders', () => {
   const source = read('native-replay.cpp');
   const cmake = read('CMakeLists.txt');
-  assert.match(source, /#include "\.\.\/\.\.\/\.\.\/engine\/device\/d3d12\/upscaling\.hpp"/);
+  assert.match(source, /#include "\.\.\/\.\.\/\.\.\/engine\/device\/passes\/fsr31\.hpp"/);
   assert.doesNotMatch(source, /pipeline\.hpp|upscale-part\.hpp|transport\.cpp|ffx_api/);
-  assert.match(source, /Fsr31::preparePrograms\(context, options\.shaders\)/);
-  assert.match(source, /graph\.encode\(\*list\.Get\(\), constants\(frame\), flight % gpu::FRAME_COUNT\)/);
+  assert.match(source, /Effects effects\(context, options\.shaders\);/);
+  assert.match(source, /programs\.create\(effects, engine::gpu::UpscaleFormatTier::narrow\);/);
+  assert.match(source, /effects\.begin\(flight % Effects::flights\);/);
+  assert.match(source, /view\.record\(effects, recorder, programs, \{[^}]*frame\.sceneSize, &exposure\}, constants\(frame\)\)/);
   assert.match(source, /context\.memory\(\)\.bytes == residentBytes/);
   assert.match(source, /SetUnhandledExceptionFilter\(crashed\)/);
   assert.match(cmake, /option\(KIT_CHECK_UPSCALING_NATIVE_REPLAY/);

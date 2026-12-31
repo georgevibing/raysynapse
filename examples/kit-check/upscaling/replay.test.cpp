@@ -1,7 +1,6 @@
 // Isolated WebGPU replay test. Stage 1C may build it; GPU execution stays with review.
-// build-replay.mjs compiles this file, recorded.cpp, and the engine planner/WebGPU graph;
-// C++23, -fexceptions, --use-port=emdawnwebgpu. Define
-// RAYSYNAPSE_UPSCALE_REPLAY_STANDALONE for the test-only ownership adapter below.
+// build-replay.mjs compiles this file with the shared upscaler, recorded.cpp and the engine planner;
+// scene-pass.cpp owns the images and buffers; C++23, -fexceptions, --use-port=emdawnwebgpu.
 // Preload staged fsr31-*-{narrow,wide}.wgsl at /upscaling (Slang main entry,
 // wide compiled with FSR31_WIDE=1). Supply preinitializedWebGPUDevice from a
 // WebGPU test host, enabling texture-formats-tier1 only when offered. No window,
@@ -9,7 +8,8 @@
 // Test-only depth upload uses a small fullscreen pass; the production graph
 // reads the original Depth32Float directly and never makes a depth copy.
 #include "recorded.hpp"
-#include "../../../engine/device/webgpu/upscaling.hpp"
+#include "../../../engine/device/webgpu/effects.hpp"
+#include "../../../engine/device/passes/fsr31.hpp"
 #include <emscripten.h>
 #include <algorithm>
 #include <array>
@@ -21,36 +21,27 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#if defined(RAYSYNAPSE_UPSCALE_REPLAY_STANDALONE)
-// Only this standalone test supplies these symbols; a normal engine link uses
-// scene-pass.cpp's ownership adapter. All test allocations hold Allocation leases.
-EM_JS_DEPS(upscale_replay_ownership, "$WebGPU");
-EM_JS(void, replay_retire, (const void* item, const void* queue), {
-    const object = WebGPU.getJsObject(item), gpuQueue = WebGPU.getJsObject(queue);
-    gpuQueue.onSubmittedWorkDone().then(() => object.destroy(), () => object.destroy());
-});
-extern "C" {
-int engine_gpu_own_open() { return 1; }
-void engine_gpu_own_add(int, const void*) {}
-void engine_gpu_own_retire(const void* item, const void* queue) { if (item) replay_retire(item, queue); }
-void engine_gpu_own_close(int, const void*) {}
-}
-#endif
-
 EM_JS(void, replay_watch_device, (), {
     const device = Module['preinitializedWebGPUDevice'];
     Module['replayGpuFailure'] = false;
+    Module['replayAllocations'] = 0;
+    for (const name of ['createBuffer', 'createTexture']) {
+        const make = device[name];
+        device[name] = (desc) => { ++Module['replayAllocations']; return make.call(device, desc); };
+    }
     const fail = (why) => { Module['replayGpuFailure'] = true; console.error('Replay WebGPU failure:', why); };
     device.addEventListener('uncapturederror', (event) => fail(event.error?.message || 'uncaptured error'));
     device.lost.then((info) => fail(info.message || 'device lost'), fail);
 });
 EM_JS(int, replay_gpu_failed, (), { return Module['replayGpuFailure'] ? 1 : 0; });
+EM_JS(unsigned, replay_allocations, (), { return Module['replayAllocations']; });
 EM_JS(int, replay_selected, (const char* sequence, const char* tier), {
     const wantedSequence = Module['replaySequence'] || 'all', wantedTier = Module['replayTier'] || 'both';
     return (wantedSequence === 'all' || wantedSequence === UTF8ToString(sequence)) && (wantedTier === 'both' || wantedTier === UTF8ToString(tier));
@@ -80,6 +71,15 @@ namespace {
 using namespace engine::gpu;
 using namespace engine::gpu::upscaling;
 using namespace upscale_reference;
+namespace fsr = passes::reconstruction;
+using Effects = engine::webgpu::EffectContext;
+using View = fsr::View<Effects>;
+// What the test itself owns.
+struct Allocation {
+    wgpu::Texture texture;
+    wgpu::Buffer buffer;
+    std::uint64_t bytes = 0;
+};
 int failures = 0;
 std::string checkContext = "codec";
 void expect(bool yes, const char* message) {
@@ -233,15 +233,16 @@ struct QualityMeasures {
 
 struct Replay {
     engine::webgpu::Device gpu;
-    std::shared_ptr<ResourceAllocator> allocator;
-    std::unique_ptr<Fsr31> graph;
+    Effects effects;
+    fsr::Programs<Effects> programs;
+    std::optional<View> view;
     std::array<Allocation, 8> images; // Color, depth, motion, mask, result, exposure, depth upload, readback.
+    std::array<Effects::Lent, 6> lent; // The first six.
     wgpu::RenderPipeline uploadDepth;
     wgpu::BindGroupLayout uploadLayout;
     wgpu::BindGroup uploadGroup;
     wgpu::TextureView depthView;
-    unsigned allocations = 0;
-    bool refuse = false, bound = false, replay = false;
+    bool replay = false;
     unsigned kind = 0, frame = 0, tierIndex = 0, caseIndex = 0;
     std::vector<std::pair<unsigned, unsigned>> cases;
     std::vector<UpscaleFormatTier> tiers{UpscaleFormatTier::wide};
@@ -253,18 +254,12 @@ struct Replay {
     double deadline = 0;
     unsigned finalScopes = 3;
 
-    explicit Replay(wgpu::Device device) : gpu(std::move(device)) {
+    explicit Replay(wgpu::Device device) : gpu(std::move(device)), effects(gpu, loader(), {}) {
         if (gpu.HasFeature(wgpu::FeatureName::TextureFormatsTier1)) tiers.push_back(UpscaleFormatTier::narrow);
         else std::puts("texture-formats-tier1 not enabled: narrow replay is untested; wide still runs");
         for (unsigned tier = 0; tier != tiers.size(); ++tier) for (unsigned sequence = 0; sequence != sequences.size(); ++sequence)
             if (replay_selected(sequences[sequence].name, tiers[tier] == UpscaleFormatTier::wide ? "wide" : "narrow")) cases.emplace_back(sequence, tier);
         if (cases.empty()) throw std::invalid_argument("No selected replay sequence/tier is available");
-        const auto base = std::make_shared<ResourceAllocator>(gpu);
-        allocator = std::make_shared<ResourceAllocator>(gpu, [this, base](const ResourceRequest& r) {
-            ++allocations;
-            if (std::exchange(refuse, false)) throw std::bad_alloc();
-            return base->allocate(r);
-        });
         const auto shader = module(gpu, R"(
 @group(0) @binding(0) var sourceDepth: texture_2d<f32>;
 @vertex fn vertex(@builtin(vertex_index) n:u32)->@builtin(position) vec4f {
@@ -285,7 +280,7 @@ struct Replay {
             .vertex = {.module = shader, .entryPoint = "vertex"}, .depthStencil = &depth, .fragment = &fragment};
         uploadDepth = gpu.CreateRenderPipeline(&pipeline);
     }
-    Fsr31::Load loader() {
+    Effects::Modules loader() {
         return [this](const char* stem) {
             const auto path = std::string("/upscaling/") + stem + ".wgsl";
             std::ifstream input(path);
@@ -299,19 +294,18 @@ struct Replay {
     void startCase() {
         deadline = emscripten_get_now() + 55000;
         kind = cases[caseIndex].first; tierIndex = cases[caseIndex].second;
-        frame = 0; replay = false; bound = false;
+        frame = 0; replay = false;
         baseline.assign(sequence().frames, {});
         quality = {};
         current = fixture(sequence(), frame);
-        graph = std::make_unique<Fsr31>(allocator, loader(), tiers[tierIndex]);
-        trace = replay_dump_passes() ? std::make_unique<ReplayTrace>(allocator, current.renderSize) : nullptr;
-        if (trace) graph->setTrace([this](const wgpu::CommandEncoder& encoder, fsr31::Pass pass, std::span<const Fsr31::TraceResource> resources) {
-            trace->encode(encoder, pass, resources);
-        });
-        graph->prepare(current.renderSize, current.outputSize);
+        programs.create(effects, tiers[tierIndex]);
+        view.emplace();
+        trace = replay_dump_passes() ? std::make_unique<ReplayTrace>(gpu, current.renderSize) : nullptr;
         const auto image = [&](unsigned i, const char* label, Extent size, wgpu::TextureFormat format, unsigned bpp, wgpu::TextureUsage usage) {
-            images[i] = allocator->allocate({.label = label, .size = size, .format = format, .textureUsage = usage,
-                .bytes = std::uint64_t(size.width) * size.height * bpp});
+            gpu.retire(images[i].texture);
+            const wgpu::TextureDescriptor desc{.label = label, .usage = usage, .size = {size.width, size.height, 1}, .format = format};
+            images[i] = {.texture = gpu.CreateTexture(&desc), .bytes = std::uint64_t(size.width) * size.height * bpp};
+            if (i < lent.size()) lent[i] = {.source = {.view = images[i].texture.CreateView()}};
         };
         const auto sampleUpload = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
         image(0, "Replay color", current.renderSize, wgpu::TextureFormat::RGBA16Float, 8, sampleUpload);
@@ -323,17 +317,26 @@ struct Replay {
         image(5, "Replay exposure", {1, 1}, wgpu::TextureFormat::R32Float, 4, sampleUpload);
         image(6, "Replay depth source", current.sceneSize, wgpu::TextureFormat::R32Float, 4, sampleUpload);
         rowBytes = ((current.outputSize.width * 8 + 255) / 256) * 256;
-        images[7] = allocator->allocate({.kind = ResourceRequest::Kind::buffer, .label = "Replay readback",
-            .bufferUsage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .bytes = std::uint64_t(rowBytes) * current.outputSize.height});
+        gpu.retire(images[7].buffer);
+        const wgpu::BufferDescriptor back{.label = "Replay readback", .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
+            .size = std::uint64_t(rowBytes) * current.outputSize.height};
+        images[7] = {.buffer = gpu.CreateBuffer(&back), .bytes = back.size};
         depthView = images[1].texture.CreateView();
         const wgpu::BindGroupEntry entry{.binding = 0, .textureView = images[6].texture.CreateView()};
         const wgpu::BindGroupDescriptor desc{.layout = uploadLayout, .entryCount = 1, .entries = &entry};
         uploadGroup = gpu.CreateBindGroup(&desc);
         tickLater();
     }
-    Fsr31::Inputs inputs() const {
-        return {images[0].texture, images[1].texture, images[2].texture, images[3].texture, images[4].texture,
-            sequence().scene == Scene::flat ? wgpu::Texture{} : images[5].texture}; // Flat case exercises owned exposure=1.
+    fsr::Loans<Effects> inputs() const {
+        return {lent[0], lent[1], lent[2], lent[3], lent[4], current.sceneSize,
+            sequence().scene == Scene::flat ? nullptr : &lent[5]}; // Flat case exercises owned exposure=1.
+    }
+    std::uint64_t encode(const wgpu::CommandEncoder& encoder, const fsr::Loans<Effects>& loans, const fsr31::Constants& camera) {
+        Effects::Recorder recorder(encoder);
+        const bool watched = trace && !replay;
+        return view->record(effects, recorder, programs, loans, camera, [&](fsr31::Pass pass, unsigned previous) {
+            if (watched) trace->encode(encoder, pass, *view, previous, images[4].texture, programs.tier());
+        });
     }
     static void tickCallback(void* p) {
         try { static_cast<Replay*>(p)->tick(); }
@@ -342,10 +345,12 @@ struct Replay {
     void tickLater() { emscripten_async_call(tickCallback, this, 1); }
     void tick() {
         if (emscripten_get_now() > deadline) throw std::runtime_error("Replay sequence exceeded55 seconds");
-        const auto state = graph->preparation();
-        if (state.state == Fsr31::Preparation::State::failed) throw std::runtime_error(state.detail);
-        if (state.state != Fsr31::Preparation::State::ready) { tickLater(); return; }
-        if (!bound) { graph->bindInputs(inputs()); bound = true; tickLater(); return; }
+        const auto ready = programs.state(effects);
+        if (ready == rhi::Compiled::refused) throw std::runtime_error(programs.fault(effects));
+        const auto fit = view->prepare(effects, programs, current.renderSize, current.outputSize, trace && !replay);
+        if (fit == rhi::Fit::no) throw std::runtime_error("FSR memory refused");
+        if (ready != rhi::Compiled::ready || fit != rhi::Fit::yes) { tickLater(); return; }
+        view->accept(effects);
         runFrame();
     }
     void upload(unsigned index, const void* data, std::size_t bytes, unsigned bpp) {
@@ -365,22 +370,25 @@ struct Replay {
         upload(3, current.masks.data(), current.masks.size(), 2);
         upload(5, &current.exposure, sizeof(current.exposure), 4);
         upload(6, current.depth.data(), current.depth.size() * 4, 4);
+        effects.begin(frame % Effects::flights);
+        effects.open();
         if (!replay && frame == 0) {
-            const auto before = graph->bytes();
-            refuse = true;
-            try { graph->prepare({128, 128}, {192, 192}); expect(false, "injected allocator refusal"); }
-            catch (const std::bad_alloc&) {}
-            expect(graph->bytes() == before, "refused replacement keeps old history allocation");
-            auto wrong = inputs(); wrong.result = wrong.motion;
-            rejects([&] { graph->bindInputs(wrong); }, "result");
+            const auto& [color, depth, motion, masks, result, scene, exposure] = inputs();
+            rejects([&] { (void)encode(gpu.CreateCommandEncoder(), {color, depth, motion, masks, motion, scene, exposure}, constants(current)); }, "result");
         }
-        const auto count = allocations;
+        if (!replay && frame == 1) {
+            // Another size that nobody accepts. The next tick goes back to this one.
+            rejects([&] { (void)view->prepare(effects, programs, {63, 128}, {192, 192}); }, "size");
+            expect(view->prepare(effects, programs, {128, 128}, {192, 192}) != rhi::Fit::no, "another size while this one draws");
+            expect(view->render() == current.renderSize && view->output() == current.outputSize, "a replacement that is not accepted keeps old history allocation");
+        }
+        const auto count = replay_allocations();
         if (!replay && frame == 1) {
             const auto abandoned = gpu.CreateCommandEncoder();
             auto cut = constants(current); cut.reset = 1; cut.deltaPreExposure = 2;
-            const auto ticket = graph->encode(abandoned, cut);
-            graph->discarded(ticket); // No Submit: prior histories and parity must survive.
-            rejects([&] { graph->submitted(ticket); }, "stale");
+            const auto ticket = encode(abandoned, inputs(), cut);
+            expect(view->discarded(ticket), "discarded ticket"); // No Submit: prior histories and parity must survive.
+            expect(!view->submitted(ticket), "stale ticket");
         }
         const auto encoder = gpu.CreateCommandEncoder();
         const wgpu::RenderPassDepthStencilAttachment target{.view = depthView, .depthLoadOp = wgpu::LoadOp::Clear,
@@ -388,9 +396,9 @@ struct Replay {
         const wgpu::RenderPassDescriptor depthPass{.label = "Replay depth upload", .depthStencilAttachment = &target};
         auto draw = encoder.BeginRenderPass(&depthPass);
         draw.SetPipeline(uploadDepth); draw.SetBindGroup(0, uploadGroup); draw.Draw(3); draw.End();
-        const auto ticket = graph->encode(encoder, constants(current));
-        expect(allocations == count + (trace && !replay && frame == 0 ? 1u : 0u), "encode allocates no GPU images/buffers except the first opt-in trace readback");
-        std::uint64_t payload = graph->bytes() + (trace ? trace->readback.bytes : 0);
+        const auto ticket = encode(encoder, inputs(), constants(current));
+        expect(replay_allocations() == count + (trace && !replay && frame == 0 ? 1u : 0u), "encode allocates no GPU images/buffers except the first opt-in trace readback");
+        std::uint64_t payload = memory(current.renderSize, current.outputSize, programs.tier(), false).internalBytes + (trace ? trace->readback.bytes : 0);
         for (const auto& image : images) payload += image.bytes;
         expect(payload < 16 * mib, "active replay GPU payload is below 16 MiB including trace");
         const wgpu::TexelCopyTextureInfo from{.texture = images[4].texture};
@@ -398,7 +406,9 @@ struct Replay {
         const wgpu::Extent3D extent{current.outputSize.width, current.outputSize.height, 1};
         encoder.CopyTextureToBuffer(&from, &to, &extent);
         const auto command = encoder.Finish();
-        gpu.GetQueue().Submit(1, &command); graph->submitted(ticket);
+        gpu.GetQueue().Submit(1, &command);
+        effects.submitted();
+        expect(view->submitted(ticket), "submitted ticket");
         const auto buffer = images[7].buffer;
         buffer.MapAsync(wgpu::MapMode::Read, 0, images[7].bytes, wgpu::CallbackMode::AllowSpontaneous,
             [this, buffer](wgpu::MapAsyncStatus status, wgpu::StringView why) {
@@ -454,9 +464,8 @@ struct Replay {
             quality.finish(tierName(), sequence());
             // A replay starts at the same first-execution state, not an ordinary camera
             // cut (AMD deliberately retains previous luma across a cut).
-            replay = true; frame = 0; bound = false;
-            graph = std::make_unique<Fsr31>(allocator, loader(), tiers[tierIndex]);
-            graph->prepare(current.renderSize, current.outputSize);
+            replay = true; frame = 0;
+            view.emplace();
             tickLater(); return;
         }
         std::printf("CHECK PASS: %s %s sequence completed in %.3f seconds\n", tierName(), sequence().name, (emscripten_get_now() - (deadline - 55000)) / 1000);

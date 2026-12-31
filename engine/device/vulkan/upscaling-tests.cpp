@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Exercise both portable FSR layouts without a camera, window or scene.
+#include "effects.hpp"
 #include "upscaling.hpp"
+#include "../passes/fsr31.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,6 +14,7 @@ namespace {
 namespace gpu = engine::gpu;
 namespace vk = gpu::vk;
 namespace up = gpu::upscaling;
+namespace fsr = gpu::passes::reconstruction;
 using Tier = gpu::UpscaleFormatTier;
 using Samples = std::vector<uint16_t>;
 using Series = std::vector<Samples>;
@@ -52,21 +55,36 @@ constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 constexpr auto destination = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-void rectangle(vk::Context& context, vk::Fsr31& graph, Tier tier, VkExtent2D r, VkExtent2D d,
-               Series& series) {
-    graph.prepare(r, d);
-    const auto bytes = up::memory({r.width, r.height}, {d.width, d.height}, tier, false).internalBytes;
-    require(graph.bytes() == bytes, "Unexpected FSR memory charge");
-    reject([&] { graph.prepare({63, r.height}, d); });
-    require(graph.bytes() == bytes, "Refused resize dropped FSR resources");
+struct Upscaler {
+    vk::Context& context;
+    vk::EffectContext gpu;
+    fsr::Programs<vk::EffectContext> programs;
+    fsr::View<vk::EffectContext> view;
+    unsigned flight = 0;
+    Upscaler(vk::Context& owner, Tier tier, const std::filesystem::path& directory) : context(owner), gpu(owner, directory) {
+        programs.create(gpu, tier);
+        require(programs.state(gpu) == gpu::rhi::Compiled::ready, "Unprepared FSR programs");
+    }
+};
+
+void rectangle(Upscaler& work, VkExtent2D r, VkExtent2D d, Series& series) {
+    auto& context = work.context;
+    auto& view = work.view;
+    const up::Extent render{r.width, r.height}, output{d.width, d.height};
+    work.gpu.begin(work.flight);
+    require(view.prepare(work.gpu, work.programs, render, output) == gpu::rhi::Fit::yes, "FSR memory refused");
+    view.accept(work.gpu);
+    reject([&] { (void)view.prepare(work.gpu, work.programs, {63, r.height}, output); });
+    require(view.render() == render && view.output() == output, "Refused resize dropped FSR resources");
     constexpr auto input = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     vk::Image color(context, r, vk::hdr, input), motion(context, d, vk::hdr, input),
         depth(context, d, VK_FORMAT_D32_SFLOAT, input, VK_IMAGE_ASPECT_DEPTH_BIT),
         masks(context, d, VK_FORMAT_R8G8_UNORM, input),
         result(context, d, vk::hdr,
                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    graph.bindInputs(color, depth, motion, masks, result);
-    reject([&] { graph.bindInputs(color, depth, motion, masks, motion); });
+    const auto lent = [&](const vk::Image& image) { return vk::EffectContext::Lent{work.gpu.source(image)}; };
+    const auto colorLent = lent(color), depthLent = lent(depth), motionLent = lent(motion), masksLent = lent(masks);
+    const vk::EffectContext::Lent resultLent{work.gpu.source(result), true, result.image};
 
     const auto area = r.width * r.height;
     std::vector<uint64_t> texels(area);
@@ -100,7 +118,7 @@ void rectangle(vk::Context& context, vk::Fsr31& graph, Tier tier, VkExtent2D r, 
         c.jitter = frame == 1 ? std::array<float, 2>{.25f, -.25f} : std::array<float, 2>{};
         c.deltaTime = 1.f / 60;
         if (reversed)
-            graph.reset();
+            view.reset();
         const auto record = [&] {
             auto cmd = context.begin();
             vkCmdPipelineBarrier(cmd, compute, transfer, 0, 0, nullptr, 0, nullptr, 4, toUpload.data());
@@ -112,20 +130,28 @@ void rectangle(vk::Context& context, vk::Fsr31& graph, Tier tier, VkExtent2D r, 
             vkCmdClearDepthStencilImage(cmd, depth.image, destination, &z, 1, &toUpload[2].subresourceRange);
             vkCmdClearColorImage(cmd, masks.image, destination, &mask, 1, &toUpload[3].subresourceRange);
             vkCmdPipelineBarrier(cmd, transfer, compute, 0, 0, nullptr, 0, nullptr, 4, toCompute.data());
-            graph.encode(cmd, c);
+            work.gpu.begin(work.flight);
+            work.gpu.open();
+            vk::EffectContext::Recorder recorder(cmd);
+            reject([&] { (void)view.record(work.gpu, recorder, work.programs, {colorLent, depthLent, motionLent, masksLent, motionLent, output}, c); });
+            (void)view.record(work.gpu, recorder, work.programs, {colorLent, depthLent, motionLent, masksLent, resultLent, output}, c);
             return cmd;
         };
         // Abandon an initial recording. A stale parity/layout commit would
         // skip first-use initialization when the actual submission follows.
-        if (frame == 0)
+        if (frame == 0) {
             record();
+            require(view.discarded(view.pending()), "Abandoned FSR recording kept its ticket");
+        }
         const auto cmd = record();
         vkCmdPipelineBarrier(cmd, compute, transfer, 0, 0, nullptr, 0, nullptr, 1, &read);
         vkCmdCopyImageToBuffer(cmd, result.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, capture.buffer, 1,
                                &dst);
         vkCmdPipelineBarrier(cmd, transfer, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0, nullptr);
         context.submit();
-        graph.submitted();
+        work.gpu.submitted(context.submittedSerial());
+        require(view.submitted(view.pending()), "Submitted FSR recording lost its ticket");
+        work.flight = (work.flight + 1) % vk::EffectContext::flights;
         context.wait();
         auto& pixels = series.emplace_back(size_t(capture.size / 2));
         capture.read(pixels.data(), size_t(capture.size));
@@ -143,19 +169,19 @@ void rectangle(vk::Context& context, vk::Fsr31& graph, Tier tier, VkExtent2D r, 
                     "FSR did not retain the two coloured regions");
         }
     }
-    std::printf("FSR %s %ux%u to %ux%u, %llu bytes, cold/retry/warm/cut passed\n",
-                tier == Tier::narrow ? "narrow" : "wide", r.width, r.height, d.width, d.height,
-                static_cast<unsigned long long>(bytes));
+    std::printf("FSR %s %ux%u to %ux%u, cold/retry/warm/cut passed\n",
+                work.programs.tier() == Tier::narrow ? "narrow" : "wide", r.width, r.height, d.width, d.height);
 }
 
 Series run(vk::Context& context, Tier tier, const std::filesystem::path& directory) {
-    vk::Fsr31 graph(context, directory, tier);
-    require(!graph.bytes(), "Unprepared FSR already owns history");
+    Upscaler work(context, tier, directory);
+    require(!work.view, "Unprepared FSR already owns history");
     Series result;
     // Both sides of the global SPD reduction cutoff. Odd sizes exercise
     // partial dispatches, floor-divided mip levels and the packed lock tail.
-    rectangle(context, graph, tier, {95, 65}, {143, 97}, result);
-    rectangle(context, graph, tier, {129, 87}, {193, 131}, result);
+    rectangle(work, {95, 65}, {143, 97}, result);
+    rectangle(work, {129, 87}, {193, 131}, result);
+    work.view.release(work.gpu);
     return result;
 }
 } // namespace

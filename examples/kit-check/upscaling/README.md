@@ -4,7 +4,7 @@ This opt-in test host compares recorded inputs with AMD's signed FSR 3.1 provide
 
 ## Use it
 
-First build the isolated replay with the already installed Emscripten environment and populated checkout-local cache:
+First build the isolated replay with the already installed Emscripten environment, a populated checkout-local cache and GLM from `out/core` or the folder in `GLM_SOURCE`:
 
 ```sh
 node examples/kit-check/upscaling/build-replay.mjs
@@ -52,7 +52,7 @@ cmake --build out/upscaling-native-reference --config Release --target upscaling
 node examples/kit-check/upscaling/native-replay.mjs --software --debug --player out/upscaling-native-reference/Release/upscaling-native-replay.exe --shaders out/upscaling-native-reference/native-replay-shaders --input out/upscaling-native/inputs --out out/upscaling-native/port --reference out/upscaling-native/amd
 ```
 
-Use a fresh output directory. The native host uploads each recorded colour, depth, motion and mask image directly to `d3d12/upscaling.*`, preserves the recorded constants and resets, and reads back its half-float result. It never uses the scene transport or input compositor. `port-narrow` contains the browser-compatible frame files, manifests and captures. The wrapper checks completed sequences, the debug layer and the matching DXGI adapter identity, then calls [compare.mjs](compare.mjs) with the unchanged parity and quality limits. It retains `native.json`, logs and `comparison/report.json` even when comparison fails.
+Use a fresh output directory. The native host uploads each recorded colour, depth, motion and mask image directly to the upscaler in [passes/fsr31.hpp](../../../engine/device/passes/fsr31.hpp), preserves the recorded constants and resets, and reads back its half-float result. It never uses the scene transport or input compositor. `port-narrow` contains the browser-compatible frame files, manifests and captures. The wrapper checks completed sequences, the debug layer and the matching DXGI adapter identity, then calls [compare.mjs](compare.mjs) with the unchanged parity and quality limits. It retains `native.json`, logs and `comparison/report.json` even when comparison fails.
 
 The Windows workflow draws AMD's pictures in the `reference` job on `windows-2022` and ours in the `replay` job on `windows-latest`, which gets the same input files. AMD's signed program crashes on Server 2025's software adapter, and that of Server 2022 has no Shader Model 6.5 for our shaders. The two software adapters have the same identity, so only their LUIDs may differ. For hardware, remove `--software` and change AMD's `--adapter software` to `--adapter hardware`; use the recorded adapter identities to confirm the same device was selected.
 

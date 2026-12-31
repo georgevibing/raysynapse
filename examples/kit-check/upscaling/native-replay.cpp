@@ -1,6 +1,7 @@
-// Isolated replay of the production D3D12 graph. No Pipeline, scene bridge or window.
+// Isolated replay of the shared upscaler on D3D12. No Pipeline, scene bridge or window.
 #include "native-replay-protocol.hpp"
-#include "../../../engine/device/d3d12/upscaling.hpp"
+#include "../../../engine/device/d3d12/effects.hpp"
+#include "../../../engine/device/passes/fsr31.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -18,6 +19,9 @@
 namespace {
 namespace fs = std::filesystem;
 namespace gpu = engine::gpu::d3d12;
+namespace fsr = engine::gpu::passes::reconstruction;
+using Effects = gpu::EffectContext;
+using Programs = fsr::Programs<Effects>;
 using namespace native_replay;
 constexpr std::uint64_t memoryLimit = 512ull << 20;
 struct Options { fs::path input, output, shaders; std::string sequence; bool software = false, debug = false; };
@@ -125,7 +129,9 @@ struct Image {
 };
 class Replay {
     gpu::Context& context;
-    gpu::Fsr31 graph;
+    Effects& effects;
+    const Programs& programs;
+    fsr::View<Effects> view;
     std::array<Image, 6> inputs; // Exposed color, device depth, UV motion, masks, result, exposure.
     gpu::Resource upload, readback;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT outputLayout{};
@@ -134,6 +140,9 @@ class Replay {
     gpu::ComPtr<gpu::List> list;
     sr::Extent output;
     std::uint64_t residentBytes = 0;
+    Effects::Lent lent(unsigned index, D3D12_RESOURCE_STATES use = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) const {
+        return {{inputs[index].resource}, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, use};
+    }
     void image(unsigned index, sr::Extent size, DXGI_FORMAT format, unsigned bytes, UINT64& uploadBytes, bool result = false) {
         auto& next = inputs[index]; next.rowBytes = size.width * bytes; next.rows = size.height;
         const auto desc = gpu::imageDesc(size.width, size.height, format,
@@ -148,8 +157,9 @@ class Replay {
         }
     }
   public:
-    Replay(gpu::Context& device, std::shared_ptr<const gpu::Fsr31::Programs> programs, const RecordedFrame& frame)
-        : context(device), graph(std::move(programs)), output(frame.outputSize) {
+    Replay(gpu::Context& device, Effects& owner, const Programs& shared, const RecordedFrame& frame)
+        : context(device), effects(owner), programs(shared), output(frame.outputSize) {
+        effects.begin(0); // Lets go of the sequence before.
         UINT64 bytes = 0;
         image(0, frame.renderSize, DXGI_FORMAT_R16G16B16A16_FLOAT, 8, bytes);
         image(1, frame.sceneSize, DXGI_FORMAT_R32_FLOAT, 4, bytes);
@@ -161,15 +171,13 @@ class Replay {
         readback = context.buffer(outputBytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Replay readback");
         const auto borrowed = context.memory().bytes;
         require(borrowed < memoryLimit, "512 MiB input allocation limit");
-        const bool ready = graph.prepare(frame.renderSize, frame.outputSize, memoryLimit - borrowed);
-        require(ready, "FSR preparation: " + graph.preparation().detail);
-        graph.bindInputs({inputs[0].resource, inputs[1].resource, inputs[2].resource, inputs[3].resource, inputs[4].resource, inputs[5].resource});
+        require(view.prepare(effects, programs, frame.renderSize, frame.outputSize) == engine::gpu::rhi::Fit::yes, "FSR memory refused");
+        view.accept(effects);
         allocator = context.allocator(); list = context.commandList(*allocator.Get());
         gpu::check(list->Close(), "Close initial replay list");
-        residentBytes = context.memory().bytes;
-        require(residentBytes <= memoryLimit, "512 MiB committed allocation limit");
+        require(context.memory().bytes <= memoryLimit, "512 MiB committed allocation limit");
     }
-    ~Replay() { try { context.drain(); } catch (...) {} }
+    ~Replay() { try { context.drain(); view.release(effects); } catch (...) {} }
     std::vector<std::uint16_t> run(const RecordedFrame& frame, unsigned flight) {
         // Every frame completes before these reusable upload/readback allocations are reused.
         if (submission) context.wait(submission);
@@ -201,9 +209,14 @@ class Replay {
             gpu::transition(*list.Get(), *input.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         auto& result = *inputs[4].resource.Get();
-        gpu::transition(*list.Get(), result, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        const auto ticket = graph.encode(*list.Get(), constants(frame), flight % gpu::FRAME_COUNT);
+        effects.begin(flight % Effects::flights);
+        effects.open();
+        std::uint64_t ticket = 0;
         try {
+            Effects::Recorder recorder(*list.Get(), effects);
+            const auto color = lent(0), depth = lent(1), motion = lent(2), masks = lent(3), exposure = lent(5);
+            const auto sharp = lent(4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ticket = view.record(effects, recorder, programs, {color, depth, motion, masks, sharp, frame.sceneSize, &exposure}, constants(frame));
             gpu::transition(*list.Get(), result, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
             D3D12_TEXTURE_COPY_LOCATION from{}, to{};
             from.pResource = &result; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -213,11 +226,14 @@ class Replay {
             submission = context.submit(*list.Get());
         } catch (...) {
             try { context.drain(); } catch (...) {}
-            graph.discarded(ticket); throw;
+            (void)view.discarded(ticket); throw;
         }
-        graph.submitted(ticket, submission);
+        effects.submitted(submission);
+        require(view.submitted(ticket), "stale submitted ticket");
         context.wait(submission); context.diagnostics();
-        require(context.memory().bytes == residentBytes, "steady replay changed committed allocation bytes");
+        // The first frame stages an exposure of its own.
+        if (!residentBytes) residentBytes = context.memory().bytes;
+        require(context.memory().bytes == residentBytes && residentBytes <= memoryLimit, "steady replay changed committed allocation bytes");
         std::vector<std::uint16_t> pixels(std::size_t(output.width) * output.height * 4);
         const gpu::Mapping mapped(*readback.Get(), {0, SIZE_T(outputBytes)});
         for (unsigned y = 0; y != output.height; ++y)
@@ -248,9 +264,10 @@ int run(int argc, wchar_t** argv) {
     log.start();
     gpu::Context context({.validate = options.debug, .software = options.software, .follow = true});
     std::cout << "ADAPTER " << context.name << " API Direct3D12\n";
-    const auto programs = gpu::Fsr31::preparePrograms(context, options.shaders);
-    const auto prepared = gpu::Fsr31::programState(*programs);
-    require(prepared.state == gpu::Fsr31::Preparation::State::ready, "FSR programs: " + prepared.detail);
+    Effects effects(context, options.shaders);
+    Programs programs;
+    programs.create(effects, engine::gpu::UpscaleFormatTier::narrow);
+    require(programs.state(effects) == engine::gpu::rhi::Compiled::ready, "FSR programs: " + programs.fault(effects));
     context.diagnostics(); require(messages == 0, "debug layer emitted messages during preparation");
     for (const auto& sequence : selected) {
         const auto began = std::chrono::steady_clock::now();
@@ -263,7 +280,7 @@ int run(int argc, wchar_t** argv) {
             const auto frame = upscale_reference::decodeRecorded(bytes); contract.accept(frame);
             const auto exact = read(path.parent_path() / (stem + ".reference.rgb32f"));
             require(exact.size() == std::size_t(frame.outputSize.width) * frame.outputSize.height * 12, "reference.rgb32f dimensions");
-            if (!replay) replay = std::make_unique<Replay>(context, programs, frame);
+            if (!replay) replay = std::make_unique<Replay>(context, effects, programs, frame);
             const auto output = replay->run(frame, index);
             require(messages == 0, "debug layer emitted messages during replay");
             write(destination / (stem + ".rsup"), bytes);

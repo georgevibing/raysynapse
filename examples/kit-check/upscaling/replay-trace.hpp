@@ -34,9 +34,30 @@ struct ReplayTrace {
         {fsr31::Pass::accumulate, fsr31::Resource::result, "accumulate", "result", 3},
     }};
     Allocation readback;
-    std::shared_ptr<ResourceAllocator> allocator;
+    engine::webgpu::Device gpu;
     bool lowMips = false;
-    explicit ReplayTrace(std::shared_ptr<ResourceAllocator> memory, Extent render) : allocator(std::move(memory)), lowMips(reductionMipCount(render) <= 6) {}
+    ReplayTrace(engine::webgpu::Device device, Extent render) : gpu(std::move(device)), lowMips(reductionMipCount(render) <= 6) {}
+    ~ReplayTrace() { gpu.retire(readback.buffer); }
+    ReplayTrace(const ReplayTrace&) = delete;
+    ReplayTrace& operator=(const ReplayTrace&) = delete;
+    struct Found {
+        wgpu::Texture texture;
+        wgpu::Buffer buffer;
+        Extent size;
+        fsr31::Format format;
+        unsigned mipLevel = 0;
+    };
+    static Found look(fsr31::Resource name, const View& view, unsigned previous, const wgpu::Texture& result, UpscaleFormatTier tier) {
+        const auto base = name == fsr31::Resource::result ? name : fsr::physical(name, previous).base;
+        const auto& info = *std::ranges::find(fsr31::resourceInfos, base, &fsr31::ResourceInfo::resource);
+        Found found{.format = tier == UpscaleFormatTier::narrow ? info.narrow : info.wide, .mipLevel = fsr::mip(name)};
+        if (name == fsr31::Resource::result) found.texture = result;
+        else if (fsr::allocations[fsr::index(name, previous)].levels) found.texture = view.image(name, previous).texture;
+        else found.buffer = view.buffer(name, previous).buffer;
+        if (found.texture) found.size = {std::max(1u, found.texture.GetWidth() >> found.mipLevel), std::max(1u, found.texture.GetHeight() >> found.mipLevel)};
+        else found.size = name == fsr31::Resource::locks ? view.output() : name == fsr31::Resource::frameInfo ? Extent{1, 1} : view.render();
+        return found;
+    }
     static unsigned bpp(fsr31::Format format) {
         using enum fsr31::Format;
         switch (format) {
@@ -61,11 +82,8 @@ struct ReplayTrace {
         }
         throw std::invalid_argument("Unknown canonical trace format");
     }
-    void encode(const wgpu::CommandEncoder& encoder, fsr31::Pass pass, std::span<const Fsr31::TraceResource> resources) {
-        const auto find = [&](fsr31::Resource name) -> const Fsr31::TraceResource& {
-            for (const auto& resource : resources) if (resource.resource == name) return resource;
-            throw std::invalid_argument("Missing graph trace resource");
-        };
+    void encode(const wgpu::CommandEncoder& encoder, fsr31::Pass pass, const View& view, unsigned previous, const wgpu::Texture& result, UpscaleFormatTier tier) {
+        const auto find = [&](fsr31::Resource name) { return look(name, view, previous, result, tier); };
         if (!readback.buffer) {
             std::uint64_t bytes = 0;
             for (auto& item : items) {
@@ -81,8 +99,8 @@ struct ReplayTrace {
                 }
                 bytes = item.offset + item.bytes;
             }
-            readback = allocator->allocate({.kind = ResourceRequest::Kind::buffer, .label = "Replay pass readback",
-                .bufferUsage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .bytes = bytes});
+            const wgpu::BufferDescriptor desc{.label = "Replay pass readback", .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .size = bytes};
+            readback = {.buffer = gpu.CreateBuffer(&desc), .bytes = bytes};
         }
         for (const auto& item : items) {
             const auto actual = lowMips && item.pass == fsr31::Pass::lumaGlobal ? fsr31::Pass::lumaTile : item.pass;

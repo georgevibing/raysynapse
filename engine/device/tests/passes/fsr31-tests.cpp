@@ -194,6 +194,16 @@ void sizes() {
         up.frame();
     require(gpu.alive() == both - own && !gpu.kept() && !gpu.waits, "The old size keeps its memory");
 
+    // Another size in every frame, while the card still draws those before. Each frame fills tables that no other one reads.
+    for (unsigned i = 0; i < 3 * Recorded::flights; ++i) {
+        up.size(i % 2 ? Extent{95, 65} : half, i % 2 ? Extent{143, 97} : full);
+        up.frame();
+    }
+    require(!gpu.waits, "A size waits for the card");
+    for (unsigned i = 0; i <= Recorded::flights; ++i)
+        up.size({95, 65}, {143, 97}), up.frame();
+    require(gpu.alive() == both - own && !gpu.kept(), "One of many sizes keeps its memory");
+
     // After a no the old size stays, and the next call asks again.
     const auto room = std::exchange(gpu.world->memory, gpu.bytes());
     const auto alive = gpu.alive();
