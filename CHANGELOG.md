@@ -19,6 +19,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - In a browser with [upscaling](docs/upscaling.md), a new set of [render targets](docs/display.md) no longer restarts the history of the window, which could show as a short flicker when a monitor or a portrait opened.
 - Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
 - In a browser without memory for a larger window, the window stayed empty. It [goes on with the scene of the earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, scaled, and `OutputState::imagesReason` says why.
+- In a browser with [upscaling](docs/upscaling.md) on, a window that a player dragged was empty at almost every size. It [shows the scene of the earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, scaled, until the upscaler is ready for the new one.
+- A floor, wall or card without thickness sent no [bounce light](docs/indirect-light.md) to what is near it with `DiffuseLight::shared`, `automatic` or `low`. It does now, so rooms built from flat surfaces become brighter and take on more colour with these settings.
 - On Vulkan the [picture layer](docs/picture-layers.md) `clusters` showed every mesh in grey. It has a colour for each cluster now, as on the other two.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
 

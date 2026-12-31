@@ -165,6 +165,8 @@ void check(const gpu::Config& config, const fs::path& output, const render::atmo
                          .outputPass = true,
                          .upscale = request};
     auto scene = gpu::test::receiverAndBlocker();
+    // Grey before grey clouds would leave the upscaler's colour box without width in one axis, and rounding would decide there.
+    scene.materials[0].base = {.6f, .66f, .6f, 1};
     {
         gpu::Pipeline pipeline(scene, config, quality);
         Shot shot{output, prefix, pipeline, camera};
