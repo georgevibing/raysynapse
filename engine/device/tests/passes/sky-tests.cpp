@@ -2,10 +2,16 @@
 #include "../../../materials/sky.hpp"
 #include "../../passes/sky.hpp"
 #include "../../passes/sky-picture.hpp"
+#include "../../rhi/worker.hpp"
 #include "../../transport.hpp"
 #include "recorded.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <future>
+#include <set>
+#include <thread>
+#include <vector>
 
 namespace {
 using namespace engine::gpu::passes::sky;
@@ -660,6 +666,49 @@ void retiring() {
     check(gpu.alive() == before && recorder.parts == std::vector<std::string>{"Draw", "Draw"}, "what nothing reads any more stayed");
     refused("a part outside of a scope", [&] { recorder.part("Alone"); }, "outside of a scope");
 }
+// Programs compile one after the other beside the frames. A pipeline that goes away waits for the one that is being made.
+void worker() {
+    using engine::gpu::rhi::Worker;
+    std::vector<int> done;
+    std::set<std::thread::id> threads;
+    const auto job = [&](int number) {
+        return [&, number] { done.push_back(number), threads.insert(std::this_thread::get_id()); };
+    };
+    {
+        std::promise<void> started, go;
+        std::jthread ends;
+        {
+            Worker worker;
+            worker.add([&, wait = go.get_future().share()] {
+                started.set_value();
+                wait.wait();
+                done.push_back(0);
+            });
+            worker.add(job(1));
+            started.get_future().wait();
+            check(done.empty(), "a frame waited for a program");
+            ends = std::jthread([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                go.set_value();
+            });
+        }
+        check(done == std::vector{0}, "the end did not wait for the program that was being made, or for no other");
+    }
+    done.clear();
+    for (int round = 0; round < 2; ++round) { // Also when it had nothing left to do.
+        std::promise<void> last;
+        Worker again;
+        for (int number = 1; number <= 3; ++number)
+            again.add(job(3 * round + number));
+        again.add([&] { last.set_value(); });
+        last.get_future().wait();
+        again.add(job(0));
+        std::promise<void> end;
+        again.add([&] { end.set_value(); });
+        end.get_future().wait();
+    }
+    check(done == std::vector{1, 2, 3, 0, 4, 5, 6, 0} && !threads.contains(std::this_thread::get_id()), "the programs lost their order");
+}
 } // namespace
 
 int main() {
@@ -679,6 +728,7 @@ int main() {
         formats();
         counted();
         retiring();
+        worker();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

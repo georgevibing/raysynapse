@@ -265,7 +265,7 @@ class EffectContext {
         const wgpu::ComputePipelineDescriptor program{.label = desc.label, .layout = shape,
                                                       .compute = {.module = modules(desc.file), .entryPoint = desc.entry}};
         made.program = std::make_shared<Kernel::Program>();
-        if (!desc.later) {
+        if (!desc.later) { // The browser compiles apart in any case.
             made.program->made = device.CreateComputePipeline(&program);
             return std::move(made);
         }

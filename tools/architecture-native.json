@@ -121,6 +121,7 @@
     "EffectContext::Recorder::place": "RSSetScissorRects RSSetViewports",
     "EffectContext::Scene::draw": "DrawInstanced SetGraphicsRoot32BitConstant SetGraphicsRootDescriptorTable SetPipelineState",
     "EffectContext::fill": "GetGPUVirtualAddress",
+    "EffectContext::kernel": "CreateComputePipelineState GetDeviceRemovedReason",
     "EffectContext::read": "CreateShaderResourceView*2 GetDesc*2",
     "EffectContext::show": "CreateShaderResourceView",
     "EffectContext::write": "CreateUnorderedAccessView*2 GetDesc"

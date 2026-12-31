@@ -476,6 +476,7 @@ struct Recorded {
             world->require(!(slot.compare && slot.repeats), "A sampler that compares ends at the edge");
         }
         world->require(depth == compare, "A depth and the sampler that compares it belong together");
+        world->require(desc.later || !desc.apart, "A program that nobody waits for has to say so");
         if (desc.later)
             world->later.try_emplace(desc.file, rhi::Compiled::coming);
         return {.file = desc.file, .slots{desc.slots.begin(), desc.slots.end()}, .constantBytes = desc.constantBytes, .later = desc.later};

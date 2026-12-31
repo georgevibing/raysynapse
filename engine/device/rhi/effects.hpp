@@ -84,6 +84,7 @@ struct KernelDesc {
     Edge edge = Edge::clamp;    // Of the sampler, as is the filter.
     Filter filter = Filter::linear;
     bool later = false; // A browser compiles it in the background, and nothing runs it before it is ready.
+    bool apart = false; // With `later`: Direct3D 12 does so too, on one thread for all of them. For what a frame can do without.
 };
 inline constexpr unsigned everyLevel = ~0u;
 struct ImageDesc {

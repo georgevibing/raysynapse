@@ -2,10 +2,13 @@
 #pragma once
 
 #include "../rhi/effects.hpp"
+#include "../rhi/worker.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
 #include "timing.hpp"
 #include <array>
+#include <atomic>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -53,10 +56,19 @@ class EffectContext {
   public:
     static constexpr unsigned flights = FRAME_COUNT;
     struct Kernel {
+        // Another thread writes the first two, then the last one.
+        struct Apart {
+            Pipeline made;
+            std::string fault;
+            std::atomic<bool> done = false;
+        };
         ComPtr<ID3D12RootSignature> root;
         Pipeline program;
+        std::shared_ptr<Apart> apart; // Instead of that one.
         std::vector<rhi::Slot> slots;
         UINT views = 0, buffers = 0, words = 0; // Resources in the descriptor table, as root addresses, and constants.
+
+        [[nodiscard]] ID3D12PipelineState* compiled() const { return apart ? apart->made.Get() : program.Get(); }
     };
     struct Image {
         Resource resource;
@@ -310,7 +322,7 @@ class EffectContext {
                 root = kernel.root.Get(), drawing = draws;
                 draws ? list.SetGraphicsRootSignature(root) : list.SetComputeRootSignature(root);
             }
-            if (std::exchange(program, kernel.program.Get()) != kernel.program.Get())
+            if (std::exchange(program, kernel.compiled()) != kernel.compiled())
                 list.SetPipelineState(program);
             UINT parameter = 0;
             if (kernel.words) {
@@ -390,6 +402,27 @@ class EffectContext {
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
         auto made = layout(desc);
+        if (desc.later && desc.apart) {
+            made.apart = std::make_shared<Kernel::Apart>();
+            compiler.add([to = made.apart, root = made.root, device = context.gpu, file = directory / (std::string(desc.file) + ".dxil"),
+                          name = std::string(desc.file)] {
+                try {
+                    const Shader code(file);
+                    D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
+                    compute.pRootSignature = root.Get();
+                    compute.CS = code.code();
+                    HRESULT result = device->GetDeviceRemovedReason(); // A lost device ends the rest at once.
+                    if (SUCCEEDED(result))
+                        result = device->CreateComputePipelineState(&compute, IID_PPV_ARGS(&to->made));
+                    if (FAILED(result))
+                        to->fault = std::format("{}: 0x{:08X}", name, unsigned(result));
+                } catch (const std::exception& error) {
+                    to->fault = error.what();
+                }
+                to->done = true;
+            });
+            return made;
+        }
         const Shader code(directory / (std::string(desc.file) + ".dxil"));
         D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
         compute.pRootSignature = made.root.Get();
@@ -397,9 +430,12 @@ class EffectContext {
         made.program = build(context, compute, "Create " + std::string(desc.label));
         return made;
     }
-    // The driver compiles while it makes a program, and throws when it cannot.
-    [[nodiscard]] static rhi::Compiled state(const Kernel&) { return rhi::Compiled::ready; }
-    [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
+    // The driver compiles the others while it makes them, and throws when it cannot.
+    [[nodiscard]] static rhi::Compiled state(const Kernel& kernel) {
+        using enum rhi::Compiled;
+        return !kernel.apart ? ready : !kernel.apart->done ? coming : kernel.apart->fault.empty() ? ready : refused;
+    }
+    [[nodiscard]] static std::string fault(const Kernel& kernel) { return state(kernel) == rhi::Compiled::refused ? kernel.apart->fault : ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc);
         const Shader vs(directory / (std::string(desc.vertex) + ".dxil")), ps(directory / (std::string(desc.pixel) + ".dxil"));
@@ -710,6 +746,7 @@ class EffectContext {
     }
     Context& context;
     std::filesystem::path directory;
+    rhi::Worker compiler; // The device serves every thread, and Windows keeps what the driver compiles.
     std::shared_ptr<Heap> heap;
     Descriptors colour, marks; // One view each, for the draws that a recorder begins.
     ComPtr<ID3D12CommandSignature> counted; // One dispatch.

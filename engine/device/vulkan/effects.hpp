@@ -325,6 +325,7 @@ class EffectContext {
     }
     [[nodiscard]] unsigned flight() const { return current; }
 
+    // Vulkan makes each program here, also those that others compile in the background.
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_COMPUTE_BIT);
         made.program = computePipeline(context, made.layout, load(desc.file));
