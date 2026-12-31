@@ -13,6 +13,7 @@
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
+#include "../passes/sky-picture.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -40,7 +41,6 @@
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
-#include "sky.hpp"
 #include "air.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
@@ -476,7 +476,10 @@ struct Pipeline::Impl final : MapScene {
     std::optional<webgpu::EffectContext> effectContext; // For what is written once for every graphics API.
     webgpu::EffectContext& shared() {
         return effectContext ? *effectContext
-                             : effectContext.emplace(gpu, [this](const char* file) { return shader(shaderDirectory, file); });
+                             : effectContext.emplace(gpu, [this](const char* file) {
+                                   // The programs for an upscaled camera load as a group of their own.
+                                   return shader(std::string_view(file).starts_with("upscale-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
+                               });
     }
     webgpu::OutputPass mapping;
     webgpu::FocusPass focus; // Quality::focusBlur.
@@ -492,7 +495,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::FogPass fog;
     webgpu::VolumePass volumes; // Quality::volumes.
     detail::VolumeFrame smoke;  // What it does for the view being recorded.
-    webgpu::SkyPass sky, atmosphereSky; // Quality::sky and optional FSR atmosphere sky.
+    passes::sky::PicturePass<webgpu::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
     std::unique_ptr<webgpu::OpenSkyPart> openSky; // Quality::openSky.
     std::unique_ptr<webgpu::WeatherPart> falling; // Quality::weather.
     std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
@@ -984,8 +987,7 @@ struct Pipeline::Impl final : MapScene {
                 falling->create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, quality.shadowPages != 0, sceneLayout, quality.sceneSamples);
             }
             if (quality.sky)
-                sky.create(gpu, shader(cfg.shaderDirectory, "sky-vs"), shader(cfg.shaderDirectory, "sky-ps"), sceneLayout,
-                           quality.sceneSamples, *quality.sky);
+                sky.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, *quality.sky);
         } else {
             sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
         }
@@ -1828,11 +1830,9 @@ struct Pipeline::Impl final : MapScene {
         const auto status = prepareUpscaleCameras(shaderDirectory / "upscaling", error);
         if (status == UpscaleCameraStatus::pending) return {Answer::State::preparing};
         if (status == UpscaleCameraStatus::failed) return {Answer::State::refused, UpscaleReason::evaluationFailed, std::move(error)};
-        if (atmosphere.view && !sky.ready() && !atmosphereSky.ready()) {
+        if (atmosphere.view) {
             try {
-                const auto dir = shaderDirectory / "upscaling";
-                atmosphereSky.createAtmosphere(gpu, shader(dir, "upscale-camera-atmosphere-sky-vs"),
-                                               shader(dir, "upscale-camera-atmosphere-sky-ps"), sceneLayout);
+                sky.createAtmosphere(shared(), {sceneLayout});
             } catch (const std::exception& e) {
                 return {Answer::State::refused, UpscaleReason::programMissing, e.what()};
             }
@@ -2957,7 +2957,7 @@ struct Pipeline::Impl final : MapScene {
             exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, bool(falling), fog.ready() ? fog.froxelBytes(viewSize) : 0);
         const auto& [airPlan, airs] = airView;
         const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
-        const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.ready(), .atmosphere = atmosphereSky.ready(), .fsr = fsr},
+        const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
                                                     packet.camera, effects);
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         if (opened != skyLit) {
@@ -3189,10 +3189,10 @@ struct Pipeline::Impl final : MapScene {
         const auto drawSky = [&](auto& cmds, bool mirrored) {
             if (opened)
                 openSky->draw(cmds, camera.samples, reverse, mirrored);
-            else if (sky.ready())
-                sky.draw(cmds, reverse);
-            else
-                atmosphereSky.draw(cmds, reverse);
+            else {
+                webgpu::EffectContext::Scene behind{cmds};
+                sky.draw(behind, reverse);
+            }
         };
         // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
         const bool ao = occluding && uniforms.occlusion.x > 0;

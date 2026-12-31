@@ -40,6 +40,7 @@
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
+#include "../passes/sky-picture.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -165,7 +166,7 @@ struct TransportPasses::State {
     Buffer extraInstances;
     InstanceUploads uploads;
     Buffer numbers, air;
-    Image environment, atmosphere, emptyReflection, panorama;
+    Image environment, atmosphere, emptyReflection;
     glm::vec3 distant{0}; // The mean of Quality::environment, and its light from all around.
     std::array<glm::vec3, 4> around{};
     Sampler wrap, clamp;
@@ -175,8 +176,8 @@ struct TransportPasses::State {
     std::unique_ptr<Contacts> contacts;
     mx::Sequence cameraOrder;
     std::unique_ptr<RayShadowPass> rays;
-    SetLayout sunBindings, sceneBindings, resolveBindings, skyBindings;
-    Layout sunLayout, sceneLayout, resolveLayout, skyLayout, lobeLayout;
+    SetLayout sunBindings, sceneBindings, resolveBindings;
+    Layout sunLayout, sceneLayout, resolveLayout, lobeLayout;
     std::vector<uint8_t> seeing, lobedHosts;
     std::unique_ptr<SceneCopy> copy;
     std::unique_ptr<ScatterPass> scatter;
@@ -187,7 +188,6 @@ struct TransportPasses::State {
     std::unique_ptr<LightSurfaces> sun;
     Pool pool;
     std::array<VkDescriptorSet, flights> lightSets{}, sceneSets{};
-    VkDescriptorSet skySet{};
     unsigned nextFlight = 0;
     uint64_t deformSerial = 0;
     passes::deform::Frame posing;
@@ -200,7 +200,8 @@ struct TransportPasses::State {
     ClusterDraw gathered, gatheredDepth, gatheredCut, gatheredPoints, gatheredScatter;
     std::optional<Sides> cutouts, integrated, alternate, invalidated, layers, maskedLayers;
     std::optional<Sides> depth, holes, pointSolids;
-    Program resolve, sky, atmosphereSky;
+    Program resolve;
+    passes::sky::PicturePass<EffectContext> skyPicture; // Quality::sky or the atmosphere for FSR.
     ThinGeometry& thin;
     ThinPass support;
     std::unique_ptr<Occlusion> occlusion;
@@ -540,9 +541,9 @@ struct TransportPasses::State {
         if (quality.lobes)
             lobeLayout = pipelineLayout(d, {sceneBindings, geometry.materials, geometry.lobes->layout});
         resolveLayout = pipelineLayout(d, {resolveBindings});
-        pool = descriptorPool(d, 2 * flights + 1,
+        pool = descriptorPool(d, 2 * flights,
                               {{uniform, 2 * flights},
-                               {texture, 8 * flights + 1},
+                               {texture, 8 * flights},
                                {filter, 4 * flights},
                                {storage, 6 * flights}});
         for (unsigned k = 0; k < flights; ++k) {
@@ -573,15 +574,6 @@ struct TransportPasses::State {
                 if (quality.lobes && !occlusion)
                     bindBuffer(d, sceneSets[k], 13, storage, air);
             }
-        }
-        if (const auto* data = quality.sky) {
-            panorama =
-                uploadedImage(ctx, {data->width, data->height}, data->levels,
-                              VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, std::as_bytes(std::span(data->rgb9e5)));
-            skyBindings = descriptorLayout(d, {{0, texture, fragment}});
-            skyLayout = pipelineLayout(d, {sceneBindings, skyBindings});
-            skySet = allocate(d, pool, skyBindings);
-            bindTexture(d, skySet, 0, panorama.view);
         }
         if (quality.debugDraw || quality.outlineSamples ||
             (thin.enabled && (reconstructs() || quality.upscale))) {
@@ -779,19 +771,8 @@ struct TransportPasses::State {
             program.mask = ~0u;
             invalidated = pair(program);
         }
-        if (panorama.view) {
-            const auto vs = load("sky-vs"), ps = load("sky-ps");
-            sky = graphics(context, {.pass = scenePass,
-                               .layout = skyLayout,
-                               .vs = vs,
-                               .ps = ps,
-                               .mesh = false,
-                               .twoSided = true,
-                               .depthWrite = false,
-                               .dual = true,
-                               .samples = samples,
-                               .compare = VK_COMPARE_OP_EQUAL});
-        }
+        if (quality.sky)
+            skyPicture.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, *quality.sky);
         const auto vs = load("resolve-vs");
         const auto ps = load((quality.openSky ? "open-sky-" : prefix) + (reconstructs() ? "temporal-" : "") +
                              (samples == VK_SAMPLE_COUNT_4_BIT ? "resolve4-ps" : "resolve-ps"));
@@ -1185,18 +1166,8 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
     // The single submission has retired. Release the old history before
     // charging the replacement, including when falling back to spatial.
     camera.upscale.reset();
-    if (fsr && p.atmosphere.view && !p.sky && !p.atmosphereSky) {
-        const auto d = p.context.device;
-        p.atmosphereSky = graphics(p.context, {.pass = p.scenePass,
-                                      .layout = p.sceneLayout,
-                                      .vs = shader(d, p.directory / "upscale-camera-atmosphere-sky-vs.spv"),
-                                      .ps = shader(d, p.directory / "upscale-camera-atmosphere-sky-ps.spv"),
-                                      .mesh = false,
-                                      .twoSided = true,
-                                      .depthWrite = false,
-                                      .dual = true,
-                                      .compare = VK_COMPARE_OP_EQUAL});
-    }
+    if (fsr && p.atmosphere.view)
+        p.skyPicture.createAtmosphere(p.shared(), {p.scenePass, p.sceneLayout, p.sceneBindings});
     if (fsr && !p.scaled) {
         const auto& recipe = *p.upscaleRecipe;
         p.scaled = std::make_unique<UpscaleCamera>(p.context, p.directory, recipe.quality, recipe.base,
@@ -1573,8 +1544,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     }
     if (p.openSky)
         bindTexture(p.context.device, sceneSet, 6, opened ? opened->atlas() : p.environment.view);
-    const bool pictured = passes::sky::pictured({.opened = opened != nullptr, .panorama = p.sky != VK_NULL_HANDLE,
-                                                 .atmosphere = p.atmosphereSky != VK_NULL_HANDLE, .fsr = fsr},
+    const bool pictured = passes::sky::pictured({.opened = opened != nullptr, .panorama = p.skyPicture.isPanorama(),
+                                                 .atmosphere = p.skyPicture.isAtmosphere(), .fsr = fsr},
                                                 packet.camera, effects);
     const bool cloudy = opened && pictured && opened->marched();
     auto opaque = p.thin.draws.partition(packet.opaque, effects.finish.debug == Finish::layers, p.thin.scene);
@@ -2004,11 +1975,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (opened) {
             opened->draw(cmd, mirrored);
         } else {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sky ? p.sky : p.atmosphereSky);
-            if (p.sky)
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.skyLayout, 1, 1, &p.skySet,
-                                        0, nullptr);
-            vkCmdDraw(cmd, 3, 1, p.reversed ? 3 : 0, 0);
+            EffectContext::Scene behind{cmd};
+            p.skyPicture.draw(behind, p.reversed);
         }
     };
     if (reflecting) {

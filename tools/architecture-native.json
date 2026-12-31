@@ -327,11 +327,6 @@
     "SkyGraph::run": "CopyTextureRegion*3 Dispatch GetGPUVirtualAddress SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "SkyGraph::writeView": "CreateUnorderedAccessView"
   },
-  "engine/device/d3d12/sky.hpp": {
-    "SkyPass::draw": "SetGraphicsRootDescriptorTable",
-    "SkyPass::drawAtmosphere": "DrawInstanced SetGraphicsRoot32BitConstant SetPipelineState",
-    "SkyPass::views": "CreateShaderResourceView"
-  },
   "engine/device/d3d12/slot.hpp": {
     "Slot::begin": "GetDesc Reset*2",
     "Slot::stageVertices": "GetDesc",
@@ -816,7 +811,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*12 vkCmdBindPipeline*2 vkCmdDraw*2 vkCmdDrawIndexed vkCmdEndRenderPass*15 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*11 vkCmdBindPipeline vkCmdDraw vkCmdDrawIndexed vkCmdEndRenderPass*15 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -1126,11 +1121,6 @@
     "SkyGraph::kind": "CreateBindGroupLayout CreatePipelineLayout",
     "SkyGraph::make": "CreateBuffer CreateTexture CreateView*2 Destroy*2",
     "SkyGraph::run": "CopyBufferToTexture*2 CopyTextureToTexture CreateBindGroup DispatchWorkgroups End*4 SetBindGroup SetPipeline"
-  },
-  "engine/device/webgpu/sky.hpp": {
-    "SkyPass::create": "CreateBindGroup CreateBindGroupLayout CreateTexture CreateView GetQueue WriteTexture",
-    "SkyPass::createPipeline": "CreatePipelineLayout CreateRenderPipeline",
-    "SkyPass::draw": "Draw SetBindGroup SetPipeline"
   },
   "engine/device/webgpu/submission-check.hpp": {
     "SubmissionCheck::close": "PopErrorScope",

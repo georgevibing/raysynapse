@@ -260,9 +260,10 @@ class EffectContext {
         desc.RasterizerState.MultisampleEnable = scene.samples > 1;
         return {build(context, desc), beside != nullptr};
     }
-    // Puts a picture where a heap of the scene has the maps of a material.
-    void show(const Image& image, const Descriptors& scene, UINT first, UINT count) const {
-        for (UINT i = 0; i < count; ++i)
+    // Puts a picture where a heap of the scene has the maps of a material: three and six for its lobes.
+    static constexpr UINT MAPS = 9;
+    void show(const Image& image, const Descriptors& scene, UINT first) const {
+        for (UINT i = 0; i < MAPS; ++i)
             context.gpu->CreateShaderResourceView(image.resource.Get(), nullptr, scene.cpu(first + i));
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {

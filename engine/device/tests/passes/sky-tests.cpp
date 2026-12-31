@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "../../../materials/sky.hpp"
 #include "../../passes/sky.hpp"
+#include "../../passes/sky-picture.hpp"
 #include "../../transport.hpp"
 #include "recorded.hpp"
 
@@ -287,6 +289,31 @@ void farPlane() {
     refused("a picture that went away", [&] { scene.draw(shown, false); });
     scene.draw(over, false);
 }
+
+// One draw behind the scene, from a panorama or from the atmosphere that the scene has bound.
+void behindTheScene() {
+    using namespace engine::gpu;
+    using test::Recorded;
+    Recorded gpu;
+    Recorded::Scene scene{gpu, 4};
+    engine::materials::SkyPicture source{.width = 4, .height = 2, .levels = 3, .rgb9e5 = std::vector<std::uint32_t>(8 + 2 + 1)};
+    PicturePass<Recorded> sky, off;
+    check(!off.isPanorama() && !off.isAtmosphere() && !gpu.kernels && !gpu.alive(), "a sky that is off costs nothing");
+    sky.create(gpu, {4}, source);
+    sky.createAtmosphere(gpu, {1});
+    check(sky.isPanorama() && !sky.isAtmosphere() && gpu.kernels == 1 && gpu.alive() == 1, "a panorama is there once and stays");
+    sky.draw(scene, true);
+    check(scene.draws.size() == 1 && scene.draws[0].program == "sky-ps" && scene.draws[0].reversed && !scene.draws[0].over &&
+              scene.draws[0].beside, "a panorama replaces colour and motion");
+    source.rgb9e5.pop_back();
+    refused("a panorama without its last level", [&] { off.create(gpu, {4}, source); });
+    check(!off.isPanorama(), "a refused panorama is not there");
+    off.createAtmosphere(gpu, {4});
+    off.createAtmosphere(gpu, {4});
+    off.draw(scene, false);
+    check(off.isAtmosphere() && gpu.kernels == 2 && gpu.alive() == 1 && scene.draws[1].program == "upscale-camera-atmosphere-sky-ps" &&
+              !scene.draws[1].beside, "the atmosphere needs no image of its own");
+}
 } // namespace
 
 int main() {
@@ -298,6 +325,7 @@ int main() {
         visibleSky();
         parallelCameras();
         farPlane();
+        behindTheScene();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

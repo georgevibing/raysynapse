@@ -45,6 +45,7 @@ const owners = new Map([
   ['engine/device/passes/visibility.hpp', 'Visibility and occlusion'],
   ['engine/device/passes/cluster-walk.hpp', 'Cluster selection'],
   ['engine/device/passes/sky.hpp', 'Sky and atmosphere'],
+  ['engine/device/passes/sky-picture.hpp', 'Sky and atmosphere'],
   ['engine/device/passes/volume.hpp', 'Volume simulation'],
   ['engine/device/passes/pages.hpp', 'Shadow pages'],
   ['engine/device/passes/lighting.hpp', 'Diffuse lighting'],

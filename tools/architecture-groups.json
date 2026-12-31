@@ -132,13 +132,13 @@
   {
     "name": "Sky and clouds",
     "native": "Lookup images, their copies and asynchronous programs are native.",
-    "owner": ["engine/device/passes/sky.hpp"],
+    "owner": ["engine/device/passes/sky.hpp", "engine/device/passes/sky-picture.hpp"],
     "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/vulkan/sky-tests.cpp", "engine/device/vulkan/open-sky-tests.cpp"],
     "review": "A new sky image, a new cloud pass or another consumer of the light estimate.",
     "files": [
-      "d3d12/open-sky.hpp", "d3d12/sky-graph.hpp", "d3d12/sky.hpp",
+      "d3d12/open-sky.hpp", "d3d12/sky-graph.hpp",
       "vulkan/cloud-layer.cpp", "vulkan/open-sky.cpp", "vulkan/sky-graph.cpp",
-      "webgpu/open-sky.hpp", "webgpu/sky-graph.hpp", "webgpu/sky.hpp"
+      "webgpu/open-sky.hpp", "webgpu/sky-graph.hpp"
     ]
   },
   {

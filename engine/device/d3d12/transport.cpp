@@ -12,6 +12,7 @@
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
+#include "../passes/sky-picture.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -34,7 +35,6 @@
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
-#include "sky.hpp"
 #include "air.hpp"
 #include "open-sky.hpp"
 #include "reflections.hpp"
@@ -1232,7 +1232,8 @@ struct Pipeline::Impl {
     d3d12::FogPass fog;
     d3d12::VolumePass volumes; // Quality::volumes.
     detail::VolumeFrame smoke; // What it does for the view being recorded.
-    d3d12::SkyPass sky, atmosphereSky; // Quality::sky and optional FSR atmosphere sky.
+    passes::sky::PicturePass<d3d12::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
+    UINT skyMaps = 0; // First of its descriptors in the heap of each view.
     d3d12::OpenSkyPass openSky; // Quality::openSky.
     d3d12::WeatherPass falling; // Quality::weather.
     std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
@@ -1388,8 +1389,8 @@ struct Pipeline::Impl {
                            temporalMirror, quality.weather);
         }
         if (quality.sky) {
-            sky.srv = firstMaterial;
-            firstMaterial += d3d12::SkyPass::DESCRIPTORS;
+            skyMaps = firstMaterial;
+            firstMaterial += d3d12::EffectContext::MAPS;
         }
         if (quality.openSky)
             openSky.srv = firstMaterial++;
@@ -1455,8 +1456,8 @@ struct Pipeline::Impl {
         }
         bent = quality.computeBend;
         if (quality.sky) {
-            sky.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.sceneSamples, *quality.sky);
-            sky.views(*context.gpu.Get(), heap);
+            sky.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, *quality.sky);
+            shared().show(sky.texels(), heap, skyMaps);
         }
         if (const auto* scattered = quality.atmosphere) {
             atmosphere = uploadAtlas(context, scattered->width, scattered->height, scattered->rgba16f);
@@ -1831,7 +1832,8 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, table.cpu(RESERVED));
         if (shadowDepth)
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
-        sky.views(*context.gpu.Get(), table);
+        if (sky.isPanorama())
+            shared().show(sky.texels(), table, skyMaps);
         openSky.views(*context.gpu.Get(), table);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
@@ -3040,7 +3042,7 @@ struct Pipeline::Impl {
             exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, falling.ready(), fog.ready() ? fog.froxelBytes(pixels) : 0);
         const auto& [airPlan, airs] = airView;
         const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
-        const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.ready(), .atmosphere = atmosphereSky.ready(), .fsr = fsr},
+        const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
                                                     packet.camera, effects);
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
@@ -3575,10 +3577,9 @@ struct Pipeline::Impl {
             if (opened) {
                 openSky.draw(context, list, constants, samples, reverse, mirrored);
                 rebind();
-            } else if (sky.ready()) {
-                sky.draw(list, active, MATERIAL, DRAW, reverse);
             } else {
-                atmosphereSky.drawAtmosphere(list, DRAW, reverse);
+                d3d12::EffectContext::Scene behind{list, DRAW, MATERIAL, active.gpu(skyMaps)};
+                sky.draw(behind, reverse);
             }
         };
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -4758,9 +4759,9 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                     status.detail = std::string("Thin foreground input preparation failed: ") + e.what();
                 }
             }
-            if (status.state == Status::State::ready && p.atmosphere && !p.sky.ready() && !p.atmosphereSky.ready()) {
+            if (status.state == Status::State::ready && p.atmosphere) {
                 try {
-                    p.atmosphereSky.createAtmosphere(p.context, p.shaderDirectory, *p.primary.states.mesh.Get());
+                    p.sky.createAtmosphere(p.shared(), {p.primary.states.mesh.Get()});
                 } catch (const DeviceLost&) { throw; }
                   catch (const std::exception& e) {
                     status.state = Status::State::failed;
