@@ -186,6 +186,122 @@ void air() {
     require(draw(true) == 1 && out.jobs[0].renew && glm::all(glm::lessThan(out.jobs[0].cells, cells)), "Smoke does not come back in fewer cells");
 }
 
+// Answers for a graphics card that is not there. The log holds what a view asked for, and in which order.
+struct Adapter {
+    std::string log;
+    float stored = .25f; // Of the sky. See SkyWork::stored.
+    bool linear = false;
+    RayShadowState rays;
+    std::uint64_t reserved = 1; // Something that no view asks for.
+    detail::ReflectionHistory before;
+    [[nodiscard]] float scale() const { return stored; }
+    [[nodiscard]] glm::vec2 carried() const { return {3, 4}; }
+    [[nodiscard]] glm::vec3 lightning() const { return {}; }
+    [[nodiscard]] bool cloudy() const { return true; }
+};
+
+void prepared() {
+    Fixture f;
+    Adapter card;
+    const std::array<glm::vec3, 4> around{};
+    const Lighting light{.exposure = 2};
+    detail::Constants frame{};
+    frame.radiance = glm::vec4(1);
+    frame.vp = glm::perspective(.7f, 16.f / 9, .1f, 100.f);
+    frame.reserved[1] = {2, 0, 0, 1};
+    frame.screen = {640, 360, 1.f / 640, 1.f / 360};
+    frame.temporal.x = .9f;
+    detail::ViewState state{.samples = 1, .output = {1280, 720}};
+    bool opened = false, reflects = false;
+    const auto prepare = [&] {
+        card.log.clear();
+        const auto note = [&](const char* name) { card.log += card.log.empty() ? name : std::string(" ") + name; };
+        using Prepared = view::Prepared<detail::Constants>;
+        return view::prepare(
+            frame, f.packet, light, f.effects,
+            {.scene = f.scene, .state = state, .surfaces = f.has, .lights = {true, true, true}, .room = {1 << 20, 1 << 20, UINT64_MAX},
+             .bounce = {0, 0, false}, .behind = {.opened = opened}, .around = around, .froxels = 1 << 20},
+            [&] { return note("fits"), true; },
+            [&](const detail::SkyWork::Inputs& in) -> const Adapter& {
+                require(in.size == glm::uvec2(640, 360) && in.gain == 2, "The sky is planned for another view");
+                return note("open"), card;
+            },
+            [&](Prepared& now) {
+                note("display");
+                now.frame.temporal.w = card.linear ? 5.f : 0.f; // As an automatic exposure does.
+                return card.linear;
+            },
+            [&](const detail::LobeRoute&, const detail::Constants&) { return note("holds"), true; },
+            [&](Prepared& now) {
+                note("trace");
+                now.frame.rays.x = card.rays.drawn;
+                return card.rays;
+            },
+            [&](const Prepared&, std::uint64_t bytes) { note("reserve"), card.reserved = bytes; },
+            [&](const Prepared&) { return note("occlude"), glm::vec4(.5f, 0, 320, 180); },
+            [&] { return note("past"), reflects ? &card.before : nullptr; });
+    };
+
+    f.packet.opaque = f.packet.transparent = {};
+    const auto plain = prepare();
+    require(card.log == "display trace reserve occlude past" && !card.reserved, "A plain view asks for more than it needs");
+    require(!plain.opened && !plain.pictured && !plain.contact && !plain.contacts.count && !plain.reflection.active && !plain.air.camera.fogged,
+            "A plain view draws effects");
+    auto same = frame;
+    same.occlusion = {.5f, 0, 320, 180};
+    require(!std::memcmp(&same, &plain.frame, sizeof(same)), "A plain view changed its constants");
+
+    // Everything at once. The order is that of the needs: each step reads what an earlier one wrote.
+    f.packet.opaque = {2};
+    constexpr std::array<uint32_t, 9> pages{0, 0, 0, 0, 0, 0, 1, 0, 1}; // One lamp has a shadow page.
+    f.packet.shadowWords = pages;
+    f.effects.ambientOcclusion.enabled = f.effects.contactShadows.enabled = true;
+    f.effects.fog.extinction = .02f;
+    f.effects.environmentScale = .5f;
+    f.effects.reflections = .75f;
+    card.before.source.store(f.packet.camera, 2, state.output, false);
+    card.before.frame = 7;
+    opened = reflects = card.linear = true;
+    const auto full = prepare();
+    require(card.log == "fits open display holds trace reserve occlude past", "Another order of the answers");
+    require(full.surfaces.scatter == ScatterMode::blur && full.opened && full.pictured && full.linear, "A part of the view is missing");
+    require(full.frame.reserved[0].w == 2 && full.air.camera.fogged && full.air.camera.clear &&
+                full.air.table.at[unsigned(detail::AirPart::clouds)], "The air does not read the sky of its view");
+    require(full.contact && full.contacts.sun && full.frame.contact.x == float(full.lights.shade / 4) &&
+                card.reserved == full.lights.shade + detail::contactBytes(640, 360, true), "Contacts and their room disagree");
+    require(full.reflection.active && full.reflection.usable && full.reflection.index == 7 && !full.cut, "Reflections lost their history");
+    require(full.frame.occlusion == glm::vec4(.5f, 2, 320, 180) && full.front().occlusion == glm::vec4(.5f, -1, 320, 180) &&
+                full.front().clear.w == full.frame.clear.w && full.front().temporal.w == 5, "The surfaces in front read their own reflections");
+
+    // A mirror takes the gain of the display and the history of its own view, but no shade of pixels.
+    auto& mirror = f.packet.mirror;
+    mirror.index = 0;
+    mirror.size = {320, 180};
+    mirror.moving = true;
+    const auto mirrored = prepare();
+    const auto behind = mirrored.mirrored(mirror, card.before);
+    require(mirrored.frame.occlusion.y == 6 && mirrored.front().occlusion.y == -1, "A moving mirror is not marked");
+    require(behind.temporal.w == 5 && !behind.temporal.x && behind.contact == glm::vec4(0) && behind.occlusion.y == -2 &&
+                behind.screen.x == 320, "The camera behind the mirror takes the shade or a strange history");
+    card.before.source.plane = 0, card.before.source.extent = mirror.size, card.before.source.moving = true;
+    require(prepare().mirrored(mirror, card.before).temporal.x == .9f, "A steady mirror lost its history");
+    mirror = {};
+
+    // Rays take the words of the contact shadows. A light that no ray can shade leaves them alone.
+    card.rays = {.drawn = true, .lamps = 1};
+    const auto traced = prepare();
+    require(!traced.contact && !traced.contacts.count && traced.rays.lamps == 1 && traced.frame.rays.x == 1 && !traced.frame.contact.x &&
+                card.reserved == traced.lights.shade, "Two techniques shade one light");
+    card.rays = {.reason = "No"};
+    require(prepare().contact, "A refusal of the rays took the contact shadows");
+
+    f.packet.effectCut = true;
+    const auto cut = prepare();
+    require(cut.cut && cut.reflection.active && !cut.reflection.usable && !cut.reflection.index, "A cut keeps reflections");
+    f.effects.measurement = Measurement::illuminance;
+    require(!prepare().reflection.active && !prepare().pictured, "A measurement shows reflections or a sky");
+}
+
 // An effect that writes down what is asked of it.
 struct Noted {
     std::string& log;
@@ -230,6 +346,7 @@ int main() try {
     surfaces();
     lights();
     air();
+    prepared();
     handover();
     std::cout << "View plan: passed\n";
 } catch (const std::exception& error) {

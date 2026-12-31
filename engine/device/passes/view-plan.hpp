@@ -3,6 +3,9 @@
 #include "lighting.hpp"
 #include "mixed.hpp"
 #include "occlusion.hpp"
+#include "rays.hpp"
+#include "reflection.hpp"
+#include "sky.hpp"
 #include "view-constants.hpp"
 #include "volume.hpp"
 #include "weather.hpp"
@@ -136,6 +139,97 @@ void smoke(detail::VolumeFrame& out, const Packet& packet, const Effects& effect
         out.jobs.clear();
         packet.volumes->shrink(refused);
     }
+}
+
+// What an adapter knows about a view before it is prepared. A program that is missing leaves its effect out.
+struct Given {
+    const render::Scene& scene;
+    const detail::ViewState& state; // The constants came from it.
+    Programs surfaces;
+    LightPrograms lights;
+    lighting::Room room; // Of the buffer of local lights.
+    lighting::Bounce bounce;
+    mixed::CoverageAddress address = mixed::CoverageAddress::packed;
+    sky::Sources behind; // `opened` also says that the view has an open sky at all.
+    glm::vec3 environment{0}; // See air(), as the three below.
+    const std::array<glm::vec3, 4>& around;
+    bool falls = false;
+    std::uint64_t froxels = 0;
+    reflection::Source last; // What the last picture leaves for reflections.
+};
+
+// A view before its first command. The body of the frame reads it, and nothing in it belongs to a graphics API. Not here
+// is what waits for memory that only an open list can ask for: the smoke, and the lists of the surfaces.
+// `Frame` is detail::Constants, which a pass does not include.
+template<class Frame>
+struct Prepared {
+    Frame frame; // What every shader of the camera reads. An adapter copies the bytes to its buffer.
+    Surfaces surfaces;
+    bool opened = false, pictured = false; // The open sky draws. Some sky stands behind the surfaces.
+    Air air{};
+    bool linear = false; // Display effects read the resolved picture before it is shown.
+    Lights lights{};
+    RayShadowState rays{};
+    bool contact = false; // Contact shadows draw, where rays do not.
+    detail::ContactPlan contacts{};
+    bool cut = false; // Reflections start again.
+    reflection::Trace reflection{};
+
+    // For a view that reflects: the constants of the camera behind the mirror, and those of the surfaces in front, which
+    // must not read the reflections that they are drawn for.
+    [[nodiscard]] Frame mirrored(const detail::Mirror& mirror, const reflection::History& past) const {
+        return mirrorConstants(frame, mirror, past.source, cut);
+    }
+    [[nodiscard]] Frame front() const {
+        auto plain = frame;
+        plain.occlusion.y = -1;
+        return plain;
+    }
+};
+
+// Prepares a view: each decision once, in one order, on every graphics API. `frame` comes from detail::viewConstants, and
+// `light` holds the exposure of the display. The rest are answers of the adapter, asked in this order. None records.
+//   fits()              the target has memory for the blur of skin. Asked only when a surface needs it
+//   open(inputs)        plans the open sky and returns its pass. Asked only for a view that has one
+//   display(view)       prepares the display effects, which write their gain, and returns whether there are any
+//   holds(route, frame) the camera draws the depth that light points stand on. Asked only for a view that wants them
+//   trace(view)         prepares traced shadows, which write their words, and returns their state
+//   reserve(view, bytes) makes room in the buffer of local lights. Always asked, with 0 where the view needs none
+//   occlude(view)       prepares ambient occlusion and returns its word of the constants
+//   past()              the reflections before, or null without their programs
+template<class Frame, class Packet, class Effects, class Fits, class Open, class Display, class Holds, class Trace, class Reserve,
+         class Occlude, class Past>
+[[nodiscard]] Prepared<Frame> prepare(const Frame& frame, const Packet& packet, const Lighting& light, const Effects& effects,
+                                      const Given& has, Fits fits, Open open, Display display, Holds holds, Trace trace,
+                                      Reserve reserve, Occlude occlude, Past past) {
+    Prepared<Frame> view{.frame = frame, .surfaces = surfaces(has.scene, packet.opaque, packet, effects, has.surfaces, fits),
+                         .opened = has.behind.opened};
+    const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
+    Sky sky;
+    if (view.opened) {
+        const auto& pass = open(sky::inputs(view.frame, light, effects, packet.camera, size, packet.effectCut, has.state.samples));
+        view.frame.reserved[0].w = sky::atlasScale(effects, pass.scale());
+        sky = {true, pass.carried(), pass.lightning(), pass.cloudy()};
+    }
+    view.pictured = sky::pictured(has.behind, packet.camera, effects);
+    view.air = air(packet, effects, view.frame, sky, light.ambient, has.environment, has.around, has.falls, has.froxels);
+    view.linear = display(view); // Before anything copies the constants.
+    view.lights = lights(packet, effects, view.frame, has.room, has.lights, [&] { return holds(view.surfaces.route, view.frame); },
+                         has.address);
+    view.rays = trace(view);
+    view.contact = rays::contact(view.lights.touching.any(), view.rays);
+    reserve(view, view.lights.bytes(packet, view.contact, has.bounce));
+    if (view.contact)
+        view.contacts = view.lights.contact(view.frame, packet, effects, has.state.reversed);
+    view.frame.occlusion = occlude(view); // Reflections add their mode to it.
+    view.cut = reflection::cut(packet.effectCut, has.state.fsr, packet.view.reset, has.last);
+    if (const reflection::History* before = past()) {
+        view.reflection = reflection::prepare(*before, reflection::strength(effects), packet.camera, view.frame.reserved[1].x,
+                                              has.state.output, view.cut, packet.mirror);
+        if (view.reflection.active)
+            enableReflections(view.frame, effects.screenReflections, packet.mirror.moving);
+    }
+    return view;
 }
 
 } // namespace passes::view

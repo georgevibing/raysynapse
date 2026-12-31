@@ -17,6 +17,13 @@ struct Source {
     return effectCut || !live.valid || (fsr && (!live.previous || reset)) || live.wasEnlarged != live.enlarged;
 }
 
+// What a view shows of them. None where it shows light alone or a property of its surfaces.
+template<class Effects>
+[[nodiscard]] float strength(const Effects& effects) {
+    using Measurement = decltype(effects.measurement);
+    return effects.measurement == Measurement::illuminance || effects.finish.inspectsSurface() ? 0.f : effects.reflections;
+}
+
 // One attempt, including the disabled path. No persistent state changes
 // while recording. A rejected view or scene-only prefix drops this value.
 struct Trace {
