@@ -8,6 +8,9 @@
 namespace engine::gpu::passes::weather {
 struct Camera;
 }
+namespace engine::gpu::passes::view {
+struct Air;
+}
 
 namespace engine::gpu::vk {
 class Pages;
@@ -21,10 +24,8 @@ class WeatherPass {
                 VkPipelineLayout sceneLayout, const Buffer& frame, const Image& normals, const Pages*);
     ~WeatherPass();
     void replacePages(const Pages&);
-    void prepare(unsigned slot, const detail::WeatherWork&, const Effects&, const Lighting&,
-                 const detail::Constants&, const Geometry&, const Buffer& instances, const Buffer& lights,
-                 VkDescriptorSet sceneSet, const Image& historyWrite, VkExtent2D viewport,
-                 const SkyMedia& sky = {});
+    void prepare(unsigned slot, const passes::view::Air&, const Effects&, const detail::Constants&, const Buffer& instances,
+                 const Buffer& lights, VkDescriptorSet sceneSet, const Image& historyWrite, const SkyMedia& sky);
     [[nodiscard]] bool activeWeather() const noexcept;
     void encode(VkCommandBuffer, const Geometry&) const;
     void background(VkCommandBuffer, bool reversed) const;
@@ -35,8 +36,6 @@ class WeatherPass {
     [[nodiscard]] const Buffer& volume() const;
     [[nodiscard]] const detail::AirTable& table() const;
     [[nodiscard]] const Buffer* shares() const;
-    [[nodiscard]] const passes::weather::Camera& plan() const;
-    [[nodiscard]] uint32_t bits() const;
     [[nodiscard]] VkRenderPass overlay() const;
 
   private:

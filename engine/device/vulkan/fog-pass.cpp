@@ -4,6 +4,7 @@
 #include "weather-pass.hpp"
 #include "../passes/weather.hpp"
 #include "../passes/fog.hpp"
+#include "../passes/view-plan.hpp"
 
 namespace engine::gpu::vk {
 namespace {
@@ -29,8 +30,6 @@ FogPass::FogPass(Context& ctx, const Config& config, const Quality& quality, VkR
     for (auto& c : constants)
         c = Buffer(ctx, sizeof(detail::FogFrame),
                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-    if (quality.environment)
-        distant = detail::environmentMean(*quality.environment);
     const auto d = ctx.device;
     pool = descriptorPool(d, 3 * flights,
                           {{uniform, 4 * flights},
@@ -103,16 +102,13 @@ void FogPass::validate(VkExtent2D extent) const {
             "Vulkan fog exceeds maxStorageBufferRange. Increase fogTile or reduce fogSlices.");
 }
 
-bool FogPass::Camera::prepare(FogPass& pass, Context& ctx, const render::Perspective& camera,
-                              VkExtent2D extent, const Lighting& light, const Effects& effects, bool cut,
-                              float gain, const Buffer& lights, VkDescriptorSet scene, const Buffer& empty,
-                              const WeatherPass* weather, unsigned flight) {
+bool FogPass::Camera::prepare(FogPass& pass, Context& ctx, const render::Perspective& camera, VkExtent2D extent,
+                              const passes::view::Air& air, const Fog& fog, bool cut, float gain, const Buffer& lights,
+                              VkDescriptorSet scene, const Buffer& empty, const WeatherPass* weather, unsigned flight) {
     const auto d = ctx.device;
-    const auto& fog = effects.fog;
     activeSlot = flight;
     shares = weather ? weather->shares() : nullptr;
-    const bool active = weather ? weather->plan().fogged : passes::fog::active(fog, passes::fog::lit(effects));
-    if (!active) {
+    if (!air.camera.fogged) {
         bindBuffer(d, scene, 12, storage, weather ? weather->volume() : empty);
         pending.valid = false;
         return false;
@@ -120,9 +116,7 @@ bool FogPass::Camera::prepare(FogPass& pass, Context& ctx, const render::Perspec
     const glm::uvec2 size{extent.width, extent.height};
     auto plan = passes::fog::prepare(fog, camera,
         {memory, grid, frames, write, scatter[0].buffer != VK_NULL_HANDLE, stored},
-        {size, pass.tile, pass.slices, gain, cut,
-         passes::weather::around(light.ambient, pass.distant, effects.environmentScale),
-         weather ? weather->bits() : 0});
+        {size, pass.tile, pass.slices, gain, cut, air.camera.ambient, air.table.bits});
     const auto bytes = plan.bytes;
     const auto reserve = [&](VkDeviceSize length) {
         return Buffer(ctx, length, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Placement::local);
@@ -144,8 +138,8 @@ bool FogPass::Camera::prepare(FogPass& pass, Context& ctx, const render::Perspec
     pending = {true, size, plan.basis, fog, gain};
     pendingFrames = plan.frames;
     auto& values = plan.constants;
-    if (weather && weather->plan().work.misty)
-        values.weather = weather->plan().work.medium.air;
+    if (air.camera.work.misty)
+        values.weather = air.camera.work.medium.air;
     pass.constants[flight].write(&values, sizeof(values));
     bindBuffer(d, pass.inject.sets[flight], 5, storage, lights);
     bindBuffer(d, pass.inject.sets[flight], 15, storage, pass.raw);

@@ -4,6 +4,7 @@
 #include "../fog.hpp"
 #include "../passes/volume.hpp"
 #include "../passes/weather.hpp"
+#include "../passes/view-plan.hpp"
 
 namespace engine::gpu::vk {
 namespace {
@@ -99,7 +100,6 @@ struct VolumePass::State {
     std::array<const Buffer*, flights> frameBuffers{};
     const Image& normals;
     VkSampleCountFlagBits samples;
-    glm::vec3 distant{};
     uint32_t stride, stepStride, viewStride;
     std::array<Buffer, flights> constants;
     Buffer clearSky;
@@ -145,8 +145,6 @@ struct VolumePass::State {
         vkGetPhysicalDeviceFormatProperties(ctx.physical, pressureFormat, &properties);
         if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
             throw std::invalid_argument("Vulkan volumes require RG32F storage images");
-        if (quality.environment)
-            distant = detail::environmentMean(*quality.environment);
         const auto d = ctx.device;
         const uint32_t alignment = uint32_t(ctx.properties.limits.minUniformBufferOffsetAlignment);
         const auto align = [&](uint32_t length) { return (length + alignment - 1) / alignment * alignment; };
@@ -490,36 +488,28 @@ uint64_t VolumePass::extraBytes() const noexcept {
     return sum;
 }
 
-void VolumePass::prepare(const VolumeWork& work, const detail::Constants& constants,
-                         const render::Perspective& camera, const Lighting& light, const Effects& effects,
-                         VkExtent2D extent, const Image& color, const Image& depth, const Buffer& lights,
-                         const Buffer& air, bool fogged, const Buffer* cloudShadow,
-                         const Buffer* skyShares, unsigned flight) try {
+void VolumePass::prepare(const detail::ViewPacket& packet, const Effects& effects, const detail::Constants& constants,
+                         const passes::view::Air& plan, const Image& color, const Image& depth, const Buffer& lights,
+                         const Buffer& air, const Buffer* cloudShadow, const Buffer* skyShares, unsigned flight) try {
     auto& p = *state;
     p.activeFlight = flight;
     p.shares = skyShares;
     p.colour = p.sceneDepth = nullptr;
-    p.gas.jobs.clear();
     p.advancing = false;
     p.schedule = {};
-    if (!work.plan || work.plan->empty())
+    // Memory that runs out further down ends in the handler of this function.
+    passes::view::smoke(p.gas, packet, effects, constants, plan, unsigned(p.samples), "", [] { return true; });
+    if (!packet.volumes || packet.volumes->empty())
         return;
-    if (!work.scene)
-        throw std::logic_error("Vulkan volumes need the current scene for transparent draws");
-    const bool shown = passes::volume::shown(effects);
-    work.plan->frame(p.gas,
-                     detail::volumeScene(constants, camera, {extent.width, extent.height}, unsigned(p.samples),
-                                         passes::weather::around(light.ambient, p.distant, effects.environmentScale), fogged, shown,
-                                         work.plan->reduced()),
-                     work.lamps);
-    p.schedule.prepare(p.gas, p.regions.size(), work.lamps.size());
+    const VkExtent2D extent{packet.temporal.width, packet.temporal.height};
+    p.schedule.prepare(p.gas, p.regions.size(), packet.lamps.size());
     bool anyActive = p.schedule.follows();
     bool needsSync = false;
     for (const auto& job : p.gas.jobs) {
         const auto& s = p.regions.at(job.slot);
         const bool regionResize = s.fresh || s.cells != job.cells;
         const bool patternCopy =
-            job.voxels && !job.steps.empty() && s.painted != work.plan->patternVersion(job.slot);
+            job.voxels && !job.steps.empty() && s.painted != packet.volumes->patternVersion(job.slot);
         needsSync |= regionResize || patternCopy;
         if (regionResize || !job.steps.empty() || job.visible)
             anyActive = true;
@@ -551,7 +541,7 @@ void VolumePass::prepare(const VolumeWork& work, const detail::Constants& consta
         for (unsigned i = 0; i < job.steps.size(); ++i)
             ubo.write(&job.steps[i], sizeof(detail::VolumeStep),
                       at + p.viewStride + i * p.stepStride);
-        p.paint(s, job, *work.plan);
+        p.paint(s, job, *packet.volumes);
         s.pending = passes::volume::latest(job, s.now);
         const auto& f = s.sets[flight];
         bindBuffer(p.context.device, f.follow, 15, storage, lights);
@@ -579,7 +569,7 @@ void VolumePass::prepare(const VolumeWork& work, const detail::Constants& consta
     p.layers = {};
     for (auto& region : p.regions)
         region = {};
-    work.plan->shrink("Vulkan ran out of memory for the volume cells or smoke layer");
+    packet.volumes->shrink("Vulkan ran out of memory for the volume cells or smoke layer");
 }
 
 void VolumePass::step(VkCommandBuffer cmd, detail::VolumePlan& plan, passes::volume::Pending& pending) {

@@ -125,12 +125,6 @@ void lights() {
     require(bare.bytes(f.packet, false, probes) == std::max(bare.shade, first + probes.scratch()), "Probes lost their space");
 }
 
-struct Froxels {
-    bool made = true;
-    [[nodiscard]] bool ready() const { return made; }
-    [[nodiscard]] std::uint64_t froxelBytes(glm::uvec2 size) const { return 8ull * size.x * size.y; }
-};
-
 // Fog, rain and smoke of a view read the same sky.
 void air() {
     Fixture f;
@@ -142,7 +136,7 @@ void air() {
     f.packet.camera.forward = {0, 0, -1};
     const std::array<glm::vec3, 4> around{};
     const glm::vec3 ambient(.25f), environment(.5f);
-    const auto plan = [&](const view::Sky& sky, const Froxels& froxels = {}) {
+    const auto plan = [&](const view::Sky& sky, std::uint64_t froxels = 8ull * 640 * 360) {
         return view::air(f.packet, f.effects, frame, sky, ambient, environment, around, false, froxels);
     };
     const auto still = plan({});
@@ -153,7 +147,7 @@ void air() {
     f.effects.fog.extinction = .02f;
     const auto fogged = plan({});
     require(fogged.camera.fogged && fogged.table.bytes > 8ull * 640 * 360, "Fog has no froxels");
-    require(!plan({}, {false}).camera.fogged, "Fog without its programs");
+    require(!plan({}, 0).camera.fogged, "Fog without its programs");
 
     detail::VolumeFrame out;
     out.jobs.resize(1); // Of the view before.

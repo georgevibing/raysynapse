@@ -5,6 +5,9 @@
 #include "../fog.hpp"
 #include "../pipeline.hpp"
 
+namespace engine::gpu::passes::view {
+struct Air;
+}
 namespace engine::gpu::vk {
 class Pages;
 class WeatherPass;
@@ -17,12 +20,13 @@ class FogPass {
     void replacePages(const Pages&);
     void validate(VkExtent2D) const;
     void background(VkCommandBuffer, bool reversed) const;
+    [[nodiscard]] std::uint64_t froxelBytes(glm::uvec2 size) const { return detail::fogVolumeBytes(detail::fogGrid(size.x, size.y, tile, slices)); }
 
     class Camera {
       public:
-        bool prepare(FogPass&, Context&, const render::Perspective&, VkExtent2D, const Lighting&,
-                     const Effects&, bool cut, float gain, const Buffer& lights, VkDescriptorSet scene,
-                     const Buffer& empty, const WeatherPass* weather = nullptr, unsigned flight = 0);
+        bool prepare(FogPass&, Context&, const render::Perspective&, VkExtent2D, const passes::view::Air&, const Fog&,
+                     bool cut, float gain, const Buffer& lights, VkDescriptorSet scene, const Buffer& empty,
+                     const WeatherPass* weather, unsigned flight);
         void encode(const FogPass&, VkCommandBuffer) const;
         void submitted() noexcept;
 
@@ -48,7 +52,6 @@ class FogPass {
     };
     unsigned tile, slices;
     VkDeviceSize limit;
-    glm::vec3 distant{};
     Kernel inject, temporal, integrate;
     Program sky;
     std::array<Buffer, flights> constants;

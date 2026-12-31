@@ -91,18 +91,18 @@ struct Air {
     weather::Camera camera;
     detail::AirTable table; // Where the parts of the air lie in the buffer that surfaces read.
 };
-// `ambient` is that of the exposed view. `environment` is the mean of the picture that lights it, or black.
-template<class Packet, class Effects, class Constants, class Froxels>
+// `ambient` is that of the exposed view. `environment` is the mean of the picture that lights it, or black. `froxels` is
+// what fog takes for this view in bytes, or 0 without its programs.
+template<class Packet, class Effects, class Constants>
 [[nodiscard]] Air air(const Packet& packet, const Effects& effects, const Constants& frame, const Sky& sky, glm::vec3 ambient,
-                      glm::vec3 environment, const std::array<glm::vec3, 4>& around, bool falls, const Froxels& froxels) {
+                      glm::vec3 environment, const std::array<glm::vec3, 4>& around, bool falls, std::uint64_t froxels) {
     const auto camera = weather::prepare(
         effects.openSky, effects.fog,
-        {.weather = falls ? &packet.weather : nullptr, .opened = sky.opened, .froxels = froxels.ready(),
+        {.weather = falls ? &packet.weather : nullptr, .opened = sky.opened, .froxels = froxels != 0,
          .lit = passes::fog::lit(effects), .carried = sky.carried, .ambient = ambient, .environment = environment,
          .lightning = sky.lightning, .gain = frame.reserved[1].x, .scale = effects.environmentScale,
          .skyScale = frame.reserved[0].w}, around);
-    return {camera, camera.layout(camera.fogged ? froxels.froxelBytes({packet.temporal.width, packet.temporal.height}) : 0,
-                                  sky.cloudy)};
+    return {camera, camera.layout(camera.fogged ? froxels : 0, sky.cloudy)};
 }
 // Moves the smoke on to this view. `reserve` makes room for its cells, so call this after what cannot do without memory.
 // When it refuses, the view draws without smoke and a later one tries fewer cells.

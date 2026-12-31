@@ -3067,7 +3067,7 @@ struct Pipeline::Impl {
         const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
         const auto airView = passes::view::air(packet, effects, frame,
             opened ? passes::view::Sky{true, openSky.carried(), openSky.lightning(), openSky.cloudy()} : passes::view::Sky{},
-            exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, falling.ready(), fog);
+            exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, falling.ready(), fog.ready() ? fog.froxelBytes(pixels) : 0);
         const auto& [airPlan, airs] = airView;
         const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
         const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.ready(), .atmosphere = atmosphereSky.ready(), .fsr = fsr},

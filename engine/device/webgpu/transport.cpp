@@ -2961,7 +2961,7 @@ struct Pipeline::Impl final : MapScene {
         const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
         const auto airView = passes::view::air(packet, effects, uniforms,
             opened ? passes::view::Sky{true, openSky->carried(), openSky->lightning(), openSky->cloudy()} : passes::view::Sky{},
-            exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, bool(falling), fog);
+            exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, bool(falling), fog.ready() ? fog.froxelBytes(viewSize) : 0);
         const auto& [airPlan, airs] = airView;
         const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
         const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.ready(), .atmosphere = atmosphereSky.ready(), .fsr = fsr},

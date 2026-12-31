@@ -165,6 +165,8 @@ struct TransportPasses::State {
     InstanceUploads uploads;
     Buffer numbers, air;
     Image environment, atmosphere, emptyReflection, panorama;
+    glm::vec3 distant{0}; // The mean of Quality::environment, and its light from all around.
+    std::array<glm::vec3, 4> around{};
     Sampler wrap, clamp;
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
     std::unique_ptr<Visibility> visibility;
@@ -600,6 +602,10 @@ struct TransportPasses::State {
         programs(quality, geometry);
         if (quality.diffuseGrid && !trace)
             diffuse = std::make_unique<DiffusePass>(ctx, config, constants, airPrefix);
+        if (quality.environment && (quality.volumes || quality.weather || quality.fogTile)) {
+            distant = detail::environmentMean(*quality.environment);
+            around = detail::environmentLobes(*quality.environment);
+        }
         if (quality.volumes)
             volumes = std::make_unique<VolumePass>(ctx, config, quality, pages, constants, sun->a);
         if (quality.openSky)
@@ -1663,10 +1669,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         [&]() -> const Image* { return &camera.history[camera.write]; },
         [&]() -> const Image* { return &camera.scene.a; },
         [&] { return &upscale->feedback(); });
+    const auto airView = passes::view::air(packet, effects, frame,
+        opened ? passes::view::Sky{true, media.carried, media.lightning, media.shadow != nullptr} : passes::view::Sky{},
+        light.ambient, p.distant, p.around, p.weather && p.weather->activeWeather(),
+        p.fog ? p.fog->froxelBytes({viewport.width, viewport.height}) : 0);
+    const auto& airPlan = airView.camera;
     if (p.weather)
-        p.weather->prepare(view, packet.weather, effects, light, frame, geometry, activeInstances, *lights, sceneSet,
-                           feedback, viewport, media);
-    const bool drops = p.weather && p.weather->plan().work.drops.count;
+        p.weather->prepare(view, airView, effects, frame, activeInstances, *lights, sceneSet, feedback, media);
+    const bool drops = airPlan.work.drops.count;
     const auto* high = camera.high.get();
     const float white = high ? high->white : 0.f;
     const bool linear = p.mapping && p.mapping->prepare(view, effects, frame, camera.color, camera.history,
@@ -1711,17 +1721,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         {destination, {extent.width, extent.height}, std::uint32_t(picture.format), high != nullptr, white},
         planned.presents(), planned.bind(imageId(feedback)), linear ? imageId(*intermediate.image) : 0,
         {foreground, drops, intermediate.focus, planned.linear});
-    const bool fogged = p.fog && camera.medium->prepare(*p.fog, p.context, packet.camera, viewport, light, effects,
+    const bool fogged = p.fog && camera.medium->prepare(*p.fog, p.context, packet.camera, viewport, airView, effects.fog,
                                                         passes::view::History::cutsFog(packet.effectCut), frame.reserved[1].x,
                                                         *lights, sceneSet, p.air, p.weather.get(), flight);
-    const VolumeWork volumes{packet.volumes, packet.lamps, &source};
     if (p.volumes)
-        p.volumes->prepare(volumes, frame, packet.camera, light, effects, viewport, camera.scene.a, camera.scene.depth,
-                           *lights,
+        p.volumes->prepare(packet, effects, frame, airView, camera.scene.a, camera.scene.depth, *lights,
                            p.weather ? p.weather->volume()
                            : fogged  ? p.fog->volume()
                                      : p.air,
-                           passes::weather::affectsSmoke(fogged, p.weather ? p.weather->bits() : 0),
                            media.shadow, media.shares, flight);
     const bool smoke = p.volumes && p.volumes->frame().any();
     const auto previous = fsr ? upscale->previous() : VK_NULL_HANDLE;
@@ -1732,7 +1739,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         camera.reflection &&
         camera.reflection->prepare(*p.reflections, packet.camera, effects, frame, reflectionCut,
                                    packet.view.sampling == render::Sampling::temporal,
-                                   p.weather && p.weather->plan().work.ground, viewport, camera.write,
+                                   airPlan.work.ground, viewport, camera.write,
                                    packet.mirror, previous ? previous : camera.history[1 - camera.write].view,
                                    sceneSet, flight);
     if (copy)
@@ -1815,7 +1822,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (advance) {
         p.timing.pass("Fire and smoke");
         steps(fo::smoke);
-        p.volumes->step(cmd, *volumes.plan, gasWork);
+        p.volumes->step(cmd, *packet.volumes, gasWork);
     }
     if (indirect) {
         if (advance)
@@ -1972,7 +1979,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         steps(fo::fog);
         camera.medium->encode(*p.fog, cmd);
     }
-    if (opened && p.weather->plan().clear)
+    if (airPlan.clear)
         opened->farAir(cmd, p.weather->volume(), p.weather->table());
     if (smoke) {
         p.timing.pass("Light on smoke");
@@ -2205,7 +2212,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
     if (fogged)
         p.fog->background(cmd, p.reversed);
-    else if (p.weather && p.weather->plan().work.misty)
+    else if (airPlan.work.misty)
         p.weather->background(cmd, p.reversed);
     const auto distance = [&](unsigned id) {
         return detail::drawDistance(source, packet.instances, packet.camera, id);

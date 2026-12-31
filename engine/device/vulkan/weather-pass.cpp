@@ -3,7 +3,7 @@
 #include "weather-drops.hpp"
 #include "geometry.hpp"
 #include "material.hpp"
-#include "../passes/weather.hpp"
+#include "../passes/view-plan.hpp"
 #include "../../render/encode.hpp"
 
 namespace engine::gpu::vk {
@@ -81,9 +81,6 @@ void publish(VkCommandBuffer cmd, VkPipelineStageFlags src, VkAccessFlags writes
 
 struct WeatherPass::State {
     Context& context;
-    unsigned tile, slices;
-    glm::vec3 mean{0};
-    std::array<glm::vec3, 4> around{};
     std::optional<WeatherDrops> rain;
     Sampler wrap;
     Pass shelter;
@@ -116,14 +113,10 @@ struct WeatherPass::State {
     State(Context& ctx, const Config& config, const Quality& quality, const Geometry& geometry,
           VkRenderPass scenePass, VkPipelineLayout sceneLayout, const Buffer& frame, const Image& normals,
           const Pages* pages)
-        : context(ctx), tile(quality.fogTile), slices(quality.fogSlices) {
+        : context(ctx) {
         if (!quality.weather)
             return;
         rain.emplace(ctx, config, frame, normals, pages);
-        if (quality.environment) {
-            mean = detail::environmentMean(*quality.environment);
-            around = detail::environmentLobes(*quality.environment);
-        }
         const auto d = ctx.device;
         const auto load = [&](const char* name) { return shader(d, config.shaderDirectory / name); };
         const bool split = !ctx.features.independentBlend;
@@ -271,28 +264,15 @@ bool WeatherPass::activeWeather() const noexcept {
     return state->rain.has_value();
 }
 
-void WeatherPass::prepare(unsigned slot, const detail::WeatherWork& weather, const Effects& effects,
-                          const Lighting& light, const detail::Constants& frame, const Geometry&,
-                          const Buffer& instances, const Buffer& lights, VkDescriptorSet sceneSet,
-                          const Image& historyWrite, VkExtent2D viewport, const SkyMedia& sky) {
+void WeatherPass::prepare(unsigned slot, const passes::view::Air& air, const Effects& effects, const detail::Constants& frame,
+                          const Buffer& instances, const Buffer& lights, VkDescriptorSet sceneSet, const Image& historyWrite,
+                          const SkyMedia& sky) {
     auto& p = *state;
     auto& view = p.views.at(slot);
-    p.camera = passes::weather::prepare(
-        effects.openSky, effects.fog,
-        {.weather = p.rain ? &weather : nullptr,
-         .opened = sky.shares != nullptr, .froxels = p.tile != 0,
-         .lit = passes::fog::lit(effects),
-         .carried = sky.carried, .ambient = light.ambient,
-         .environment = p.mean,
-         .lightning = sky.lightning,
-         .gain = frame.reserved[1].x, .scale = effects.environmentScale, .skyScale = frame.reserved[0].w},
-        p.around);
+    p.camera = air.camera;
     p.lobes = !effects.disableLobes;
     const auto& work = p.camera.work;
-    const auto fog = p.camera.fogged
-                         ? detail::fogVolumeBytes(detail::fogGrid(viewport.width, viewport.height, p.tile, p.slices))
-                         : 0;
-    const auto table = p.camera.layout(fog, sky.shadow != nullptr);
+    const auto& table = air.table;
     if (p.air.prepare(p.context, table, sky))
         p.held = {};
     bindBuffer(p.context.device, sceneSet, 12, storage, p.air.buffer);
@@ -403,12 +383,6 @@ const detail::AirTable& WeatherPass::table() const {
 }
 const Buffer* WeatherPass::shares() const {
     return state->air.sky.shares;
-}
-const passes::weather::Camera& WeatherPass::plan() const {
-    return state->camera;
-}
-uint32_t WeatherPass::bits() const {
-    return state->next.table.bits;
 }
 VkRenderPass WeatherPass::overlay() const {
     return state->rain ? state->rain->overlay.value : VK_NULL_HANDLE;
