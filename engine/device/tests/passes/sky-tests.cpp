@@ -1201,25 +1201,51 @@ void pending() {
     };
     idle(decltype(pictures)::LARGE_REST);
     pictures.begin(latest, finished);
-    check(!pictures.extra(), "The memory of a picture stays when nothing reads it any more");
+    const auto gone = made; // The sum leaves out the largest part, so one that stayed shows here.
+    load(LARGE + 1);
+    check(!pictures.extra() && made == gone + 1, "The memory of a picture stays when nothing reads it any more");
     const auto part = load(LARGE);
     pictures.submitted(++latest), done = latest, idle(200), pictures.begin(latest, finished);
     check(load(LARGE) == part, "A part that every frame can use goes away");
     pictures.submitted(++latest), done = latest;
+    // They go back as soon when each frame after them loads a few bytes, also while the small parts are all on their way.
+    {
+        engine::gpu::rhi::Staging<unsigned> mixed;
+        std::uint64_t sent = 0, read = 0;
+        unsigned pieces = 0;
+        const auto over = [&](std::uint64_t serial) { return serial <= read; };
+        const auto take = [&](std::uint64_t bytes) { (void)mixed.take(bytes, over, [&](std::uint64_t) { return ++pieces; }); };
+        const auto each = [&](unsigned frames, unsigned behind, bool loads) {
+            for (unsigned i = 0; i < frames; ++i) {
+                mixed.begin(sent, over);
+                if (loads)
+                    take(16);
+                mixed.submitted(++sent), read = sent - behind;
+            }
+        };
+        mixed.begin(sent, over), take(LARGE + 1), take(LARGE + 1), take(16), mixed.submitted(++sent), read = sent;
+        each(10, 0, false), each(100, 2, true);
+        read = sent, mixed.begin(sent, over);
+        const auto before = pieces;
+        take(LARGE + 1), take(LARGE + 1);
+        check(pieces == before + 2, "A few bytes in every frame keep the memory of two pictures");
+    }
     // A world that streams 20 MB in every frame finds them again, however many views the frame has. The memory for the frames in
-    // flight and the one that is being recorded is all that it asks for.
+    // flight and the one that is being recorded is all that it asks for. In the second half each view loads a few bytes first.
     for (const unsigned views : {1u, 2u, 17u}) {
         engine::gpu::rhi::Staging<unsigned> stream;
         std::uint64_t sent = 0;
-        const auto before = made;
-        for (unsigned i = 0; i < 20 * views; ++i) {
+        unsigned pieces = 0;
+        for (unsigned i = 0; i < 40 * views; ++i) {
             const auto read = [&](std::uint64_t serial) { return serial + 3 * views <= sent; };
             stream.begin(sent, read);
+            if (i >= 20 * views)
+                (void)stream.take(16, read, [](std::uint64_t) { return 0u; });
             if (i % views == 0)
-                (void)stream.take(20 << 20, read, [&](std::uint64_t) { return ++made; });
+                (void)stream.take(20 << 20, read, [&](std::uint64_t) { return ++pieces; });
             stream.submitted(++sent);
         }
-        check(made - before == 4, "A world that streams asks for memory while it plays");
+        check(pieces == 4, "A world that streams asks for memory while it plays");
     }
     const std::weak_ptr<int> last = held;
     frame(0, 0, 1, End::lost);

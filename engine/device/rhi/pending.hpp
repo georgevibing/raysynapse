@@ -73,18 +73,21 @@ class Staging {
     static constexpr std::uint64_t REST = 300;          // Submissions.
     static constexpr std::uint64_t LARGE = 16ull << 20; // Bytes. Above this a part stays for fewer of them.
     // A world that streams takes the same few parts in turn, one more than there are frames in flight. With three of them, a
-    // window and 16 render targets that is every 4 * 17 submissions.
+    // window and 16 render targets that is every 4 * 17 submissions, with one submission a view. One with DLSS or AMD's
+    // upscaler sends three, so there it holds for five views.
     static constexpr std::uint64_t LARGE_REST = 68;
     void begin(std::uint64_t latest, auto&& finished) {
         parts.begin(latest);
         parts.free(finished, [&](const Part& part, std::uint64_t serial) { return serial + (part.bytes > LARGE ? LARGE_REST : REST) < latest; });
     }
     void submitted(std::uint64_t serial) { parts.submitted(serial); }
-    // At least this many bytes. `make` returns new memory of a size.
+    // At least this many bytes. `make` returns new memory of a size. A large part serves large loads alone, because a few
+    // bytes in every frame would keep it for good.
     [[nodiscard]] Memory& take(std::uint64_t bytes, auto&& finished, auto&& make) {
-        if (auto* part = parts.again(finished, [&](const Part& each) { return each.bytes < bytes ? 0 : each.bytes; }))
+        const auto suits = [&](const Part& each) { return each.bytes >= bytes && (each.bytes <= LARGE || bytes > LARGE); };
+        if (auto* part = parts.again(finished, [&](const Part& each) { return suits(each) ? each.bytes : 0; }))
             return part->memory;
-        parts.free(finished); // All of it is too small.
+        parts.free(finished, [&](const Part& each, std::uint64_t) { return each.bytes < bytes; }); // Too small.
         const auto room = std::bit_ceil(bytes);
         return parts.use({make(room), room}).memory;
     }
