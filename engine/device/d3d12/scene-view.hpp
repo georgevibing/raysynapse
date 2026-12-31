@@ -11,14 +11,21 @@
 
 namespace engine::gpu::d3d12 {
 
-// The images of a place. Between the passes the two for colour rest as what pixel shaders read.
+// The images of a place, and the constants of the view that belongs to it.
 struct ScenePlace {
-    GpuAddress constants = 0; // Of the view that belongs to it.
-    std::array<ID3D12Resource*, 2> images{};
-    D3D12_CPU_DESCRIPTOR_HANDLE colour{}, second{}, depth{}; // The second one follows the first in its heap.
-    rhi::Extent size{};
-    glm::vec4 clear{0};
+    struct Target {
+        D3D12_CPU_DESCRIPTOR_HANDLE view{};
+        ID3D12Resource* image = nullptr; // Only one that rests in another state than that of a target.
+        D3D12_RESOURCE_STATES rests = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        bool fresh = false; // For this place alone. It starts with zeros, whatever an opening keeps.
+    };
+    GpuAddress constants = 0;
+    std::array<Target, 4> colours{};
+    UINT count = 0; // None for a place that has depth alone.
+    D3D12_CPU_DESCRIPTOR_HANDLE depth{};
+    rhi::Extent size{}; // None: whoever opens many of one size sets the viewport once.
     float empty = 1; // What a cleared depth holds.
+    glm::vec4 clear{0};
 };
 
 // passes::scene::SceneView. The frame lends the rest as functions, each asked once for a pass, a list or a material:
@@ -40,25 +47,24 @@ class SceneView {
         : from(frame), list(draws), places(std::move(at)), looks(std::move(of)), surfaces(std::move(fill)) {}
 
     Recorder& open(const rhi::Opening& opening) {
-        pass.emplace(from.list, opening.label);
-        place = places(opening);
-        from.bindings.bind(place.constants, from.geometry);
-        const auto size = opening.size.width ? opening.size : place.size;
-        viewport(from.list, size.width, size.height);
-        turn(READS, DRAWS);
-        from.list.OMSetRenderTargets(2, &place.colour, TRUE, &place.depth);
-        if (!opening.colour.before) {
-            constexpr float black[4]{};
-            from.list.ClearRenderTargetView(place.colour, &place.clear.x, 0, nullptr);
-            from.list.ClearRenderTargetView(place.second, black, 0, nullptr);
+        const bool on = now && rhi::goesOn(*now, opening);
+        if (!on)
+            close();
+        if (!on || std::string_view(now->label) != opening.label) {
+            pass.reset(); // Its time ends before the next one starts.
+            pass.emplace(from.list, opening.label);
         }
-        if (!opening.depth.before)
-            from.list.ClearDepthStencilView(place.depth, D3D12_CLEAR_FLAG_DEPTH, place.empty, 0, 0, nullptr);
+        now = opening;
+        if (!on)
+            start(places(opening));
+        from.bindings.bind(place.constants, from.geometry);
         return recorder.emplace(from.list, from.sources, from.bindings.carried);
     }
     void close() {
+        if (!std::exchange(now, {}))
+            return;
         recorder.reset();
-        turn(DRAWS, READS);
+        turn(true);
         pass.reset();
     }
     Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) { return looks(look, shader, run); }
@@ -68,10 +74,27 @@ class SceneView {
     [[nodiscard]] passes::SceneDraws draws() const { return list; }
 
   private:
-    static constexpr auto READS = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, DRAWS = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    void turn(D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
-        for (auto* const image : place.images)
-            transition(from.list, *image, before, after);
+    void start(const ScenePlace& next) {
+        place = next;
+        turn(false);
+        if (const auto size = now->size.width ? now->size : place.size; size.width)
+            viewport(from.list, size.width, size.height);
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 4> views{};
+        constexpr glm::vec4 zeros{};
+        for (UINT i = 0; i < place.count; ++i) {
+            views[i] = place.colours[i].view;
+            if (!now->colour.before || place.colours[i].fresh)
+                from.list.ClearRenderTargetView(views[i], &(i ? zeros : place.clear).x, 0, nullptr);
+        }
+        if (!now->depth.before)
+            from.list.ClearDepthStencilView(place.depth, D3D12_CLEAR_FLAG_DEPTH, place.empty, 0, 0, nullptr);
+        from.list.OMSetRenderTargets(place.count, views.data(), FALSE, &place.depth);
+    }
+    void turn(bool back) {
+        constexpr auto DRAWS = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        for (const auto& [view, image, rests, fresh] : std::span(place.colours).first(place.count))
+            if (image)
+                transition(from.list, *image, back ? DRAWS : rests, back ? rests : DRAWS);
     }
     const Frame from;
     const passes::SceneDraws list;
@@ -79,6 +102,7 @@ class SceneView {
     const Looks looks;
     const Surfaces surfaces;
     ScenePlace place;
+    std::optional<rhi::Opening> now;
     std::optional<TimedPass> pass;
     std::optional<Recorder> recorder;
 };

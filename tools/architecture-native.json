@@ -185,11 +185,10 @@
     "Rays::indexAddress": "GetGPUVirtualAddress"
   },
   "engine/device/d3d12/reflections.hpp": {
-    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2",
-    "ReflectionView::begin": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets"
+    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2"
   },
   "engine/device/d3d12/scene-view.hpp": {
-    "SceneView::open": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets"
+    "SceneView::start": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets"
   },
   "engine/device/d3d12/slot.hpp": {
     "Slot::begin": "GetDesc Reset*2",
@@ -227,7 +226,7 @@
     "Pipeline::Impl::pageSlices": "CreateDepthStencilView",
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
-    "Pipeline::Impl::record": "ClearDepthStencilView*2 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*6 SetDescriptorHeaps",
+    "Pipeline::Impl::record": "CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets SetDescriptorHeaps",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::restoreStock": "CreateRenderTargetView",

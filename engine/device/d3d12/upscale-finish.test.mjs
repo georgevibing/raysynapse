@@ -75,8 +75,8 @@ function foreground(text) {
     const start = text.indexOf('"Thin foreground"'), end = text.indexOf('const auto drawDrops', start);
     assert.ok(start >= 0 && end > start, 'the foreground pass must be present before drops');
     const composite = text.slice(start, end);
-    assert.match(composite, /drawThin\(true\);\s*finishCamera\(\);\s*pass\.end\(\);[\s\S]*states\.post->foreground\(/, 'the scene must finish the foreground before it is laid over the picture');
-    assert.match(composite, /bindings\.bind\(fsr \? base \+ sizeof\(frame\) : base, geometry\);[\s\S]*drawThin\(true\);/, 'with an upscaler the draws must read the private foreground block');
+    assert.match(composite, /drawThin\(true\);\s*sceneView\.close\(\);[\s\S]*states\.post->foreground\(/, 'the scene must finish the foreground before it is laid over the picture');
+    assert.match(text, /opening\.place == capture\)[^;]*;\s*else[^\n]*\s*made\.constants = fsr \? base \+ sizeof\(frame\) : base, made\.size = \{viewWidth, viewHeight\};/, 'with an upscaler the draws must read the private foreground block');
 }
 
 test('native marked foreground is drawn once at output size with private coverage and sharp bindings', () => {
@@ -88,7 +88,7 @@ test('native marked foreground is drawn once at output size with private coverag
     assert.throws(() => foreground(record.replace(
         '(upscaleForeground ? 2 : 1) * sizeof(frame)', 'sizeof(frame)')));
     assert.throws(() => foreground(record.replace(
-        'bindings.bind(fsr ? base + sizeof(frame) : base, geometry)', 'bindings.bind(base, geometry)')));
+        'made.constants = fsr ? base + sizeof(frame) : base', 'made.constants = base')));
 });
 
 test('native foreground bindings prepare before recording and keep depth-dependent fallbacks on stock', () => {

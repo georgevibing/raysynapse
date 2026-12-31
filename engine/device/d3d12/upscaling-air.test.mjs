@@ -100,8 +100,14 @@ test('both transports run cloud masks after opaque+sky and before snapshot/over/
   assert.ok(dPrep > 0 && dPrep < dClouds && dClouds < dSnap && dSnap < dOver && dOver < dComp, 'd3d12 cloud pass order');
   for (const text of [nativeTransport, webTransport])
     assert.match(text, /maskPlan->begin\(trace\.usable, opened && pictured,/);
-  assert.match(nativeTransport, /if \(upPart->steps\(\)\.clouds\(list, \{slot\.upload\}, packet\.view\.reset\)\) resumeCamera\(\);/);
-  assert.match(nativeTransport, /const auto resumeCamera = \[&\] \{\s*bindings\.bind\(base, geometry\);\s*bindCamera\(\);/);
+  // No pass of the scene is open while the masks draw. Whatever comes next opens one, and that binds what is missing.
+  for (const text of [nativeTransport]) {
+    const front = text.indexOf('case fo::front:'), opaque = text.indexOf('case fo::opaque:');
+    assert.ok(opaque > 0 && front > opaque);
+    const between = text.slice(opaque, front);
+    assert.ok(between.lastIndexOf('sceneView.close()') > between.lastIndexOf('sceneView.open('), 'A pass of the scene stays open');
+    assert.ok(between.indexOf('sceneView.close()') < between.indexOf('case fo::snapshot:'));
+  }
 
   const wPrep = webTransport.indexOf('upPart->take(openSky->cloudInputs())');
   const wClouds = webTransport.indexOf('upPart->clouds(encoder, packet.view.reset)');

@@ -2224,7 +2224,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         bool deformed = false;
         std::uint64_t snapshotBytes = 0;
         const bool mirrorActive = packet.mirror.index != UINT32_MAX;
-        EffectContext::Source reflectedCamera{};
+        EffectContext::Source reflectedCamera{}, surfaceCamera{}; // The constants of rhi::Place::mirror and capture.
         const auto base = slot.upload->GetGPUVirtualAddress();
         const EffectContext::Source resolveFrame{.resource = slot.upload};
         const auto instances = base + (upscaleForeground ? 2 : 1) * sizeof(frame);
@@ -2371,21 +2371,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto rtv = [&](UINT i) {
             return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
         };
-        const auto startCamera = [&](bool keepDepth = false) {
-            for (UINT i = HDR; i <= MOTION; ++i)
-                transition(list, *surface(*raster, i, offscreen).Get(), READ, DRAWING);
-            const auto first = rtv(HDR);
-            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-            list.OMSetRenderTargets(2, &first, TRUE, &z);
-            constexpr float black[4]{};
-            list.ClearRenderTargetView(first, black, 0, nullptr);
-            list.ClearRenderTargetView(rtv(MOTION), black, 0, nullptr);
-            if (!keepDepth)
-                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, mixed.clear, 0, 0, nullptr);
-        };
-        const auto finishCamera = [&] {
-            for (UINT i = HDR; i <= MOTION; ++i)
-                transition(list, *surface(*raster, i, offscreen).Get(), DRAWING, READ);
+        // From the solid surfaces to the masks of an upscaler the colour and the motion rest as targets, because effects draw
+        // there in between.
+        bool drawing = false;
+        const auto turnCamera = [&](bool draws) {
+            if (std::exchange(drawing, draws) != draws)
+                for (UINT i = HDR; i <= MOTION; ++i)
+                    transition(list, *surface(*raster, i, offscreen).Get(), draws ? READ : DRAWING, draws ? DRAWING : READ);
         };
         // `constants`: those of the view that the targets belong to.
         const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
@@ -2487,29 +2479,46 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             timer.mark(list, ends ? StudioTimestamps::SHADE_END : StudioTimestamps::SHADE_START);
 #endif
         };
-        const auto cameraDepth = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-        const auto bindCamera = [&] {
-            const auto first = rtv(HDR);
-            list.OMSetRenderTargets(2, &first, TRUE, &cameraDepth);
-        };
-        const auto resumeCamera = [&] {
-            bindings.bind(base, geometry);
-            bindCamera();
-            viewport(list, packet.temporal.width, packet.temporal.height);
-        };
         constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
         const bool cloudy = opened && pictured && openSky.marched();
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
         // The steps of passes/scene-steps.hpp draw through this.
+        const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
         d3d12::SceneView sceneView(
             {list, drawSources, bindings, geometry}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered},
             [&](const rhi::Opening& opening) -> d3d12::ScenePlace {
+                using enum rhi::Place;
+                if (opening.place == mirror)
+                    return reflectionView(outputSlot).place(at(reflectedCamera), {packet.mirror.size.x, packet.mirror.size.y}, mixed.clear);
+                if (opening.place == sun)
+                    return {base,
+                            {{{rtvs.cpu(raster->rtv + NORMALS), raster->light[NORMALS].Get(), READ},
+                              {rtvs.cpu(raster->rtv + FLUX), raster->light[FLUX].Get(), READ}}},
+                            2, dsv.cpu(raster->dsv + 1), {resolution, resolution}};
+                d3d12::ScenePlace made{base, {{{rtv(HDR)}, {rtv(MOTION)}}}, 2, offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv),
+                                       {packet.temporal.width, packet.temporal.height}, mixed.clear};
                 switch (opening.place) {
-                case rhi::Place::sun:
-                    return {base, {raster->light[NORMALS].Get(), raster->light[FLUX].Get()}, rtvs.cpu(raster->rtv + NORMALS), rtvs.cpu(raster->rtv + FLUX),
-                            dsv.cpu(raster->dsv + 1), {resolution, resolution}};
-                default: throw std::logic_error("The scene does not draw there yet");
+                case depth: made.count = 0; return made;
+                case capture:
+                case foreground:
+                    for (UINT i = 0; i < 2; ++i)
+                        made.colours[i].image = surface(*raster, HDR + i, offscreen).Get(), made.colours[i].rests = READ;
+                    if (opening.place == capture)
+                        made.constants = at(surfaceCamera);
+                    else // In the size of the display.
+                        made.constants = fsr ? base + sizeof(frame) : base, made.size = {viewWidth, viewHeight};
+                    return made;
+                case skin:
+                    for (UINT i = 0; const auto* const image : {&scatter.lit(outputSlot), &scatter.pigment(outputSlot)}) {
+                        context.gpu->CreateRenderTargetView(image->resource.Get(), nullptr, apart.cpu(i)); // The list copies the view.
+                        made.colours[made.count++] = {apart.cpu(i++), image->resource.Get(), READABLE, true};
+                    }
+                    break;
+                case masks: made.colours[made.count++].view = upPart->steps().maskView(); break;
+                default: break;
                 }
+                turnCamera(true);
+                return made;
             },
             [&](rhi::Look look, const mr::Program& program, std::span<const unsigned>) -> const TransportStates::Sides* {
                 switch (look) {
@@ -2550,6 +2559,14 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     EffectContext::Recorder recorder(list, *effectContext);
                     picks.pick(*effectContext, recorder, turn);
                 });
+        };
+        constexpr rhi::Keep stays{.before = true};
+        bool depthThere = false; // For the solid surfaces, also one that nothing else can use.
+        const auto firstDepth = [&](bool before, bool solids) {
+            sceneView.open({.label = "Depth", .place = rhi::Place::depth, .colour = {.after = false}, .depth = {.before = before}});
+            depthFirst(opaqueDraws, solids);
+            sceneView.close();
+            depthThere = true;
         };
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
@@ -2699,15 +2716,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             }
             case fo::visibility:
-                rounds.recover([&] {
-                    const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-                    TimedPass nearest(list, "Depth");
-                    bindings.bind(base, geometry);
-                    viewport(list, packet.temporal.width, packet.temporal.height);
-                    list.OMSetRenderTargets(0, nullptr, FALSE, &z);
-                    list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
-                    depthFirst(opaqueDraws, true);
-                }, [&] {
+                rounds.recover([&] { firstDepth(false, true); }, [&] {
                     auto& image = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     farthest.record(*effectContext, recorder, outputSlot, samples,
@@ -2719,11 +2728,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
                 }, [&](bool missing) {
-                    if (missing) {
-                        const TimedPass pass(list, "Depth");
-                        bindings.bind(base, geometry);
-                        depthFirst(opaqueDraws, true);
-                    }
+                    if (missing)
+                        firstDepth(true, true);
                     cameraWork.stored(cameraInputs(), mx::Producer::visibility);
                 });
                 break;
@@ -2759,26 +2765,19 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 const auto written = [&](EffectContext::Block& block, const detail::Constants& values) {
                     return effectContext->write(block, std::as_bytes(std::span(&values, 1)), false);
                 };
-                const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
-                const auto ownCamera = written(kept.surfaces, prepared.front());
+                surfaceCamera = written(kept.surfaces, prepared.front());
                 reflectedCamera = mirrored ? written(kept.mirrored, *mirrored) : EffectContext::Source{};
                 const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                     {.points = points, .split = true, .covers = mr::separateDepth(bool(states.paged), inspect, effects.jointFiltering)},
                     [&](mr::Target target, const auto& emit, const auto&) {
-                        if (target == mr::Target::mirror) {
-                            const TimedPass pass(list, "Mirrored view");
-                            viewport(list, packet.mirror.size.x, packet.mirror.size.y);
-                            kept.begin(list, reverse);
-                            emit(list);
-                            return kept.end(list);
-                        }
-                        const TimedPass pass(list, "Reflection surfaces");
-                        viewport(list, packet.temporal.width, packet.temporal.height);
-                        startCamera(cameraWork.hasDepth());
+                        if (target == mr::Target::mirror)
+                            sceneView.open({.label = "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}});
+                        else
+                            sceneView.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {.before = cameraWork.hasDepth()}});
                         emit(list);
-                        finishCamera();
+                        sceneView.close();
                     },
-                    [&](auto&, mr::Target target) { bindings.bind(at(target == mr::Target::mirror ? reflectedCamera : ownCamera), geometry); },
+                    [](auto&, mr::Target) {},
                     [&](auto&, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthFirst(ids, true, false, ahead); }, capture,
                     [&](auto&) {
                         if (pictured)
@@ -2817,18 +2816,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 whole = cameraWork.hasDepth() || mixed.prepass || recovery.active() ||
                         (mr::separateDepth(early, inspect, effects.jointFiltering) &&
                          detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
-                bindings.bind(base, geometry);
-                viewport(list, packet.temporal.width, packet.temporal.height);
-                startCamera(cameraWork.hasDepth());
-                const auto drawDepth = [&] {
-                    const TimedPass pass(list, "Depth");
-                    depthFirst(opaqueDraws, whole);
-                };
                 if (cameraWork.needsDepth()) {
-                    drawDepth();
+                    firstDepth(cameraWork.hasDepth(), whole);
                     cameraWork.stored(cameraInputs(), mx::Producer::fill);
                 } else if (early && !inspect && !cameraWork.hasDepth())
-                    drawDepth(); // Optional early rejection for the opaque pass alone.
+                    firstDepth(false, whole); // Optional early rejection for the opaque pass alone.
                 break;
             }
             case fo::contacts:
@@ -2874,66 +2866,55 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     bindings.view(states.occlusionField, occlusion.field(outputSlot)->resource->GetGPUVirtualAddress());
                 break;
             case fo::opaque: {
+                const bool before = depthThere || cameraWork.hasDepth();
                 (void)cameraWork.opaque(cameraInputs(), contactBinding(), true);
-                bindings.bind(base, geometry);
                 pointsDrawn = atPoints.probes;
                 lastPoints = atPoints;
                 lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
-                TimedPass solids(list, "Opaque");
+                sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .depth = {.before = before}});
                 mr::solids(thin, thinOverlay, fogged, misty,
                     [&] { materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun); },
                     drawThin,
                     [&] {
                         if (pictured)
                             drawSky(base, false);
-                        bindings.bind(base, geometry);
+                        sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .colour = stays, .depth = stays});
                     },
                     [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background({list, DRAW, MATERIAL}, reverse); });
-                solids.end();
+                sceneView.close();
                 break;
             }
             case fo::skin: {
-                {
-                    const TimedPass pass(list, "Scattering surfaces");
-                    const std::array images{scatter.lit(outputSlot).resource.Get(), scatter.pigment(outputSlot).resource.Get()};
-                    const std::array colours{rtv(HDR), rtv(MOTION), apart.cpu(0), apart.cpu(1)};
-                    constexpr float nothing[4]{};
-                    for (UINT i = 0; i < images.size(); ++i) {
-                        transition(list, *images[i], READABLE, DRAWING);
-                        context.gpu->CreateRenderTargetView(images[i], nullptr, colours[2 + i]); // The list copies the view.
-                        list.ClearRenderTargetView(colours[2 + i], nothing, 0, nullptr);
-                    }
-                    list.OMSetRenderTargets(UINT(colours.size()), colours.data(), FALSE, &cameraDepth);
-                    viewport(list, packet.temporal.width, packet.temporal.height);
-                    // With light points every one of these has written its depth first.
-                    draw(late.skin, *states.scattering, opaqueStats, {.points = pointsDrawn});
-                    for (auto* image : images)
-                        transition(list, *image, DRAWING, READABLE);
-                }
+                sceneView.open({.label = "Scattering surfaces", .place = rhi::Place::skin, .colour = stays, .depth = stays});
+                // With light points every one of these has written its depth first.
+                draw(late.skin, *states.scattering, opaqueStats, {.points = pointsDrawn});
+                sceneView.close();
                 late.skin.clear();
                 EffectContext::Recorder recorder(list, *effectContext);
                 scatter.record(*effectContext, recorder, outputSlot, packet.scatter, frame.vp,
                                {packet.temporal.width, packet.temporal.height},
                                {{surface(*raster, MOTION, offscreen).Get()}, DRAWING, READABLE}, {.view = rtv(HDR)});
-                resumeCamera();
                 break;
             }
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
                                                        packet.upscale.active == UpscaleActive::dlss));
                 maskPlan->begin(trace.usable, opened && pictured,
-                               [&] { upPart->steps().reflections(list, {slot.upload}); resumeCamera(); },
-                               [&] { if (upPart->steps().clouds(list, {slot.upload}, packet.view.reset)) resumeCamera(); },
-                               [&] { upPart->steps().snapshot(list, {slot.upload}); resumeCamera(); });
+                               [&] { upPart->steps().reflections(list, {slot.upload}); },
+                               [&] { (void)upPart->steps().clouds(list, {slot.upload}, packet.view.reset); },
+                               [&] { upPart->steps().snapshot(list, {slot.upload}); });
                 break;
             case fo::clouds:
                 openSky.over(context, list,
                              {offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), {rtv(HDR), rtv(MOTION)}, base,
                               airAddress(), samples, reverse}, &slot);
-                resumeCamera();
                 break;
             case fo::front: {
+                const auto front = [&](const char* label, rhi::Place place) {
+                    sceneView.open({.label = label, .place = place, .colour = stays, .depth = stays});
+                };
                 const auto drawGas = [&](std::size_t begin, std::size_t end) {
+                    sceneView.close();
                     const decltype(volumes)::Scene over{
                         .frame = {slot.upload},
                         .air = air.lit() ? std::optional(EffectContext::Source{air.buffer().resource}) : std::nullopt,
@@ -2942,7 +2923,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                         .target = {.view = rtv(HDR)}};
                     EffectContext::Recorder recorder(list, *effectContext);
                     volumes.draw(*effectContext, recorder, outputSlot, begin, end, over);
-                    resumeCamera();
                 };
                 const auto blendedRun = [&](std::span<const unsigned> run, mr::Program program) {
                     if (program.shader >= 0) {
@@ -2969,11 +2949,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 const auto blendedSurfaces = [&](std::span<const unsigned> some) {
                     if (some.empty())
                         return;
-                    const TimedPass pass(list, "Transparent");
-                    if (fsr) {
-                        const std::array targets{rtv(HDR), rtv(MOTION), upPart->steps().maskView()};
-                        list.OMSetRenderTargets(UINT(targets.size()), targets.data(), FALSE, &cameraDepth);
-                    }
+                    front("Transparent", fsr ? rhi::Place::masks : rhi::Place::camera);
                     materialPass.blended(some, std::span(std::as_const(packet.instances)), states.emitters && !inspect,
                                          [&](auto ids) { draw(ids, *states.emitters, transparentStats); }, blendedRun);
                     if (states.alternate)
@@ -2981,7 +2957,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 };
                 const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
                 // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
-                std::optional<TimedPass> transmissive; // Closed while the copy runs, which has a time of its own.
                 const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0;
                 const auto currentCopy = [&] {
                     return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
@@ -2989,7 +2964,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 };
                 const auto copyScene = [&](tx::Version version, bool distance) {
                     constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                    transmissive.reset();
+                    sceneView.close();
                     if (sharpMotion && version == tx::Version::opaque)
                         transition(list, *upPart->steps().result(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
                     auto* const travel = reflecting && lobeProgram >= 0
@@ -3007,14 +2982,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     }
                     EffectContext::Recorder recorder(list, *effectContext);
                     sceneCopy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
-                    transmissive.emplace(list, "Transmissive");
-                    resumeCamera();
                 };
                 const auto measure = [&](bool on) {
                     measured = on;
                     bindings.table(states.reflectTable + 1, secondTable());
                 };
                 const auto readers = [&](tx::Draws ids, tx::Version) {
+                    front("Transmissive", rhi::Place::camera);
                     measure(true);
                     detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                         draw(run, states.hosts[size_t(shader)].colour(reflecting, inspect, false), opaqueStats);
@@ -3022,6 +2996,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     measure(false);
                 };
                 const auto glass = [&](tx::Draws ids, tx::Version) {
+                    front("Transmissive", rhi::Place::camera);
                     // Held glass traces the opaque copy. The resolve writes this
                     // feedback image later, and reads only the opposite slot.
                     if (reflecting)
@@ -3043,8 +3018,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                             measure(copies.blendedDistance);
                         if (sharpMotion)
                             transition(list, *upPart->steps().result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                        transmissive.reset();
                     });
+                sceneView.close();
                 if (measured)
                     measure(false);
                 if (states.upscaleCameras && !states.upscaleCameras->finish()) return false;
@@ -3054,7 +3029,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 maskPlan->finish([&] { upPart->steps().composite(list, {slot.upload}); },
                                 [&] { upPart->steps().remember(list, {slot.upload}); },
                                 [&] { upPart->steps().coverage(list, {slot.upload}, smoke); });
-                finishCamera();
+                turnCamera(false);
                 if (packet.mirror.moving)
                     transition(list, *reflectionView(outputSlot).motion.Get(), READ, DRAWING);
                 break;
@@ -3211,18 +3186,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto drawForeground = [&] {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
-            TimedPass pass(list, "Thin foreground");
             bindings.lost(); // To the resolve of a vendor.
             mirrorMoves = false;
             if (states.reflectTable)
                 bindings.table(states.reflectTable + 1, secondTable());
-            bindings.bind(fsr ? base + sizeof(frame) : base, geometry);
             if (fsr && states.upscaleCameras)
                 states.upscaleCameras->begin(false);
-            startCamera();
+            sceneView.open({.label = "Thin foreground", .place = rhi::Place::foreground, .depth = {.after = false}});
             drawThin(true);
-            finishCamera();
-            pass.end();
+            sceneView.close();
             EffectContext::Recorder recorder(list, *effectContext);
             states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
                                     lends(fsr ? sizeof(frame) : 0, &feedback), {.view = resolved[0]},

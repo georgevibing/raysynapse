@@ -82,7 +82,8 @@ test('only optional blended camera variants write a third attachment and keep op
   assert.match(native, /formats\{HDR_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8_UNORM\}/);
   assert.match(native, /case pr::Blend::most:[^}]*?D3D12_BLEND_OP_MAX;/);
   const draws = body(transport, 'const auto blendedSurfaces =');
-  assert.match(body(draws, 'if (fsr)'), /rtv\(HDR\), rtv\(MOTION\), upPart->steps\(\)\.maskView\(\)/);
+  assert.match(draws, /front\("Transparent", fsr \? rhi::Place::masks : rhi::Place::camera\);/);
+  assert.match(transport, /case masks: made\.colours\[made\.count\+\+\]\.view = upPart->steps\(\)\.maskView\(\); break;/);
   assert.equal((transport.match(/upPart->steps\(\)\.maskView\(\)/g) ?? []).length, 1);
   assert.match(transport, /detail::viewConstants\([^;]*\.fsr = fsr\b/);
   assert.match(body(read('passes/view-constants.hpp'), 'if (view.fsr)'), /frame\.spare\[0\]\.y = 1/);
@@ -93,7 +94,8 @@ test('transmission and gas masks surround their existing draws with conservative
   const comparison = transport.indexOf('upPart->steps().composite(');
   assert.ok(snapshot >= 0 && snapshot < transport.indexOf('const auto drawGas ='));
   assert.ok(comparison > transport.indexOf('blendedSurfaces(packet.transparent)'));
-  assert.match(transport.slice(snapshot, transport.indexOf('const auto drawGas =')), /^upPart->steps\(\)\.snapshot\(list, \{slot\.upload\}\); resumeCamera\(\);/);
+  assert.match(transport.slice(snapshot, transport.indexOf('const auto drawGas =')), /^upPart->steps\(\)\.snapshot\(list, \{slot\.upload\}\);/);
+  assert.match(body(transport, 'const auto drawGas ='), /^\s*sceneView\.close\(\);/, 'the smoke draws outside the passes of the scene');
   assert.match(transport.slice(comparison), /^[^;]*; \},\s*\[&\] \{ upPart->steps\(\)\.remember\(list, \{slot\.upload\}\); \},\s*\[&\] \{ upPart->steps\(\)\.coverage\(list, \{slot\.upload\}, smoke\); \}\);/);
   assert.match(body(read('passes/upscale.hpp'), 'void coverage('), /bridge::reactive\(smoke, \{area\.render\.width, area\.render\.height\}, bridge::Coverage::draw,/);
   const shared = read('passes/upscale-bridge.hpp');

@@ -5,6 +5,7 @@
 #include "../passes/reflection-trace.hpp"
 #include "../transport.hpp"
 #include "effects.hpp"
+#include "scene-view.hpp"
 #include "view-image.hpp"
 
 namespace engine::gpu::d3d12 {
@@ -38,18 +39,9 @@ struct ReflectionView {
         gpu.CreateRenderTargetView(motion.Get(), nullptr, rtvs.cpu(1));
         gpu.CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
     }
-
-    void begin(List& list, bool reverse) const {
-        transition(list, *radiance.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        const auto first = rtvs.cpu(0), z = dsv.cpu(0);
-        list.OMSetRenderTargets(2, &first, TRUE, &z);
-        constexpr float black[4]{};
-        list.ClearRenderTargetView(first, black, 0, nullptr);
-        list.ClearRenderTargetView(rtvs.cpu(1), black, 0, nullptr);
-        list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
-    }
-    void end(List& list) const {
-        transition(list, *radiance.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    // For the steps of the scene. The motion rests as a target until the trace.
+    [[nodiscard]] ScenePlace place(GpuAddress constants, rhi::Extent size, float empty) const {
+        return {constants, {{{rtvs.cpu(0), radiance.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}, {rtvs.cpu(1)}}}, 2, dsv.cpu(0), size, empty};
     }
 };
 
