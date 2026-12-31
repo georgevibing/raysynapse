@@ -292,11 +292,13 @@ void Contacts::encode(VkCommandBuffer cmd, const Image& depth, const Buffer& lig
                                       VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
                                       VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, lights.buffer,
                                       work.coverage.offset, work.coverage.size};
+    // The marches write with atomics alone, so they need no order among themselves.
     for (const auto& step : work.dispatches()) {
         dispatch(cmd, layout, step.clear ? clear : march, sets[activeSlot][step.frame], step.x, step.y);
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                             0, 0, nullptr, 1, &ready, 0, nullptr);
+        if (step.clear || &step == &work.dispatches().back())
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0, 0, nullptr, 1, &ready, 0, nullptr);
     }
 }
 
