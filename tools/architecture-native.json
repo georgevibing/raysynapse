@@ -229,7 +229,7 @@
     "Pipeline::Impl::scene": "CreateShaderResourceView*2 GetGPUVirtualAddress*2",
     "Pipeline::Impl::stockPicture": "GetResourceAllocationInfo",
     "Pipeline::Impl::targetTables": "CreateShaderResourceView",
-    "Pipeline::prepareUpscale": "Reset",
+    "Pipeline::prepareUpscale": "GetDesc Reset",
     "StudioTimestamps::create": "CreateQueryHeap",
     "StudioTimestamps::mark": "EndQuery*2 ResolveQueryData"
   },
@@ -237,11 +237,7 @@
     "UpscaleCameras::Impl::launch": "CreateGraphicsPipelineState"
   },
   "engine/device/d3d12/upscale-part.cpp": {
-    "Bridge::aligned": "GetResourceAllocationInfo",
-    "Bridge::encode": "GetDesc",
-    "Bridge::prepare": "GetResourceAllocationInfo",
-    "Bridge::prepareSpatial": "GetDesc",
-    "Shared::runs": "CheckFeatureSupport"
+    "unfit": "CheckFeatureSupport"
   },
   "engine/device/d3d12/upscale/amd.cpp": {
     "defined": "CreateCommittedResource CreateHeap GetDesc*2 GetDevice*2 GetDeviceRemovedReason GetResourceAllocationInfo QueryInterface*2 Release*6 Reset*2"
@@ -250,8 +246,7 @@
     "defined": "Attach Detach"
   },
   "engine/device/d3d12/upscale/steps.hpp": {
-    "UpscaleImages::create": "CreateRenderTargetView",
-    "UpscaleSteps::begin": "ClearRenderTargetView"
+    "UpscaleLoans::made": "CreateRenderTargetView"
   },
   "engine/device/d3d12/upscale/upscale.cpp": {
     "Session::Api::allocate": "CreateCommittedResource GetResourceAllocationInfo Release SetPrivateData",

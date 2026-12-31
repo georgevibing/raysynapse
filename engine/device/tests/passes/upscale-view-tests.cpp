@@ -135,7 +135,7 @@ struct Case {
     void refused(Reason reason, std::string_view detail, const char* message) {
         const auto now = view->status();
         require(now.state == State::failed && now.reason == reason && now.detail.contains(detail) && now.render == up::Extent{}, message);
-        require(!view->result(), "A refusal left a picture");
+        require(!view->around.picture(Picture::result), "A refusal left a picture");
     }
 };
 
@@ -181,7 +181,7 @@ void life() {
 
     view.release();
     all.is(State::empty, {}, taken(small), "The frames on their way still read the images");
-    require(view.status().spatialReady && !view.result(), "The spatial filter ends with the upscaler");
+    require(view.status().spatialReady && !view.around.picture(Picture::result), "The spatial filter ends with the upscaler");
     for (unsigned i = 0; i < Recorded::flights; ++i)
         all.idle();
     all.is(State::empty, {}, 0, "The memory of an upscaler that is off");
@@ -318,7 +318,7 @@ void scenes() {
     view.use({});
     require(!view.status().spatialReady && !view.around.lit(), "A view without a scene");
     all.ask(small);
-    require(!view.result(), "A view without a scene takes memory");
+    require(!view.around.picture(Picture::result), "A view without a scene takes memory");
 
     view.use(all.scene), all.ask(small), all.draw();
     view.reset(), all.draw();

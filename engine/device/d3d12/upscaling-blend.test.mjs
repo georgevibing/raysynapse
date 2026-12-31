@@ -9,6 +9,8 @@ const device = resolve(import.meta.dirname, '..');
 const read = (file) => readFileSync(resolve(device, file), 'utf8');
 const bridge = read('d3d12/upscale-part.cpp');
 const steps = read('d3d12/upscale/steps.hpp');
+const header = read('d3d12/upscale-part.hpp');
+const part = read('passes/upscale-view.hpp');
 const programs = read('scene-programs.cpp');
 const transport = read('d3d12/transport.cpp');
 const clean = (source) => source.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
@@ -30,42 +32,46 @@ const noAlloc = /\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescript
 function maskOrder(own, part) {
   const begin = body(own, 'void begin(');
   const encode = body(part, 'Ticket encode(');
-  assert.match(begin, /transition\(list, \*own\(Picture::mask\), UpscaleImages::REST, D3D12_RESOURCE_STATE_RENDER_TARGET\);[\s\S]*ClearRenderTargetView\(maskView\(\)/);
-  assert.doesNotMatch(encode, /ClearRenderTargetView/);
-  const closed = encode.indexOf('own[mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute)');
-  assert.ok(closed > 0 && closed < encode.indexOf('fsr.record('), 'the mask enters a transition in the wrong state');
-  assert.match(own, /REST = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
+  assert.match(begin, /transition\(list, \*around\.own\(Picture::mask\)\.resource\.Get\(\), UpscaleLoans::REST, D3D12_RESOURCE_STATE_RENDER_TARGET\);\s*around\.at\.scene = D3D12_RESOURCE_STATE_RENDER_TARGET;\s*around\.begin\(list, \{\.view = maskView\(\), \.background = &nothing\}\);/);
+  assert.match(begin, /static constexpr glm::vec4 nothing\{\};/);
+  assert.doesNotMatch(encode, /ClearRenderTargetView|\.begin\(/);
+  assert.match(encode, /constexpr auto readable = UpscaleLoans::REST;/);
+  const closed = encode.indexOf('transition(list, mask, D3D12_RESOURCE_STATE_RENDER_TARGET, readable);');
+  assert.ok(closed > 0 && closed < encode.indexOf('view.encode('), 'the mask enters a transition in the wrong state');
+  assert.match(steps, /REST = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE \| D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
 }
 
 test('one mask clear precedes scene draws and encode only consumes it', () => {
-  maskOrder(steps, bridge);
-  assert.match(transport, /if \(fsr\) upPart->steps\(\)\.begin\(list\)/);
-  assert.ok(transport.indexOf('upPart->steps().begin(list)') < transport.indexOf('const auto blendedSurfaces ='));
+  maskOrder(header, bridge);
+  assert.match(transport, /if \(fsr\) upPart->begin\(list\)/);
+  assert.ok(transport.indexOf('upPart->begin(list)') < transport.indexOf('const auto blendedSurfaces ='));
   assert.ok(transport.indexOf('upPart->steps().composite(') < transport.indexOf('unsent.upscaleTicket = upPart->encode'));
-  assert.equal((body(bridge, 'void prepare(').match(/next->create\(/g) ?? []).length, 1);
+  assert.match(body(bridge, 'void prepare('), /^\s*view\.prepare\(render, output, snapshot\);\s*view\.progress\(budget\);\s*$/);
+  assert.equal((body(part, 'void progress(').match(/gpu\.request\(/g) ?? []).length, 1);
   assert.match(read('passes/upscale.hpp'), /Image\{"Upscale reactive\/transparency mask", rhi::Format::rg8, true, false, true\}/);
 });
 
 test('mask ordering rejects late clears and incorrect native states', () => {
-  assert.throws(() => maskOrder(steps, bridge.replace('own[mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute)', 'own[mask].Get(), pixel, compute)')), /wrong state/);
-  assert.throws(() => maskOrder(steps, bridge.replace('const Ticket ticket{fsr.record', 'list.ClearRenderTargetView(); const Ticket ticket{fsr.record')));
-  assert.throws(() => maskOrder(steps.replace('UpscaleImages::REST, D3D12_RESOURCE_STATE_RENDER_TARGET);', 'UpscaleImages::KEPT, D3D12_RESOURCE_STATE_RENDER_TARGET);'), bridge));
+  assert.throws(() => maskOrder(header, bridge.replace('transition(list, mask, D3D12_RESOURCE_STATE_RENDER_TARGET, readable);', 'transition(list, mask, pixel, readable);')), /wrong state/);
+  assert.throws(() => maskOrder(header, bridge.replace('const Ticket ticket{view.encode', 'list.ClearRenderTargetView(); const Ticket ticket{view.encode')));
+  assert.throws(() => maskOrder(header.replace('UpscaleLoans::REST, D3D12_RESOURCE_STATE_RENDER_TARGET);', 'D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);'), bridge));
 });
 
 test('snapshot and comparison restore camera attachments and have no allocation while recording', () => {
   // Every step borrows from the state where the scene leaves its pictures, and the shared pass gives them back.
-  const record = steps.slice(steps.indexOf('void record('), steps.indexOf('EffectContext& effects;'));
-  assert.match(steps, /void record\([^)]*D3D12_RESOURCE_STATES rest = D3D12_RESOURCE_STATE_RENDER_TARGET/);
-  for (const [name, source, rest] of [['colour', 'scene.color', 'rest'], ['motion', 'scene.motion', 'rest'], ['before', 'own(Picture::before)', 'UpscaleImages::KEPT']])
-    assert.ok(record.includes(`case R::${name}: return lent({${source}}, ${rest}, use);`), name);
+  const record = body(part, 'const auto lend = [&](Resource one');
+  for (const [name, source] of [['colour', 'one, scene.colour'], ['motion', 'one, scene.motion'], ['before', 'own(Picture::before)']])
+    assert.ok(record.includes(`case Resource::${name}: return at.lent(${source}, use);`), name);
+  // begin() and encode() say how the first two rest.
+  assert.match(steps, /case colour:\s*case motion: return lent\(from, scene, use\);/);
   const run = body(read('passes/upscale.hpp'), 'void run(');
   const borrowed = run.indexOf('recorder.borrow('), returned = run.indexOf('recorder.give(');
   assert.ok(borrowed > 0 && borrowed < run.indexOf('work(kernel') && run.indexOf('work(kernel') < returned, 'a step works while it holds its pictures');
-  for (const text of [record, ...['void begin(', 'void snapshot(', 'void composite(', 'void coverage('].map(name => body(steps, name))])
+  for (const text of [record, body(header, 'void begin('), ...['void begin(', 'void snapshot(', 'void composite(', 'void coverage('].map(name => body(part, name))])
     assert.doesNotMatch(text, noAlloc);
-  assert.match(steps, /if \(kept && !compares\)\s*continue;/);
-  assert.match(body(bridge, 'void prepare('), /next->create\(\*context->gpu\.Get\(\), compositeSnapshot, UpscaleImages::names\(\),/);
-  assert.match(bridge, /memory\(render, output, UpscaleFormatTier::narrow, compositeSnapshot\)/);
+  assert.match(body(part, 'void each('), /if \(compares \|\| Picture\(i\) != Picture::before\)/);
+  assert.match(body(part, 'void progress('), /around\.at\.cost\(shared\.fsr\.tier\(\), asked\.render, asked\.output, asked\.compares\)/);
+  assert.match(body(part, 'void progress('), /gpu\.request\(wanted\(asked\.render, asked\.output, asked\.compares\), \{\}\)/);
   const policy = readFileSync(new URL('../upscaling/policy.cpp', import.meta.url), 'utf8');
   assert.match(policy, /portableSupport\([^;]+input\.compositeSnapshot\)/);
   assert.match(policy, /fresh = [^;]*snapshot != input\.compositeSnapshot;/);
@@ -83,8 +89,8 @@ test('only optional blended camera variants write a third attachment and keep op
   assert.match(native, /case pr::Blend::most:[^}]*?D3D12_BLEND_OP_MAX;/);
   const draws = body(transport, 'const auto blendedSurfaces =');
   assert.match(draws, /front\("Transparent", fsr \? rhi::Place::masks : rhi::Place::camera\);/);
-  assert.match(transport, /case masks: made\.colours\[made\.count\+\+\]\.view = upPart->steps\(\)\.maskView\(\); break;/);
-  assert.equal((transport.match(/upPart->steps\(\)\.maskView\(\)/g) ?? []).length, 1);
+  assert.match(transport, /case masks: made\.colours\[made\.count\+\+\]\.view = upPart->maskView\(\); break;/);
+  assert.equal((transport.match(/upPart->maskView\(\)/g) ?? []).length, 1);
   assert.match(transport, /detail::viewConstants\([^;]*\.fsr = fsr\b/);
   assert.match(body(read('passes/view-constants.hpp'), 'if (view.fsr)'), /frame\.spare\[0\]\.y = 1/);
 });

@@ -59,13 +59,20 @@ struct Pictures {
     [[nodiscard]] typename Gpu::Image& operator[](Picture one) { return all[unsigned(one)]; }
     [[nodiscard]] const typename Gpu::Image& operator[](Picture one) const { return all[unsigned(one)]; }
 };
-// In the order of Picture, without the second one where nothing is compared.
+// In their order, without the second one where nothing is compared.
+void each(bool compares, auto&& work) {
+    for (unsigned i = 0; i < unsigned(Picture::count); ++i)
+        if (compares || Picture(i) != Picture::before)
+            work(Picture(i));
+}
 [[nodiscard]] inline std::vector<rhi::ImageDesc> wanted(Extent render, Extent output, bool compares) {
     std::vector<rhi::ImageDesc> made;
-    for (const auto& image : images)
-        if (const auto size = image.shown ? output : render; compares || &image != &images[unsigned(Picture::before)])
-            made.push_back({.size = {size.width, size.height}, .format = image.format, .label = image.label, .drawn = image.drawn && !image.stored,
-                            .either = image.drawn && image.stored});
+    each(compares, [&](Picture one) {
+        const auto& image = images[unsigned(one)];
+        const auto size = image.shown ? output : render;
+        made.push_back({.size = {size.width, size.height}, .format = image.format, .label = image.label, .drawn = image.drawn && !image.stored,
+                        .either = image.drawn && image.stored});
+    });
     return made;
 }
 
@@ -109,9 +116,13 @@ class Around {
     [[nodiscard]] const Scene<Gpu>& lights() const { return scene; }
     [[nodiscard]] bool compares() const { return pictures && pictures->compares && lit(); }
     [[nodiscard]] const typename Gpu::Image& own(Picture one) const {
-        if (!pictures || (one == Picture::before && !pictures->compares))
-            throw std::logic_error("This view has no image for that step of the upscaling");
-        return (*pictures)[one];
+        if (const auto* const found = picture(one))
+            return *found;
+        throw std::logic_error("This view has no image for that step of the upscaling");
+    }
+    // The same one, or nothing while no upscaler draws. The result is sharp light, with the depth of the surface in alpha.
+    [[nodiscard]] const typename Gpu::Image* picture(Picture one) const {
+        return pictures && (one != Picture::before || pictures->compares) ? &(*pictures)[one] : nullptr;
     }
 
     // Before the scene, with a target that clears. From here to finish() in the order of a frame.
@@ -340,9 +351,6 @@ class Upscaler {
         around.discarded();
     }
     [[nodiscard]] std::uint64_t pending() const { return histories.pending(); }
-    // The sharp light, with the depth of the surface in alpha. Nothing before the first size is there.
-    [[nodiscard]] const typename Gpu::Image* picture(Picture one) const { return now ? &now->pictures[one] : nullptr; }
-    [[nodiscard]] const typename Gpu::Image* result() const { return picture(Picture::result); }
 
   private:
     struct Size {
@@ -398,7 +406,7 @@ class Upscaler {
     }
     void retire() {
         around.release();
-        each(now->size, [&](Picture one) { gpu.retire(std::move(now->pictures[one])); });
+        each(now->size.compares, [&](Picture one) { gpu.retire(std::move(now->pictures[one])); });
         leaving.push_back({now->bytes, around.at.leaves()});
         now.reset();
     }
@@ -410,14 +418,9 @@ class Upscaler {
         auto& pictures = now->pictures;
         pictures.render = next->size.render, pictures.output = next->size.output, pictures.compares = next->size.compares;
         auto from = next->memory.images.begin();
-        each(next->size, [&](Picture one) { pictures[one] = std::move(*from++); });
+        each(next->size.compares, [&](Picture one) { pictures[one] = std::move(*from++); });
         next.reset();
         around.draw(&pictures);
-    }
-    static void each(const Size& of, auto&& work) {
-        for (unsigned i = 0; i < unsigned(Picture::count); ++i)
-            if (Picture(i) != Picture::before || of.compares)
-                work(Picture(i));
     }
 
     Gpu& gpu;

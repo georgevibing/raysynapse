@@ -201,7 +201,7 @@ class UpscaleBridge final : public UpscalePart {
   private:
     [[nodiscard]] const EffectContext::Image& picture(Picture one) const {
         static const EffectContext::Image none;
-        const auto* const found = view->picture(one);
+        const auto* const found = view->around.picture(one);
         return found ? *found : none;
     }
 };

@@ -36,11 +36,11 @@ function rainWeb(text) {
 }
 function rainNative(text) {
   assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
-  assert.match(text, /mx::feedback\(mx::resolve\(fsr, spatial\),[^]*?return upPart->steps\(\)\.result\(\);/);
-  const before = 'transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);';
+  assert.match(text, /mx::feedback\(mx::resolve\(fsr, spatial\),[^]*?return upPart->result\(\);/);
+  const before = 'transition(list, feedback, READABLE, READ);';
   const call = text.match(/falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*\{\.view = linearTarget\},/)?.[0];
   assert.ok(call, 'drops read the result and draw into the linear picture');
-  const after = 'transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);';
+  const after = 'transition(list, feedback, READ, READABLE);';
   // One pair for all readers of the result. A second pair inside it would name a wrong state.
   assert.equal(text.split(before).length, 2);
   assert.equal(text.split(after).length, 2);
@@ -50,7 +50,7 @@ function rainNative(text) {
 test('rain consumes the sharp RGB/depth result before output mapping on both backends', () => {
   rainWeb(web); rainNative(native);
   assert.throws(() => rainWeb(web.replace('std::pair{upPart->resultView()', 'std::pair{images.history[images.write].view')));
-  const leave = 'transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);';
+  const leave = 'transition(list, feedback, READ, READABLE);';
   assert.throws(() => rainNative(native.replace(leave, '')));
   assert.throws(() => rainNative(native.replace('falling.drops(', `${leave} falling.drops(`)));
 });

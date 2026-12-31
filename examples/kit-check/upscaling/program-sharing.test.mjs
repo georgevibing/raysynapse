@@ -81,17 +81,15 @@ test('the shared part of a view takes programs that it does not make', () => {
 });
 
 test('d3d12: views get their own images and one shared set of programs', () => {
-  const source = clean(read('d3d12', 'upscale-part.cpp')), steps = clean(read('d3d12', 'upscale/steps.hpp'));
+  const source = clean(read('d3d12', 'upscale-part.cpp'));
   const programs = body(source, 'class Shared final'), view = body(source, 'class Bridge final');
-  assert.match(programs, /const UpscalePrograms around;/);
-  assert.match(body(steps, 'struct UpscalePrograms'), /all\.add\(gpu, some\);/);
-  assert.doesNotMatch(body(steps, 'class UpscaleSteps'), /programs?\.(?:all\.)?add\(|gpu\.(?:kernel|screen)\(/);
-  assert.match(view, /around\(shared->effects, shared->around, shared->photometric\)/);
+  assert.match(programs, /UpscalePrograms made;/);
+  assert.match(programs, /made\.around\.add\(owner, some\);/);
+  assert.match(view, /up::Upscaler<EffectContext, UpscaleLoans> view;/);
+  assert.match(view, /view\(shared->effects, shared->made, UpscaleLoans\{[^}]*\}, shared->photometric\)/);
   assert.doesNotMatch(view, /\b(?:build|signature)\s*\(/);
   assert.doesNotMatch(programs, /Descriptors|tryCreate|tryBuffer/);
   assert.match(view, /std::shared_ptr<const Shared> shared;/);
-  assert.match(view, /fsr31::View<EffectContext> fsr;/);
-  assert.match(view, /fsr\.prepare\(shared->effects, shared->fsr,/);
   assert.match(clean(read('d3d12', 'transport.cpp')), /if \(!p\.upscaleShared\)\s*p\.upscaleShared = d3d12::makeUpscale\(/);
 });
 

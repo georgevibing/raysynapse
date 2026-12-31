@@ -220,12 +220,10 @@ test('Direct3D 12 creates FSR and bridge programs at Pipeline construction, neve
   assert.match(body(sharedTransport, 'void Pipeline::initializeUpscale('), /planUpscale\(UINT32_MAX/);
   assert.match(body(transport, 'upscaling::Choice Pipeline::prepareUpscale('), /p\.upscaleShared = d3d12::makeUpscale\(/);
   const shared = body(part, 'Shared(Context& gpu');
-  assert.match(shared, /if \(runs\([^;]*\)\) fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
-  assert.match(part, /const UpscalePrograms around;/);
-  assert.match(part, /photometric\(exposed\), around\(owner, directory\)/);
-  const around = body(clean(read('engine/device/d3d12/upscale/steps.hpp')), 'struct UpscalePrograms');
-  assert.match(around, /add\(\{up::finishes\}\);[\s\S]*add\(\{up::masks, up::gas, up::clouds\}\);/);
-  assert.doesNotMatch(body(part, 'void prepare('), /\b(?:build|kernel|fsr\.create|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
+  assert.match(shared, /if \(!made\.refused\) made\.fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
+  assert.match(part, /UpscalePrograms made;/);
+  assert.match(shared, /add\(made\.lost, \{up::finishes\}\);[\s\S]*add\(made\.steps, \{up::masks, up::gas, up::clouds\}\)/);
+  assert.doesNotMatch(body(part, 'class Bridge final') + body(clean(read('engine/device/passes/upscale-view.hpp')), 'class Upscaler {'), /\b(?:build|kernel|fsr\.create|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
 });
 
 // Quality to Performance while FSR draws: the accepted size keeps its histories and inputs until the

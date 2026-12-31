@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../upscaling/fsr31.hpp"
 #include "upscale/steps.hpp"
 #include "upscale/vendor.hpp"
 
@@ -12,21 +11,31 @@ class UpscalePart {
   public:
     using Extent = upscaling::Extent;
     struct Ticket { std::uint64_t value = 0; };
-    using Inputs = UpscaleInputs;
-    struct Status {
-        enum class State { empty, preparing, ready, failed } state = State::empty;
-        bool spatialReady = false;
+    using Picture = passes::upscale::Picture;
+    using Inputs = passes::upscale::Scene<EffectContext>;
+    struct Status : passes::bridge::Status {
         UpscaleActive provider = UpscaleActive::off;
-        Extent render{}, output{};
-        UpscaleReason reason = UpscaleReason::none;
-        std::string detail;
-        std::uint64_t bytes = 0;
     };
     virtual ~UpscalePart() = default;
     virtual void prepareSpatial(const Inputs&) = 0;
     virtual void prepare(Extent, Extent, std::uint64_t budgetBytes, bool compositeSnapshot = false) = 0;
     // What the frame records around the scene, for the upscaler that draws. The spatial filter goes through spatial() below.
     [[nodiscard]] virtual UpscaleSteps& steps() = 0;
+    // Once before the scene, which draws into its colour, its motion and the mask until the upscaler reads them.
+    void begin(List& list) {
+        static constexpr glm::vec4 nothing{};
+        auto& around = steps();
+        transition(list, *around.own(Picture::mask).resource.Get(), UpscaleLoans::REST, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        around.at.scene = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        around.begin(list, {.view = maskView(), .background = &nothing});
+    }
+    // Nothing while no upscaler draws. The transport keeps the motion of mirrors there until the upscaler replaces it.
+    [[nodiscard]] ID3D12Resource* result() {
+        const auto* const found = steps().picture(Picture::result);
+        return found ? found->resource.Get() : nullptr;
+    }
+    [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE resultView() { return steps().at.target(Picture::result).view; }
+    [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE maskView() { return steps().at.target(Picture::mask).view; }
     virtual void prepareVendor(upscale::vendor::Adapter&, const upscale::vendor::Settings&, std::uint64_t, bool = false) {}
     virtual const upscale::vendor::Selection* vendorSelection() const noexcept { return nullptr; }
     virtual bool vendorActive() const noexcept { return false; }
@@ -67,7 +76,6 @@ class UpscaleShared {
     // A cached preparation refusal still creates a view with the same reason
     // and an independent spatial fallback when its programs are available.
     [[nodiscard]] virtual std::unique_ptr<UpscalePart> makeView() const = 0;
-    // Of the steps around every upscaler.
     [[nodiscard]] virtual const UpscalePrograms& programs() const = 0;
 };
 inline std::shared_ptr<const UpscaleShared> (*makeUpscale)(Context&, EffectContext&, const std::filesystem::path&, bool photometric) = nullptr;

@@ -923,7 +923,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (!surface(set, HISTORY0, offscreen))
             for (const auto& view : upscales)
                 if (view.inputColor.Get() == surface(set, HDR, offscreen).Get() && view.part) {
-                    sharp = view.part->steps().result();
+                    sharp = view.part->result();
                     break;
                 }
         for (UINT i = 0; i < 2; ++i) {
@@ -1953,7 +1953,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             return mx::feedback(mx::resolve(fsr, spatial),
                                 [&] { return surface(*raster, HISTORY0 + historyWrite, offscreen).Get(); },
                                 [&] { return surface(*raster, HDR, offscreen).Get(); },
-                                [&] { return upPart->steps().result(); });
+                                [&] { return upPart->result(); });
         };
         if (defocused)
             focus.prepare(*effectContext, outputSlot, {viewWidth, viewHeight});
@@ -2105,7 +2105,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto cameraInputs = [&] {
             return mx::Inputs{reinterpret_cast<std::uintptr_t>(&depth), sceneImage(HDR), sceneImage(MOTION),
                               {sceneImage(HISTORY0 + 1 - historyWrite), sceneImage(HISTORY0 + historyWrite)},
-                              fsr ? reinterpret_cast<std::uintptr_t>(upPart->steps().result()) : 0};
+                              fsr ? reinterpret_cast<std::uintptr_t>(upPart->result()) : 0};
         };
         const auto depthDesc = contact ? depth.GetDesc() : D3D12_RESOURCE_DESC{};
         const auto contactCapacity = contact ? lightBuffer.bytes() : 0;
@@ -2192,7 +2192,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (effectContext)
             effectContext->open();
         PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
-        if (fsr) upPart->steps().begin(list);
+        if (fsr) upPart->begin(list);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
         if (pictures)
@@ -2509,7 +2509,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                         made.colours[made.count++] = {apart.cpu(i++), image->resource.Get(), READABLE, true};
                     }
                     break;
-                case masks: made.colours[made.count++].view = upPart->steps().maskView(); break;
+                case masks: made.colours[made.count++].view = upPart->maskView(); break;
                 default: break;
                 }
                 turnCamera(true);
@@ -2796,7 +2796,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     const auto lent = [](const Resource& image) { return EffectContext::Lent{{image}, READ, READ | compute}; };
                     ReflectionPass::Loans loans{
                         lent(surface(*raster, HDR, offscreen)), lent(surface(*raster, MOTION, offscreen)),
-                        fsr ? EffectContext::Lent{{upPart->steps().result()}, compute, compute} : lent(surface(*raster, HISTORY0 + 1 - historyWrite, offscreen))};
+                        fsr ? EffectContext::Lent{{upPart->result()}, READ | compute, READ | compute} : lent(surface(*raster, HISTORY0 + 1 - historyWrite, offscreen))};
                     if (mirrorActive)
                         loans.mirror = {{{kept.radiance}, compute, compute}, {{kept.motion}, DRAWING, compute}, reflectedCamera, {}};
                     EffectContext::Recorder recorder(list, *effectContext);
@@ -2954,18 +2954,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 };
                 const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
                 // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
-                const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0;
                 const auto currentCopy = [&] {
                     return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
                                        reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
                 };
-                const auto copyScene = [&](tx::Version version, bool distance) {
+                const auto copyScene = [&](tx::Version, bool distance) {
                     constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
                     sceneView.close();
-                    if (sharpMotion && version == tx::Version::opaque)
-                        transition(list, *upPart->steps().result(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
                     auto* const travel = reflecting && lobeProgram >= 0
-                                             ? (fsr ? upPart->steps().result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
+                                             ? (fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
                                              : nullptr;
                     const rhi::Extent size{viewWidth, viewHeight};
                     const tx::Pyramid chain(colour->picture.size, size, colour->picture.levels, travel ? size : rhi::Extent{});
@@ -2974,8 +2971,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                                                   .motion = {{surface(*raster, MOTION, offscreen)}, DRAWN, READ},
                                                   .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
                     if (travel) {
-                        lent.travel = {{travel}, READ, DRAWN};
-                        lent.beside.view = fsr ? upPart->steps().resultView() : rtv(HISTORY0 + historyWrite);
+                        lent.travel = {{travel}, fsr ? READABLE : READ, DRAWN};
+                        lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
                     }
                     EffectContext::Recorder recorder(list, *effectContext);
                     sceneCopy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
@@ -3013,8 +3010,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     [&] {
                         if (copies.first && copies.blendedDistance != measured)
                             measure(copies.blendedDistance);
-                        if (sharpMotion)
-                            transition(list, *upPart->steps().result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                     });
                 sceneView.close();
                 if (measured)
@@ -3151,9 +3146,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
                     packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
                 unsent.upscaleTicket = upPart->encode(list, c, resolveFrame, resolved[0], linear, exposure);
-                // The bridge keeps its result in compute-read state between frames. Existing
+                // The result rests readable for every stage between frames. Existing
                 // depth consumers below enter and leave pixel-read state.
-                transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
+                transition(list, feedback, READABLE, READ);
             } else if (delivery.resolve == mx::Resolve::spatial) {
                 upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveFrame, resolved[0], linear, exposure);
             } else if (po::resolve(bool(field), effects.resolve.enabled) == po::Resolve::stock) {
@@ -3269,7 +3264,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     LastPass::Frame{.device = context.gpu.Get(), .queue = context.queue.Get(), .list = &list}));
             });
         if (fsr)
-            transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            transition(list, feedback, READ, READABLE);
         transition(list, target, DRAWING, idle);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::FRAME_END);
@@ -3529,8 +3524,13 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             const bool single = !off && p.raster->profile.sceneSamples == 1;
             const bool replaced = view.part && (single ? view.inputColor.Get() != color.Get() || view.inputReflection.Get() != reflection.Get() : bool(view.inputColor));
             if (replaced) {
+                Part::Inputs scene;
+                if (single) {
+                    const auto made = depth->GetDesc();
+                    scene = {{color}, {motion}, d3d12::EffectContext::depth(*depth.Get()), {reflection}, {UINT(made.Width), made.Height}};
+                }
                 releaseUpscaleInputs();
-                view.part->prepareSpatial(single ? Part::Inputs{color, motion, depth, reflection} : Part::Inputs{});
+                view.part->prepareSpatial(scene);
                 view.inputColor = single ? color : d3d12::Resource{};
                 view.inputReflection = single ? reflection : d3d12::Resource{};
             }
@@ -3564,7 +3564,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
 
         // Once per attachment generation, after every reader of the old descriptors has finished.
         void prepareEffects() {
-            if (p.profile.screenReflections && view.reflectionHistory != view.part->steps().result()) {
+            if (p.profile.screenReflections && view.reflectionHistory != view.part->result()) {
                 // The trace holds the picture that it read. Retain it until every reader has finished.
                 if (!p.context.finished(p.viewFence(slot))) {
                     status.state = Status::State::preparing;
@@ -3576,7 +3576,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                         p.postViews(*p.raster, p.heap);
                         if (p.sets && p.sets->budget.active()) p.postViews(*p.raster, p.sets->budget.active()->heap);
                     }
-                    view.reflectionHistory = view.part->steps().result();
+                    view.reflectionHistory = view.part->result();
                 }
             }
             if (status.state == Status::State::ready && p.atmosphere) {

@@ -37,21 +37,20 @@ test('one cloud pass serves every upscaler and allocates nothing while recording
   for (const name of ['bool take(', 'bool drift(', 'void run('])
     assert.doesNotMatch(body(shared, name), noAlloc);
   for (const name of ['bool take(', 'bool clouds('])
-    assert.doesNotMatch(body(steps, name), noAlloc);
+    assert.doesNotMatch(body(viewPart, name), noAlloc);
   // A program marks with the larger value, so clouds never take away what something else has marked.
   assert.match(shared, /Step\{Program::clouds, "upscale-cloud-mask", [^}]*rhi::Blend::most\}/);
   // The constants of the comparison belong to a view that compares, and there they are made between frames.
   assert.match(body(shared, 'void create('), /if \(compares && !placed\) \{\s*constants = gpu\.block\(/);
   assert.match(body(shared, 'void release()'), /if \(std::exchange\(placed, false\)\)\s*gpu\.retire\(std::move\(constants\)\);/);
-  for (const [name, source] of [['d3d12', nativeBridge], ['vendors', vendorBridge], ['webgpu', webBridge], ['vulkan', vulkanBridge], ['steps', steps]])
+  for (const [name, source] of [['d3d12', nativeBridge], ['vendors', vendorBridge], ['webgpu', webBridge], ['vulkan', vulkanBridge], ['steps', steps], ['shared part', viewPart]])
     assert.doesNotMatch(source, /cloudConstants\(|upscale-cloud-(?:mask|picture)/, `${name} compares clouds by itself`);
   // NVIDIA takes one mask as a hint. It keeps no picture, and clouds do not stop it.
   const prepVendor = body(vendorBridge, 'void prepareVendor(');
   assert.match(prepVendor, /const bool wantSnapshot = amd && compositeSnapshot;/);
-  assert.match(prepVendor, /next->create\(\*context\.gpu\.Get\(\), wantSnapshot,/);
-  assert.match(prepVendor, /around->use\(inputs, next\.get\(\), nvidia\);/);
-  assert.match(body(steps, 'bool take('), /return hinted \|\| view\.take\(of, compares\(\)\);/);
-  assert.match(body(steps, 'bool clouds('), /if \(!hinted\)/);
+  assert.match(prepVendor, /passes::upscale::wanted\(pictures\.render, pictures\.output, wantSnapshot\)/);
+  assert.match(prepVendor, /around->use\(inputs, &pictures, nvidia\);/);
+  assert.match(body(viewPart, 'bool take('), /return view\.take\(hinted \? CloudInputs\{\} : of, compares\(\)\);/);
 });
 
 test('all bridges treat inactive clouds as ready and commit previous state only on submit', () => {
@@ -72,13 +71,15 @@ test('all bridges treat inactive clouds as ready and commit previous state only 
   forwards('shared', upscaler(viewPart));
   for (const call of ['submitted', 'discarded', 'cut'])
     assert.match(body(steps(viewPart), `void ${call}()`), new RegExp(`^\\s*view\\.${call}\\(\\);\\s*$`), `steps ${call}`);
-  for (const one of [['d3d12-fsr', nativeBridge], ['d3d12-vendor', vendorBridge]])
-    forwards(...one);
-  hands('webgpu', webBridge);
+  forwards('d3d12-vendor', vendorBridge);
+  for (const one of [['d3d12-fsr', nativeBridge], ['webgpu', webBridge]])
+    hands(...one);
   for (const call of ['submitted', 'discarded', 'cut'])
     assert.throws(() => forwards('shared', upscaler(viewPart).replaceAll(`around.${call}();`, '')), { message: /^shared / });
-  for (const call of ['submitted(ticket.value)', 'discarded(ticket.value)', 'reset()'])
+  for (const call of ['submitted(ticket.value)', 'discarded(ticket.value)', 'reset()']) {
     assert.throws(() => hands('webgpu', webBridge.replaceAll(`view->${call};`, '')), { message: /^webgpu / });
+    assert.throws(() => hands('d3d12-fsr', nativeBridge.replaceAll(`view.${call};`, '')), { message: /^d3d12-fsr / });
+  }
   assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /\.submitted\(\);/);
   assert.match(body(vulkanBridge, 'void UpscalePart::reset('), /\.cut\(\);/);
   assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?around->discarded\(\);/);

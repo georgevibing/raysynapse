@@ -331,6 +331,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   const partHeader = readFileSync(join(root, 'engine/device/d3d12/upscale-part.hpp'), 'utf8');
   const vendorPart = readFileSync(join(root, 'engine/device/d3d12/upscale/vendor-part.cpp'), 'utf8');
   const steps = readFileSync(join(root, 'engine/device/d3d12/upscale/steps.hpp'), 'utf8');
+  const viewPart = readFileSync(join(root, 'engine/device/passes/upscale-view.hpp'), 'utf8');
   const transport = readFileSync(join(root, 'engine/device/d3d12/transport.cpp'), 'utf8');
   const contextHeader = readFileSync(join(root, 'engine/device/d3d12/context.hpp'), 'utf8');
   const contextSource = readFileSync(join(root, 'engine/device/d3d12/context.cpp'), 'utf8');
@@ -355,15 +356,16 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
 
   // Exposure t4 binding, AMD-only reflection/composite snapshot & R8 split,
   // non-stalling exposure init, post-encode submission, and UINT root counts.
-  assert.match(steps, /case R::exposure: return \{exposure, common, common\};/);
-  assert.match(steps, /if \(linear && !exposure\.resource\)\s*throw/);
-  assert.match(vendorPart, /next->create\(\*context\.gpu\.Get\(\), wantSnapshot,\s*\{"Vendor composed color", "Vendor composite snapshot", "Vendor RGB and physical depth", "Vendor packed masks"\}, texture\);/);
-  assert.match(vendorPart, /if \(amd\) \{[^}]*stored\(next->reactive, next->render, DXGI_FORMAT_R8_UNORM[^}]*stored\(next->composition, next->render, DXGI_FORMAT_R8_UNORM[^}]*\} else[^;]*stored\(next->biasHint, next->render, DXGI_FORMAT_R8_UNORM/);
+  assert.match(viewPart, /case Resource::exposure: return at\.lent\(one, exposure, use\);/);
+  assert.match(steps, /default: return \{from, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON\};/);
+  assert.match(viewPart, /if \(linear && exposure == Source\{\}\)\s*throw/);
+  assert.match(vendorPart, /names\{"Vendor composed color", "Vendor composite snapshot", "Vendor RGB and physical depth", "Vendor packed masks"\};\s*const auto wanted = passes::upscale::wanted\(pictures\.render, pictures\.output, wantSnapshot\);\s*passes::upscale::each\(wantSnapshot,[^;]*\{\s*texture\(pictures\[which\]\.resource, EffectContext::described\(\*one\+\+\), readable, names\[unsigned\(which\)\]\);/);
+  assert.match(vendorPart, /if \(amd\) \{[^}]*stored\(next->reactive, pictures\.render, DXGI_FORMAT_R8_UNORM[^}]*stored\(next->composition, pictures\.render, DXGI_FORMAT_R8_UNORM[^}]*\} else[^;]*stored\(next->biasHint, pictures\.render, DXGI_FORMAT_R8_UNORM/);
   // The steps are those of the vendor only while it draws. NVIDIA's mask is a hint, so it keeps no picture and marks no clouds.
   assert.match(vendorPart, /UpscaleSteps& steps\(\) override \{ return vendorActive\(\) \? \*around : portable->steps\(\); \}/);
-  assert.match(vendorPart, /around->use\(inputs, next\.get\(\), nvidia\);/);
-  assert.match(steps, /bool take\(const CloudInputs& of\) \{ return hinted \|\| view\.take\(of, compares\(\)\); \}/);
-  assert.match(steps, /void reflections\([^)]*\) \{\s*if \(compares\(\)\)/);
+  assert.match(vendorPart, /around->use\(inputs, &pictures, nvidia\);/);
+  assert.match(viewPart, /bool take\(const CloudInputs& of\) \{ return view\.take\(hinted \? CloudInputs\{\} : of, compares\(\)\); \}/);
+  assert.match(viewPart, /void reflections\([^)]*\) \{\s*if \(compares\(\)\)/);
   assert.doesNotMatch(vendorPart, /context\.wait\(initFlight\.serial\)/,
     'prepareVendor must rely on direct-queue ordering and wait only on failure');
   assert.match(vendorPart, /pending\.serial = initFlight\.serial;/);
@@ -375,7 +377,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   const resetAt = vendorPart.indexOf('scene.Reset(&sceneAllocator');
   assert(encodeAt > 0 && encodeAt < submitSceneAt && submitSceneAt < submitVendorAt && submitVendorAt < resetAt,
     'vendor-part.cpp must encode before submitting scene, then vendor list, then resetting display list');
-  assert.match(vendorPart, /transition\(\*flight\.list\.Get\(\),\s*\*result\.Get\(\),\s*writable,\s*compute\)/);
+  assert.match(vendorPart, /transition\(\*flight\.list\.Get\(\),\s*\*result\.Get\(\),\s*writable,\s*readable\)/);
   assert.match(vendorPart, /if \(releasing && context\.finished\(releaseSerial\)\)/);
 
   // Transport error latch, per-provider refusal, unified reflection+foreground prep, no removed flags.
@@ -388,7 +390,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.equal((transport.match(/prepareEffects\(\);/g) ?? []).length, 1);
   assert.equal((transport.match(/answer = finish\(unfinished\);|return finish\("Waiting /g) ?? []).length, 2,
     'prepareEffects must be shared by both vendor and built-in FSR paths without duplication');
-  assert.equal((transport.match(/view\.reflectionHistory != view\.part->steps\(\)\.result\(\)/g) ?? []).length, 1,
+  assert.equal((transport.match(/view\.reflectionHistory != view\.part->result\(\)/g) ?? []).length, 1,
     'reflection history rebinding must exist in one shared block');
   assert.equal((transport.match(/p\.sky\.createAtmosphere\(/g) ?? []).length, 1,
     'the atmosphere behind an upscaled camera must be made inside the shared prepareEffects block');

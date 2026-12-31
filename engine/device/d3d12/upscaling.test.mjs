@@ -11,6 +11,7 @@ const header = read('upscaling/fsr31.hpp');
 const callbacks = read('shaders/upscaling/fsr31-callbacks.slang');
 const graph = read('passes/fsr31.hpp');
 const bridge = read('d3d12/upscale-part.cpp');
+const part = read('passes/upscale-view.hpp');
 const clean = (text) => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
 const tables = new Map([...header.matchAll(/Binding\s+(\w+)\[\]\s*\{([^]*?)\};/g)].map(([, name, body]) =>
@@ -96,44 +97,47 @@ function body(source, signature) {
   assert.fail(`Unclosed ${signature}`);
 }
 
-function sharedPrograms(graphSource, bridgeSource) {
+function sharedPrograms(graphSource, bridgeSource, partSource) {
   const graphView = body(graphSource, 'class View');
-  const bridgeView = body(bridgeSource, 'class Bridge final');
-  const prepareCall = /\b(?:build|signature|kernel|runs)\s*\(|\bfsr\.create\s*\(|\bShader\b|is_regular_file/;
+  const bridgeView = body(bridgeSource, 'class Bridge final'), view = body(partSource, 'class Upscaler {');
+  const prepareCall = /\b(?:build|signature|kernel|unfit|screen)\s*\(|\bfsr\.create\s*\(|\bShader\b|is_regular_file/;
+  assert.doesNotMatch(view, prepareCall, 'the shared part of a view must borrow prepared programs');
   assert.doesNotMatch(graphView, prepareCall, 'a graph view must borrow prepared programs');
   assert.doesNotMatch(bridgeView, prepareCall, 'a bridge view must borrow prepared programs');
   assert.match(graphView, /const auto& kernel = programs\[step\.pass\];/);
   assert.match(bridgeView, /std::shared_ptr<const Shared> shared/);
-  assert.match(bridgeView, /fsr\.prepare\(shared->effects, shared->fsr, render, output\)/);
-  assert.match(bridgeView, /fsr\.record\(shared->effects, recorder, shared->fsr,/);
+  assert.match(bridgeView, /view\(shared->effects, shared->made, /);
+  assert.match(view, /const Shared<Gpu>& shared;/);
+  assert.match(view, /histories\.prepare\(gpu, shared\.fsr, asked\.render, asked\.output\)/);
+  assert.match(view, /histories\.record\(gpu, recorder, shared\.fsr,/);
   assert.match(body(graphSource, 'class Programs'), /kernels\[unsigned\(info\.pass\)\] = gpu\.kernel\(/);
-  assert.match(body(bridgeSource, 'class Shared final'), /if \(runs\(\*gpu\.gpu\.Get\(\), directory\)\) fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
+  assert.match(body(bridgeSource, 'class Shared final'), /made\.refused = unfit\(\*gpu\.gpu\.Get\(\), directory\);\s*if \(!made\.refused\) made\.fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
   assert.match(body(bridgeSource, 'std::unique_ptr<UpscalePart> Shared::makeView('), /std::make_unique<Bridge>\(shared_from_this\(\)\)/);
 }
 test('all views borrow one immutable bridge and graph program set', () => {
-  sharedPrograms(graph, bridge);
-  assert.match(body(bridge, 'class Bridge final'), /failure\(shared->failure\), detail\(shared->detail\)/);
-  assert.match(body(bridge, 'void prepare('), /if \(fatal \|\| portableUnavailable \|\| !bound\) return;/);
-  const movedCompile = bridge.replace('if (fsr.prepare(shared->effects, shared->fsr,',
-    'own.kernel(desc); if (fsr.prepare(shared->effects, shared->fsr,');
-  assert.throws(() => sharedPrograms(graph, movedCompile), /a bridge view must borrow prepared programs/);
+  sharedPrograms(graph, bridge, part);
+  // A refusal of the programs is that of each view, and it asks for no memory.
+  assert.match(body(part, 'const Refusal& refusal()'), /return shared\.lost \? shared\.lost : shared\.refused \? shared\.refused : refused;/);
+  assert.match(body(part, 'void progress('), /^\s*settle\(\);\s*if \(asked == Size\{\} \|\| refusal\(\) \|\| !shared\.sharpens \|\| !spatial\(\)[^;]*\)\s*return;/);
+  assert.throws(() => sharedPrograms(graph, bridge.replace('view.progress(budget);', 'own.kernel(desc); view.progress(budget);'), part), /a bridge view must borrow prepared programs/);
+  assert.throws(() => sharedPrograms(graph, bridge, part.replace('histories.prepare(gpu, shared.fsr, asked.render', 'gpu.kernel(desc); histories.prepare(gpu, shared.fsr, asked.render')), /the shared part of a view must borrow/);
 });
 
 test('idle release and unchanged spatial inputs return before retirement or allocation', () => {
-  const spatial = body(bridge, 'void prepareSpatial(');
-  const release = body(bridge, 'void release(');
-  assert.match(spatial, /if \(fatal \|\| \(same && \(bound \|\| empty\)\)\) return;/);
-  assert.match(release, /if \(!images && !requestedRender.width && !requestedOutput.width &&[^]*?\) return;/);
-  const work = /\b(?:collect|release|make_unique|make_shared)\s*\(|retired\.push_back|\.create\s*\(/;
-  assert.doesNotMatch(spatial.slice(0, spatial.indexOf('return;')), work);
-  assert.doesNotMatch(release.slice(0, release.indexOf('return;')), work);
-  assert.doesNotMatch(release, /spatialHeap\s*=|inputs\s*=|std::move\(inputs\)|std::move\(spatialHeap\)/);
+  assert.match(body(bridge, 'void prepareSpatial('), /^\s*view\.use\(scene\);\s*$/);
+  assert.match(body(bridge, 'void release('), /^\s*view\.release\(\);\s*$/);
+  const upscaler = part.slice(part.indexOf('class Upscaler {'));
+  assert.match(body(upscaler, 'void use('), /^\s*if \(scene == around\.lights\(\)\)\s*return;/, 'the same scene starts again');
+  // Without a size there is nothing to retire, and the scene stays for the spatial filter.
+  assert.match(body(upscaler, 'void release()'), /^\s*leave\(\);\s*asked = \{\}, refused = \{\};\s*$/);
+  assert.match(body(upscaler, 'void leave()'), /^\s*next\.reset\(\);\s*histories\.release\(gpu\);\s*if \(now\)\s*retire\(\);\s*$/);
   assert.match(body(graph, 'void release(Gpu& gpu)'), /next\.reset\(\);\s*leave\(gpu\);/);
   assert.match(body(graph, 'void leave(Gpu& gpu)'), /^\s*if \(now\) \{[^]*\}\s*recording\.retire\(\);\s*$/);
 });
 
 test('native recording creates no resources, buffers, descriptors or programs', () => {
-  for (const [source, signature] of [[graph, 'std::uint64_t record('], [bridge, 'Ticket encode('], [bridge, 'void spatial(']]) {
+  for (const [source, signature] of [[graph, 'std::uint64_t record('], [bridge, 'Ticket encode('], [bridge, 'void spatial('],
+    [part.slice(part.indexOf('class Upscaler {')), 'std::uint64_t encode('], [part, 'const auto lend = [&](Resource one']]) {
     assert.doesNotMatch(body(source, signature), /\bgpu\.(?:image|buffer|block|request|kernel|tables)\s*\(|\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared)\s*\(|\.create\s*\(/);
   }
   const encode = body(graph, 'std::uint64_t record(');
@@ -146,9 +150,11 @@ test('native recording creates no resources, buffers, descriptors or programs', 
   assert.match(body(effects, 'Source write(Block& block'), /block\.place = current \* block\.stride;/);
   const waits = transport.indexOf('context.wait(slot.serial)'), begins = transport.indexOf('effectContext->begin(flightIndex)');
   assert.ok(waits > 0 && waits < begins, 'a flight is written only after its last reader');
-  assert.match(body(bridge, 'void submitted('), /if \(!fsr\.submitted\(ticket\.value\)\) throw/);
-  const discarded = body(bridge, 'void discarded(');
-  assert.match(discarded, /if \(!fsr\.discarded\(ticket\.value\)\) throw/);
+  assert.match(body(bridge, 'void submitted('), /^\s*view\.submitted\(ticket\.value\);\s*$/);
+  assert.match(body(bridge, 'void discarded('), /^\s*view\.discarded\(ticket\.value\);\s*$/);
+  assert.match(body(part, 'void submitted(std::uint64_t ticket)'), /if \(!histories\.submitted\(ticket\)\)\s*throw/);
+  const discarded = body(part, 'void discarded(std::uint64_t ticket)');
+  assert.match(discarded, /if \(!histories\.discarded\(ticket\)\)\s*throw/);
   assert.doesNotMatch(discarded, /submitted\(/);
   const recorder = clean(read('passes/reconstruction.hpp'));
   const dispatch = body(recorder, 'std::uint64_t encode(');
@@ -160,11 +166,12 @@ test('native recording creates no resources, buffers, descriptors or programs', 
 
 test('spatial fallback samples borrowed scene inputs independently of FSR allocation', () => {
   const spatial = body(bridge, 'void spatial(');
-  assert.match(spatial, /if \(!bound \|\| fatal\) throw/);
-  assert.match(spatial, /around\.spatial\(list, render, output, frame, target, linear, exposure\)/);
-  assert.doesNotMatch(spatial, /images|fsr\./);
+  assert.match(spatial, /view\.around\.spatial\(list, frame, render, output, \{\.view = target\}, linear, exposure\);/);
+  assert.match(body(part, 'void spatial('), /if \(!lit\(\)\)\s*throw/);
+  assert.match(part, /bool spatial\(\) const \{ return shared\.ready && !shared\.lost && around\.lit\(\); \}/);
+  assert.doesNotMatch(spatial + body(part, 'void spatial('), /picture|histories|fsr\./);
   // It reads the picture of the scene where a finish reads the result, so it needs none of those images.
-  assert.match(body(read('d3d12/upscale/steps.hpp'), 'void spatial('), /passes::bridge::prepare\(render, output, false, photometric\)/);
+  assert.match(body(part, 'void spatial('), /bridge::prepare\(render, output, false, photometric\)/);
   assert.match(read('passes/upscale.hpp'), /read\.of == Resource::result && !area->fromFsr \? sources\[1\]/);
   const source = read('shaders/upscaling/upscale-bridge.slang');
   assert.match(source, /color\.rgb\s*\/=\s*frame\.reserved\[1\]\.w/);

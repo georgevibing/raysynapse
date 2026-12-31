@@ -21,6 +21,7 @@ namespace {
 constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto writable = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+constexpr auto readable = UpscaleLoans::REST; // The pictures of the view.
 struct Constants {
     std::array<unsigned, 2> render, output;
     std::array<float, 2> depth{}, jitter{};
@@ -38,7 +39,7 @@ class Programs {
     Reason failure = Reason::none;
     std::string detail;
     Programs(Context& gpu, const std::filesystem::path& directory, std::shared_ptr<const UpscaleShared> shared)
-        : context(gpu), around(std::move(shared)), failure(around->programs().failure), detail(around->programs().detail) {
+        : context(gpu), around(std::move(shared)), failure(around->programs().steps.reason), detail(around->programs().steps.detail) {
         if (failure != Reason::none) return;
         try {
             const auto shader = [&](const char* name) {
@@ -92,7 +93,9 @@ class Part final : public UpscalePart {
     std::string diagnostic;
     bool releasing = false, spatialReady = false, snapshotActive = false;
     UpscaleActive attempted = UpscaleActive::off;
-    struct Images : UpscaleImages {
+    struct Images {
+        UpscaleLoans::Pictures pictures;
+        std::uint64_t bytes = 0;
         Resource reactive, composition, biasHint, exposure;
         // A preallocated holder can retain every bridge dependency if a wait
         // fails while the device is still live. The error path allocates nothing.
@@ -155,8 +158,7 @@ class Part final : public UpscalePart {
         if (adapter) try { adapter->release(view); } catch (...) {}
     }
     void prepareSpatial(const Inputs& in) override {
-        if (inputs.color.Get() != in.color.Get() || inputs.motion.Get() != in.motion.Get() ||
-            inputs.depth.Get() != in.depth.Get() || inputs.reflection.Get() != in.reflection.Get()) {
+        if (!(inputs == in)) {
             if (adapter || images || releasing) { context.wait(context.latest()); release(); collect(); }
             inputs = in;
         }
@@ -220,31 +222,35 @@ class Part final : public UpscalePart {
             pending.resources = std::make_unique<Images>();
             auto& next = pending.resources;
             next->retainedInputs = inputs; next->retainedPrograms = programs;
-            next->render = {render.width, render.height}; next->output = {requested.output.width, requested.output.height};
-            const auto texture = [&](Resource& target, Extent size, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES rest, std::string_view name) {
-                const auto desc = imageDesc(size.width, size.height, format, flags);
+            auto& pictures = next->pictures;
+            pictures.render = {render.width, render.height}; pictures.output = {requested.output.width, requested.output.height};
+            pictures.compares = wantSnapshot;
+            const auto texture = [&](Resource& target, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES rest, std::string_view name) {
                 const auto amount = context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
                 if (amount > budget - retiring - estimate - next->bytes) throw std::length_error("Vendor bridge exceeds view budget");
-                D3D12_CLEAR_VALUE clear{}; clear.Format = format;
+                D3D12_CLEAR_VALUE clear{}; clear.Format = desc.Format;
                 target = context.tryCreate(desc, rest, D3D12_HEAP_TYPE_DEFAULT, std::wstring(name.begin(), name.end()),
-                    flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET ? &clear : nullptr);
+                    desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET ? &clear : nullptr);
                 if (!target) throw std::bad_alloc();
                 next->bytes += amount;
             };
             const auto stored = [&](Resource& target, Extent size, DXGI_FORMAT format, std::string_view name) {
-                texture(target, size, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, compute, name);
+                texture(target, imageDesc(size.width, size.height, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), compute, name);
             };
             // Blended camera pipelines bind the output-sized RG8 attachment alongside HDR and motion. The snapshot and the
             // constants for clouds exist only while AMD's signed program draws.
-            next->create(*context.gpu.Get(), wantSnapshot,
-                         {"Vendor composed color", "Vendor composite snapshot", "Vendor RGB and physical depth", "Vendor packed masks"}, texture);
-            around->use(inputs, next.get(), nvidia);
+            static constexpr std::array names{"Vendor composed color", "Vendor composite snapshot", "Vendor RGB and physical depth", "Vendor packed masks"};
+            const auto wanted = passes::upscale::wanted(pictures.render, pictures.output, wantSnapshot);
+            passes::upscale::each(wantSnapshot, [&, one = wanted.begin()](Picture which) mutable {
+                texture(pictures[which].resource, EffectContext::described(*one++), readable, names[unsigned(which)]);
+            });
+            around->use(inputs, &pictures, nvidia);
             stored(next->exposure, {1, 1}, DXGI_FORMAT_R32_FLOAT, "Vendor unit exposure");
             if (amd) { // Separate render-sized R8 planes.
-                stored(next->reactive, next->render, DXGI_FORMAT_R8_UNORM, "Vendor reactive mask");
-                stored(next->composition, next->render, DXGI_FORMAT_R8_UNORM, "Vendor composition mask");
+                stored(next->reactive, pictures.render, DXGI_FORMAT_R8_UNORM, "Vendor reactive mask");
+                stored(next->composition, pictures.render, DXGI_FORMAT_R8_UNORM, "Vendor composition mask");
             } else // DLSS consumes a single render-sized R8 bias-current-color plane from the packed masks.
-                stored(next->biasHint, next->render, DXGI_FORMAT_R8_UNORM, "Vendor DLSS bias hint");
+                stored(next->biasHint, pictures.render, DXGI_FORMAT_R8_UNORM, "Vendor DLSS bias hint");
             next->heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 5);
             const auto srv = [&](ID3D12Resource* resource, UINT index, DXGI_FORMAT format) {
                 D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
@@ -255,8 +261,8 @@ class Part final : public UpscalePart {
             const auto uav = [&](const Resource& resource, UINT index) {
                 context.gpu->CreateUnorderedAccessView(resource.Get(), nullptr, nullptr, next->heap.cpu(index));
             };
-            srv(inputs.depth.Get(), 0, DXGI_FORMAT_R32_FLOAT);
-            srv((*next)[Images::Picture::mask].Get(), 1, DXGI_FORMAT_R8G8_UNORM);
+            srv(inputs.depth.resource.Get(), 0, DXGI_FORMAT_R32_FLOAT);
+            srv(pictures[Picture::mask].resource.Get(), 1, DXGI_FORMAT_R8G8_UNORM);
             uav(amd ? next->reactive : next->biasHint, 2);
             uav(amd ? next->composition : next->biasHint, 3);
             uav(next->exposure, 4);
@@ -326,12 +332,14 @@ class Part final : public UpscalePart {
         const auto split = passes::bridge::split(selection.provider, bool(images->reactive),
                                                   bool(images->composition), bool(images->biasHint));
         const bool amd = split == passes::bridge::Split::reactiveAndComposition;
-        auto& owned = *images;
-        const auto &color = owned[Images::Picture::composed], &result = owned[Images::Picture::result], &packed = owned[Images::Picture::mask];
+        const auto& owned = images->pictures;
+        const auto &color = owned[Picture::composed].resource, &result = owned[Picture::result].resource, &packed = owned[Picture::mask].resource;
+        const auto &motion = inputs.motion.resource, &depth = inputs.depth.resource;
         const auto grid = passes::bridge::groups(owned.render);
         const auto read = amd ? compute : pixel;
-        around->compose(scene, constants, pixel);
-        transition(scene, *packed.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
+        around->at.scene = pixel;
+        around->compose(scene, constants);
+        transition(scene, *packed.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, readable);
         {
             const TimedPass pass(scene, "Upscale split masks");
             if (amd) {
@@ -358,13 +366,13 @@ class Part final : public UpscalePart {
         auto& flight = images->flights[index]; context.wait(flight.serial);
         check(flight.allocator->Reset(), "Reset vendor allocator");
         check(flight.list->Reset(flight.allocator.Get(), nullptr), "Open vendor commands");
-        transition(*flight.list.Get(), *color.Get(), compute, read);
-        transition(*flight.list.Get(), *inputs.motion.Get(), pixel, read);
-        transition(*flight.list.Get(), *inputs.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, read);
+        transition(*flight.list.Get(), *color.Get(), readable, read);
+        transition(*flight.list.Get(), *motion.Get(), pixel, read);
+        transition(*flight.list.Get(), *depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, read);
         transition(*flight.list.Get(), *images->exposure.Get(), compute, read);
         if (!amd) transition(*flight.list.Get(), *images->biasHint.Get(), compute, read);
-        transition(*flight.list.Get(), *result.Get(), compute, writable);
-        frame.images = {color.Get(), inputs.depth.Get(), inputs.motion.Get(), images->exposure.Get(),
+        transition(*flight.list.Get(), *result.Get(), readable, writable);
+        frame.images = {color.Get(), depth.Get(), motion.Get(), images->exposure.Get(),
                         result.Get(), images->reactive.Get(), images->composition.Get(), images->biasHint.Get()};
         frame.render = selection.render;
         const auto beforeBytes = adapter->bytes();
@@ -389,12 +397,12 @@ class Part final : public UpscalePart {
             }
             return false;
         }
-        transition(*flight.list.Get(), *color.Get(), read, compute);
-        transition(*flight.list.Get(), *inputs.motion.Get(), read, pixel);
-        transition(*flight.list.Get(), *inputs.depth.Get(), read, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        transition(*flight.list.Get(), *color.Get(), read, readable);
+        transition(*flight.list.Get(), *motion.Get(), read, pixel);
+        transition(*flight.list.Get(), *depth.Get(), read, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         transition(*flight.list.Get(), *images->exposure.Get(), read, compute);
         if (!amd) transition(*flight.list.Get(), *images->biasHint.Get(), read, compute);
-        transition(*flight.list.Get(), *result.Get(), writable, compute);
+        transition(*flight.list.Get(), *result.Get(), writable, readable);
         // Submit ordered lists only once vendor encoding succeeded.
         bool submittedScene = false;
         try {
@@ -436,9 +444,9 @@ class Part final : public UpscalePart {
     Ticket encode(List& list, upscaling::fsr31::Constants constants, const EffectContext::Source& frame,
                   D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) override {
         if (!vendorActive()) return portable->encode(list, constants, frame, target, linear, exposure);
-        auto& result = *(*images)[Images::Picture::result].Get();
-        transition(list, *inputs.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, pixel);
-        transition(list, result, compute, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto &result = *images->pictures[Picture::result].resource.Get(), &depth = *inputs.depth.resource.Get();
+        transition(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, pixel);
+        transition(list, result, readable, D3D12_RESOURCE_STATE_RENDER_TARGET);
         const Constants c{{selection.render.width, selection.render.height}, {settings.output.width, settings.output.height},
                           {constants.deviceToViewDepth[0], constants.deviceToViewDepth[1]}, constants.jitter,
                           unsigned(constants.invertedDepth), {}};
@@ -449,12 +457,13 @@ class Part final : public UpscalePart {
         list.SetGraphicsRootSignature(programs->depthRoot.Get()); list.SetPipelineState(programs->depth.Get());
         list.SetGraphicsRoot32BitConstants(0, UINT(sizeof(c) / 4), &c, 0);
         list.SetGraphicsRootDescriptorTable(1, images->heap.gpu(0));
-        const auto depthTarget = images->target(Images::Picture::result);
+        const auto depthTarget = around->at.target(Picture::result).view;
         list.OMSetRenderTargets(1, &depthTarget, FALSE, nullptr); list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
-        transition(list, result, D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
-        transition(list, *inputs.depth.Get(), pixel, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        around->finish(list, frame, target, linear, exposure, pixel);
+        transition(list, result, D3D12_RESOURCE_STATE_RENDER_TARGET, readable);
+        transition(list, depth, pixel, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        around->at.scene = pixel;
+        around->finish(list, frame, {.view = target}, linear, exposure);
         return {};
     }
     void spatial(List& list, Extent render, Extent output, const EffectContext::Source& frame,
@@ -484,7 +493,7 @@ class Shared final : public UpscaleShared {
     Shared(std::shared_ptr<const UpscaleShared> portable, Context& context, EffectContext& owner, const std::filesystem::path& directory, bool exposed)
         : native(std::make_shared<Programs>(context, directory, std::move(portable))), effects(owner), photometric(exposed) {}
     std::unique_ptr<UpscalePart> makeView() const override {
-        return std::make_unique<Part>(native->around->makeView(), native, std::make_unique<UpscaleSteps>(effects, programs(), photometric));
+        return std::make_unique<Part>(native->around->makeView(), native, std::make_unique<UpscaleSteps>(effects, programs().around, UpscaleLoans{&native->context, &effects}, photometric));
     }
     const UpscalePrograms& programs() const override { return native->around->programs(); }
 };
