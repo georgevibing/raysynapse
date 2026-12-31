@@ -258,6 +258,8 @@ Windows denied an allocation at the 448 MiB private commit cap and the software 
 
 Both providers draw to a window. Only DLSS attaches a swap-chain proxy, so using the proxy to detect a window sent AMD to the offscreen capture API. The check now reads each window before presentation on a ninth frame, after the three steady frames. Both pictures were nonblank. Neither provider allocated a GPU resource during the steady frames or reported a debug-layer error. Private commit peaked at 859.85 MiB.
 
+On an RTX 4090 the scene had the 448 MiB of the other scenes until 31 December 2026. With both effects providers and the debug layer, eleven complete runs of two states peaked between 411.5 and 461.9 MiB. The peak falls into the first frame, while the driver compiles. The descriptor heap of the shared effects takes 36 MiB of the process there, 12 more since it grew from 131,072 to 196,608 places. Without the debug layer the process holds about 2 MiB more. The scene now has 512 MiB on the card: the highest run and the 50 MiB by which runs vary. A run that reaches it has a cause to look for.
+
 ## Measurements still needed
 
 These are gaps, not zeros or passing results. Keep their `TODO-MEASURE` markers until the named comparison is complete.

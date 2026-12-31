@@ -405,10 +405,12 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.match(displaySource, /Display::~Display\(\)\s*\{[^}]*->stopVendors\(\)/);
   assert.match(transport, /if \(!bytes && !live\) continue;/);
 
-  // The higher private commit guard is only for the software effects fixture.
-  assert.match(refusals, /Bounds bounds\(software && scene=="vendor-effects"\)/);
+  // The scene with both effects providers has a private commit guard of its own, and a higher one on the software adapter.
+  assert.match(refusals, /Bounds bounds\(scene=="vendor-effects", software\)/);
   assert.match(refusals, /defaultPrivateLimit = 448 \* mib/);
-  assert.match(refusals, /privateLimit\(softwareEffects \? effectsPrivateLimit : defaultPrivateLimit\)/);
+  assert.match(refusals, /privateLimit\(!effects \? defaultPrivateLimit : software \? softwareEffectsPrivateLimit : effectsPrivateLimit\)/);
+  assert.match(refusals, /\beffectsPrivateLimit = 512 \* mib/);
+  assert.match(refusals, /softwareEffectsPrivateLimit = 896 \* mib/);
   assert.match(refusals, /nativeLimit = 512 \* mib, combinedLimit = 960 \* mib/);
   assert.match(refusals, /memory\.bytes <= nativeLimit && fixture\.trace\.memoryPeak <= combinedLimit/);
   // Both effects fixtures use a window, even when no swap-chain proxy attaches.
