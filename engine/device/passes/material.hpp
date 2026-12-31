@@ -2,7 +2,6 @@
 #pragma once
 
 #include "transparency.hpp"
-#include "visibility.hpp"
 #include <optional>
 
 namespace engine::gpu::passes::material {
@@ -46,23 +45,6 @@ struct Front {
         parts.split(opaque, receivers);
         return {!stored, stored || always || detail::depthPays(parts.behind, draws, size.x, size.y, detail::SURFACE_PAYS)};
     }
-};
-
-// What the capture for reflections draws into: the view of a mirror, and the surfaces in front of the camera.
-enum class Target : std::uint8_t { mirror, front };
-// How it draws a list of them.
-enum class Capture : std::uint8_t {
-    mirrored, // Lit, and cut at the plane of the mirror.
-    whole,    // Each draw writes its own depth.
-    lean,     // The same, by a program that ends before the light where there is one.
-    behind,   // Such a program too. The depth of the list is there.
-};
-struct CaptureOptions {
-    bool points;         // Light points will stand on the depth of the camera.
-    bool split = false;  // There are programs for depth alone. See Front.
-    bool always = false; // See Front::prepare.
-    bool covers = false; // separateDepth() holds, so the camera may go on with the depth of the capture.
-    bool joined = false; // The surfaces in front have their place beside the mirrored view, in one pass and with depth of their own.
 };
 
 // The solid part of the camera's picture and what stands behind it, in one pass and in this order on every API.
@@ -147,70 +129,6 @@ class Surfaces {
     // prevent the reflection surface depth from covering this camera.
     [[nodiscard]] bool covers(bool eligible, Draws all, Draws ordinary, Draws panes) const {
         return eligible && panes.empty() && all.size() == ordinary.size() && !detail::anySeeing(all, scene, seeing);
-    }
-
-    // The step that a trace for reflections starts from. `ordinary` are the opaque draws without thin pieces. The adapter
-    // opens a target and calls back with its commands:
-    //   open(target, emit, keeps)  one pass around `emit`. keeps() tells whether its depth has to stay for the camera
-    //   enter(to, target)          the constants and the size of what follows
-    //   depth(to, ids, ahead)      see scene::depth()
-    //   draw(to, ids, how)
-    //   sky(to)                    behind the mirrored view
-    // Returns what the camera depth holds afterwards, or `none` where the capture left it alone.
-    template<class Packet, class Open, class Enter, class Depth, class Draw, class Sky>
-    [[nodiscard]] mixed::Producer capture(const Packet& packet, Draws ordinary, std::span<const render::Draw> triangles,
-                                          detail::ReceiverDraws& parts, visibility::Rounds& rounds, const CaptureOptions& has,
-                                          Open&& open, Enter&& enter, Depth&& depth, Draw&& draw, Sky&& sky) const {
-        const bool mirrored = packet.mirror.index != UINT32_MAX, some = packet.captureFront();
-        // Nothing hides or stands for a draw in the mirror, which has a list of its own.
-        const auto mirror = [&](auto& to) {
-            enter(to, Target::mirror);
-            rounds.leave();
-            draw(to, Draws(packet.mirrorDraws), Capture::mirrored);
-            rounds.camera();
-            sky(to);
-        };
-        // Glass writes depth here, so the trace starts at the front surface.
-        const auto front = [&](auto& to) {
-            if (!some)
-                return;
-            enter(to, Target::front);
-            if (has.split) {
-                const auto plan = Front::prepare(parts, packet.opaque, packet.receivers, triangles, scene.draws.size(),
-                                                 {packet.temporal.width, packet.temporal.height}, !has.joined && camera.hasDepth(),
-                                                 has.always, [&](auto& ahead) { depth(to, Draws(packet.opaque), &ahead); });
-                if (plan.fill) {
-                    depth(to, Draws(parts.depth), nullptr);
-                    if (plan.first)
-                        depth(to, Draws(parts.behind), nullptr);
-                }
-                draw(to, Draws(parts.whole), Capture::whole);
-                draw(to, Draws(parts.behind), plan.first ? Capture::behind : Capture::lean);
-            } else
-                draw(to, Draws(packet.opaque), Capture::whole);
-            draw(to, Draws(packet.panes), Capture::whole);
-        };
-        if (mirrored && has.joined) {
-            open(Target::mirror, [&](auto& to) { mirror(to), front(to); }, [] { return false; });
-            return mixed::Producer::none;
-        }
-        if (mirrored)
-            open(Target::mirror, mirror, [] { return false; });
-        // The camera pass starts with the same depth, unless a blended surface or a thin one adds to it. Where nothing
-        // draws, the depth that was there stays.
-        std::optional<bool> covered; // It looks through all draws, and only where someone asks.
-        const auto keeps = [&] {
-            if (!some)
-                return camera.hasDepth();
-            if (!covered)
-                covered = covers(has.covers, packet.opaque, ordinary, packet.panes);
-            return *covered;
-        };
-        open(Target::front, front, keeps);
-        if (!some)
-            return mixed::Producer::none;
-        // A light point needs the depth of its surface alone, which a whole draw does not leave.
-        return (!has.points || parts.whole.empty()) && keeps() ? mixed::Producer::reflection : mixed::Producer::partial;
     }
 
   private:

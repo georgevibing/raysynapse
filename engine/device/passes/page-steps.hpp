@@ -3,6 +3,7 @@
 
 #include "pages.hpp"
 #include "scene-view.hpp"
+#include "visibility.hpp"
 
 // The steps that draw what casts a shadow into the layers of the shadow pages, and the marks that are drawn alike.
 namespace engine::gpu::passes::scene {
