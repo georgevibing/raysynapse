@@ -180,13 +180,46 @@ class EffectContext {
                 // Every buffer is back in the common state when its list ends.
                 const bool common = change.buffer && (change.from == rhi::State::none || change.to == change.from) &&
                                     change.from != rhi::State::write;
-                const auto from = common ? D3D12_RESOURCE_STATE_COMMON : native(change.from), to = native(change.to);
+                // Its bytes can be copied wherever they can be read.
+                const auto state = [&](rhi::State at) {
+                    return change.buffer && at != rhi::State::write ? READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE : native(at);
+                };
+                const auto from = common ? D3D12_RESOURCE_STATE_COMMON : state(change.from), to = state(change.to);
                 if (change.level == rhi::everyLevel || from == to)
                     move(resource, from, to);
                 else
-                    for (UINT layer = 0; layer < change.image->layers; ++layer)
-                        move(resource, from, to, change.level + layer * change.image->levels);
+                    move(*change.image, change.level, from, to);
             }
+            flush();
+        }
+        void copy(const Image& from, const Image& to, const rhi::Copy& box) {
+            constexpr auto source = D3D12_RESOURCE_STATE_COPY_SOURCE, target = D3D12_RESOURCE_STATE_COPY_DEST;
+            move(from, 0, READABLE, source);
+            move(to, box.level, READABLE, target);
+            flush();
+            // Each layer is a picture of its own here, and the slices of a volume are one.
+            const bool layers = from.layers > 1 || to.layers > 1;
+            for (UINT i = 0; i < (layers ? box.depth : 1); ++i) {
+                const UINT first = box.from.z + i, into = box.to.z + i;
+                const D3D12_TEXTURE_COPY_LOCATION in{from.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {.SubresourceIndex = from.layers > 1 ? first * from.levels : 0}};
+                const D3D12_TEXTURE_COPY_LOCATION out{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                                      {.SubresourceIndex = box.level + (to.layers > 1 ? into * to.levels : 0)}};
+                const UINT front = from.layers > 1 ? 0 : first;
+                const D3D12_BOX texels{box.from.x, box.from.y, front, box.from.x + box.size.width, box.from.y + box.size.height, front + (layers ? 1 : box.depth)};
+                list.CopyTextureRegion(&out, box.to.x, box.to.y, to.layers > 1 ? 0 : into, &in, &texels);
+            }
+            move(from, 0, source, READABLE);
+            move(to, box.level, target, READABLE);
+            flush();
+        }
+        void copy(const Source& from, const Image& to, const rhi::Copy& box) {
+            move(to, box.level, READABLE, D3D12_RESOURCE_STATE_COPY_DEST);
+            flush();
+            D3D12_TEXTURE_COPY_LOCATION in{from.resource.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+            in.PlacedFootprint = {from.offset, {to.resource->GetDesc().Format, box.size.width, box.size.height, box.depth, UINT(rhi::Copy::row(box.size.width, box.texel))}};
+            const D3D12_TEXTURE_COPY_LOCATION out{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {.SubresourceIndex = box.level}};
+            list.CopyTextureRegion(&out, box.to.x, box.to.y, box.to.z, &in, nullptr);
+            move(to, box.level, D3D12_RESOURCE_STATE_COPY_DEST, READABLE);
             flush();
         }
         void borrow(std::span<const Lent* const> loans) {
@@ -295,6 +328,10 @@ class EffectContext {
                     draws ? list.SetGraphicsRootUnorderedAccessView(parameter, *address) : list.SetComputeRootUnorderedAccessView(parameter, *address);
                 ++parameter, ++address;
             }
+        }
+        void move(const Image& image, UINT level, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
+            for (UINT layer = 0; layer < image.layers; ++layer)
+                move(*image.resource.Get(), from, to, level + layer * image.levels);
         }
         // Only a resource that programs write stays in its state here. It orders their writes.
         void move(ID3D12Resource& resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to,
@@ -437,7 +474,7 @@ class EffectContext {
     }
     void retire(Buffer&& old) { retired.emplace_back(std::move(old), context.latest()); }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
-        Block made{.stride = (desc.bytes + 255) & ~UINT64(255)};
+        Block made{.stride = (desc.bytes + 511) & ~UINT64(511)}; // Rows of texels start at such a step.
         made.upload = context.buffer(flights * made.stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(desc.label));
         return made;
     }

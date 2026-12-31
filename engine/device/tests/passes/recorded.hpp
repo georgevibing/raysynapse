@@ -28,6 +28,8 @@ struct Recorded {
         std::vector<Part> parts{1};
         bool drawn = false;   // By draws. Otherwise programs store into it.
         bool zeroed = false;  // `zero` may fill it.
+        bool copied = false;  // A copy may use it.
+        unsigned depth = 1;   // Layers or slices.
         rhi::Format format = rhi::Format::none;
         unsigned samples = 1;
         rhi::Shape shape = rhi::Shape::flat;
@@ -235,6 +237,26 @@ struct Recorded {
             item.write(true), item.used = world.frame;
             work.push_back({.kernel = "zero", .writes = {own.id}});
         }
+        void copy(const Image& from, const Image& to, const rhi::Copy& box) {
+            auto &in = world.items.at(from.id), &out = world.items.at(to.id);
+            world.require(from.id != to.id && in.copied && in.format == out.format, "A copy between images that do not fit");
+            covers(in, box.from, box, 0);
+            settled(in, 0);
+            into(out, box);
+            in.used = world.frame;
+            work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}});
+        }
+        void copy(const Source& from, const Image& to, const rhi::Copy& box) {
+            auto &in = world.items.at(from.id), &out = world.items.at(to.id);
+            const auto bytes = rhi::Copy::row(box.size.width, box.texel) * box.size.height * box.depth;
+            world.require(from.at % 512 == 0 && box.texel && box.texel == rhi::texelBytes(out.format), "Rows of another kind, or between two steps");
+            world.require(from.at + bytes <= (in.constants.empty() ? in.bytes : in.constants.size()) && bytes <= from.bytes, "A copy reads past its buffer");
+            world.require(out.shape != rhi::Shape::layers, "Rows go into a flat image or a volume");
+            settled(in, 0);
+            into(out, box);
+            in.used = world.frame;
+            work.push_back({.kernel = "fill", .reads = {from.id}, .writes = {to.id}});
+        }
         void end() {
             world.require(open && !marking, "A scope ended twice, or around marks that did not end");
             open = false;
@@ -328,6 +350,26 @@ struct Recorded {
         }
 
       private:
+        // What a copy uses rests, holds something and is not written by the work before it.
+        void settled(Item& item, unsigned level) const {
+            auto& part = item.parts.at(level);
+            world.require(!marking && item.alive && part.state == rhi::State::read && part.dirty.empty(), "A copy of what does not rest");
+            world.require(part.written, "A copy uses what nothing wrote");
+        }
+        void covers(const Item& item, const rhi::Copy::Place& at, const rhi::Copy& box, unsigned level) const {
+            world.require(level < item.parts.size() && box.size.width && box.size.height && box.depth, "An empty copy, or a level that is not there");
+            const auto half = [&](unsigned size) { return std::max(1u, size >> level); };
+            const auto depth = item.shape == rhi::Shape::volume ? half(item.depth) : item.depth;
+            const auto fits = [](unsigned first, unsigned count, unsigned room) { return first <= room && count <= room - first; };
+            world.require(fits(at.x, box.size.width, half(item.size.width)) && fits(at.y, box.size.height, half(item.size.height)) &&
+                              fits(at.z, box.depth, depth), "A copy reaches past its image");
+        }
+        void into(Item& item, const rhi::Copy& box) {
+            world.require(item.copied, "A copy between images that do not fit");
+            covers(item, box.to, box, box.level);
+            settled(item, box.level);
+            item.used = world.frame;
+        }
         void replace(int id, rhi::Extent size, unsigned samples, unsigned level) {
             auto& item = world.items.at(id);
             world.require(item.alive && item.drawn && item.samples == samples, "A draw needs a living image that was made for draws");
@@ -436,7 +478,7 @@ struct Recorded {
         world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
-        world->require(!desc.zeroed || !(marks || desc.drawn), "Only an image that programs store into starts as zeros");
+        world->require(!(desc.zeroed || desc.copied) || !(marks || desc.drawn), "Only an image that programs store into starts as zeros or is copied");
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
                            (desc.levels == 1 || !marks), "An image cannot have that many levels");
@@ -447,7 +489,7 @@ struct Recorded {
         Image made(make(texels * texelBytes(desc.format, desc.samples) * desc.samples), desc.size, world);
         auto& item = world->items.at(made.id);
         item.parts.resize(desc.levels);
-        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.shape = desc.shape, item.size = desc.size;
+        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
     // As an adapter without the smaller format.

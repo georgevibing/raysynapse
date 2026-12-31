@@ -116,6 +116,7 @@
   "engine/device/d3d12/effects.hpp": {
     "EffectContext::Marks::number": "OMSetStencilRef",
     "EffectContext::Recorder::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
+    "EffectContext::Recorder::copy": "CopyTextureRegion*2 GetDesc",
     "EffectContext::Recorder::dispatch": "Dispatch",
     "EffectContext::Recorder::draw": "CreateRenderTargetView DrawInstanced GetDesc IASetPrimitiveTopology OMSetRenderTargets",
     "EffectContext::Recorder::flush": "ResourceBarrier",
@@ -550,6 +551,7 @@
   },
   "engine/device/vulkan/effects.hpp": {
     "EffectContext::Marks::number": "vkCmdSetStencilReference",
+    "EffectContext::Recorder::copy": "vkCmdCopyBufferToImage vkCmdCopyImage",
     "EffectContext::Recorder::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass",
     "EffectContext::Recorder::flush": "vkCmdPipelineBarrier",
     "EffectContext::Recorder::marked": "vkCmdEndRenderPass",
@@ -924,6 +926,7 @@
     "EffectContext::Buffer::~Buffer": "Destroy",
     "EffectContext::Image::~Image": "Destroy",
     "EffectContext::Marks::number": "SetStencilReference",
+    "EffectContext::Recorder::copy": "CopyBufferToTexture CopyTextureToTexture",
     "EffectContext::Recorder::dispatch": "DispatchWorkgroups SetBindGroup SetPipeline",
     "EffectContext::Recorder::draw": "Draw End SetBindGroup SetPipeline",
     "EffectContext::Recorder::end": "End",

@@ -483,6 +483,59 @@ void zeros() {
         recorder.order(std::array{Change{.buffer = &counts, .from = State::none, .to = State::write}});
     }, "did not open");
 }
+// Maps grow with a copy of what they hold, a program fills the next level of the noise through a buffer, and the processor
+// sends a picture between its constants.
+void copies() {
+    using engine::gpu::rhi::Copy;
+    using engine::gpu::rhi::Shape;
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    using State = engine::gpu::rhi::State;
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    Recorded gpu;
+    constexpr auto byte4 = engine::gpu::rhi::Format::rgba8;
+    const auto image = [&](Shape shape, unsigned depth, unsigned levels = 1) {
+        return gpu.image({.size = {8, 8}, .format = byte4, .label = "Map", .levels = levels, .shape = shape, .depth = depth, .zeroed = true, .copied = true});
+    };
+    const auto small = image(Shape::layers, 2), large = image(Shape::layers, 5), noise = image(Shape::volume, 8, 2), flat = image(Shape::flat, 1);
+    const auto plain = gpu.image({.size = {8, 8}, .format = byte4, .label = "Plain", .zeroed = true});
+    constexpr std::array slots{Slot{.number = 0, .access = storageWrite}};
+    const auto make = gpu.kernel({"make", "cs", "Make", slots});
+    const auto rows = gpu.buffer({Copy::row(4, 4) * 4 * 4, "Rows"});
+    auto block = gpu.block({.bytes = 8192, .label = "Constants"});
+    auto tables = gpu.tables({1, slots});
+    gpu.fill(tables, 0, make, std::array{gpu.source(rows)});
+    check(Copy::row(4, 4) == 256 && Copy::row(65, 4) == 512, "rows start at steps of 256 bytes");
+    const std::vector<std::byte> list(512 + 256 * 8);
+    const auto constants = gpu.write(block, list, false);
+    Recorded::Recorder recorder(gpu);
+    refused("a copy of what nobody wrote", [&] { recorder.copy(small, large, {.size = {8, 8}, .depth = 2}); }, "what nothing wrote");
+    for (const auto* one : {&small, &large, &noise, &flat, &plain})
+        recorder.zero(*one);
+    recorder.begin("Copies");
+    recorder.copy(small, large, {.size = {8, 8}, .depth = 2, .to = {0, 0, 3}});
+    const auto turn = [&](State from, State to) { recorder.order(std::array{Change{.buffer = &rows, .from = from, .to = to}}); };
+    turn(State::none, State::write);
+    recorder.dispatch(make, tables, 0, {1, 1, 1});
+    const Copy next{.size = {4, 4}, .depth = 4, .level = 1, .texel = 4};
+    refused("rows that a program still writes", [&] { recorder.copy(gpu.source(rows), noise, next); }, "does not rest");
+    turn(State::write, State::read);
+    recorder.copy(gpu.source(rows), noise, next);
+    recorder.copy(gpu.part(constants, 512, 256 * 8), flat, {.size = {8, 8}, .texel = 4});
+    recorder.end();
+    recorder.done();
+    check(recorder.work.back().kernel == "fill" && recorder.work.back().writes == std::vector{flat.id}, "the copies keep their order");
+    refused("layers past the end", [&] { recorder.copy(small, large, {.size = {8, 8}, .depth = 2, .to = {0, 0, 4}}); }, "past its image");
+    refused("a box past the edge", [&] { recorder.copy(small, large, {.size = {8, 8}, .from = {1, 0, 0}}); }, "past its image");
+    refused("slices that a level lost", [&] { recorder.copy(gpu.source(rows), noise, {.size = {4, 4}, .depth = 4, .to = {0, 0, 1}, .level = 1, .texel = 4}); }, "past its image");
+    refused("an image that no copy may use", [&] { recorder.copy(flat, plain, {.size = {8, 8}}); }, "do not fit");
+    refused("an image into itself", [&] { recorder.copy(flat, flat, {.size = {8, 8}}); }, "do not fit");
+    refused("rows past the constants", [&] { recorder.copy(gpu.part(constants, 1024, 256 * 8), flat, {.size = {8, 8}, .texel = 4}); }, "past its buffer");
+    refused("rows between two steps", [&] { recorder.copy(gpu.part(constants, 256, 256 * 8), flat, {.size = {8, 8}, .texel = 4}); }, "between two steps");
+    refused("rows of other texels", [&] { recorder.copy(constants, flat, {.size = {8, 8}, .texel = 8}); }, "another kind");
+    refused("rows into layers", [&] { recorder.copy(constants, large, {.size = {8, 8}, .texel = 4}); }, "flat image or a volume");
+}
 } // namespace
 
 int main() {
@@ -498,6 +551,7 @@ int main() {
         ownShapes();
         levels();
         zeros();
+        copies();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

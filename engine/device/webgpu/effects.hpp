@@ -158,6 +158,24 @@ class EffectContext {
         }
         void zero(const Image&) {} // A browser clears what it makes.
         void zero(const Buffer&) {}
+        // A copy ends the pass, and the next dispatch opens another.
+        void copy(const Image& from, const Image& to, const gpu::rhi::Copy& box) {
+            end();
+            const wgpu::TexelCopyTextureInfo in{.texture = from.texture, .origin = {box.from.x, box.from.y, box.from.z}},
+                out{.texture = to.texture, .mipLevel = box.level, .origin = {box.to.x, box.to.y, box.to.z}};
+            const wgpu::Extent3D size{box.size.width, box.size.height, box.depth};
+            encoder.CopyTextureToTexture(&in, &out, &size);
+        }
+        void copy(const Source& from, const Image& to, const gpu::rhi::Copy& box) {
+            end();
+            const wgpu::TexelCopyBufferInfo in{.layout = {.offset = from.offset,
+                                                          .bytesPerRow = std::uint32_t(gpu::rhi::Copy::row(box.size.width, box.texel)),
+                                                          .rowsPerImage = box.size.height},
+                                               .buffer = from.buffer};
+            const wgpu::TexelCopyTextureInfo out{.texture = to.texture, .mipLevel = box.level, .origin = {box.to.x, box.to.y, box.to.z}};
+            const wgpu::Extent3D size{box.size.width, box.size.height, box.depth};
+            encoder.CopyBufferToTexture(&in, &out, &size);
+        }
         void begin(const char* name) { label = name; }
         // Dispatches see the writes of those before them.
         void order(std::span<const gpu::rhi::Change<EffectContext>>) {}
@@ -267,8 +285,9 @@ class EffectContext {
     [[nodiscard]] Image image(const gpu::rhi::ImageDesc& wanted) {
         const bool marks = wanted.format == gpu::rhi::Format::depthStencil;
         const auto written = marks || wanted.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::StorageBinding;
+        constexpr auto copies = wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
         const wgpu::TextureDescriptor desc{.label = wanted.label,
-                                           .usage = written | wgpu::TextureUsage::TextureBinding,
+                                           .usage = written | wgpu::TextureUsage::TextureBinding | (wanted.copied ? copies : wgpu::TextureUsage::None),
                                            .dimension = wanted.shape == gpu::rhi::Shape::volume ? wgpu::TextureDimension::e3D
                                                                                                 : wgpu::TextureDimension::e2D,
                                            .size = {wanted.size.width, wanted.size.height, wanted.depth},
@@ -343,7 +362,7 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Buffer buffer(const gpu::rhi::BufferDesc& desc) {
-        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, desc.bytes);
+        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst, desc.bytes);
     }
     [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {
         Request made{.answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later)};
@@ -362,7 +381,7 @@ class EffectContext {
     [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
         Block made;
         for (auto& turn : made.turns)
-            turn.buffer = make(desc.label, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, desc.bytes);
+            turn.buffer = make(desc.label, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst, desc.bytes);
         return made;
     }
     [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool patched) {

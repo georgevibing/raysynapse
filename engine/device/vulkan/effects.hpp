@@ -43,6 +43,7 @@ class EffectContext {
         };
         mutable std::array<Pair, 2> pairs;
         mutable unsigned oldest = 0;
+        bool volume = false;
     };
     using Buffer = vk::Buffer;
     struct Request {
@@ -148,6 +149,39 @@ class EffectContext {
                                               VK_QUEUE_FAMILY_IGNORED, buffer.buffer, 0, VK_WHOLE_SIZE};
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 1, &ready, 0, nullptr);
         }
+        void copy(const Image& from, const Image& to, const rhi::Copy& box) {
+            constexpr auto source = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            lend(from, 0, source, VK_ACCESS_TRANSFER_READ_BIT);
+            lend(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT);
+            ready();
+            VkImageCopy region{};
+            region.srcSubresource = layers(from, 0, box.from.z, box.depth);
+            region.srcOffset = offset(from, box.from);
+            region.dstSubresource = layers(to, box.level, box.to.z, box.depth);
+            region.dstOffset = offset(to, box.to);
+            region.extent = {box.size.width, box.size.height, to.volume ? box.depth : 1};
+            vkCmdCopyImage(cmd, from.image, source, to.image, target, 1, &region);
+            settle(from, 0, source, 0);
+            settle(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT);
+            flush();
+        }
+        void copy(const Source& from, const Image& to, const rhi::Copy& box) {
+            constexpr auto target = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            lend(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT);
+            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                                     VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, from.buffer, from.offset, from.bytes};
+            ready();
+            VkBufferImageCopy region{};
+            region.bufferOffset = from.offset;
+            region.bufferRowLength = std::uint32_t(rhi::Copy::row(box.size.width, box.texel) / box.texel);
+            region.bufferImageHeight = box.size.height;
+            region.imageSubresource = layers(to, box.level, box.to.z, box.depth);
+            region.imageOffset = offset(to, box.to);
+            region.imageExtent = {box.size.width, box.size.height, to.volume ? box.depth : 1};
+            vkCmdCopyBufferToImage(cmd, from.buffer, to.image, target, 1, &region);
+            settle(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT); // A later write to the buffer waits for the same barrier.
+            flush();
+        }
         void begin(const char*) {}
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
@@ -205,6 +239,28 @@ class EffectContext {
             vkCmdSetScissor(cmd, 0, 1, &pass.renderArea);
         }
         static constexpr auto reading = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        // For copies. An image goes from its rest to the copy and back.
+        [[nodiscard]] static VkImageSubresourceLayers layers(const Image& image, unsigned level, unsigned first, unsigned count) {
+            return {VK_IMAGE_ASPECT_COLOR_BIT, level, image.volume ? 0 : first, image.volume ? 1 : count};
+        }
+        [[nodiscard]] static VkOffset3D offset(const Image& image, const rhi::Copy::Place& at) {
+            return {std::int32_t(at.x), std::int32_t(at.y), image.volume ? std::int32_t(at.z) : 0};
+        }
+        void move(const Image& image, unsigned level, VkImageLayout from, VkImageLayout to, VkAccessFlags wrote, VkAccessFlags next) {
+            imageWork[images++] = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, wrote, next, from, to, VK_QUEUE_FAMILY_IGNORED,
+                                   VK_QUEUE_FAMILY_IGNORED, image.image, {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, VK_REMAINING_ARRAY_LAYERS}};
+        }
+        void lend(const Image& image, unsigned level, VkImageLayout to, VkAccessFlags use) {
+            move(image, level, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, to, 0, use);
+        }
+        void settle(const Image& image, unsigned level, VkImageLayout from, VkAccessFlags wrote) {
+            move(image, level, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, wrote, VK_ACCESS_SHADER_READ_BIT);
+            before = VK_PIPELINE_STAGE_TRANSFER_BIT, after = reading;
+        }
+        void ready() {
+            before = reading, after = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            flush();
+        }
         // What earlier work wrote has to be visible. What it read only has to be over.
         [[nodiscard]] static VkAccessFlags wrote(rhi::State from) {
             return from == rhi::State::write ? VkAccessFlags(VK_ACCESS_SHADER_WRITE_BIT) : 0;
@@ -302,9 +358,11 @@ class EffectContext {
         }
         const bool volume = desc.shape == rhi::Shape::volume;
         const VkImageUsageFlags written = (desc.drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT) |
-                                          (desc.zeroed ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0);
+                                          (desc.zeroed || desc.copied ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0) |
+                                          (desc.copied ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
         Image made{vk::Image(context, size, native(desc.format), written | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
                              desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
+        made.volume = volume;
         const auto part = [&](std::uint32_t first, std::uint32_t count) {
             VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             info.image = made.image;
@@ -382,7 +440,7 @@ class EffectContext {
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
-        return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                       Buffer::Placement::local);
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
@@ -404,9 +462,9 @@ class EffectContext {
     }
     void retire(Buffer&& old) { retired.emplace_back(std::move(old), context.submittedSerial()); }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
-        const auto step = (std::max)(VkDeviceSize(1), context.properties.limits.minUniformBufferOffsetAlignment);
+        const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // Rows of texels fit it as well.
         const auto stride = (desc.bytes + step - 1) / step * step;
-        return {Buffer(context, flights * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT), stride};
+        return {Buffer(context, flights * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT), stride};
     }
     [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool) {
         if (bytes.size() > block.stride)

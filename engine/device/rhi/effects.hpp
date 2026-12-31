@@ -89,6 +89,21 @@ struct ImageDesc {
     Shape shape = Shape::flat; // Only programs that store write the other shapes.
     unsigned depth = 1;        // Their layers or slices.
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
+    bool copied = false;       // Gives texels to a copy, or takes them.
+};
+// A box of texels that goes over a part of an image.
+struct Copy {
+    struct Place {
+        unsigned x = 0, y = 0, z = 0; // The last one counts layers or slices.
+    };
+    Extent size;
+    unsigned depth = 1; // Layers or slices.
+    Place to{}, from{}; // The second one is of an image.
+    unsigned level = 0; // Where it goes. An image gives its finest level.
+    unsigned texel = 0; // Bytes of one, from a buffer.
+
+    // What a row takes in a buffer. The slices follow each other without a gap.
+    [[nodiscard]] static constexpr std::uint64_t row(unsigned width, unsigned texel) { return (std::uint64_t(width) * texel + 255) / 256 * 256; }
 };
 struct BufferDesc {
     std::uint64_t bytes;
@@ -212,6 +227,10 @@ concept EffectDevice =
         recorder.again(lent);
         recorder.give(loans);
         recorder.dispatch(kernel, tables, 0u, Groups{});
+        // Both images rest in `read` before and after, and the second one holds something already. Rows from a buffer or a
+        // block start at a multiple of 512 bytes and go into a flat image or a volume. An own buffer is in `read` as well.
+        recorder.copy(image, image, Copy{});
+        recorder.copy(gpu.source(buffer), image, Copy{});
 
         // Programs of the fragment stage. Their tables are filled and bound like those of a kernel.
         { gpu.screen(ScreenDesc{}) } -> std::same_as<typename Gpu::Kernel>;
