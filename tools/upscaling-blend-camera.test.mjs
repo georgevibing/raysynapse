@@ -67,7 +67,7 @@ test('a browser program that compiles later keeps every setting of Program', () 
   const source = read('engine/device/webgpu/scene-pass.cpp');
   check(source);
   assert.throws(() => check(source.replace(', layer(of.layer)', '')), /Recipe forgets layer/);
-  assert.throws(() => check(source.replace('layer, strip};', 'layer};')), assert.AssertionError);
+  assert.throws(() => check(source.replace(`, ${settings.at(-1)}};`, '};')), assert.AssertionError);
 });
 
 test('main upscaling preserves receiver motion without changing traced glass or virtual-camera history', () => {
