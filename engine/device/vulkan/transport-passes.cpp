@@ -1368,8 +1368,8 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
     return {.flight = flight, .stagePending = stagePending, .waitedAll = false, .ownsDeform = req.ownsDeform};
 }
 
-void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const Lighting& light,
-                             const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
+void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const detail::ViewState& known,
+                             const Lighting& light, const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
                              std::uint64_t mostLights, ClusterPass* pool,
                              const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
@@ -1408,31 +1408,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         throw std::invalid_argument("Vulkan render viewport exceeds its camera");
     if (packet.view.screen.x != float(viewport.width) || packet.view.screen.y != float(viewport.height))
         throw std::invalid_argument("Prepare the Vulkan frame at the current camera size");
-    auto frame = constants;
-    auto* opened = p.openSky && effects.openSky.enabled() ? p.openSky.get() : nullptr;
-    // The light of the sky and the shadow of its clouds are those of this view, which goes before another one replaces them.
-    struct {
-        const Buffer *shares = nullptr, *shadow = nullptr;
-        glm::vec2 carried{0};
-        glm::vec3 lightning{0};
-        detail::FlashHead strike;
-    } media;
-    if (opened) {
-        opened->plan(view, effects.openSky, packet.camera,
-                     passes::sky::inputs(frame, light, effects, packet.camera, {viewport.width, viewport.height}, packet.effectCut,
-                                         p.samples),
-                     camera.scene.a, camera.scene.b, camera.scene.depth);
-        frame.reserved[0].w = passes::sky::atlasScale(effects, opened->scale());
-        media = {&opened->shares(), opened->shadow(), opened->carried(), opened->lightning(),
-                 opened->strike()};
-    }
-    if (p.openSky)
-        bindTo<Reads::irradianceAtlas>(p.context.device, sceneSet, opened ? opened->atlas().view : p.environment.view);
-    const bool pictured = passes::sky::pictured({.opened = opened != nullptr, .panorama = p.sky.isPanorama(),
-                                                 .atmosphere = p.sky.isAtmosphere(), .fsr = fsr},
-                                                packet.camera, effects);
-    const bool cloudy = opened && pictured && opened->marched();
-    auto opaque = p.thin.draws.partition(packet.opaque, effects.finish.debug == Finish::layers, p.thin.scene);
+    auto* const opened = p.openSky && effects.openSky.enabled() ? p.openSky.get() : nullptr;
     const auto& source = geometry.source;
     const auto scatterFits = [&] {
         return passes::scatter::fits(view, p.scatter.fits(view, extent.width, extent.height),
@@ -1442,10 +1418,82 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                    (feed.copy ? p.copyBytes(feed.scene.a.extent) : 0) + 2 * feed.pendingField;
         });
     };
-    const auto surfacePlan = passes::view::surfaces(source, opaque, packet, effects,
-        {geometry.lobes ? int(p.solids.hosts.size()) : -1, p.lobedHosts, p.seeing, p.scatter.ready() && geometry.lobes && geometry.lobes->packed},
-        scatterFits);
-    const auto& [route, inspect, copies, scatterMode] = surfacePlan;
+    const auto* const high = camera.high.get();
+    const float white = high ? high->white : 0.f;
+    const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide,
+                                              p.context.properties.limits.maxComputeWorkGroupCount[0]);
+    const bool previous = fsr && upscale->hasHistory();
+    VkDeviceSize rayBytes = 0;
+    using PreparedView = passes::view::Prepared<detail::Constants>;
+    const auto prepared = passes::view::prepare(
+        constants, packet, light, effects,
+        {.scene = source, .state = known,
+         .surfaces = {geometry.lobes ? int(p.solids.hosts.size()) : -1, p.lobedHosts, p.seeing, p.scatter.ready() && geometry.lobes && geometry.lobes->packed},
+         .lights = {.points = p.canPoint, .contacts = p.contacts.ready(unsigned(p.samples)), .occlusion = p.occlusion.ready()},
+         // Decide at full capacity, so that a later edit of the scene cannot disable light points or contact shadows.
+         .room = {p.bounce.ready() ? packet.pointsBegin() : render::lights::MAX_BYTES, mostLights, p.context.properties.limits.maxStorageBufferRange},
+         .bounce = bounceWork, .address = mx::CoverageAddress::bounded32,
+         .behind = {.opened = opened != nullptr, .panorama = p.sky.isPanorama(), .atmosphere = p.sky.isAtmosphere(), .fsr = fsr},
+         .environment = p.distant, .around = p.around, .falls = p.falling.ready(),
+         .froxels = p.fog.ready() ? p.fog.froxelBytes({viewport.width, viewport.height}) : 0,
+         .last = {.valid = camera.last.color(), .previous = previous, .wasEnlarged = camera.enlarged, .enlarged = bool(upscale)}},
+        scatterFits,
+        [&](const detail::SkyWork::Inputs& inputs) -> const auto& {
+            opened->plan(view, effects.openSky, packet.camera, inputs, camera.scene.a, camera.scene.b, camera.scene.depth);
+            return *opened;
+        },
+        [&](PreparedView& now) {
+            return p.finishing && p.finishing->prepare(view, effects, now.frame, camera.color, camera.history,
+                                                   now.air.camera.work.drops.count, high);
+        },
+        [&](const detail::LobeRoute& route, const detail::Constants& frame) {
+            using Status = detail::PointDepthSupport;
+            const detail::Holes cutOut(packet.instances, frame);
+            const auto asked = std::span<const unsigned>(packet.opaque).first(p.holes ? 0 : packet.opaque.size());
+            return p.depthCoverage.complete(view != 0, p.thin.enabled, asked, source, route, p.seeing, cutOut,
+                                            [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
+        },
+        [&](PreparedView& now) {
+            if (p.rays)
+                rayBytes = p.rays->prepare(geometry, packet.instances, {packet.casters, packet.rayLevels, packet.choices}, effects, now.frame,
+                                           viewport, p.reversed, packet.lightWords, packet.shadowWords, unsigned(now.lights.shade),
+                                           [&](VkDeviceSize end) { p.lightBuffer.reserve(p.shared(), end); });
+            return rayShadows();
+        },
+        [&](const PreparedView&, std::uint64_t bytes) {
+            if (!p.lit)
+                return;
+            // Lamps that come one by one must not take another buffer each time.
+            p.lightBuffer.reserve(p.shared(), std::max({VkDeviceSize(bytes), rayBytes,
+                                                        VkDeviceSize(std::bit_ceil(passes::lighting::Upload(packet).prefixBytes()))}));
+            if (const auto serial = p.lightBuffer.buffer().serial; std::exchange(p.boundLights[flight], serial) != serial)
+                bindTo<Reads::lightSet>(p.context.device, sceneSet, p.lightBuffer.buffer());
+        },
+        [&](const PreparedView& now) {
+            if (!p.occlusion.ready())
+                return now.frame.occlusion;
+            const auto word = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), now.lights.occlude,
+                                                  now.lights.occluder, now.lights.first);
+            const Buffer* const field = p.occlusion.field(view);
+            bindTo<Reads::occlusionField>(p.context.device, sceneSet, field ? *field : p.noOcclusion);
+            return word;
+        },
+        [&] { return camera.reflection ? &camera.reflection->before() : nullptr; });
+    const auto& frame = prepared.frame;
+    const detail::Holes cutOut(packet.instances, frame);
+    const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
+    // The light of the sky and the shadow of its clouds are those of this view, which goes before another one replaces them.
+    struct {
+        const Buffer *shares = nullptr, *shadow = nullptr;
+        detail::FlashHead strike;
+    } media;
+    if (opened)
+        media = {&opened->shares(), opened->shadow(), opened->strike()};
+    if (p.openSky)
+        bindTo<Reads::irradianceAtlas>(p.context.device, sceneSet, opened ? opened->atlas().view : p.environment.view);
+    const bool pictured = prepared.pictured, linear = prepared.linear;
+    const bool cloudy = opened && pictured && opened->marched();
+    auto opaque = p.thin.draws.partition(packet.opaque, inspect, p.thin.scene);
     p.scattering = scatterMode;
     const bool lobes = route.stock >= 0, copy = copies.first, blur = scatterMode == ScatterMode::blur;
     const auto behind = [&](const render::Material& m) { return detail::seesBehind(p.seeing, m.shader); };
@@ -1468,56 +1516,23 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     p.late.begin();
     opaque = p.late.partition(opaque, p.solidDraws, source, route, p.seeing, lobes, copy, blur);
     const bool foreground = po::foreground(!p.thin.draws.features.empty(), temporal, fsr);
-    const detail::Holes cutOut(packet.instances, frame);
-    const auto depthHolds = [&] {
-        using Status = detail::PointDepthSupport;
-        const auto asked = std::span<const unsigned>(packet.opaque).first(p.holes ? 0 : packet.opaque.size());
-        return p.depthCoverage.complete(view != 0, p.thin.enabled, asked, source, route, p.seeing, cutOut,
-                                        [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
-    };
     const bool bounced = p.bounce.ready();
-    // Decide at full capacity, so that a later edit of the scene cannot disable light points or contact shadows.
-    const passes::lighting::Room room{bounced ? packet.pointsBegin() : render::lights::MAX_BYTES, mostLights,
-                                      p.context.properties.limits.maxStorageBufferRange};
-    const auto lightPlan = passes::view::lights(packet, effects, frame, room,
-        {.points = p.canPoint, .contacts = p.contacts.ready(unsigned(p.samples)), .occlusion = p.occlusion.ready()}, depthHolds,
-        mx::CoverageAddress::bounded32);
-    const auto& [occlude, pointPlan, occluder, touching, pointsBegin, contactBegin] = lightPlan;
+    const auto& [occlude, pointPlan, occluder, touching, pointsBegin, contactBegin] = prepared.lights;
     const auto pointBytes = pointPlan.bytes;
     const auto pointFrame = detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), viewport.width, viewport.height, p.reversed,
                                                bounced && packet.diffuseField ? packet.diffuseBegin() / 4 : 0, unsigned(pointsBegin / 4), occlude,
                                                unsigned(frame.direction.w));
     const auto points = pointPlan.selected;
-    const auto rayBytes = p.rays ? p.rays->prepare(geometry, packet.instances,
-                                                   {packet.casters, packet.rayLevels, packet.choices}, effects, frame,
-                                                   viewport, p.reversed, packet.lightWords, packet.shadowWords,
-                                                   unsigned(contactBegin),
-                                                   [&](VkDeviceSize end) { p.lightBuffer.reserve(p.shared(), end); })
-                                 : 0;
-    const bool contact = passes::rays::contact(touching.any(), rayShadows());
-    const auto contactPlan = contact ? lightPlan.contact(frame, packet, effects, p.reversed) : detail::ContactPlan{};
+    const bool contact = prepared.contact;
+    const auto& contactPlan = prepared.contacts;
     p.lastContact = contact;
     p.lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-    const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide,
-                                              p.context.properties.limits.maxComputeWorkGroupCount[0]);
-    const auto required = std::max<VkDeviceSize>(lightPlan.bytes(packet, contact, bounceWork), rayBytes);
-    if (p.lit) {
-        // Lamps that come one by one must not take another buffer each time.
-        p.lightBuffer.reserve(p.shared(), std::max(required, std::bit_ceil(passes::lighting::Upload(packet).prefixBytes())));
-        if (const auto serial = p.lightBuffer.buffer().serial; std::exchange(p.boundLights[flight], serial) != serial)
-            bindTo<Reads::lightSet>(p.context.device, sceneSet, p.lightBuffer.buffer());
-    }
     const auto* const lights = &p.lightBuffer.buffer();
     if (pointBytes && pointsBegin + pointBytes > lights->size)
         throw std::logic_error("Vulkan light points require a reserved light buffer tail");
     detail::OcclusionFrame lens;
-    if (p.occlusion.ready()) {
-        frame.occlusion = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), occlude, occluder, pointsBegin);
-        const Buffer* const field = p.occlusion.field(view);
-        bindTo<Reads::occlusionField>(p.context.device, sceneSet, field ? *field : p.noOcclusion);
-        if (p.occlusion.running())
-            lens = p.occlusion.pending().lens(frame, p.reversed, packet.lampMoved, pointsBegin, lights->size);
-    }
+    if (p.occlusion.ready() && p.occlusion.running())
+        lens = p.occlusion.pending().lens(frame, p.reversed, packet.lampMoved, pointsBegin, lights->size);
     // Targets with a monitor material never read their own output. A later
     // camera without a monitor material can see all earlier completed feeds.
     const bool monitors = view && camera.shape.material == UINT32_MAX && !p.feeds.monitors.sets.empty();
@@ -1529,10 +1544,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         [&]() -> const Image* { return &camera.history[camera.write]; },
         [&]() -> const Image* { return &camera.scene.a; },
         [&] { return &upscale->feedback(); });
-    const auto airView = passes::view::air(packet, effects, frame,
-        opened ? passes::view::Sky{true, media.carried, media.lightning, media.shadow != nullptr} : passes::view::Sky{},
-        light.ambient, p.distant, p.around, p.falling.ready(),
-        p.fog.ready() ? p.fog.froxelBytes({viewport.width, viewport.height}) : 0);
+    const auto& airView = prepared.air;
     const auto& airPlan = airView.camera;
     if (std::exchange(p.airUnsent, true))
         passes::lost(p.air, p.falling);
@@ -1548,10 +1560,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.falling.reserveRoof(p.shared(), view);
     if (drops)
         p.falling.reserveDrops(p.shared(), view);
-    const auto* high = camera.high.get();
-    const float white = high ? high->white : 0.f;
-    const bool linear = p.finishing && p.finishing->prepare(view, effects, frame, camera.color, camera.history,
-                                                       drops, high);
     const auto imageId = [](const Image& image) { return std::bit_cast<std::uint64_t>(image.image); };
     const auto shape = [](const Image& image) -> mx::Attachment {
         return {{image.extent.width, image.extent.height}, unsigned(image.sampleCount)};
@@ -1626,14 +1634,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return loans;
     };
     const bool smoke = p.smoke.any();
-    const bool previous = fsr && upscale->hasHistory();
-    const bool reflectionCut = passes::reflection::cut(
-        packet.effectCut, fsr, packet.view.reset, {.valid = camera.last.color(), .previous = previous,
-                                           .wasEnlarged = camera.enlarged, .enlarged = bool(upscale)});
-    const bool reflecting =
-        camera.reflection &&
-        camera.reflection->prepare(*p.reflections, packet.camera, effects, frame, reflectionCut,
-                                   packet.view.sampling == render::Sampling::temporal,
+    const bool reflecting = prepared.reflection.active;
+    if (camera.reflection)
+        camera.reflection->prepare(*p.reflections, packet.camera, effects, prepared, packet.view.sampling == render::Sampling::temporal,
                                    airPlan.work.ground, viewport, packet.mirror, sceneSet, flight);
     if (copy)
         camera.copy->prepare(sceneSet, camera.write, reflecting);

@@ -26,7 +26,7 @@ void reflections() {
     const engine::render::Perspective eye{};
     const glm::uvec2 size{307, 209};
     const auto attempt = [&](bool cut, float gain, glm::uvec2 extent) {
-        return passes::reflection::prepare(state, detail::reflectionStrength(settings), eye, gain, extent, cut, {});
+        return passes::reflection::prepare(state, passes::reflection::strength(settings), eye, gain, extent, cut, {});
     };
     auto first = attempt(false, 2, size);
     check(first.active && !first.usable && first.index == 0, "Cold trace read history");

@@ -55,35 +55,31 @@ ReflectionPass::Camera::Camera(Context& ctx, EffectContext& effects, const Refle
     pass.trace.addMirror(effects, view, {wanted.x, wanted.y});
 }
 
-bool ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspective& camera, const Effects& effects,
-                                     detail::Constants& scene, bool cut, bool accumulating, bool wet, VkExtent2D viewport,
-                                     const detail::Mirror& plane, VkDescriptorSet sceneSet, unsigned flight) {
-    const glm::uvec2 size{view.result.extent.width, view.result.extent.height};
-    attempt = passes::reflection::prepare(view.past, detail::reflectionStrength(effects), camera, scene.reserved[1].x, size, cut, plane);
+void ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspective& camera, const Effects& effects,
+                                     const passes::view::Prepared<detail::Constants>& now, bool accumulating, bool wet,
+                                     VkExtent2D viewport, const detail::Mirror& plane, VkDescriptorSet sceneSet, unsigned flight) {
+    attempt = now.reflection;
     bindTo<Reads::reflectionImage>(pass.device, sceneSet, attempt.active ? view.result.view : pass.blank);
     // The single-sample motion attachment transports a moving reflected
     // solid's velocity to its receiver. The virtual view itself writes it.
     const bool carry = attempt.active && plane.moving && hasMirror() && pass.samples == VK_SAMPLE_COUNT_1_BIT;
     bindTo<Reads::reflectedMotion>(pass.device, sceneSet, carry ? drawn->b.view : pass.blank);
     if (!attempt.active)
-        return false;
+        return;
     constants = attempt.constants(view.past, camera, effects.screenReflections, {viewport.width, viewport.height}, view.before.levels,
                                   accumulating, wet);
     planar = plane.index != UINT32_MAX;
     if (planar) {
         if (plane.size.x > drawn->a.extent.width || plane.size.y > drawn->a.extent.height)
             throw std::logic_error("Planar reflection exceeds Vulkan mirror reservation");
-        const auto mirror = detail::mirrorConstants(scene, plane, view.past.source, cut);
+        const auto mirror = now.mirrored(plane, view.past);
         pass.mirrorFrame[flight].write(&mirror, sizeof(mirror));
-        detail::mirrorTrace(constants, plane, scene, effects.reflections);
+        detail::mirrorTrace(constants, plane, now.frame, effects.reflections);
     }
-    detail::enableReflections(scene, effects.screenReflections, plane.moving);
-    auto front = scene;
-    front.occlusion.y = -1.f;
+    const auto front = now.front();
     pass.surfaceFrame[flight].write(&front, sizeof(front));
     vkUpdateDescriptorSets(pass.device, 0, nullptr, unsigned(pass.copies[flight].size()),
                            pass.copies[flight].data());
-    return true;
 }
 
 void ReflectionPass::Camera::beginMirror(const ReflectionPass& pass, VkCommandBuffer cmd,

@@ -92,7 +92,7 @@ class TransportPasses {
     [[nodiscard]] passes::deform::View beginPose(std::uint64_t windowFrame, bool target, bool cut,
                                                          const detail::SkinUpload&) noexcept;
     [[nodiscard]] FlightPlan beginFlight(const Geometry&, const FlightRequest&);
-    void render(const detail::ViewPacket&, const detail::Constants&, const Lighting&, const Effects&, Geometry&,
+    void render(const detail::ViewPacket&, const detail::Constants&, const detail::ViewState&, const Lighting&, const Effects&, Geometry&,
                 unsigned view, const Hud*, std::uint64_t mostLights, ClusterPass* pool,
                 const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
     void present(const Hud&, glm::vec4 clear, const Geometry&);

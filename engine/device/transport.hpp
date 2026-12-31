@@ -12,11 +12,6 @@
 #include <bit>
 
 namespace engine::gpu::detail {
-inline float reflectionStrength(const Effects& effects) {
-    return effects.measurement == Measurement::illuminance || effects.finish.inspectsSurface()
-               ? 0.f : effects.reflections;
-}
-
 // Whole megabytes, rounded so that the need always reads as more than the limit.
 inline void requireBuffer(std::uint64_t bytes, std::uint64_t most, const std::string& what) {
     constexpr std::uint64_t mega = 1u << 20;

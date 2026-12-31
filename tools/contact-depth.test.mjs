@@ -55,7 +55,8 @@ test('Vulkan draws with the frame that viewConstants reversed', () => {
   const transport = strip(read('vulkan/transport.cpp')), passes = strip(read('vulkan/transport-passes.cpp'));
   assert.match(transport, /const auto frame = detail::viewConstants\(packet, exposed, effects, view\);/);
   assert.match(passes, /\.reversed = p\.reversed\}/);
-  assert.match(passes, /auto frame = constants;/);
+  assert.match(transport, /impl_->passes->render\(\s*packet, frame, view, exposed,/);
+  assert.match(passes, /passes::view::prepare\(\s*constants, packet, light, effects,\s*\{\.scene = source, \.state = known,/);
   for (const source of [transport, passes])
     assert.doesNotMatch(source, /detail::(?:reverseDepth|constants)\(/);
 });

@@ -3,6 +3,7 @@
 
 #include "../passes/reflection-trace.hpp"
 #include "../passes/scene-table.hpp"
+#include "../passes/view-plan.hpp"
 #include "../transport.hpp"
 #include "effects.hpp"
 #include "light-surfaces.hpp"
@@ -28,8 +29,9 @@ class ReflectionPass {
       public:
         Camera(Context&, EffectContext&, const ReflectionPass&, VkExtent2D, bool reserveMirror);
         [[nodiscard]] bool hasMirror() const noexcept { return bool(drawn); }
-        bool prepare(ReflectionPass&, const render::Perspective&, const Effects&, detail::Constants&, bool cut, bool accumulating,
-                     bool wet, VkExtent2D viewport, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
+        void prepare(ReflectionPass&, const render::Perspective&, const Effects&, const passes::view::Prepared<detail::Constants>&,
+                     bool accumulating, bool wet, VkExtent2D viewport, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
+        [[nodiscard]] const passes::reflection::History& before() const { return view.past; }
         [[nodiscard]] EffectContext::Source reflected(const EffectContext& gpu) const { return gpu.source(view.result); }
         [[nodiscard]] bool reusesHistory() const noexcept { return attempt.usable; }
         void beginMirror(const ReflectionPass&, VkCommandBuffer, const detail::Mirror&) const;

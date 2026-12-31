@@ -510,7 +510,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     else if (feeds)
         impl_->picks->feed(shared, impl_->picks->store, slot);
     impl_->passes->render(
-        packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
+        packet, frame, view, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES,
         picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
