@@ -166,7 +166,8 @@ class Part final : public UpscalePart {
         spatialReady = portable->status().spatialReady;
     }
     void prepare(Extent render, Extent output, std::uint64_t budget, bool compositeSnapshot = false) override {
-        release(); collect();
+        if (adapter) release(); // The built-in FSR has drawn already without one, and goes on with its histories.
+        collect();
         if (!adapter) { failure = Reason::none; diagnostic.clear(); portable->prepare(render, output, budget, compositeSnapshot); }
     }
     UpscaleSteps& steps() override { return vendorActive() ? *around : portable->steps(); }

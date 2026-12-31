@@ -827,7 +827,14 @@ int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view s
                             "Pipeline::memory did not report DLSS vendor bytes");
                 } else if (scene=="vendor-prepare") {
                     const auto attempts=trace.preparations;
-                    for(unsigned i=0;i<3;++i) (void)player.draw();
+                    for(unsigned i=0;i<3;++i) (void)player.draw(); // Each frame in flight has made its own by then.
+                    const auto count=ResourceWatch::allocations.load();
+                    ResourceWatch::steady=true;
+                    for(unsigned i=0;i<3;++i) state=player.draw();
+                    const auto made=ResourceWatch::first();
+                    require(state.active==gpu::UpscaleActive::fsr31,"The built-in FSR stopped after a refused vendor");
+                    if(ResourceWatch::allocations.load()!=count)
+                        throw std::runtime_error("The built-in FSR starts again in a steady frame: "+made);
                     require(trace.preparations==attempts && trace.encoded==0,"Prepare refusal was retried in steady frames");
                     require(player.pipeline->upscaleState().support.dlss.reason==gpu::UpscaleReason::memoryRefused,"Prepare refusal reason was lost");
                 } else if (scene=="vendor-encode") {
