@@ -1175,6 +1175,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_volumes(engine-vulkan-weather)
     engine_stage_open_sky(engine-vulkan-weather)
     engine_stage_weather(engine-vulkan-weather)
+    engine_stage_hud(engine-vulkan-weather) # Every render target needs it in a browser.
     _engine_compare_pipeline(open-sky open-sky)
     engine_stage_output(engine-vulkan-open-sky)
     engine_stage_lobes(engine-vulkan-open-sky)
