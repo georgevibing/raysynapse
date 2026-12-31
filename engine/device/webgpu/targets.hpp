@@ -3,10 +3,11 @@
 // Offscreen views for the HDR Pipeline. Header only. The Pipeline creates the
 // images because their layouts depend on its quality settings.
 
+#include "effects.hpp"
 #include "scene-pass.hpp"
-#include "lobes.hpp"
 #include "reflections.hpp"
 #include "../hud.hpp"
+#include "../passes/scene-copy.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -28,6 +29,22 @@ struct TemporalBuffers {
     }
 };
 
+// The copy of the solid scene for transmissive materials (Quality::lobes) and for host shaders that look behind their
+// surface, with the first groups of the scene programs that read it.
+struct SceneColour {
+    gpu::passes::transparency::SceneCopy<EffectContext>::Picture picture;
+    // The transmissive pass's group 0, cached separately for each occlusion read buffer.
+    struct Binding {
+        unsigned generation{};
+        wgpu::Buffer field;
+        wgpu::BindGroup group;
+    };
+    std::array<Binding, 3> samples;
+    std::array<std::array<Binding, 3>, 2> travel; // One group per feedback write and AO read pair.
+    std::array<Binding, 3> seen;                  // For host shaders that look behind their surface.
+    std::array<std::array<Binding, 3>, 2> glassSeen; // For glass whose host shader looks behind it too.
+};
+
 // Everything one view writes before its display image. The window owns one set
 // and each render target another, so temporal history never crosses views.
 struct ViewImages {
@@ -46,11 +63,8 @@ struct ViewImages {
             gpu.retire(item->texture);
         for (const auto& own : frames)
             gpu.retire(own);
-        if (colour) {
-            gpu.retire(colour->image.texture);
-            for (const auto& limit : colour->limits)
-                gpu.retire(limit);
-        }
+        if (colour)
+            gpu.retire(colour->picture.colour.texture);
     }
 };
 
@@ -67,7 +81,7 @@ struct DisplayTarget {
         scene.retire(gpu);
         gpu.retire(scene.depth.texture);
         for (const auto& field : scene.temporal.fields) gpu.retire(field);
-        if (scene.colour) gpu.retire(scene.colour->distance.texture);
+        if (scene.colour) gpu.retire(scene.colour->picture.distance.texture);
         const auto& r = scene.reflect;
         for (const auto& image : {r.pyramid, r.depthRange, r.result, r.radiance.texture,
                                  r.motion.texture, r.depth.texture, r.mirror.pyramid, r.mirror.depthRange,
@@ -87,11 +101,8 @@ struct DisplayTarget {
         for (const auto& own : scene.frames)
             if (own)
                 own.Destroy();
-        if (scene.colour) {
-            scene.colour->image.texture.Destroy();
-            for (const auto& limit : scene.colour->limits)
-                limit.Destroy();
-        }
+        if (scene.colour)
+            scene.colour->picture.colour.texture.Destroy();
         scene.reflect.destroy();
         scene.temporal.destroy();
     }

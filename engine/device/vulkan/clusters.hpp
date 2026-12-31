@@ -66,7 +66,7 @@ class ClusterDraw {
     struct Selection {
         const MaterialPass& programs;
         bool lobes, layer = false;
-        const SceneCopy::Camera* copy = nullptr;
+        const CopySets* copy = nullptr;
         std::span<const uint8_t> seeing{};
         bool upscale = false;
     };

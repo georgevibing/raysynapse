@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "effects.hpp"
 #include "graphics.hpp"
+#include "../passes/scene-copy.hpp"
 #include "../transport.hpp"
 #include <map>
 #include <tuple>
@@ -26,57 +28,25 @@ class LobeMaps {
     Pool pool;
 };
 
-// Sample the solid scene without binding its attachments for both reading
-// and writing. A glass draw can also borrow the next resolve's motion image.
-class SceneCopy {
+// The scene sets of a camera for surfaces that sample the copy of the solid scene: its picture, its distance, and the
+// motion that was copied for glass with reflections.
+class CopySets {
   public:
-    SceneCopy(Context&, const Config&, const Quality&, const Buffer& frame,
-              VkDescriptorSetLayout sceneBindings, VkDescriptorSet scene, std::span<const Slot> sceneSlots,
-              bool behind);
-    [[nodiscard]] uint64_t bytes(VkExtent2D extent) const noexcept;
-
-    class Camera {
-      public:
-        Camera(Context&, const SceneCopy&, const Image& color, const Image& motion, const Image& depth,
-               const std::array<Image, 2>& history);
-        void prepare(const SceneCopy&, VkExtent2D viewport, unsigned write, bool reflecting,
-                     const Buffer& frame, VkDescriptorSet sceneSet);
-        void encode(const SceneCopy&, VkCommandBuffer) const;
-        [[nodiscard]] VkDescriptorSet set(bool glass, bool behind) const;
-        [[nodiscard]] const Image& snapshot() const { return opaque; }
-        [[nodiscard]] const Image& distances() const { return distance; }
-
-      private:
-        struct Level {
-            View view;
-            Framebuffer frame;
-            VkDescriptorSet set{};
-            VkExtent2D extent{};
-        };
-        Image opaque, distance;
-        Buffer limits;
-        std::vector<Level> levels;
-        std::array<Framebuffer, 2> frames;
-        std::array<VkImageView, 2> travel{};
-        Framebuffer measured;
-        Pool pool;
-        VkDescriptorSet measure{};
-        std::array<VkDescriptorSet, 4> sceneSets{};
-        std::vector<VkCopyDescriptorSet> copies;
-        VkDeviceSize stride = 0;
-        unsigned index = 0;
-        bool paired = false;
-    };
+    using Picture = passes::transparency::SceneCopy<EffectContext>::Picture;
+    // `history` keeps the copied motion. Without it glass takes the motion that the scene has bound.
+    CopySets(Context&, VkDescriptorSetLayout, std::span<const Slot> sceneSlots, Picture, const std::array<Image, 2>* history);
+    // Before the view records. `scene` is its set of this frame, and `write` the image of its history that the resolve writes.
+    void prepare(VkDescriptorSet scene, unsigned write, bool reflecting);
+    [[nodiscard]] VkDescriptorSet set(bool glass, bool behind) const;
+    [[nodiscard]] bool paired() const { return glassy; }
+    const Picture picture;
 
   private:
     VkDevice device;
-    const Buffer& constants;
-    VkDescriptorSetLayout bindings;
-    VkDescriptorSet source;
-    std::vector<Slot> slots;
-    Pass single, dual, nearPass;
-    SetLayout copyBindings, mipBindings, depthBindings;
-    Layout copyLayout, mipLayout, depthLayout;
-    Program copy, pair, mip, depth;
+    Pool pool;
+    std::array<VkDescriptorSet, 4> sets{};
+    std::array<VkImageView, 2> travel{};
+    std::vector<VkCopyDescriptorSet> copies;
+    bool glassy = false;
 };
 } // namespace engine::gpu::vk

@@ -305,77 +305,71 @@ void targetDetail() {
 void sceneColour() {
     for (const bool seeing : {false, true}) {
         Context context({.software = true, .follow = true});
-        Descriptors heap, rtvs;
-        heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                    SceneColour::VIEWS + (seeing ? SceneColour::SEEING : 0));
-        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, SceneColour::TARGETS + 1);
+        EffectContext effects(context, {});
+        Descriptors heap;
+        heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SceneColour::VIEWS);
         SceneColour colour;
         colour.seeing = seeing;
-        require(!colour.fits(1, 1) && !colour.bytes(), "unallocated scene colour fits nothing");
+        const auto& live = colour.picture;
+        const auto grow = [&](UINT w, UINT h) {
+            auto next = colour.prepare(effects, w, h);
+            context.drain();
+            colour.picture = std::move(next);
+            colour.views(context, heap);
+        };
+        require(!colour.fits(1, 1), "unallocated scene colour fits nothing");
 
-        colour.allocate(context, 1, 1);
-        colour.views(context, heap);
-        colour.targets(context, rtvs);
-        const auto* const placeholder = colour.image.Get();
-        const auto* const placeholderDistance = colour.distance.Get();
+        grow(1, 1);
         const auto placeholderBytes = context.memory().bytes;
-        require(placeholder && (seeing ? placeholderDistance != nullptr : placeholderDistance == nullptr) &&
-                    colour.fits(1, 1) && !colour.fits(1920, 1080) && colour.levels == 1 &&
-                    colour.bytes() == (seeing ? 12ull : 8ull) && placeholderBytes < (1ull << 20),
+        require(live.colour.resource && bool(live.distance.resource) == seeing && colour.fits(1, 1) && !colour.fits(1920, 1080) &&
+                    live.levels == 1 && placeholderBytes < (1ull << 20),
                 "1x1 placeholder keeps valid descriptors without 1080p memory cost");
 
         const auto expectInvalidGrow = [&](UINT expectedW, UINT expectedH, UINT expectedLevels) {
-            const auto* const keptImage = colour.image.Get();
-            const auto* const keptDistance = colour.distance.Get();
+            const auto* const keptImage = live.colour.resource.Get();
+            const auto* const keptDistance = live.distance.resource.Get();
             const auto keptBytes = context.memory().bytes;
             bool failed = false;
             try {
-                auto bad = colour.prepare(context, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION + 1, 1080);
+                auto bad = colour.prepare(effects, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION + 1, 1080);
                 (void)bad;
             } catch (const std::runtime_error&) {
                 failed = true;
             }
-            require(failed && colour.image.Get() == keptImage && colour.distance.Get() == keptDistance &&
-                        colour.width == expectedW && colour.height == expectedH && colour.levels == expectedLevels &&
+            require(failed && live.colour.resource.Get() == keptImage && live.distance.resource.Get() == keptDistance &&
+                        live.size == gpu::rhi::Extent{expectedW, expectedH} && live.levels == expectedLevels &&
                         context.memory().bytes == keptBytes,
                     "failed growth preserves the live scene colour image, dimensions and memory");
         };
         expectInvalidGrow(1, 1, 1);
 
-        auto full = colour.prepare(context, 1920, 1080);
-        context.drain();
-        colour.adopt(std::move(full));
-        colour.views(context, heap);
-        colour.targets(context, rtvs);
-        const auto fullBytes = context.memory().bytes;
+        grow(1920, 1080);
         require(colour.fits(1920, 1080) && colour.fits(1280, 720) && !colour.fits(2048, 1080) &&
-                    colour.width == 1920 && colour.height == 1080 && colour.levels == 11 &&
-                    colour.bytes() > (20ull << 20) && fullBytes > placeholderBytes + (20ull << 20),
+                    live.size == gpu::rhi::Extent{1920, 1080} && live.levels == 11 &&
+                    context.memory().bytes > placeholderBytes + (20ull << 20),
                 "first use grows to cover the view with full mip chain and views");
         expectInvalidGrow(1920, 1080, 11);
 
-        auto wider = colour.prepare(context, 2048, 1080);
-        context.drain();
-        colour.adopt(std::move(wider));
-        colour.views(context, heap);
-        colour.targets(context, rtvs);
-        require(colour.fits(2048, 1080) && colour.width == 2048 && colour.height == 1080 && colour.levels == 12,
+        grow(2048, 720);
+        require(colour.fits(2048, 1080) && live.size == gpu::rhi::Extent{2048, 1080} && live.levels == 12,
                 "subsequent resize growth updates dimensions and levels");
         context.diagnostics();
     }
     {
         Context context({.software = true});
+        EffectContext effects(context, {});
         SceneColour colour;
-        colour.allocate(context, 1, 1);
-        const auto* const kept = colour.image.Get();
+        colour.picture = colour.prepare(effects, 1, 1);
+        const auto* const kept = colour.picture.colour.resource.Get();
         context.gpu->RemoveDevice();
         bool lost = false;
         try {
-            (void)colour.prepare(context, 1920, 1080);
+            (void)colour.prepare(effects, 1920, 1080);
         } catch (const gpu::DeviceLost&) {
             lost = true;
         }
-        require(lost && colour.image.Get() == kept && colour.width == 1 && colour.height == 1 && colour.levels == 1,
+        require(lost && colour.picture.colour.resource.Get() == kept && colour.picture.size == gpu::rhi::Extent{1, 1} &&
+                    colour.picture.levels == 1,
                 "device loss during scene colour growth throws DeviceLost and leaves placeholder intact");
     }
 }
@@ -854,33 +848,30 @@ void volumeSolids() {
 
 void sceneColourResizeRetry() {
     Context context({.software = true});
+    EffectContext effects(context, {});
     Descriptors srvs, rtvs;
-    srvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                SceneColour::VIEWS + SceneColour::SEEING);
-    rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-                FRAME_COUNT + SceneColour::TARGETS + SceneColour::SEEING);
+    srvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SceneColour::VIEWS);
+    rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT);
     Display display;
     display.resize(context, rtvs, 64, 64);
     SceneColour colour;
     colour.seeing = true;
-    colour.srv = 0;
-    colour.rtv = FRAME_COUNT;
-    colour.allocate(context, 64, 64);
+    const auto& live = colour.picture;
+    colour.picture = colour.prepare(effects, 64, 64);
     colour.views(context, srvs);
-    colour.targets(context, rtvs);
 
     const auto* const liveDisplay = &display.surface(0);
-    const auto* const liveColour = colour.image.Get();
-    const auto* const liveDistance = colour.distance.Get();
+    const auto* const liveColour = live.colour.resource.Get();
+    const auto* const liveDistance = live.distance.resource.Get();
 
     const UINT oversized = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION + 1;
     require(!colour.fits(oversized, oversized), "oversized resize needs a larger scene-colour copy");
     bool failed = false;
     try {
-        auto next = colour.prepare(context, oversized, oversized);
+        auto next = colour.prepare(effects, oversized, oversized);
         display.resize(context, rtvs, oversized, oversized);
         context.drain();
-        colour.adopt(std::move(next));
+        colour.picture = std::move(next);
     } catch (const std::runtime_error&) {
         failed = true;
     }
@@ -888,22 +879,21 @@ void sceneColourResizeRetry() {
     const auto unchanged = display.surface(0).GetDesc();
     require(&display.surface(0) == liveDisplay && unchanged.Width == 64u && unchanged.Height == 64u,
             "failed scene-colour staging leaves the live display surface and dimensions intact");
-    require(colour.image.Get() == liveColour && colour.distance.Get() == liveDistance &&
-                colour.width == 64u && colour.height == 64u && colour.fits(64, 64),
+    require(live.colour.resource.Get() == liveColour && live.distance.resource.Get() == liveDistance &&
+                live.size == gpu::rhi::Extent{64, 64} && colour.fits(64, 64),
             "failed scene-colour staging leaves the live transmission images intact");
 
     require(!colour.fits(128, 96), "larger retry still needs to grow scene-colour");
-    auto next = colour.prepare(context, 128, 96);
-    require(bool(next) && next.width == 128u && next.height == 96u, "retry prepares the replacement copy");
+    auto next = colour.prepare(effects, 128, 96);
+    require(bool(next) && next.size == gpu::rhi::Extent{128, 96}, "retry prepares the replacement copy");
     display.resize(context, rtvs, 128, 96);
     context.drain();
-    colour.adopt(std::move(next));
+    colour.picture = std::move(next);
     colour.views(context, srvs);
-    colour.targets(context, rtvs);
     const auto grown = display.surface(0).GetDesc();
     require(grown.Width == 128u && grown.Height == 96u, "retry resizes the display surface");
-    require(colour.image.Get() != liveColour && colour.distance.Get() != liveDistance &&
-                colour.width == 128u && colour.height == 96u && colour.fits(128, 96),
+    require(live.colour.resource.Get() != liveColour && live.distance.resource.Get() != liveDistance &&
+                live.size == gpu::rhi::Extent{128, 96} && colour.fits(128, 96),
             "retry adopts and rebinds the grown scene-colour images");
     context.diagnostics();
 }

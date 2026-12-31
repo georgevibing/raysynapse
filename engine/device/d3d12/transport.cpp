@@ -1380,7 +1380,7 @@ struct Pipeline::Impl {
             colour = std::make_unique<d3d12::SceneColour>();
             colour->srv = firstMaterial;
             colour->seeing = !seeing.empty();
-            firstMaterial += d3d12::SceneColour::VIEWS + (colour->seeing ? d3d12::SceneColour::SEEING : 0);
+            firstMaterial += d3d12::SceneColour::VIEWS;
         }
         if (quality.scatterBlur) {
             scatter.srv = firstMaterial;
@@ -1536,16 +1536,16 @@ struct Pipeline::Impl {
                          (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale)));
         }
         const UINT profiles = alternate ? 2 : 1;
-        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-                    FRAME_COUNT + profiles * COUNT + (colour ? d3d12::SceneColour::TARGETS + 1 : 0));
+        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
         if (colour) {
-            colour->rtv = FRAME_COUNT + profiles * COUNT;
-            colour->create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples,
-                           quality.lobes && quality.screenReflections);
+            const auto add = [&](UINT samples, bool reflections) {
+                colour->copy.add(shared(), OutputPass::SLOTS, samples, reflections, reflections, colour->seeing);
+            };
+            add(quality.sceneSamples, quality.lobes && quality.screenReflections);
             if (alternate && alternate->profile.sceneSamples != quality.sceneSamples)
-                colour->create(context, primary.states.mesh.Get(), config.shaderDirectory, alternate->profile.sceneSamples, false);
+                add(alternate->profile.sceneSamples, false);
+            colour->picture = colour->prepare(shared(), 1, 1);
             colour->views(context, heap);
-            colour->targets(context, rtvs);
             if (quality.lobes)
                 lobeProgram = int(quality.shaders.size());
         }
@@ -1784,10 +1784,6 @@ struct Pipeline::Impl {
         using namespace d3d12;
         if (!offscreen && !set.window.depth)
             return; // A lazy inactive profile has no image descriptors to recreate after a scene edit.
-        if (colour)
-            for (UINT i = 0; i < 2; ++i) // A render target has one depth for both rasters.
-                if (offscreen || i == (&set == &primary ? 0u : 1u))
-                    colour->depthView(context, table, offscreen ? offscreen->images[TargetView::DEPTH].Get() : set.window.depth.Get(), i);
         ID3D12Resource* sharp = nullptr;
         if (!surface(set, HISTORY0, offscreen))
             for (const auto& view : upscales)
@@ -2372,13 +2368,12 @@ struct Pipeline::Impl {
         });
     }
     // Drain the queue, swap in a prepared transmission copy and rebind every live descriptor table.
-    void adoptColour(d3d12::SceneColour::Allocation&& next) {
+    void adoptColour(d3d12::SceneColour::Copy::Picture&& next) {
         if (!colour || !next)
             return;
         context.drain();
-        colour->adopt(std::move(next));
+        colour->picture = std::move(next);
         colour->views(context, heap);
-        colour->targets(context, rtvs);
         if (views)
             for (const auto& target : views->targets)
                 colour->views(context, target.heap);
@@ -2390,7 +2385,7 @@ struct Pipeline::Impl {
     void growColour(unsigned w, unsigned h) {
         if (!colour || colour->fits(w, h))
             return;
-        adoptColour(colour->prepare(context, w, h));
+        adoptColour(colour->prepare(shared(), w, h));
     }
     void windowViews(const Raster& set) {
         using namespace d3d12;
@@ -2423,10 +2418,10 @@ struct Pipeline::Impl {
             checkExtent(w, h);
             history = prepareHistory(w, h, planned);
         }
-        SceneColour::Allocation nextColour;
+        SceneColour::Copy::Picture nextColour;
         if (sceneUsesColour() && !colour->fits(w, h)) {
             checkExtent(w, h);
-            nextColour = colour->prepare(context, w, h);
+            nextColour = colour->prepare(shared(), w, h);
         }
         // Only presentTargets clears the window. The hint matches its usual opaque black.
         const auto hint = displayHint(display.hdr());
@@ -2454,6 +2449,8 @@ struct Pipeline::Impl {
         adoptColour(std::move(nextColour));
         passes::released(0, scatter, lightPoints, contacts, outlines, farthest); // They also read the old images.
         occlusion.unbind(0);
+        if (colour)
+            colour->copy.release(0);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -2494,6 +2491,8 @@ struct Pipeline::Impl {
         for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
             track.forget(i);
             passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
+            if (colour)
+                colour->copy.release(i);
         }
     }
 
@@ -3476,7 +3475,7 @@ struct Pipeline::Impl {
         bool reflectReady = false; // The reflections of this view are there to read.
         bool measured = false;     // The surfaces that draw now find the distance of the solid scene in the second table.
         const auto secondTable = [&](bool reflections) {
-            return active.gpu(measured ? colour->srv + SceneColour::VIEWS : reflections && packet.mirror.moving ? reflectBase + 1 : RESERVED);
+            return active.gpu(measured ? colour->srv + 1 : reflections && packet.mirror.moving ? reflectBase + 1 : RESERVED);
         };
         // Everything the scene programs read, after a pass with its own descriptors and signature.
         const auto rebind = [&] {
@@ -4012,27 +4011,34 @@ struct Pipeline::Impl {
         }
         if (copies.first) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
-            const TimedPass pass(list, "Transmissive");
+            std::optional<TimedPass> pass(std::in_place, list, "Transmissive");
             const bool sharpMotion = fsr && reflecting && lobeProgram >= 0;
             if (sharpMotion)
                 transition(list, *upPart->result(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
             const auto currentCopy = [&] {
-                return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->image.Get()),
-                                   reinterpret_cast<std::uintptr_t>(colour->distance.Get())};
+                return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
+                                   reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
             };
             auto* const travel = reflecting && lobeProgram >= 0
                                      ? (fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
                                      : nullptr;
             const rhi::Extent size{viewWidth, viewHeight};
-            const tx::Pyramid chain({colour->width, colour->height}, size, colour->levels,
-                                    travel ? size : rhi::Extent{});
+            const tx::Pyramid chain(colour->picture.size, size, colour->picture.levels, travel ? size : rhi::Extent{});
             const auto copyScene = [&](tx::Version, bool distance) {
-                colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
-                               active.gpu(raster->srv + HDR), samples, chain, active, rtvs, MATERIAL, DRAW,
-                               travel, fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite));
-                if (distance)
-                    colour->measure(list, depth, active.gpu(colour->depthSlot(raster == &primary ? 0 : 1)), samples, viewWidth,
-                                    viewHeight, rtvs, MATERIAL);
+                constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                SceneColour::Copy::Loans lent{.frame = {slot.upload},
+                                              .colour = {{surface(*raster, HDR, offscreen)}, DRAWN, READ},
+                                              .motion = {{surface(*raster, MOTION, offscreen)}, DRAWN, READ},
+                                              .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
+                if (travel) {
+                    lent.travel = {{travel}, READ, DRAWN};
+                    lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
+                }
+                pass.reset(); // The copy has a time of its own.
+                EffectContext::Recorder recorder(list, *effectContext);
+                colour->copy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
+                pass.emplace(list, "Transmissive");
+                rebind();
                 const auto first = rtv(HDR);
                 const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
                 list.OMSetRenderTargets(2, &first, TRUE, &z);

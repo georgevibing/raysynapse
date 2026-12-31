@@ -32,7 +32,7 @@
     "files": [
       "d3d12/transport.cpp", "d3d12/targets.hpp", "d3d12/lobes.hpp",
       "vulkan/transport.cpp", "vulkan/transport-passes.cpp", "vulkan/depth-pass.cpp", "vulkan/lobes.cpp", "vulkan/thin.cpp", "vulkan/thin.hpp",
-      "webgpu/transport.cpp", "webgpu/targets.hpp", "webgpu/lobes.hpp"
+      "webgpu/transport.cpp", "webgpu/targets.hpp"
     ]
   },
   {
@@ -188,8 +188,8 @@
   {
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp"],
+    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"

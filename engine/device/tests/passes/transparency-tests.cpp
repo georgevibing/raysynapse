@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/material.hpp"
+#include "../../passes/scene-copy.hpp"
 #include "../../scatter.hpp"
 #include "../../transport.hpp"
+#include "recorded.hpp"
 #include <iostream>
 
 namespace {
@@ -10,6 +12,7 @@ namespace tx = passes::transparency;
 namespace mx = passes::mixed;
 namespace mr = passes::material;
 namespace sc = passes::scatter;
+using test::Recorded;
 
 void require(bool ok, const char* message) {
     if (!ok)
@@ -599,10 +602,97 @@ void refusals() {
     tx::Sequence(copies, late).record(view, current, draw, draw, draw);
     require(commands == 6, "Fresh attempt did not finish");
 }
+// The copy itself: which program reads and writes which level, and what a view keeps between two frames.
+void sceneCopy() {
+    using Copy = tx::SceneCopy<Recorded>;
+    Recorded gpu;
+    Copy copy;
+    copy.add(gpu, 2, 1, true, true, true);
+    copy.add(gpu, 2, 4, false, false, true);
+    require(gpu.kernels == 7 && !gpu.alive(), "A pipeline without glass made images, or a program twice");
+    require(Copy::bytes({64, 32}, false) == (64 * 32 + 32 * 16 + 16 * 8 + 8 * 4 + 4 * 2 + 2 + 1) * 8 &&
+                Copy::bytes({64, 32}, true) - Copy::bytes({64, 32}, false) == 64 * 32 * 4,
+            "The copy reports other memory than it takes");
+    const auto shape = [](int id, bool four, rhi::Texel texel = rhi::Texel::filtered) {
+        return Recorded::Source{.id = id, .texel = four ? rhi::Texel::exact : texel, .samples = four ? 4u : 1u};
+    };
+    const auto lend = [&](unsigned samples, bool travels) {
+        const bool four = samples > 1;
+        Copy::Loans lent{.frame = {-1}, .colour = {shape(-2, four)}, .motion = {shape(-3, four)},
+                         .depth = {shape(-4, four, rhi::Texel::exact)}};
+        if (travels)
+            lent.travel = Recorded::Lent{{-5}, true}, lent.beside = {-5, rhi::Format::rgba16f};
+        return lent;
+    };
+    const auto record = [&](unsigned view, unsigned samples, const Copy::Picture& to, rhi::Extent viewport, rhi::Extent motion,
+                            bool distance) {
+        Recorded::Recorder recorder(gpu);
+        const tx::Pyramid chain(to.size, viewport, to.levels, motion);
+        copy.record(gpu, recorder, view, samples, to, chain, lend(samples, motion != rhi::Extent{}), distance);
+        recorder.done();
+        require(recorder.labels == std::vector<std::string>{"Opaque copy"}, "The copy has another name");
+        return recorder.work;
+    };
+    const auto picture = Copy::picture(gpu, {64, 32}, true), plain = Copy::picture(gpu, {40, 24}, false);
+    const auto held = [&](const auto& image) { return gpu.world->items.at(image.id).bytes; };
+    require(picture.levels == 7 && gpu.alive() == 3 && !plain.distance.id &&
+                held(picture.colour) + held(picture.distance) == Copy::bytes({64, 32}, true),
+            "A picture without readers of the distance pays for it");
+
+    // The motion goes with the light, each level reads the one before, and the distance comes last.
+    auto work = record(0, 1, picture, {64, 32}, {64, 32}, true);
+    require(work.size() == 8 && work[0].kernel == "lobes-pair-ps" && work[0].reads == std::vector<int>{-1, -2, -3} &&
+                work[0].writes == std::vector<int>{picture.colour.id, -5} && work[7].kernel == "behind-depth-ps" &&
+                work[7].reads == std::vector<int>{-1, -4} && work[7].writes == std::vector<int>{picture.distance.id},
+            "The copy has other steps");
+    for (unsigned i = 1; i < 7; ++i) {
+        const auto& step = work[i];
+        const auto last = step.block<std::array<std::uint32_t, 4>>()[0];
+        require(step.kernel == "lobes-mip-ps" && step.from == i - 1 && step.level == i && step.area.width == std::max(1u, 64u >> i) &&
+                    last == ((64u >> (i - 1)) - 1 | (std::max(1u, 32u >> (i - 1)) - 1) << 16),
+                "A level reads past the one before, or another one");
+    }
+    // A part of the picture. The motion of the view has its size, so it goes alone.
+    gpu.next();
+    work = record(0, 1, picture, {40, 20}, {40, 20}, false);
+    require(work.size() == 8 && work[0].kernel == "lobes-motion-ps" && work[0].writes == std::vector<int>{-5} &&
+                work[1].kernel == "lobes-copy-ps" && work[1].area.width == 40 && work[2].block<std::array<std::uint32_t, 4>>()[0] == (39 | 19 << 16),
+            "A smaller view reads what it did not draw");
+    gpu.next();
+    require(record(1, 4, plain, {40, 24}, {}, false)[0].kernel == "lobes-copy-ms-ps", "A camera with four samples reads one");
+    gpu.next();
+
+    // A steady view binds each frame in flight once. A second copy in the same frame binds nothing.
+    for (unsigned frame = 0; frame < Recorded::flights; ++frame, gpu.next())
+        (void)record(0, 1, picture, {64, 32}, {64, 32}, true);
+    const auto fills = gpu.fills;
+    for (unsigned frame = 0; frame < Recorded::flights; ++frame, gpu.next()) {
+        (void)record(0, 1, picture, {64, 32}, {64, 32}, true);
+        (void)record(0, 1, picture, {64, 32}, {64, 32}, true);
+    }
+    require(gpu.fills == fills && !gpu.waits, "A steady view binds its images again or waits");
+
+    reject<std::invalid_argument>("Invalid scene copy viewport or mip chain", [&] {
+        Recorded::Recorder recorder(gpu);
+        copy.record(gpu, recorder, 0, 1, picture, tx::Pyramid(plain.size, plain.size, picture.levels), lend(1, false), false);
+    });
+    reject<std::invalid_argument>("A scene copy has nowhere to keep its motion", [&] {
+        Recorded::Recorder recorder(gpu);
+        const tx::Pyramid chain(picture.size, picture.size, picture.levels, picture.size);
+        copy.record(gpu, recorder, 0, 1, picture, chain, lend(1, false), false);
+    });
+    // Another size takes new images. The view lets go of the old ones first.
+    gpu.idle();
+    copy.release(0);
+    copy.release(9);
+    const auto larger = Copy::picture(gpu, {100, 50}, true);
+    require(record(0, 1, larger, {100, 50}, {}, true).size() == larger.levels + 1u && larger.levels == 7, "A resized view copies nothing");
+}
 } // namespace
 
 int main() try {
     materialPasses();
+    sceneCopy();
     layersView();
     capture();
     reflectionDepth();

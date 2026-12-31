@@ -328,8 +328,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<Host> hosts;
     // Quality::lobes: the program index of lobed stock materials and the scene-colour copy.
     int lobeProgram = -1;
-    wgpu::BindGroupLayout mipLayout, lobeLayout, independentLayout;
-    Prepared mipState;
+    wgpu::BindGroupLayout lobeLayout, independentLayout;
     Image noColourImage;
     std::vector<uint8_t> seeing; // Host shaders that call behind, by Quality::shaders index, or empty.
     std::vector<uint8_t> lobedHosts; // Those staged with LOBES, or empty.
@@ -384,9 +383,6 @@ struct Pipeline::Impl final : MapScene {
         std::optional<Versions> lean;              // solids without what a frame does not use.
         std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
         Prepared composite, compositeLinear;
-        // The copy of the solid scene and how far it lies. See createCopy.
-        wgpu::BindGroupLayout copyLayout, distanceLayout;
-        Prepared copy, pair, distance;
         struct Surface {
             Sides opaque, blended;
             std::optional<Versions> lean; // opaque without what a frame does not use.
@@ -500,6 +496,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::OutputPass mapping;
     webgpu::FocusPass focus; // Quality::focusBlur.
     po::OutlinePass<webgpu::EffectContext> outlines;
+    tx::SceneCopy<webgpu::EffectContext> sceneCopy; // Quality::lobes, or a host shader that looks behind its surface.
     webgpu::PassTimer timing{gpu};
     webgpu::Watch watch;
     webgpu::DebugPass debugShapes;
@@ -1272,7 +1269,10 @@ struct Pipeline::Impl final : MapScene {
         if (quality.lobes)
             createLobes(quality, vs, outputs, used);
         if (quality.lobes || !seeing.empty())
-            prepare([&](Camera& view) { createCopy(view, quality.lobes && quality.screenReflections); });
+            prepare([&](Camera& view) {
+                sceneCopy.add(shared(), webgpu::OutputPass::SLOTS, view.samples, quality.lobes && quality.screenReflections, false,
+                              !seeing.empty());
+            });
         if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
             mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
                            shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, quality.openSky ? "open-sky-output-ps" : "output-ps"));
@@ -1953,10 +1953,8 @@ struct Pipeline::Impl final : MapScene {
         texture(images.depth.texture, 4);
         for (const auto& frame : images.frames)
             if (frame) bytes += frame.GetSize();
-        if (images.colour) {
-            bytes += images.colour->bytes();
-            for (const auto& limit : images.colour->limits) if (limit) bytes += limit.GetSize();
-        }
+        if (images.colour)
+            bytes += decltype(sceneCopy)::bytes(images.colour->picture.size, bool(images.colour->picture.distance.texture));
         const auto& r = images.reflect;
         for (const auto& image : {r.pyramid, r.depthRange, r.result, r.radiance.texture,
                                  r.motion.texture, r.mirror.pyramid, r.mirror.depthRange,
@@ -2257,70 +2255,9 @@ struct Pipeline::Impl final : MapScene {
         }
         bindLobes();
     }
-    // The copy of the solid scene, for glass and for host shaders that look behind their surface.
-    void createCopy(Camera& view, bool pairs) {
-        const auto input = [&](unsigned binding, bool depth = false) {
-            auto entry = sampled(binding);
-            if (view.samples > 1 || depth)
-                entry.texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
-            entry.texture.multisampled = view.samples > 1;
-            return entry;
-        };
-        const auto screen = [&](const wgpu::BindGroupLayout& bindings, const char* name, const char* entry,
-                                std::span<const wgpu::TextureFormat> colours) {
-            Program made{pipelineLayout({bindings}), shader(shaderDirectory, "lobes-mip-vs"), shader(shaderDirectory, name),
-                         colours, "vsMip", entry};
-            made.fullscreen = true;
-            return pipeline(made);
-        };
-        constexpr std::array one{HDR}, near{VELOCITY};
-        constexpr std::array two{HDR, HDR};
-        const bool four = view.samples > 1;
-        if (!mipLayout) {
-            mipLayout = layout({sampled(1), uniform(2, FRAGMENT)});
-            mipState = screen(mipLayout, "lobes-mip-ps", "psMip", one);
-        }
-        view.copyLayout = layout({uniform(0, FRAGMENT), input(1), input(3)});
-        view.copy = screen(view.copyLayout, four ? "lobes-copy-ms-ps" : "lobes-copy-ps", "psCopy", one);
-        if (pairs)
-            view.pair = screen(view.copyLayout, four ? "lobes-pair-ms-ps" : "lobes-pair-ps", "psCopyMotion", two);
-        if (seeing.empty())
-            return;
-        view.distanceLayout = layout({uniform(0, FRAGMENT), input(1, true)});
-        view.distance = screen(view.distanceLayout, four ? "behind-depth-ms-ps" : "behind-depth-ps", "psBehind", near);
-    }
-    std::shared_ptr<SceneColour> sceneColour(const Camera& view, wgpu::Extent3D extent, const Image& hdr, const Image& motion,
-                                             const Image& sceneDepth) const {
-        auto c = std::make_shared<SceneColour>();
-        c->width = extent.width;
-        c->height = extent.height;
-        const unsigned levels = std::bit_width(std::max(extent.width, extent.height));
-        c->image = image(extent, HDR, ATTACH, "Picture behind glass", levels);
-        for (unsigned i = 0; i < levels; ++i) {
-            const wgpu::TextureViewDescriptor one{.baseMipLevel = i, .mipLevelCount = 1};
-            c->levels.push_back(c->image.texture.CreateView(&one));
-        }
-        c->steps.resize(levels);
-        c->steps[0] = group(view.copyLayout, {bind(0, frame), bind(1, hdr.view), bind(3, motion.view)});
-        if (view.distanceLayout) {
-            c->distance = image(extent, VELOCITY, ATTACH, "Distance of the solid scene");
-            c->measured = group(view.distanceLayout, {bind(0, frame), bind(1, sceneDepth.view)});
-        }
-        const rhi::Extent allocation{extent.width, extent.height};
-        tx::Pyramid(allocation, allocation, levels).record([&](tx::Level level) {
-            const auto i = level.index;
-            if (!i)
-                return;
-            const std::array<std::uint32_t, 4> data{level.last, 0, 0, 0};
-            c->limits.push_back(buffer(wgpu::BufferUsage::Uniform, sizeof(data), data.data(), "Picture behind glass"));
-            c->steps[i] = group(mipLayout, {bind(1, c->levels[i - 1]), bind(2, c->limits.back())});
-        });
-        return c;
-    }
-
     ViewImages viewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth,
                           const TemporalBuffers& history, bool allowMirror = true,
-                          std::uint64_t extra = UINT64_MAX) const {
+                          std::uint64_t extra = UINT64_MAX) {
         ViewImages v;
         fillViewImages(view, extent, sceneDepth, history, v, allowMirror, extra);
         return v;
@@ -2330,7 +2267,7 @@ struct Pipeline::Impl final : MapScene {
     // exception can retire it and account for its bytes without losing handles.
     void fillViewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth,
                         const TemporalBuffers& history, ViewImages& v, bool allowMirror,
-                        std::uint64_t extra) const {
+                        std::uint64_t extra) {
         v.temporal = history;
         v.hdr = image(extent, HDR, ATTACH, "Camera light", 1, view.samples);
         v.motion = image(extent, HDR, ATTACH, "Camera motion", 1, view.samples);
@@ -2340,8 +2277,10 @@ struct Pipeline::Impl final : MapScene {
             return {{image.texture.GetWidth(), image.texture.GetHeight()}, image.texture.GetSampleCount()};
         };
         mx::checkAttachments({extent.width, extent.height}, view.samples, shape(v.depth), shape(v.hdr), shape(v.motion));
-        if (view.copyLayout)
-            v.colour = sceneColour(view, extent, v.hdr, v.motion, v.depth);
+        if (sceneCopy.ready()) {
+            v.colour = std::make_shared<SceneColour>();
+            v.colour->picture = sceneCopy.picture(*effectContext, {extent.width, extent.height}, !seeing.empty());
+        }
         for (auto& buffer : v.history)
             buffer = image(extent, HDR, ATTACH, "Picture history");
         for (auto& own : v.frames)
@@ -2415,11 +2354,11 @@ struct Pipeline::Impl final : MapScene {
                                         shadingGroup(sun, noOcclusion, {}, result, {}, velocity)};
             if (v.colour) {
                 v.reflect.samples[1][2] = {sceneGeneration, noOcclusion,
-                                           shadingGroup(sun, noOcclusion, v.colour->image.view, result)};
+                                           shadingGroup(sun, noOcclusion, v.colour->picture.colour.view, result)};
                 if (v.history[0].texture)
                     for (unsigned i = 0; i < 2; ++i)
                         v.colour->travel[i][2] = {sceneGeneration, noOcclusion,
-                                                  shadingGroup(sun, noOcclusion, v.colour->image.view, v.history[i].view)};
+                                                  shadingGroup(sun, noOcclusion, v.colour->picture.colour.view, v.history[i].view)};
             }
         }
     }
@@ -2538,7 +2477,7 @@ struct Pipeline::Impl final : MapScene {
     void acceptTargets(DisplayTargets& next, bool replacement) {
         for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, sceneCopy);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -3643,26 +3582,28 @@ struct Pipeline::Impl final : MapScene {
                 if (!images.colour)
                     throw std::logic_error("Missing scene copy for a background reader");
                 const auto currentCopy = [&] {
-                    return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(images.colour->image.texture),
-                                       imageId(images.colour->distance.texture)};
+                    return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(images.colour->picture.colour.texture),
+                                       imageId(images.colour->picture.distance.texture)};
                 };
-                const bool travels = reflections && camera.pair;
-                const rhi::Extent allocation{images.colour->width, images.colour->height};
-                const tx::Pyramid chain(allocation, allocation, images.colour->levels.size(),
-                                        travels ? allocation : rhi::Extent{});
+                const auto& picture = images.colour->picture;
+                const bool travels = reflections && sceneCopy.pairs();
+                const tx::Pyramid chain(picture.size, picture.size, picture.levels, travels ? picture.size : rhi::Extent{});
                 const auto copyScene = [&](tx::Version version, bool distance) {
                     if (version == tx::Version::afterReaders)
                         pause();
-                    images.colour->encode(encoder, travels ? camera.pair : camera.copy, mipState,
-                                          travels ? (fsr ? upPart->resultView() : images.history[images.write].view) : wgpu::TextureView{},
-                                          chain);
-                    if (distance)
-                        images.colour->measure(encoder, camera.distance);
+                    decltype(sceneCopy)::Loans lent{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}},
+                                                    .motion = {{.view = images.motion.view}}, .depth = {{.view = images.depth.view}}};
+                    if (travels) {
+                        lent.beside.view = fsr ? upPart->resultView() : images.history[images.write].view;
+                        lent.travel = {{.view = lent.beside.view}};
+                    }
+                    webgpu::EffectContext::Recorder recorder(encoder);
+                    sceneCopy.record(*effectContext, recorder, outputSlot, camera.samples, picture, chain, lent, distance);
                 };
-                const auto& copy = images.colour->image.view;
+                const auto& copy = picture.colour.view;
                 const auto seeingGroup = [&] {
                     return cachedGroup(images.colour->seen[readIndex], copy, reflections ? reflection.reflected : wgpu::TextureView{},
-                                       images.colour->distance.view);
+                                       picture.distance.view);
                 };
                 const auto readers = [&](tx::Draws ids, tx::Version) {
                     bindings = seeingGroup();
@@ -3675,7 +3616,7 @@ struct Pipeline::Impl final : MapScene {
                 };
                 const auto glass = [&](tx::Draws ids, tx::Version) {
                     const auto travelled = reflections ? (fsr ? upPart->resultView() : images.history[images.write].view) : wgpu::TextureView{};
-                    bindings = sees ? cachedGroup(images.colour->glassSeen[images.write][readIndex], copy, travelled, images.colour->distance.view)
+                    bindings = sees ? cachedGroup(images.colour->glassSeen[images.write][readIndex], copy, travelled, picture.distance.view)
                                : reflections ? cachedGroup(images.colour->travel[images.write][readIndex], copy, travelled)
                                              : cachedGroup(images.colour->samples[readIndex], copy, {});
                     if (cmds)

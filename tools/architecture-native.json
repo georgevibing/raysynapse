@@ -166,12 +166,7 @@
     "HiddenPass::reserve": "GetDesc"
   },
   "engine/device/d3d12/lobes.hpp": {
-    "SceneColour::barrier": "ResourceBarrier",
-    "SceneColour::depthView": "CreateShaderResourceView GetDesc",
-    "SceneColour::measure": "DrawInstanced OMSetRenderTargets SetGraphicsRootDescriptorTable SetPipelineState",
-    "SceneColour::record": "DrawInstanced*2 OMSetRenderTargets*2 SetGraphicsRoot32BitConstant SetGraphicsRootDescriptorTable*2 SetPipelineState*2",
-    "SceneColour::targets": "CreateRenderTargetView*2",
-    "SceneColour::views": "CreateShaderResourceView*3"
+    "SceneColour::views": "CreateShaderResourceView*2"
   },
   "engine/device/d3d12/map-cost.hpp": {
     "measureMaps": "GetCopyableFootprints GetDescriptorHandleIncrementSize GetResourceAllocationInfo*2"
@@ -295,6 +290,7 @@
   },
   "engine/device/d3d12/scatter.hpp": {
     "ScatterPass::allocate": "CreateRenderTargetView GetDesc",
+    "ScatterPass::level": "ResourceBarrier",
     "ScatterPass::record": "ClearRenderTargetView*2 DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets*2 SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable*3 SetPipelineState",
     "ScatterPass::views": "CreateShaderResourceView*2"
   },
@@ -613,9 +609,7 @@
     "upload": "vkCmdCopyBufferToImage"
   },
   "engine/device/vulkan/lobes.cpp": {
-    "SceneCopy::Camera::Camera": "ref.vkCreateImageView",
-    "SceneCopy::Camera::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass",
-    "SceneCopy::Camera::prepare": "vkUpdateDescriptorSets"
+    "CopySets::prepare": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/open-sky.cpp": {
     "OpenSkyPass::State::encode": "vkCmdFillBuffer*2",
@@ -960,10 +954,6 @@
     "HiddenPass::close": "WriteBuffer*3",
     "HiddenPass::look": "CopyBufferToBuffer DispatchWorkgroups*2 DispatchWorkgroupsIndirect End SetBindGroup*3 SetPipeline*3"
   },
-  "engine/device/webgpu/lobes.hpp": {
-    "SceneColour::encode": "Draw End SetBindGroup SetPipeline",
-    "SceneColour::measure": "Draw End SetBindGroup SetPipeline"
-  },
   "engine/device/webgpu/map-scene.hpp": {
     "MapScene::Submission::Submission": "finish",
     "MapScene::Submission::submitted": "finish",
@@ -1097,7 +1087,7 @@
     "SubmissionCheck::enclose": "PushErrorScope"
   },
   "engine/device/webgpu/targets.hpp": {
-    "DisplayTarget::destroy": "Destroy*4",
+    "DisplayTarget::destroy": "Destroy*3",
     "TemporalBuffers::destroy": "Destroy"
   },
   "engine/device/webgpu/terrain-layers.hpp": {
@@ -1132,7 +1122,7 @@
     "Pipeline::Impl::prepareDiffusePrograms": "CreateComputePipeline",
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
-    "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*3 GetWidth",
+    "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
     "Pipeline::Impl::record": "CopyBufferToBuffer*2 CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer*2 SetViewport*3 Submit WriteBuffer*9",
     "Pipeline::Impl::reserveLight": "CopyBufferToBuffer CreateCommandEncoder GetSize*2",
     "Pipeline::Impl::resize": "CreateBindGroup",
@@ -1140,7 +1130,6 @@
     "Pipeline::Impl::resolveSampler": "CreateSampler",
     "Pipeline::Impl::restoreStock": "PopErrorScope PushErrorScope",
     "Pipeline::Impl::retireUpscaleBytes": "OnSubmittedWorkDone",
-    "Pipeline::Impl::sceneColour": "CreateView",
     "Pipeline::Impl::solveDiffuse": "DispatchWorkgroups End SetBindGroup SetPipeline",
     "Pipeline::Impl::stockBytes": "GetHeight GetWidth",
     "Pipeline::Impl::updatePages": "CopyTextureToTexture End SetBindGroup SetViewport WriteBuffer*2",

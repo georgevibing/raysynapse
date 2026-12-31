@@ -184,7 +184,9 @@ struct TransportPasses::State {
     SetLayout sunBindings, sceneBindings, resolveBindings;
     Layout sunLayout, sceneLayout, resolveLayout, lobeLayout;
     std::vector<uint8_t> seeing, lobedHosts;
-    std::unique_ptr<SceneCopy> copy;
+    tx::SceneCopy<EffectContext> copy;
+    std::vector<Slot> copiedSlots; // Of the scene set, for a view with that copy.
+    [[nodiscard]] std::uint64_t copyBytes(VkExtent2D size) const { return copy.bytes({size.width, size.height}, !seeing.empty()); }
     std::unique_ptr<ScatterPass> scatter;
     ScatterMode scattering = ScatterMode::none;
     MaterialPass scatterSurface;
@@ -251,7 +253,7 @@ struct TransportPasses::State {
         std::array<Image, 2> history;
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
-        std::unique_ptr<SceneCopy::Camera> copy;
+        std::unique_ptr<CopySets> copy;
         std::unique_ptr<ScatterPass::Camera> scatter;
         std::unique_ptr<ReflectionPass::Camera> reflection;
         std::array<Framebuffer, 2> frames;
@@ -600,9 +602,11 @@ struct TransportPasses::State {
         if (thin.enabled && quality.upscale)
             support.foreground = std::make_unique<ThinForeground>(ctx, sceneBindings, sceneSets[0], sceneSlots,
                                                                   resolveBindings, resolveSlots);
-        if (copies)
-            copy = std::make_unique<SceneCopy>(ctx, config, quality, constants[0], sceneBindings, sceneSets[0],
-                                               sceneSlots, !seeing.empty());
+        if (copies) {
+            copiedSlots = sceneSlots;
+            copy.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), quality.lobes && quality.screenReflections,
+                     false, !seeing.empty());
+        }
         if (quality.scatterBlur)
             scatter = std::make_unique<ScatterPass>(ctx, config, quality, depthType);
         programs(quality, geometry);
@@ -810,7 +814,7 @@ struct TransportPasses::State {
     }
 
     uint64_t pending(const Camera& camera) const noexcept {
-        return 2 * camera.pendingField + (copy && !camera.copy ? copy->bytes(camera.scene.a.extent) : 0);
+        return 2 * camera.pendingField + (copy.ready() && !camera.copy ? copyBytes(camera.scene.a.extent) : 0);
     }
 
     struct Budget {
@@ -994,7 +998,7 @@ void TransportPasses::resize(VkExtent2D extent) {
         p.mapping->forget(0);
     if (p.weather)
         p.weather->forget(0);
-    passes::released(0, p.fog, p.occlusion, p.farthest);
+    passes::released(0, p.fog, p.occlusion, p.farthest, p.copy);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -1033,7 +1037,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest);
+        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.copy);
     }
     p.feeds = std::move(next);
 }
@@ -1233,7 +1237,7 @@ void TransportPasses::reportTemporal(TemporalState& temporal) const noexcept {
 void TransportPasses::chargeViewStorage(RasterStorage& totals) const noexcept {
     totals.histories += state->window->locks.bytes();
     const auto extra = [&](const State::Camera& eye) {
-        return (eye.copy ? state->copy->bytes(eye.scene.a.extent) : 0) +
+        return (eye.copy ? state->copyBytes(eye.scene.a.extent) : 0) +
                (eye.scatter ? eye.scatter->bytes() : 0);
     };
     totals.window += extra(*state->window);
@@ -1248,7 +1252,7 @@ std::uint64_t TransportPasses::extraTargetBytes(unsigned index) const noexcept {
         return 0;
     const auto& camera = *cameras[index];
     const auto& shape = camera.shape;
-    return camera.locks.bytes() + (camera.copy ? state->copy->bytes(camera.scene.a.extent) : 0) +
+    return camera.locks.bytes() + (camera.copy ? state->copyBytes(camera.scene.a.extent) : 0) +
            (camera.scatter ? camera.scatter->bytes() : 0) +
            (camera.reflection ? detail::reflectionBytes(shape.width, shape.height) : 0) +
            (mirrorAvailable(index) ? state->reflections->mirrorBytes(shape.width, shape.height) : 0);
@@ -1560,7 +1564,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                      p.feeds.cameras.size(), passes::temporal::targetBudget, [&](unsigned index, bool) {
             const auto& feed = *p.feeds.cameras[index];
             return passes::temporal::targetBytes(feed.shape, unsigned(p.samples), false) + extraTargetBytes(index) -
-                   (feed.copy ? p.copy->bytes(feed.scene.a.extent) : 0) + 2 * feed.pendingField;
+                   (feed.copy ? p.copyBytes(feed.scene.a.extent) : 0) + 2 * feed.pendingField;
         });
     };
     const auto surfacePlan = passes::view::surfaces(source, opaque, packet, effects,
@@ -1573,9 +1577,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto glass = [&](const render::Material& m) { return lobes && detail::transmissive(m, route); };
     // A view without visible glass or a behind-reading surface needs no
     // scene pyramid. Keep it once requested, including across material edits.
-    if (copy && !camera.copy)
-        camera.copy = std::make_unique<SceneCopy::Camera>(p.context, *p.copy, camera.scene.a, camera.scene.b,
-                                                          camera.scene.depth, camera.history);
+    if (copy && !camera.copy) {
+        const auto [w, h] = camera.scene.a.extent;
+        camera.copy = std::make_unique<CopySets>(p.context, p.sceneBindings, p.copiedSlots,
+                                                 p.copy.picture(p.shared(), {w, h}, !p.seeing.empty()),
+                                                 p.copy.pairs() ? &camera.history : nullptr);
+    }
     if (blur) {
         if (!camera.scatter)
             camera.scatter = std::make_unique<ScatterPass::Camera>(p.context, *p.scatter, camera.scene.a,
@@ -1742,7 +1749,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                    packet.mirror, previous ? previous : camera.history[1 - camera.write].view,
                                    sceneSet, flight);
     if (copy)
-        camera.copy->prepare(*p.copy, viewport, camera.write, reflecting, p.constants[flight], sceneSet);
+        camera.copy->prepare(sceneSet, camera.write, reflecting);
     const po::Overlays overlays(view, packet.outline.active(), packet.debug.active(), hud && !hud->empty(), effects.lastPass != nullptr);
     if (overlays.debug) {
         if (!p.debug)
@@ -2283,10 +2290,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         };
         if (copies.first) {
             const auto currentCopy = [&] {
-                return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->snapshot()),
-                                   imageId(camera.copy->distances())};
+                return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->picture.colour),
+                                   imageId(camera.copy->picture.distance)};
             };
-            const auto copyScene = [&](tx::Version version, bool) {
+            const auto copyScene = [&](tx::Version version, bool measured) {
                 if (version == tx::Version::opaque) {
                     // Both snapshots inherit this prefix. A second copy adds
                     // the opaque readers, never another layer of the same gas.
@@ -2312,7 +2319,19 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 } else {
                     vkCmdEndRenderPass(cmd);
                 }
-                camera.copy->encode(*p.copy, cmd);
+                auto& effect = p.shared();
+                const auto& picture = camera.copy->picture;
+                decltype(p.copy)::Loans lent{.frame = effect.source(p.constants[flight]), .colour = {effect.source(camera.scene.a)},
+                                             .motion = {effect.source(camera.scene.b)}, .depth = {effect.source(camera.scene.depth)}};
+                if (camera.copy->paired()) {
+                    const auto& travel = camera.history[camera.write];
+                    lent.travel = {effect.source(travel)}, lent.beside = effect.second(travel);
+                }
+                EffectContext::Recorder recorder(cmd);
+                p.copy.record(effect, recorder, view, unsigned(p.samples), picture,
+                              tx::Pyramid(picture.size, {viewport.width, viewport.height}, picture.levels,
+                                          lent.travel ? picture.size : rhi::Extent{}),
+                              lent, measured);
                 copied = true;
                 resume();
                 if (version == tx::Version::opaque && p.late.writesDepth())

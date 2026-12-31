@@ -55,6 +55,7 @@ const owners = new Map([
   ['engine/device/passes/material.hpp', 'Camera materials'],
   ['engine/device/passes/reflection.hpp', 'Screen and planar reflections'],
   ['engine/device/passes/transparency.hpp', 'Transparency'],
+  ['engine/device/passes/scene-copy.hpp', 'Transparency'],
   ['engine/device/passes/reconstruction.hpp', 'Reconstruction'],
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],

@@ -30,7 +30,7 @@ install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|(input|save)/web$|navigation/recast$" EXCLUDE
         REGEX "device/(rhi|graph|passes|tests)(/|$)" EXCLUDE
         REGEX "device/(d3d12|webgpu|vulkan)/(focus|effects|draws)[.]hpp$" EXCLUDE
-        REGEX "device/(d3d12|vulkan)/(cull|clusters)[.]hpp$" EXCLUDE
+        REGEX "device/(d3d12|vulkan)/(cull|clusters|lobes)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|webgpu)/(skinning|scatter)[.]hpp$" EXCLUDE
         REGEX "device/webgpu/(skin-storage|depth-shaders)[.]hpp$" EXCLUDE
         REGEX "device/vulkan/(field|output|raster-switch|ray-shadow-pass|visibility)[.]hpp$" EXCLUDE

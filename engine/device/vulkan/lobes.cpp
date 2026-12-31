@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "lobes.hpp"
-#include "../passes/transparency.hpp"
 #include "../lobe-packing.hpp"
 #include "../../render/bindings.hpp"
-#include <bit>
 
 namespace engine::gpu::vk {
 namespace {
@@ -12,18 +10,8 @@ constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto filter = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
-constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-constexpr auto usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-constexpr auto distanceFormat = VK_FORMAT_R16G16_SFLOAT;
 constexpr unsigned countMaps = 6;
 
-unsigned mipCount(VkExtent2D extent) {
-    return unsigned(std::bit_width((std::max)(extent.width, extent.height)));
-}
-
-VkExtent2D mipExtent(VkExtent2D extent, unsigned level) {
-    return {(std::max)(1u, extent.width >> level), (std::max)(1u, extent.height >> level)};
-}
 } // namespace
 
 LobeMaps::LobeMaps(Context& ctx, const render::Scene& scene, const TextureSet& textures, const Config& config,
@@ -132,124 +120,28 @@ LobeMaps::LobeMaps(Context& ctx, const render::Scene& scene, const TextureSet& t
     }
 }
 
-SceneCopy::SceneCopy(Context& ctx, const Config& config, const Quality& quality, const Buffer& frame,
-                     VkDescriptorSetLayout sceneBindings, VkDescriptorSet scene,
-                     std::span<const Slot> sceneSlots, bool behind)
-    : device(ctx.device), constants(frame), bindings(sceneBindings), source(scene),
-      slots(sceneSlots.begin(), sceneSlots.end()) {
-    const auto d = ctx.device;
-    const auto vs = shader(d, config.shaderDirectory / "lobes-mip-vs.spv");
-    const auto screen = [&](VkRenderPass pass, VkPipelineLayout layout, const std::string& name,
-                            bool two = false) {
-        const auto ps = shader(d, config.shaderDirectory / (name + "-ps.spv"));
-        return graphics(ctx, {.pass = pass,
-                            .layout = layout,
-                            .vs = vs,
-                            .ps = ps,
-                            .mesh = false,
-                            .twoSided = true,
-                            .depth = false,
-                            .dual = two});
-    };
-    const auto renderPass = [&](VkFormat format, bool two = false) {
-        return colorPass(d, VK_FORMAT_UNDEFINED, sampled, format, two, VK_SAMPLE_COUNT_1_BIT, false, false,
-                         false, false, {.reused = true});
-    };
-    const std::string ms = quality.sceneSamples == 4 ? "-ms" : "";
-    single = renderPass(hdr);
-    copyBindings =
-        descriptorLayout(d, {{0, uniform, fragment}, {1, texture, fragment}, {3, texture, fragment}});
-    copyLayout = pipelineLayout(d, {copyBindings});
-    copy = screen(single, copyLayout, "lobes-copy" + ms);
-    mipBindings = descriptorLayout(d, {{1, texture, fragment}, {2, uniform, fragment}});
-    mipLayout = pipelineLayout(d, {mipBindings});
-    mip = screen(single, mipLayout, "lobes-mip");
-    if (quality.lobes && quality.screenReflections) {
-        dual = renderPass(hdr, true);
-        pair = screen(dual, copyLayout, "lobes-pair" + ms, true);
-    }
-    if (behind) {
-        nearPass = renderPass(distanceFormat);
-        depthBindings = descriptorLayout(d, {{0, uniform, fragment}, {1, texture, fragment}});
-        depthLayout = pipelineLayout(d, {depthBindings});
-        depth = screen(nearPass, depthLayout, "behind-depth" + ms);
-    }
-}
-
-uint64_t SceneCopy::bytes(VkExtent2D extent) const noexcept {
-    uint64_t total = depth ? uint64_t(extent.width) * extent.height * 4 : 0;
-    for (unsigned i = 0; i < mipCount(extent); ++i) {
-        const auto level = mipExtent(extent, i);
-        total += uint64_t(level.width) * level.height * 8;
-    }
-    return total;
-}
-
-SceneCopy::Camera::Camera(Context& ctx, const SceneCopy& pass, const Image& color, const Image& motion,
-                          const Image& depth, const std::array<Image, 2>& history) {
-    const auto d = ctx.device;
-    const auto extent = color.extent;
-    const unsigned count = mipCount(extent);
-    const unsigned copiesOfScene = (pass.depth ? 2u : 1u) * (pass.pair ? 2u : 1u);
-    const auto copiedSlots = unsigned(pass.slots.size()) * copiesOfScene;
-    pool = descriptorPool(d, count + copiesOfScene + 1,
-                          {{uniform, count + copiesOfScene + 1},
-                           {texture, count + 2 + copiedSlots},
-                           {storage, copiedSlots},
-                           {filter, copiedSlots}});
-    opaque = Image(ctx, extent, hdr, usage, VK_IMAGE_ASPECT_COLOR_BIT, count);
-    levels.resize(count);
-    stride = (std::max)(VkDeviceSize(16), ctx.properties.limits.minUniformBufferOffsetAlignment);
-    if (count > 1)
-        limits = Buffer(ctx, (count - 1) * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-    for (unsigned i = 0; i < count; ++i) {
-        auto& current = levels[i];
-        VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        info.image = opaque.image;
-        info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        info.format = hdr;
-        info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, i, 1, 0, 1};
-        current.view = View::make(d, "Create Vulkan scene copy mip", vkCreateImageView, &info);
-        current.frame = framebuffer(d, pass.single, mipExtent(extent, i), std::array{current.view.value});
-        if (i) {
-            current.set = allocate(d, pool, pass.mipBindings);
-            bindTexture(d, current.set, 1, levels[i - 1].view);
-            bindBuffer(d, current.set, 2, uniform, limits, (i - 1) * stride, 16);
-        } else {
-            current.set = allocate(d, pool, pass.copyBindings);
-            bindBuffer(d, current.set, 0, uniform, pass.constants);
-            bindTexture(d, current.set, 1, color.view);
-            bindTexture(d, current.set, 3, motion.view);
-        }
-    }
-    if (pass.pair) {
-        for (unsigned i = 0; i < 2; ++i) {
-            travel[i] = history[i].view;
-            frames[i] = framebuffer(d, pass.dual, extent, std::array{levels[0].view.value, travel[i]});
-        }
-    }
-    if (pass.depth) {
-        distance = Image(ctx, extent, distanceFormat, usage);
-        measured = framebuffer(d, pass.nearPass, extent, std::array{distance.view});
-        measure = allocate(d, pool, pass.depthBindings);
-        bindBuffer(d, measure, 0, uniform, pass.constants);
-        bindTexture(d, measure, 1, depth.view);
-    }
+CopySets::CopySets(Context& ctx, VkDescriptorSetLayout layout, std::span<const Slot> slots, Picture made,
+                   const std::array<Image, 2>* history)
+    : picture(std::move(made)), device(ctx.device) {
+    const bool seen = bool(picture.distance.view);
+    const unsigned count = (seen ? 2u : 1u) * (history ? 2u : 1u), copied = unsigned(slots.size()) * count;
+    pool = descriptorPool(device, count, {{uniform, count}, {texture, copied}, {storage, copied}, {filter, copied}});
+    if (history)
+        travel = {(*history)[0].view, (*history)[1].view};
     // Bits select the two optional replacements. Keep distinct sets so an
     // earlier draw still sees its own descriptors when another follows.
-    for (unsigned variant = 0; variant < sceneSets.size(); ++variant) {
+    for (unsigned variant = 0; variant < sets.size(); ++variant) {
         const bool glass = (variant & 2) != 0, behind = (variant & 1) != 0;
-        if ((glass && !pass.pair) || (behind && !pass.depth))
+        if ((glass && !history) || (behind && !seen))
             continue;
-        const auto group = sceneSets[variant] = allocate(d, pool, pass.bindings);
-        bindTexture(d, group, 18, opaque.view);
+        const auto group = sets[variant] = allocate(device, pool, layout);
+        bindTexture(device, group, 18, picture.colour.view);
         if (behind)
-            bindTexture(d, group, 19, distance.view);
-        for (const auto& slot : pass.slots) {
+            bindTexture(device, group, 19, picture.distance.view);
+        for (const auto& slot : slots) {
             if (slot.binding == 18 || (behind && slot.binding == 19) || (glass && slot.binding == 14))
                 continue;
             VkCopyDescriptorSet c{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-            c.srcSet = pass.source;
             c.dstSet = group;
             c.srcBinding = c.dstBinding = slot.binding;
             c.descriptorCount = 1;
@@ -258,66 +150,18 @@ SceneCopy::Camera::Camera(Context& ctx, const SceneCopy& pass, const Image& colo
     }
 }
 
-void SceneCopy::Camera::prepare(const SceneCopy& pass, VkExtent2D viewport, unsigned write, bool reflecting,
-                                const Buffer& frame, VkDescriptorSet sceneSet) {
-    if (write >= 2)
-        throw std::invalid_argument("Invalid Vulkan scene copy history index");
-    const rhi::Extent storageSize{opaque.extent.width, opaque.extent.height};
-    const passes::transparency::Pyramid chain(storageSize, {viewport.width, viewport.height}, levels.size(),
-                                              reflecting && pass.pair ? storageSize : rhi::Extent{});
-    index = write;
-    paired = chain.paired;
-    bindBuffer(pass.device, levels.front().set, 0, uniform, frame);
-    if (measure)
-        bindBuffer(pass.device, measure, 0, uniform, frame);
-    if (paired)
-        for (unsigned i = 2; i < sceneSets.size(); ++i)
-            if (sceneSets[i])
-                bindTexture(pass.device, sceneSets[i], 14, travel[index]);
+void CopySets::prepare(VkDescriptorSet scene, unsigned write, bool reflecting) {
+    glassy = reflecting && travel[0];
+    for (unsigned i = 2; glassy && i < sets.size(); ++i)
+        if (sets[i])
+            bindTexture(device, sets[i], 14, travel.at(write));
     for (auto& c : copies)
-        c.srcSet = sceneSet;
-    vkUpdateDescriptorSets(pass.device, 0, nullptr, unsigned(copies.size()), copies.data());
-    // A scaled camera fills only the first part of the target. Clamp every
-    // tap to that valid area, including at the odd edges of a reduction.
-    if (levels.front().extent.width == viewport.width && levels.front().extent.height == viewport.height)
-        return;
-    chain.record([&](passes::transparency::Level level) {
-        const auto i = level.index;
-        if (i) {
-            levels[i].extent = {level.extent.width, level.extent.height};
-            const std::array<uint32_t, 4> data{level.last};
-            limits.write(data.data(), sizeof(data), size_t((i - 1) * stride));
-        }
-    });
-    // Publish the cache key only after every limit write succeeds.
-    levels.front().extent = viewport;
+        c.srcSet = scene;
+    vkUpdateDescriptorSets(device, 0, nullptr, unsigned(copies.size()), copies.data());
 }
 
-void SceneCopy::Camera::encode(const SceneCopy& pass, VkCommandBuffer cmd) const {
-    const auto draw = [&](VkRenderPass renderPass, VkFramebuffer frame, VkExtent2D extent,
-                          VkPipeline pipeline, VkPipelineLayout layout, VkDescriptorSet group,
-                          bool dual = false) {
-        beginPass(cmd, renderPass, frame, extent, {}, dual, -1);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &group, 0, nullptr);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-        vkCmdEndRenderPass(cmd);
-    };
-    const auto& base = levels.front();
-    if (paired)
-        draw(pass.dual, frames[index], base.extent, pass.pair, pass.copyLayout, base.set, true);
-    else
-        draw(pass.single, base.frame, base.extent, pass.copy, pass.copyLayout, base.set);
-    for (size_t i = 1; i < levels.size(); ++i) {
-        const auto& level = levels[i];
-        draw(pass.single, level.frame, level.extent, pass.mip, pass.mipLayout, level.set);
-    }
-    if (pass.depth)
-        draw(pass.nearPass, measured, base.extent, pass.depth, pass.depthLayout, measure);
-}
-
-VkDescriptorSet SceneCopy::Camera::set(bool glass, bool behind) const {
-    const auto result = sceneSets[(glass && paired ? 2u : 0u) + (behind ? 1u : 0u)];
+VkDescriptorSet CopySets::set(bool glass, bool behind) const {
+    const auto result = sets[(glass && glassy ? 2u : 0u) + (behind ? 1u : 0u)];
     if (!result)
         throw std::logic_error("Vulkan scene copy missing the requested depth or motion variant");
     return result;

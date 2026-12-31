@@ -4,7 +4,6 @@
 #include "../scatter.hpp"
 #include "context.hpp"
 #include "display.hpp"
-#include "lobes.hpp"
 #include "pipeline.hpp"
 #include <array>
 #include <filesystem>
@@ -150,7 +149,7 @@ class ScatterPass {
             const bool combine = step.kernel == passes::scatter::Kernel::along;
             const auto out = combine ? picture : target(slot, image, step.level);
             if (!combine) {
-                SceneColour::barrier(list, *v.images[image].Get(), READ, DRAWING, step.level);
+                level(list, *v.images[image].Get(), READ, DRAWING, step.level);
                 list.ClearRenderTargetView(out, none, 0, nullptr);
             }
             // A reduction reads only the preceding mip in the fourth table entry.
@@ -164,7 +163,7 @@ class ScatterPass {
             list.SetPipelineState(steps[unsigned(step.kernel)].Get());
             list.DrawInstanced(3, 1, 0, 0);
             if (!combine)
-                SceneColour::barrier(list, *v.images[image].Get(), DRAWING, READ, step.level);
+                level(list, *v.images[image].Get(), DRAWING, READ, step.level);
         });
         transition(list, motion, READ, DRAWING);
     }
@@ -172,6 +171,11 @@ class ScatterPass {
   private:
     static constexpr auto READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     static constexpr auto DRAWING = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    static void level(List& list, ID3D12Resource& image, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, UINT at) {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Transition = {&image, at, before, after};
+        list.ResourceBarrier(1, &barrier);
+    }
     static constexpr UINT64 STRIDE = 2304;
     static_assert(STRIDE >= sizeof(detail::ScatterFrame) && STRIDE % 256 == 0);
     enum : UINT { LIT, COLOUR, LIGHT, BLURRED, IMAGES };

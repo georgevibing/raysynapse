@@ -6,7 +6,7 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const transport = read('./transport.cpp'), bridge = read('./upscale-part.cpp');
-const reflect = read('./reflections.hpp'), glass = read('./lobes.hpp');
+const reflect = read('./reflections.hpp'), glass = read('../passes/scene-copy.hpp'), effects = read('./effects.hpp');
 const clean = (text) => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 function body(source, signature) {
     const start = source.indexOf(signature);
@@ -60,6 +60,7 @@ function historyLifetime(text) {
     assert.match(transmission, /transition\(list, \*upPart->result\(\), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ\)/);
     assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->result\(\) : surface/);
     assert.match(transmission, /fsr \? upPart->resultView\(\) : rtv\(HISTORY0 \+ historyWrite\)/);
+    assert.match(transmission, /lent.travel = \{\{travel\}, READ, DRAWN\}/);
     assert.match(transmission, /transition\(list, \*upPart->result\(\), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE\)/);
 }
 
@@ -69,10 +70,12 @@ test('reflection trace and temporary opaque motion close the sharp image state b
     assert.match(trace, /transition\(list, history, ps, READABLE\)/);
     assert.match(trace, /for \(auto\* image : \{&hdr, &motion, &history\}\)\s*transition\(list, \*image, READABLE, ps\)/);
     const copy = body(glass, 'void record(');
-    assert.match(copy, /sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE/);
-    assert.match(copy, /writing = D3D12_RESOURCE_STATE_RENDER_TARGET/);
-    assert.match(copy, /transition\(list, \*travel, sampled, writing\)/);
-    assert.match(copy, /transition\(list, \*travel, writing, sampled\)/);
+    const lent = copy.indexOf('recorder.borrow(loans)'), back = copy.indexOf('recorder.give(loans)');
+    assert.match(copy, /images\{&lent.colour, &lent.motion, lent.travel \? &\*lent.travel : nullptr\}/);
+    assert.ok(lent >= 0 && lent < copy.indexOf('lent.beside') && copy.lastIndexOf('lent.beside') < back, 'motion is copied while it is lent');
+    assert.match(body(effects, 'void borrow('), /move\(\*lent->source.resource.Get\(\), lent->rest, lent->use\)/);
+    assert.match(body(effects, 'void give(std::span'), /move\(\*lent->source.resource.Get\(\), lent->use, lent->rest\)/);
+    assert.throws(() => historyLifetime(record.replace('lent.travel = {{travel}, READ, DRAWN}', 'lent.travel = {{travel}, READ, READ}')));
     assert.throws(() => historyLifetime(record.replace('transition(list, previousReflection, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)', '')));
     assert.throws(() => historyLifetime(record.replace('fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite)', 'rtv(HISTORY0 + historyWrite)')));
 });
