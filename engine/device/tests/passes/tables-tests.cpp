@@ -174,7 +174,7 @@ int main() {
             render::Scene scene;
             scene.draws.resize(1);
             passes::CullPass<Recorded> pass;
-            pass.create(gpu, scene, cull::ROOT_ID, true);
+            pass.create(gpu, scene, cull::ROOT_ID, {});
         }, false);
         count("Debug shapes", [](auto& gpu) {
             passes::output::DebugPass<Recorded> pass;
