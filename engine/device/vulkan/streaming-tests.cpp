@@ -377,12 +377,43 @@ void overlapPair(const gpu::Config& config, const fs::path& output) {
             "Overlapped offscreen+main multi-frame output diverged from serialized path");
     std::puts("Overlapped offscreen+main pair matched serialized output across edits, growth and reset");
 }
+// A game may start with nothing to draw. Its first mesh, added as an edit, looks like the scene loaded whole.
+void emptyStart(const gpu::Config& config, const fs::path& output) {
+    const TempCapture temp{output / ".empty-start-tmp.png"};
+    const auto picture = [&](gpu::Pipeline& pipeline) {
+        pipeline.draw(gpu::test::camera(config), {.clear = {.1f, .2f, .3f, 1}}, {.indirect = 0, .reflections = 0, .shadows = false});
+        return captureBytes(pipeline, temp.path);
+    };
+    const gpu::Quality quality{.shadowResolution = 128, .photometric = true};
+    const auto square = gpu::test::receiverAndBlocker();
+    std::vector<std::uint8_t> nothing, added;
+    {
+        render::Scene scene;
+        gpu::Pipeline pipeline(scene, config, quality);
+        nothing = picture(pipeline);
+        // Binding has appended its own maps to the scene by now, so only the rest comes from the other one.
+        scene.vertices = square.vertices;
+        scene.indices = square.indices;
+        scene.materials = square.materials;
+        scene.nodes = square.nodes;
+        scene.draws = square.draws;
+        const Range vertices{0, std::uint32_t(scene.vertices.size())}, indices{0, std::uint32_t(scene.indices.size())};
+        require(pipeline.edit({.vertices = {&vertices, 1}, .indices = {&indices, 1}}).grew, "The first mesh found room in an empty scene");
+        added = picture(pipeline);
+    }
+    auto scene = square;
+    gpu::Pipeline pipeline(scene, config, quality);
+    require(added == picture(pipeline), "The first mesh of an empty scene differs from the scene loaded whole");
+    require(added != nothing, "The first mesh of an empty scene does not show");
+    std::puts("An empty scene starts, and its first mesh looks like the scene loaded whole");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     const auto config = engine::gpu::test::captureConfig(argc, argv);
     check(config, argv[2]);
     overlapPair(config, argv[2]);
+    emptyStart(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Scene streaming: %s\n", e.what());
