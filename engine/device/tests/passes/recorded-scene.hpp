@@ -3,6 +3,7 @@
 
 #include "../../passes/page-steps.hpp"
 #include "recorded-draws.hpp"
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@ class RecordedScene {
     using Recorder = RecordedDraws;
     struct Pass {
         rhi::Opening opening;
+        bool on = false; // In the pass before it.
         std::vector<Recorder::Call> calls;
     };
     std::vector<Pass> passes;
@@ -33,18 +35,28 @@ class RecordedScene {
     [[nodiscard]] static int program(rhi::Look look, int shader, bool both = false) {
         return 1 + 1000 * int(look) + 10 * (shader + 1) + both;
     }
+    // `passes` has an entry for each opening. One that goes on has `on`.
     Recorder& open(const rhi::Opening& opening) {
-        require(!recorder, "A place opens while another one is open");
         require(opening.label && *opening.label, "A pass without a name");
         require(opening.place == rhi::Place::layer || !opening.layer, "Only the shadow pages have layers");
-        passes.push_back({opening, {}});
+        const bool on = recorder && rhi::goesOn(started, opening);
+        if (on) {
+            require((started.colour.after || !opening.colour.after) && (started.depth.after || !opening.depth.after),
+                    "A later part of a pass keeps what its start drops");
+            stop();
+        } else {
+            close();
+            auto& [colour, depth] = dropped[images(opening.place)];
+            require(!(opening.colour.before && colour) && !(opening.depth.before && depth), "A pass goes on with what no pass has kept");
+            colour = !opening.colour.after, depth = !opening.depth.after;
+            started = opening;
+        }
+        passes.push_back({opening, on, {}});
         return recorder.emplace(list.plan, list.gathered ? list.gathered->argumentBytes : 0);
     }
     void close() {
-        require(recorder.has_value(), "No place is open");
-        recorder->done();
-        passes.back().calls = std::move(recorder->calls);
-        recorder.reset();
+        if (recorder)
+            stop();
     }
     Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) {
         require(!run.empty(), "A program for nothing");
@@ -70,8 +82,20 @@ class RecordedScene {
     }
 
   private:
+    void stop() {
+        recorder->done();
+        passes.back().calls = std::move(recorder->calls);
+        recorder.reset();
+    }
+    // The places that share their images with the camera have one number.
+    static std::size_t images(rhi::Place place) {
+        using enum rhi::Place;
+        return place == mirror ? 1 : place == sun ? 2 : place == layer ? 3 : 0;
+    }
     const passes::scene::Shaders& split;
     passes::SceneDraws list;
+    rhi::Opening started{};
+    std::array<std::pair<bool, bool>, 4> dropped{}; // Colour and depth.
     std::optional<Recorder> recorder;
     Programs found{};
 };

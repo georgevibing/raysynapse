@@ -15,8 +15,11 @@ using Draws = std::span<const unsigned>;
 
 template<class View>
 concept OpensPlaces = rhi::DrawRecorder<typename View::Recorder> && requires(View& view, const rhi::Opening& opening) {
-    // One place is open at a time. Whatever the programs of this place read is then bound, but for the materials.
+    // One place is open at a time, so this ends the pass at another one. Whatever the programs of the place read is then
+    // bound, but for the materials. An opening of the same place that keeps what is there goes on in the pass, with a name
+    // of its own. A step asks for that too where something else has drawn in the pass since.
     { view.open(opening) } -> std::same_as<typename View::Recorder&>;
+    // Before an effect that does not draw in the pass, and after the last draw. Without an open place it does nothing.
     view.close();
 };
 

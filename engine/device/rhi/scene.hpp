@@ -74,5 +74,9 @@ struct Opening {
     unsigned change = 0; // Of the layers that this frame draws. Its constants stand there.
     Keep colour{}, depth{};
 };
+// Whether a pass goes on with the place that is open.
+[[nodiscard]] constexpr bool goesOn(const Opening& open, const Opening& next) {
+    return next.place == open.place && next.layer == open.layer && next.size == open.size && next.colour.before && next.depth.before;
+}
 
 } // namespace engine::gpu::rhi

@@ -49,7 +49,7 @@ void sunMap() {
     steps::sun(view, shaders, lists.all);
     view.done();
     require(view.passes.size() == 1, "The map is one pass");
-    const auto& [opening, calls] = view.passes.front();
+    const auto& [opening, on, calls] = view.passes.front();
     require(opening.place == rhi::Place::sun && !opening.colour.before && !opening.depth.before, "The map starts empty");
     require(opening.colour.after && !opening.depth.after, "Later steps read its light alone");
     require(view.asked == Asked{{Look::sun, -1}, {Look::sun, 0}, {Look::sun, 1}, {Look::sun, -1}},
@@ -98,15 +98,39 @@ void absentProgram() {
     require(view.passes[0].calls.size() == 4, "One object drew");
 }
 
+// Steps that follow each other share a pass.
+void oneCamera() {
+    Lists lists;
+    const steps::Shaders shaders{lists.scene, true, 1};
+    RecordedScene view(shaders, lists.draws());
+    constexpr rhi::Keep on{.before = true};
+    const auto part = [&](const rhi::Opening& opening, unsigned id) {
+        steps::draw(view, view.open(opening), Look::whole, {-1, -1, false}, std::span(lists.all).subspan(id, 1));
+    };
+    part({.label = "Opaque", .place = rhi::Place::camera, .depth = {.after = false}}, 0);
+    part({.label = "Transparent", .place = rhi::Place::camera, .colour = on, .depth = {true, false}}, 4);
+    refuse("A later part of a pass keeps what its start drops", [&] { part({.label = "Glass", .place = rhi::Place::camera, .colour = on, .depth = on}, 0); });
+    view.close();
+    require(view.passes.size() == 2 && !view.passes[0].on && view.passes[1].on && view.passes[1].calls.size() == 4,
+            "The second part goes on, and binds its own");
+    refuse("A pass goes on with what no pass has kept", [&] { part({.label = "Skin", .place = rhi::Place::skin, .colour = on, .depth = on}, 0); });
+    part({.label = "Depth", .place = rhi::Place::depth, .colour = {.after = false}}, 0);
+    part({.label = "Capture", .place = rhi::Place::capture, .depth = on}, 0);
+    require(!view.passes.back().on && view.passes[2].calls.size() == 4, "Another place ends the pass, and has one of its own");
+    part({.label = "Again", .place = rhi::Place::capture}, 0);
+    require(!view.passes.back().on, "What clears its images starts again");
+    view.close();
+    view.done();
+}
+
 void refusals() {
     const Lists lists;
     const steps::Shaders shaders{lists.scene, true, 1};
     RecordedScene view(shaders, lists.draws());
-    refuse("No place is open", [&] { view.close(); });
+    view.close(); // Nothing is open.
     refuse("A pass without a name", [&] { view.open({.label = "", .place = rhi::Place::camera}); });
     refuse("Only the shadow pages have layers", [&] { view.open({.label = "Test", .place = rhi::Place::camera, .layer = 1}); });
     auto& to = view.open({.label = "Test", .place = rhi::Place::camera});
-    refuse("A place opens while another one is open", [&] { view.open({.label = "Test", .place = rhi::Place::sun}); });
     refuse("A place stays open", [&] { view.done(); });
     refuse("The program of another shader", [&] { steps::draw(view, to, Look::whole, {-1, -1, false}, std::span(lists.all).subspan(1, 1)); });
     refuse("A program for nothing", [&] { steps::draw(view, to, Look::whole, {-1, -1, false}, {}); });
@@ -118,6 +142,7 @@ int main() try {
     noCasters();
     wholeList();
     absentProgram();
+    oneCamera();
     refusals();
     std::cout << "Scene step tests passed\n";
     return 0;
