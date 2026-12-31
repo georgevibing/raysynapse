@@ -242,7 +242,11 @@ void Buffer::write(const void* src, size_t bytes, size_t offset) {
     if (!bytes)
         return;
     std::memcpy(mapped + offset, src, bytes);
-    if (atom) {
+    flush(bytes, offset);
+}
+
+void Buffer::flush(size_t bytes, size_t offset) {
+    if (atom && bytes) {
         const auto dirty = range(offset, bytes);
         check(vkFlushMappedMemoryRanges(device, 1, &dirty), "flush Vulkan buffer");
     }

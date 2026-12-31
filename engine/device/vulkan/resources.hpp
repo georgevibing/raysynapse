@@ -48,6 +48,13 @@ struct Buffer {
     Buffer(Buffer&&) noexcept;
     Buffer& operator=(Buffer&&) noexcept;
     void write(const void* src, size_t bytes, size_t offset = 0);
+    // The same for bytes that `put` writes where they go.
+    void fill(size_t bytes, size_t offset, const auto& put) {
+        if (offset > size || bytes > size - offset || !mapped)
+            throw std::invalid_argument("Invalid Vulkan buffer write range");
+        put(std::span(mapped + offset, bytes));
+        flush(bytes, offset);
+    }
     void read(void* dst, size_t bytes, size_t offset = 0) const;
     [[nodiscard]] bool storageOn(const Context& context) const noexcept {
         return buffer && device == context.device && storage;
@@ -69,6 +76,7 @@ struct Buffer {
     bool storage{};
 
     void swap(Buffer&) noexcept;
+    void flush(size_t bytes, size_t offset);
     [[nodiscard]] VkMappedMemoryRange range(size_t offset, size_t bytes) const;
 };
 

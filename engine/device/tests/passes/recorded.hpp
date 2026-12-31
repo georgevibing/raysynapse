@@ -80,6 +80,14 @@ struct Recorded {
                 throw std::logic_error(ok ? fault : message);
         }
         [[nodiscard]] bool busy(long used) const { return used > idle && used + long(flights) > frame; }
+        // The length of a piece for this buffer.
+        std::uint64_t fits(const Item& take, const rhi::Piece<Recorded>& piece) const {
+            const auto size = piece.length();
+            require((piece.at | size) % 4 == 0 && size <= take.bytes && piece.at <= take.bytes - size, "A piece reaches past its buffer, or starts between two steps");
+            require(piece.from || piece.pack.call ? piece.bytes.empty() && !(piece.from && piece.pack.call) : !piece.size, "A piece has bytes from two places");
+            require(!piece.pack.call || (piece.at % piece.pack.row == 0 && size % piece.pack.row == 0), "A piece ends inside of a row");
+            return size;
+        }
     };
     // An image or a buffer.
     struct Own {
@@ -219,6 +227,7 @@ struct Recorded {
                 int from;
             };
             std::vector<Loaded> pieces{}; // In their order.
+            std::vector<rhi::CopyRegion> regions{}; // Of a copy into a lent buffer.
             template<class Block>
             [[nodiscard]] Block block() const {
                 Block copy;
@@ -259,9 +268,7 @@ struct Recorded {
             world.require(take.fresh(world.frame) && std::exchange(take.opened, world.frame) != world.frame && take.rests(), "Pieces go into a buffer that the frame has used");
             Work next{.kernel = "load", .writes = {to.id}};
             for (const auto& piece : pieces) {
-                const auto size = piece.length();
-                world.require((piece.at | size) % 4 == 0 && size <= take.bytes && piece.at <= take.bytes - size, "A piece reaches past its buffer, or starts between two steps");
-                world.require(piece.from ? piece.bytes.empty() : !piece.size, "A piece has bytes from two places");
+                const auto size = world.fits(take, piece);
                 if (piece.from) {
                     world.require(piece.from->id != to.id && piece.from->at % 4 == 0 && size <= piece.from->bytes, "A piece reads what its source does not have");
                     if (piece.from->id > 0) {
@@ -273,11 +280,37 @@ struct Recorded {
                     next.reads.push_back(piece.from->id);
                 }
                 take.parts[0].written |= size == take.bytes;
-                next.pieces.push_back({piece.at, size, {piece.bytes.begin(), piece.bytes.end()}, piece.from ? piece.from->id : 0});
+                next.pieces.push_back(loaded(piece));
             }
             world.require(take.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
             take.used = world.frame, take.cleared = never;
             work.push_back(std::move(next));
+        }
+        void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
+            auto& give = world.items.at(from.id);
+            settled(give, 0);
+            const auto loan = loans.find(to.source.id);
+            world.require(loan != loans.end() && loan->second.written && loan->second.state == rhi::State::write && dirty[to.source.id].empty(),
+                          "A copy goes into what the effect did not borrow, or before the writes there are over");
+            for (const auto& region : regions) {
+                world.require(region.fits(std::min(from.bytes, give.bytes - from.at), to.source.bytes), "A range reaches past its buffer, or starts between two steps");
+                for (const auto& other : regions)
+                    world.require(&other == &region || region.destination + region.bytes <= other.destination || other.destination + other.bytes <= region.destination,
+                                  "Two ranges meet in a lent buffer");
+            }
+            dirty[to.source.id] = "copy";
+            give.used = world.frame;
+            work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.source.id}, .regions{regions.begin(), regions.end()}});
+        }
+        // What a function writes, in the parts that one with little memory asks for.
+        [[nodiscard]] static Work::Loaded loaded(const rhi::Piece<Recorded>& piece) {
+            typename Work::Loaded made{piece.at, piece.length(), {piece.bytes.begin(), piece.bytes.end()}, piece.from ? piece.from->id : 0};
+            if (piece.pack.call)
+                rhi::turns(std::span(&piece, 1), std::max<std::uint64_t>(piece.pack.row, 4096), [&](auto part, std::uint64_t bytes) {
+                    made.bytes.resize(made.bytes.size() + bytes);
+                    part[0].put(std::span(made.bytes).last(bytes));
+                });
+            return made;
         }
         void begin(const char* name) {
             world.require(!open, "A scope opened inside another");
@@ -624,6 +657,24 @@ struct Recorded {
         std::ranges::copy(bytes, item.constants.begin() + std::ptrdiff_t(at));
         item.wrote = world->frame;
     }
+    void load(Buffer& to, std::span<const rhi::Piece<Recorded>> pieces, const char* label) {
+        auto& item = world->items.at(to.id);
+        world->require(item.alive && item.buffer && !item.fed && item.back == Item::no && item.used == never && item.opened == never,
+                       "Pieces before a frame go into a new buffer that the graphics card writes");
+        rhi::turns(pieces, rhi::loadedAtOnce, [&](auto some, std::uint64_t bytes) {
+            if (refuse && !--refuse)
+                rhi::refuseLoad(label, bytes);
+            for (const auto& piece : some)
+                (void)world->fits(item, piece);
+            ++turnsWaited;
+        });
+        for (const auto& piece : pieces) {
+            item.parts[0].written |= piece.length() == item.bytes;
+            loads.push_back({to.id, Recorder::loaded(piece)});
+        }
+        world->require(item.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
+        item.keep();
+    }
     bool free(const Buffer& buffer) const {
         world->require(world->items.at(buffer.id).back != Item::no, "Only a buffer that was made for it returns");
         return world->items.at(buffer.id).back == Item::free;
@@ -761,6 +812,12 @@ struct Recorded {
         return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.alive; }));
     }
 
+    struct Early { // What went into a buffer before its first frame.
+        int buffer;
+        typename Recorder::Work::Loaded piece;
+    };
+    std::vector<Early> loads;
+    int turnsWaited = 0; // For them.
     std::shared_ptr<World> world = std::make_shared<World>();
     std::vector<Own> retired;
     int fills = 0, waits = 0, kernels = 0, requests = 0;

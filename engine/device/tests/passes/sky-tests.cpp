@@ -519,14 +519,19 @@ void counted() {
 void loaded() {
     using engine::gpu::test::Recorded;
     using Piece = engine::gpu::rhi::Piece<Recorded>;
+    using engine::gpu::rhi::Pack;
     using Bytes = std::vector<std::byte>;
     // An API with memory of its own for a frame ends with what one gets that writes each piece in turn. All copies read that
     // memory after the last byte went there, and a copy over another one waits.
     std::uint32_t seed = 7;
     const auto random = [&](std::uint32_t below) { return (seed = seed * 1664525 + 1013904223) / 65536 % below; };
     unsigned inside = 0, waits = 0, copied = 0, queued = 0;
+    const auto write = [](std::span<const std::byte> all, std::uint64_t at, std::span<std::byte> to) {
+        std::ranges::copy(all.subspan(std::size_t(at), to.size()), to.begin());
+    };
     for (unsigned round = 0; round < 2000; ++round) {
-        constexpr std::size_t room = 256;
+        const bool many = round % 4 == 0; // More than a word has bits, and apart from each other for the most part.
+        const std::size_t room = many ? 4096 : 256;
         const auto noise = [&](std::size_t size) {
             Bytes all(size);
             for (auto& one : all)
@@ -535,25 +540,36 @@ void loaded() {
         };
         const auto other = noise(room), start = noise(room);
         const Recorded::Source from{.id = -1};
-        std::vector<Bytes> data(1 + random(8));
+        const auto fresh = noise(room);
+        const auto packed = [&](std::uint64_t at, std::span<std::byte> to) { write(fresh, at, to); };
+        std::vector<Bytes> data(many ? 33 + random(80) : 1 + random(8));
         std::vector<Piece> pieces;
         for (auto& bytes : data) {
             const auto size = 4 * random(20), at = 4 * random(unsigned(room - size) / 4 + 1);
             bytes = noise(size);
-            pieces.push_back(random(3) ? Piece{.at = at, .bytes = bytes} : Piece{.at = at, .from = &from, .size = size});
+            const auto kind = random(4);
+            pieces.push_back(kind == 0   ? Piece{.at = at, .from = &from, .size = size}
+                             : kind == 1 ? Piece{.at = at, .size = size, .pack = Pack::rows(4, packed)}
+                                         : Piece{.at = at, .bytes = bytes});
         }
+        if (round % 8 == 0)
+            std::ranges::stable_sort(pieces, {}, &Piece::at);
+        const auto put = [&](const Piece& piece, Bytes& to) {
+            const auto place = std::span(to).subspan(std::size_t(piece.at), std::size_t(piece.length()));
+            piece.from ? write(other, 0, place) : piece.put(place);
+        };
         auto plain = start, result = start;
         for (const auto& piece : pieces)
-            std::ranges::copy(piece.from ? std::span(other).first(piece.size) : piece.bytes, plain.begin() + std::ptrdiff_t(piece.at));
+            put(piece, plain);
         struct Move {
             Piece piece;
             std::uint64_t at;
         };
         std::vector<Move> moves;
         Bytes memory(engine::gpu::rhi::gathered<Recorded>(pieces));
-        engine::gpu::rhi::gather<Recorded>(pieces, [&](std::uint64_t at, std::span<const std::byte> bytes) {
-            check(at + bytes.size() <= memory.size(), "Bytes past the memory of the frame");
-            std::ranges::copy(bytes, memory.begin() + std::ptrdiff_t(at));
+        engine::gpu::rhi::gather<Recorded>(pieces, [&](std::uint64_t at, const Piece& piece) {
+            check(at + piece.length() <= memory.size(), "Bytes past the memory of the frame");
+            piece.put(std::span(memory).subspan(std::size_t(at), std::size_t(piece.length())));
         }, [&](const Piece& piece, std::uint64_t at, bool over) {
             check(over || std::ranges::none_of(moves, [&](const Move& move) { return move.piece.touches(piece); }), "A copy over another one does not wait");
             moves.push_back({piece, at}), waits += over;
@@ -564,15 +580,33 @@ void loaded() {
         check(result == plain, "Pieces of a buffer went over each other in another order");
         // A browser: its queue writes first, then the encoder copies.
         auto browser = start;
-        const auto late = engine::gpu::rhi::late<Recorded>(pieces);
+        std::vector<Piece> recorded; // Each piece goes through the queue unless it cannot.
         for (const bool encoder : {false, true})
-            for (std::size_t i = 0; i < pieces.size(); ++i)
-                if (const auto& piece = pieces[i]; encoder == bool(late >> i & 1)) {
-                    check(encoder || !piece.from, "The queue of a browser copies from another buffer");
-                    std::ranges::copy(piece.from ? std::span(other).first(piece.size) : piece.bytes, browser.begin() + std::ptrdiff_t(piece.at));
-                    copied += encoder && !piece.from && piece.length(), queued += !encoder && piece.length();
+            engine::gpu::rhi::queued<Recorded>(pieces, [&](const Piece& piece, bool late) {
+                if (!encoder) {
+                    const bool has = piece.from || std::ranges::any_of(recorded, [&](const Piece& other) { return piece.touches(other); });
+                    check(late == has, "A browser records a copy that it could write, or the other way round");
+                    if (late)
+                        recorded.push_back(piece);
                 }
+                if (late != encoder)
+                    return;
+                put(piece, browser);
+                copied += late && !piece.from, queued += !late;
+            });
         check(browser == plain, "A browser writes the pieces of a buffer in another order");
+        // Little memory: whole rows, each turn full but for the last one of a row that no longer fits.
+        std::erase_if(pieces, [](const Piece& piece) { return piece.from != nullptr; });
+        auto whole = start, turned = start;
+        for (const auto& piece : pieces)
+            put(piece, whole);
+        const std::uint64_t little = 4 * (1 + random(16));
+        engine::gpu::rhi::turns<Recorded>(pieces, little, [&](std::span<const Piece> turn, std::uint64_t bytes) {
+            check(bytes && bytes <= little && bytes == engine::gpu::rhi::gathered(turn), "A turn is longer than its memory");
+            for (const auto& piece : turn)
+                put(piece, turned);
+        });
+        check(turned == whole, "The turns of a load lose a part of a piece");
     }
     check(inside > 100 && waits > 100 && copied > 100 && queued > 100, "The random pieces never met");
 
@@ -614,6 +648,82 @@ void loaded() {
     gpu.next();
     recorder.begin("Open");
     refused("pieces inside a scope", [&] { recorder.load(gpu, grown, std::array{part(0, 4)}); }, "inside a scope");
+}
+// What an effect loads before its first frame, and what it copies into a buffer of the scene.
+void loadedBefore() {
+    using engine::gpu::test::Recorded;
+    using Piece = engine::gpu::rhi::Piece<Recorded>;
+    using Region = engine::gpu::rhi::CopyRegion;
+    Recorded gpu;
+    constexpr std::uint64_t row = 48, size = 100u * row;
+    std::uint64_t next = 0;
+    const auto rows = [&](std::uint64_t at, std::span<std::byte> room) {
+        check(at == next && !room.empty() && room.size() % row == 0, "A function writes a part of a row, or leaves one out");
+        next = at + room.size();
+        std::ranges::fill(room, std::byte(at / 4096 + 1));
+    };
+    const Piece all{.size = size, .pack = engine::gpu::rhi::Pack::rows(row, rows)};
+    auto made = gpu.buffer({.bytes = size, .label = "Rows"});
+    gpu.load(made, std::array{all}, "Rows");
+    check(next == size && gpu.loads.size() == 1 && gpu.loads[0].piece.bytes.size() == size && gpu.turnsWaited == 1, "A load before a frame is not whole");
+    next = 0;
+    refused("a load of a buffer that a frame has used", [&] {
+        Recorded::Recorder recorder(gpu);
+        recorder.load(gpu, made, std::array{all});
+        gpu.load(made, std::array{all}, "Rows");
+    }, "a new buffer");
+    gpu.next();
+
+    // More than the memory that a native API may take at once.
+    const std::uint64_t large = engine::gpu::rhi::loadedAtOnce / row * row + row;
+    unsigned parts = 0;
+    engine::gpu::rhi::turns<Recorded>(std::array{Piece{.size = large, .pack = engine::gpu::rhi::Pack::rows(row, rows)}}, engine::gpu::rhi::loadedAtOnce,
+        [&](std::span<const Piece> turn, std::uint64_t bytes) {
+            check(turn.size() == 1 && turn[0].at == (parts ? large - row : 0) && bytes == (parts ? row : large - row), "A large load splits inside of a row");
+            ++parts;
+        });
+    check(parts == 2, "A large load comes at once");
+    auto lost = gpu.buffer({.bytes = size, .label = "Rows"});
+    gpu.refuse = 1, next = 0;
+    std::string why;
+    try {
+        gpu.load(lost, std::array{all}, "Rows");
+    } catch (const std::runtime_error& error) {
+        why = error.what();
+    }
+    check(why == "Rows: no memory to load 4800 bytes" && !next, "A load without memory does not name the buffer and the size");
+    refused("a source before any frame", [&] {
+        const auto from = gpu.source(made);
+        gpu.load(lost, std::array{Piece{.from = &from, .size = size}}, "Rows");
+    }, "Only pieces of the processor");
+    refused("half a row", [&] { gpu.load(lost, std::array{Piece{.size = size - 4, .pack = all.pack}}, "Rows"); }, "inside of a row");
+    refused("a hole", [&] { gpu.load(lost, std::array{Piece{.size = row, .pack = all.pack}}, "Rows"); }, "nobody wrote");
+
+    const Recorded::Lent scene{.source = {.id = -4, .bytes = 1024}, .written = true}, closed{.source = {.id = -4, .bytes = 1024}};
+    const auto from = gpu.source(made);
+    const auto copy = [&](const Recorded::Lent& to, std::vector<Region> regions) {
+        Recorded::Recorder recorder(gpu);
+        const Recorded::Lent* loan[] = {&to};
+        recorder.borrow(loan);
+        recorder.copy(from, to, regions);
+        recorder.give(loan);
+        recorder.done();
+        return std::move(recorder.work.back());
+    };
+    const std::vector<Region> apart{{0, 64, 64}, {64, 256, 128}};
+    const auto work = copy(scene, apart);
+    check(work.reads == std::vector<int>{made.id} && work.writes == std::vector<int>{-4} && work.regions == apart, "A copy into the scene says something else");
+    refused("ranges that meet", [&] { (void)copy(scene, {{0, 64, 64}, {64, 124, 64}}); }, "meet");
+    refused("a range past the scene", [&] { (void)copy(scene, {{0, 1000, 64}}); }, "past its buffer");
+    refused("a range past its source", [&] { (void)copy(scene, {{size - 32, 0, 64}}); }, "past its buffer");
+    refused("a buffer that is lent for reading", [&] { (void)copy(closed, apart); }, "did not borrow");
+    refused("two copies that nothing orders", [&] {
+        Recorded::Recorder recorder(gpu);
+        const Recorded::Lent* loan[] = {&scene};
+        recorder.borrow(loan);
+        recorder.copy(from, scene, apart);
+        recorder.copy(from, scene, apart);
+    }, "before the writes there are over");
 }
 // Maps that change in turns read a level before a program wrote it. Such images start as zeros.
 void zeros() {
@@ -872,6 +982,7 @@ int main() {
         formats();
         counted();
         loaded();
+    loadedBefore();
         retiring();
         worker();
         std::puts("sky schedule: ok");

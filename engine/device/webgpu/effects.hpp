@@ -174,24 +174,20 @@ class EffectContext {
         void zero(const Buffer&) {}
         // The queue writes before this encoder runs.
         void load(EffectContext& gpu, const Buffer& to, std::span<const gpu::rhi::Piece<EffectContext>> pieces) {
-            const auto late = gpu::rhi::late(pieces);
-            for (std::size_t i = 0; i < pieces.size(); ++i) {
-                const auto& piece = pieces[i];
-                const auto size = piece.length();
-                if (!size)
-                    continue;
-                if (piece.from) {
-                    encoder.CopyBufferToBuffer(piece.from->buffer, piece.from->offset, to.buffer, piece.at, size);
-                } else if (!(late >> i & 1)) {
-                    gpu.device.GetQueue().WriteBuffer(to.buffer, piece.at, piece.bytes.data(), size);
-                } else {
-                    const wgpu::BufferDescriptor desc{.label = "What a frame loads", .usage = wgpu::BufferUsage::CopySrc, .size = size, .mappedAtCreation = true};
-                    const auto memory = gpu.device.CreateBuffer(&desc); // The browser frees it after the copy.
-                    std::memcpy(memory.GetMappedRange(), piece.bytes.data(), size);
-                    memory.Unmap();
-                    encoder.CopyBufferToBuffer(memory, 0, to.buffer, piece.at, size);
-                }
-            }
+            gpu::rhi::queued(pieces, [&](const auto& piece, bool late) {
+                if (piece.from)
+                    encoder.CopyBufferToBuffer(piece.from->buffer, piece.from->offset, to.buffer, piece.at, piece.length());
+                else if (!late)
+                    gpu.send(to, piece);
+                else
+                    portions(piece, [&](const auto& part, std::uint64_t size) {
+                        const wgpu::BufferDescriptor desc{.label = "What a frame loads", .usage = wgpu::BufferUsage::CopySrc, .size = size, .mappedAtCreation = true};
+                        const auto memory = gpu.device.CreateBuffer(&desc); // The browser frees it after the copy.
+                        part.put({static_cast<std::byte*>(memory.GetMappedRange()), std::size_t(size)});
+                        memory.Unmap();
+                        encoder.CopyBufferToBuffer(memory, 0, to.buffer, part.at, size);
+                    });
+            });
         }
         // A copy ends the pass, and the next dispatch opens another.
         void copy(const Image& from, const Image& to, const gpu::rhi::Copy& box) {
@@ -216,6 +212,11 @@ class EffectContext {
             encoder.CopyBufferToBuffer(from.buffer, from.offset, to.buffer, 0, bytes);
             if (to.back)
                 to.back->state = Return::recorded;
+        }
+        void copy(const Source& from, const Lent& to, std::span<const gpu::rhi::CopyRegion> regions) {
+            end();
+            for (const auto& region : regions)
+                encoder.CopyBufferToBuffer(from.buffer, from.offset + region.source, to.source.buffer, to.source.offset + region.destination, region.bytes);
         }
         void begin(const char* name) { label = name; }
         void part(const char*) {} // A browser does not say how far a lost device came.
@@ -454,6 +455,10 @@ class EffectContext {
     void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
         device.GetQueue().WriteBuffer(buffer.buffer, at, bytes.data(), bytes.size());
     }
+    void load(Buffer& to, std::span<const gpu::rhi::Piece<EffectContext>> pieces, const char*) {
+        for (const auto& piece : pieces)
+            send(to, piece);
+    }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     [[nodiscard]] static bool take(Buffer& buffer, std::span<std::byte> to, bool = false) {
         if (buffer.back->state != Return::here)
@@ -555,6 +560,20 @@ class EffectContext {
     void idle() {}
 
   private:
+    // What a function writes goes through 1 MB of memory at a time.
+    static void portions(const gpu::rhi::Piece<EffectContext>& piece, auto&& each) {
+        if (!piece.pack.call)
+            return each(piece, piece.length());
+        gpu::rhi::turns(std::span(&piece, 1), 1u << 20, [&](auto part, std::uint64_t size) { each(part[0], size); });
+    }
+    void send(const Buffer& to, const gpu::rhi::Piece<EffectContext>& piece) {
+        std::vector<std::byte> packed;
+        portions(piece, [&](const auto& part, std::uint64_t size) {
+            if (part.pack.call)
+                packed.resize(std::size_t(size)), part.put(packed);
+            device.GetQueue().WriteBuffer(to.buffer, part.at, part.pack.call ? packed.data() : part.bytes.data(), std::size_t(size));
+        });
+    }
     // The copies that this frame recorded.
     void returning(auto&& visit) {
         std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });

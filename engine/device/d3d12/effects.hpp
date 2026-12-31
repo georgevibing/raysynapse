@@ -225,7 +225,7 @@ class EffectContext {
             move(target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); // Its first use in this list. See order().
             flush();
             // Each copy is over before the next one begins, as long as the state stays the same.
-            rhi::gather(pieces, [&](UINT64 at, std::span<const std::byte> data) { std::memcpy(mapped->data() + first + at, data.data(), data.size()); },
+            rhi::gather(pieces, [&](UINT64 at, const auto& piece) { piece.put({mapped->data() + first + at, std::size_t(piece.length())}); },
                         [&](const auto& piece, UINT64 at, bool) {
                             list.CopyBufferRegion(&target, piece.at, piece.from ? piece.from->resource.Get() : memory,
                                                   piece.from ? piece.from->offset : first + at, piece.length());
@@ -275,6 +275,11 @@ class EffectContext {
             }
             move(*to.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, to.rest);
             flush();
+        }
+        void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
+            for (const auto& region : regions)
+                list.CopyBufferRegion(to.source.resource.Get(), to.source.offset + region.destination, from.resource.Get(),
+                                      from.offset + region.source, region.bytes);
         }
         void borrow(std::span<const Lent* const> loans) {
             for (const auto* lent : loans)
@@ -595,6 +600,34 @@ class EffectContext {
             throw std::invalid_argument("The processor writes past its buffer");
         const Mapping mapped(*buffer.resource.Get());
         std::memcpy(mapped.data() + current * buffer.stride + at, bytes.data(), bytes.size());
+    }
+    void load(Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces, const char* label) {
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<List> list;
+        Resource memory;
+        UINT64 size = 0;
+        rhi::turns(pieces, rhi::loadedAtOnce - context.reach(D3D12_HEAP_TYPE_UPLOAD), [&](auto some, UINT64 bytes) {
+            if (size < bytes) {
+                memory.Reset(); // The turn before is over.
+                memory = context.tryBuffer(size = bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(label));
+                if (!memory)
+                    rhi::refuseLoad(label, bytes);
+            }
+            if (list) {
+                check(allocator->Reset(), "Reset the allocator of a load");
+                check(list->Reset(allocator.Get(), nullptr), "Reset the commands of a load");
+            } else {
+                allocator = context.allocator();
+                list = context.commandList(*allocator.Get());
+            }
+            {
+                const Mapping mapped(*memory.Get());
+                rhi::gather(some, [&](UINT64 at, const auto& piece) { piece.put({mapped.data() + at, std::size_t(piece.length())}); },
+                            [&](const auto& piece, UINT64 at, bool) { list->CopyBufferRegion(to.resource.Get(), piece.at, memory.Get(), at, piece.length()); });
+            }
+            context.wait(context.submit(*list.Get())); // Between two submissions the buffer is in the common state.
+        });
+        context.diagnostics();
     }
     void retire(Buffer&& old) { retire(std::move(old.resource)); }
     void retire(Image&& old) { retire(std::move(old.resource)); }

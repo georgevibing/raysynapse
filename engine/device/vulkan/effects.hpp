@@ -180,7 +180,7 @@ class EffectContext {
             flush();
             const auto bytes = rhi::gathered(pieces);
             const auto [memory, start] = bytes ? gpu.stage(bytes) : std::pair<Buffer*, VkDeviceSize>{};
-            rhi::gather(pieces, [&](VkDeviceSize at, std::span<const std::byte> data) { memory->write(data.data(), data.size(), std::size_t(start + at)); },
+            rhi::gather(pieces, [&](VkDeviceSize at, const auto& piece) { put(*memory, start + at, piece); },
                         [&](const auto& piece, VkDeviceSize at, bool over) {
                             if (over) {
                                 wait(to.buffer, piece.at, piece.length(), VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, moving, moving);
@@ -243,6 +243,17 @@ class EffectContext {
             flush();
             if (to.back)
                 to.back->state = Return::recorded;
+        }
+        void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
+            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                                     VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, from.buffer, from.offset, from.bytes};
+            ready();
+            for (const auto& region : regions) {
+                const VkBufferCopy one{from.offset + region.source, to.source.offset + region.destination, region.bytes};
+                vkCmdCopyBuffer(cmd, from.buffer, to.source.buffer, 1, &one);
+            }
+            // For the next program that writes the source.
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 0, nullptr, 0, nullptr);
         }
         void begin(const char*) {}
         void part(const char*) {}
@@ -586,6 +597,27 @@ class EffectContext {
             throw std::invalid_argument("The processor writes past its buffer");
         buffer.write(bytes.data(), bytes.size(), std::size_t(current * buffer.stride + at));
     }
+    void load(Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces, const char* label) {
+        vk::Buffer memory;
+        std::vector<VkBufferCopy> regions;
+        const auto send = [&] { copyBufferRegions(context, memory, to, regions), regions.clear(); }; // It waits.
+        rhi::turns(pieces, rhi::loadedAtOnce, [&](auto some, VkDeviceSize bytes) {
+            if (memory.size < bytes)
+                try {
+                    memory = {};
+                    memory = vk::Buffer(context, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+                } catch (const OutOfMemory&) {
+                    rhi::refuseLoad(label, bytes);
+                }
+            rhi::gather(some, [&](VkDeviceSize at, const auto& piece) { put(memory, at, piece); },
+                        [&](const auto& piece, VkDeviceSize at, bool over) {
+                            if (over)
+                                send();
+                            regions.push_back({at, piece.at, piece.length()});
+                        });
+            send();
+        });
+    }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     // A frame begins after the last one of its view is over, so the speed of the graphics card does not matter.
     [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to, bool = false) {
@@ -682,6 +714,9 @@ class EffectContext {
     void idle() { context.wait(); }
 
   private:
+    static void put(vk::Buffer& memory, VkDeviceSize at, const rhi::Piece<EffectContext>& piece) {
+        memory.fill(std::size_t(piece.length()), std::size_t(at), [&](std::span<std::byte> room) { piece.put(room); });
+    }
     // The copies that this frame recorded.
     void returning(auto&& visit) {
         std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
