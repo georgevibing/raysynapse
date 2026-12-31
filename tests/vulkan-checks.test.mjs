@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // node --test tests/vulkan-checks.test.mjs. No GPU, builds or capture folders.
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {FailedCheck, runChecks} from './vulkan-checks.mjs';
 
@@ -57,4 +58,13 @@ test('passing checks report no failures in either mode', () => {
     assert.equal(result.failed, 0);
     assert.equal(result.checks.length, result.total);
   }
+});
+
+test('the browser page draws every default profile except the native ones', () => {
+  const runner = readFileSync(new URL('./vulkan-run.mjs', import.meta.url), 'utf8');
+  const cmake = readFileSync(new URL('../engine/device/CMakeLists.txt', import.meta.url), 'utf8');
+  const list = name => [...runner.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  const paged = [...cmake.matchAll(/^\s*_engine_compare_(?:program|pipeline)\((\S+) /gm)].map(m => m[1]);
+  assert(paged.includes('compare') && paged.includes('clusters'));
+  assert.deepEqual(list('profiles').filter(name => !paged.includes(name)), list('nativeOnly'));
 });

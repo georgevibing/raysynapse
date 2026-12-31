@@ -14,6 +14,8 @@ const profiles = ['compare', 'pipeline', 'state', 'pages', 'sky', 'open-sky', 'o
 // Hardware checks are explicit. With --software they require the unsupported fallback.
 const rayProfiles = ['ray-shadows', 'ray-transport', 'upscale-rays'];
 const selectable = [...profiles, ...rayProfiles];
+// Programs that draw with a native batch and no Pipeline. The browser page has no profile for them.
+const nativeOnly = ['sprites'];
 const usage = `node tests/vulkan-run.mjs <vulkan-device-dir> <new-output-dir> [--d3d12 <device-dir>]
   [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--keep-going] [--json]
 Use --keep-going to finish independent checks after a failed profile.
@@ -23,7 +25,7 @@ Use --only for the separate ray profiles ${rayProfiles.join(', ')}.
 Supply directories containing engine-vulkan-* and shaders/. Build the selected targets first.
 The window check needs Windows. The D3D12 reference is optional. No builds or downloads.
 Use --webgpu with the folder of the engine-web-profiles target to draw the same profiles in a browser
-and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH.
+and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH. Native only are ${nativeOnly.join(', ')}.
 Use --software for an offscreen Vulkan CPU diagnostic. Use --timing to check Vulkan profiler counters.`;
 const tool = file => join(import.meta.dirname, file);
 const exe = (dir, name) => join(dir, 'engine-vulkan-' + name + (process.platform === 'win32' ? '.exe' : ''));
@@ -84,7 +86,7 @@ function main() {
     }
   }
   const page = values.webgpu && resolve(values.webgpu);
-  for (const file of page ? ['profiles.wasm', ...names.map(name => join(name, 'shaders.json'))] : [])
+  for (const file of page ? ['profiles.wasm', ...names.filter(name => !nativeOnly.includes(name)).map(name => join(name, 'shaders.json'))] : [])
     if (!existsSync(join(page, file))) throw new Error(`Build the missing engine-web-profiles target. No ${join(page, file)}.`);
   if (existsSync(output)) throw new Error(`Choose a fresh capture folder. Keeping ${output}.`);
   mkdirSync(dirname(output), {recursive: true});
@@ -102,7 +104,8 @@ function main() {
       }
       const result = run(output, 'check-' + name, process.execPath, [tool('vulkan-images.mjs'), ...captures]);
       const lines = [result.split('\n').at(-1)];
-      if (page) {
+      if (page && nativeOnly.includes(name)) lines.push('The browser page has no such profile.');
+      else if (page) {
         const folder = join(output, 'webgpu', name);
         run(output, 'webgpu-' + name, process.execPath, [tool('webgpu-profile.mjs'), page, name, folder]);
         // The first folder is Vulkan's, whose pictures the line above compares with Direct3D 12.
