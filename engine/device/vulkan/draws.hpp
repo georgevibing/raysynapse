@@ -10,8 +10,9 @@ namespace engine::gpu::vk {
 // The buffers that the draws of a view read. Only what a view uses has to be there.
 struct DrawSources {
     VkBuffer triangles{}; // Geometry::bindMesh left these bound.
-    // Visibility. Without a test of its own a view keeps the numbers that are bound.
+    // passes::visibility::HiddenObjects. Without a test of its own a view keeps the numbers that are bound.
     VkBuffer numbers{}, expected{}, counted{}, tested{};
+    VkDeviceSize listed = 0; // Where the expected ones of this frame start.
     // ClusterPass.
     VkBuffer collected{}, gathered{};
     VkDescriptorSet corners{};
@@ -56,7 +57,7 @@ class SceneRecorder {
         const bool listed = of == rhi::Numbers::expected;
         triangles(false);
         if (from.numbers)
-            numbers(listed ? from.expected : from.numbers, listed ? 4ull * draw.base : 0);
+            numbers(listed ? from.expected : from.numbers, listed ? from.listed + 4ull * draw.base : 0);
         vkCmdDrawIndexed(cmd, draw.indexCount, draw.copies, draw.firstIndex, 0, listed ? 0 : draw.base);
     }
     // The numbers start at the bound byte, because not every device lets an indirect draw name its first copy.

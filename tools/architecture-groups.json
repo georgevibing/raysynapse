@@ -61,12 +61,12 @@
     "name": "Draw culling",
     "native": "Indirect arguments and their buffers have a native layout and state. The kernels and dispatch counts are shared.",
     "owner": ["engine/device/passes/cull.hpp", "engine/device/passes/visibility.hpp", "engine/device/visibility.hpp"],
-    "tests": ["engine/device/tests/passes/visibility-tests.cpp", "engine/device/cull-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/vulkan/hidden-tests.cpp", "engine/device/d3d12/failure-tests.cpp"],
+    "tests": ["engine/device/tests/passes/visibility-tests.cpp", "engine/device/cull-tests.cpp", "engine/device/d3d12/failure-tests.cpp"],
     "review": "A new indirect command, readback or fallback of the culling passes.",
     "files": [
-      "d3d12/cull.hpp", "d3d12/hidden.hpp", "d3d12/visibility.hpp",
-      "vulkan/cull.cpp", "vulkan/visibility.cpp",
-      "webgpu/cull.cpp", "webgpu/cull.hpp", "webgpu/hidden.hpp", "webgpu/visibility.mjs"
+      "d3d12/cull.hpp", "d3d12/visibility.hpp",
+      "vulkan/cull.cpp",
+      "webgpu/cull.cpp", "webgpu/cull.hpp", "webgpu/visibility.mjs"
     ]
   },
   {
@@ -176,8 +176,8 @@
   {
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/focus.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp", "engine/device/passes/reflection-trace.hpp", "engine/device/passes/diffuse-light.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp"],
+    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/focus.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp", "engine/device/passes/reflection-trace.hpp", "engine/device/passes/diffuse-light.hpp", "engine/device/passes/hidden-objects.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/vulkan/hidden-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"

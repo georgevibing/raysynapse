@@ -40,16 +40,8 @@ class ClusterPass {
         records = program("records"), groups = program("groups"), later = program("later");
         step = program("step"), plan = program("plan"), next = program("again"), retry = program("retry"), bins = program("bins");
         write = program("indices"), draws = program("draws");
-        const auto argument = [&](D3D12_INDIRECT_ARGUMENT_TYPE type, UINT stride) {
-            D3D12_INDIRECT_ARGUMENT_DESC what{};
-            what.Type = type;
-            const D3D12_COMMAND_SIGNATURE_DESC desc{stride, 1, &what, 0};
-            ComPtr<ID3D12CommandSignature> made;
-            check(context.gpu->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&made)), "Create an indirect call");
-            return made;
-        };
-        dispatch = argument(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
-        indexed = argument(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+        dispatch = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
+        indexed = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
     }
     [[nodiscard]] bool ready() const { return root != nullptr; }
     void edited() { poolWait.retry(), listWait.retry(); } // The scene changed, so there may be memory again.

@@ -65,7 +65,7 @@ file(RENAME "${work}/original" "${prefix}" NO_REPLACE)
 set(device "${prefix}/include/engine/device")
 foreach(private IN ITEMS rhi graph passes tests
                          d3d12/effects.hpp webgpu/effects.hpp vulkan/effects.hpp
-                         d3d12/draws.hpp webgpu/draws.hpp vulkan/draws.hpp d3d12/hidden.hpp
+                         d3d12/draws.hpp webgpu/draws.hpp vulkan/draws.hpp
                          d3d12/cull.hpp vulkan/cull.hpp vulkan/field.hpp vulkan/output.hpp
                          d3d12/skinning.hpp webgpu/skinning.hpp webgpu/skin-storage.hpp
                          d3d12/field.hpp webgpu/submission-check.hpp webgpu/depth-shaders.hpp

@@ -78,6 +78,7 @@ struct Pipeline::Impl {
     std::string cullingFallback, clusterFallback;
     vk::EffectContext effects{context, config.shaderDirectory}; // For what is written once for every graphics API.
     vk::DepthPyramid farthest; // For clusters and hidden objects.
+    vk::HiddenObjects hiding;  // Quality::occlusionCulling.
     std::unique_ptr<vk::ClusterPass> picks;
     std::vector<uint8_t> moving;
     // The host may release its environment at constructor return. Keep the two
@@ -194,7 +195,7 @@ struct Pipeline::Impl {
         modes = hudModes(geometry->textures);
         if (quality.shadowPages)
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
-        passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, config, quality, *geometry, thin, pages.get(),
+        passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, hiding, config, quality, *geometry, thin, pages.get(),
                                                        trace.get());
     }
 
@@ -249,7 +250,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     if (impl_->picks)
         clusterStore = &impl_->picks->store;
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
-    cullingAsked = impl_->passes->visibility() != nullptr;
+    cullingAsked = impl_->hiding.ready();
     cullingReason = impl_->cullingFallback;
     initializeUpscale(quality, !detail::seeingShaders(config.shaderDirectory, quality).empty());
 }
@@ -339,7 +340,7 @@ bool Pipeline::switchRaster(bool) try { // Every try waits for the queue.
         q.shadowResolution = spareRaster->shadowResolution;
         q.sceneSamples = spareRaster->sceneSamples;
         q.alternateRaster = activeRaster;
-        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->config, q, *impl_->geometry,
+        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->hiding, impl_->config, q, *impl_->geometry,
                                                           impl_->thin, impl_->pages.get());
         next->configureOutput(impl_->display);
         next->configureViews(activeViews);
@@ -370,6 +371,7 @@ SceneStorage Pipeline::store(const render::SceneEdit& edit) try {
         impl_->pages->rebind(*impl_->geometry);
     if (impl_->picks)
         impl_->picks->edited();
+    impl_->hiding.wait.retry();
     if (summary.texturesChanged)
         impl_->modes = std::move(modes);
     return update.storage;
@@ -535,19 +537,25 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         impl_->trace->prepare(g, packet.instances, packet.masks);
     if (impl_->pages)
         impl_->pages->prepare(packet.shadowWords, packet.changes, flightPlan.flight);
-    auto* const test = packet.hidden.active() ? impl_->passes->visibility() : nullptr;
+    auto& farthest = impl_->farthest;
+    auto& hiding = impl_->hiding;
+    auto& shared = impl_->effects;
+    const glm::uvec2 pixels(packet.view.screen);
+    if (hiding.ready())
+        hiding.collect(shared, slot);
+    if (packet.hidden.active() && !(farthest.reserve(shared, slot, pixels) == rhi::Fit::yes &&
+                                    hiding.reserve(shared, slot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes))
+        hiding.wait.refuse(packet.hidden); // Every object draws.
     pyramid::Seen seen;
-    if (const glm::uvec2 pixels(packet.view.screen); picks || test) {
-        if (impl_->farthest.reserve(impl_->effects, slot, pixels) == rhi::Fit::yes)
-            seen = impl_->farthest.begin(impl_->effects, slot, pixels, reversedDepth, frame.vp, packet.view.reset);
-        else if (test)
-            test->refuse(packet.hidden);
-    }
+    if ((picks || packet.hidden.active()) && farthest.reserve(shared, slot, pixels) == rhi::Fit::yes)
+        seen = farthest.begin(shared, slot, pixels, reversedDepth, frame.vp, packet.view.reset);
+    if (packet.hidden.active())
+        hiding.begin(shared, slot, packet.hidden, frame.vp, pixels, reversedDepth, seen);
     if (picks) {
         const auto plain =
             packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque);
         picks->prepare(slot, packet.picked, g, frame.vp, plain, activeRaster.sceneSamples, reversedDepth, seen,
-                       impl_->farthest.texels(slot), !impl_->quality.screenReflections);
+                       farthest.texels(slot), !impl_->quality.screenReflections);
     } else if (feeds) {
         impl_->picks->feed();
     }
@@ -555,7 +563,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         vk::DiffuseWork{packet,
                         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES},
-        impl_->extension.get(), picks, seen, enlarged ? &scale : nullptr, stats, flightPlan);
+        impl_->extension.get(), picks, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();
     auto rays = impl_->passes->rayShadows();
@@ -638,24 +646,18 @@ std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const {
     return impl_->picks->finished();
 }
 const char* Pipeline::cullingWaits(unsigned) {
-    auto* visibility = impl_->passes->visibility();
-    if (const auto* const wait = visibility ? visibility->waits() : impl_->cullingFallback.c_str())
+    auto& hiding = impl_->hiding;
+    if (const auto* const wait = hiding.ready() ? hiding.wait.next() : impl_->cullingFallback.c_str())
         return wait;
-    impl_->farthest.retry();
+    impl_->farthest.retry(), hiding.retry();
     return nullptr;
 }
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const {
-    return impl_->watch.run([&]() -> std::span<const unsigned> {
-        static constexpr std::array<unsigned, hidden::COUNTS> empty{};
-        if (auto* visibility = impl_->passes->visibility())
-            return visibility->counts(slot);
-        return empty;
-    });
+    return impl_->hiding.last(slot);
 }
 std::uint64_t Pipeline::cullingBytes() const {
-    if (const auto* visibility = impl_->passes->visibility())
-        return visibility->bytes() + impl_->farthest.bytes();
-    return 0;
+    const auto& hiding = impl_->hiding;
+    return hiding.ready() ? hiding.bytes() + (vk::Context::maxFlights - 1) * hiding.written() + impl_->farthest.bytes() : 0;
 }
 bool Pipeline::resizePages(unsigned count, unsigned size, bool optional) try {
     impl_->watch.require();

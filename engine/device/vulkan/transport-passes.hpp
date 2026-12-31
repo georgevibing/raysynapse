@@ -20,9 +20,9 @@ class Pages;
 class HostResolve;
 class OpenSkyPass;
 struct ThinGeometry;
-class Visibility;
 class EffectContext;
 struct DepthPyramid;
+struct HiddenObjects;
 class ClusterPass;
 class RayTransport;
 struct DiffuseWork;
@@ -30,7 +30,7 @@ struct DiffuseWork;
 // pair of histories. Retire the flight before render starts its uploads.
 class TransportPasses {
   public:
-    TransportPasses(Context&, EffectContext&, DepthPyramid&, const Config&, const Quality&, const Geometry&,
+    TransportPasses(Context&, EffectContext&, DepthPyramid&, HiddenObjects&, const Config&, const Quality&, const Geometry&,
                     ThinGeometry&, Pages* pages = nullptr, RayTransport* trace = nullptr);
     ~TransportPasses();
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -76,7 +76,6 @@ class TransportPasses {
     [[nodiscard]] RayShadowState rayShadows() const;
     [[nodiscard]] bool contactShadows() const;
     [[nodiscard]] unsigned contactLamps() const;
-    [[nodiscard]] Visibility* visibility() const;
     struct FlightPlan {
         unsigned flight = 0;
         bool stagePending = false;
@@ -105,7 +104,7 @@ class TransportPasses {
     [[nodiscard]] FlightPlan beginFlight(const Geometry&, const FlightRequest&);
     void render(const detail::ViewPacket&, const detail::Constants&, const Lighting&, const Effects&, Geometry&,
                 unsigned view, const Hud*, const DiffuseWork&, HostResolve*, ClusterPass* picks,
-                const pyramid::Seen&, const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
+                const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
     void present(const Hud&, glm::vec4 clear, const Geometry&);
     [[nodiscard]] const Image& display() const;
     [[nodiscard]] std::uint64_t displaySerial() const noexcept;

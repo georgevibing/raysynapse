@@ -12,7 +12,7 @@ namespace engine::webgpu {
 struct DrawSources {
     const wgpu::Buffer *vertices, *triangles, *numbers;
     const wgpu::Buffer* baked = nullptr; // Light of the vertices.
-    // HiddenPass.
+    // passes::visibility::HiddenObjects.
     const wgpu::Buffer *expected = nullptr, *counted = nullptr, *tested = nullptr;
     // ClusterPass.
     const wgpu::Buffer *collected = nullptr, *gathered = nullptr;

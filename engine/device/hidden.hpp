@@ -1,7 +1,6 @@
 #pragma once
-// Quality::occlusionCulling, the part both backends share: which objects the graphics card tests, and the draws
-// that take their copies from it. shaders/hidden.slang does the test. d3d12/hidden.hpp and webgpu/hidden.hpp hold
-// the buffers and record the passes.
+// Quality::occlusionCulling, the part of the processor: which objects the graphics card tests, and the draws that take
+// their copies from it. shaders/hidden.slang does the test. passes/hidden-objects.hpp holds the buffers and records it.
 
 #include "../render/draw-queue.hpp"
 #include "depth-pyramid.hpp"

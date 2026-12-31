@@ -1,4 +1,5 @@
 #include "../passes/depth-pyramid.hpp"
+#include "../passes/hidden-objects.hpp"
 #include "../passes/reflection.hpp"
 #include "../passes/submission.hpp"
 #include "../transport.hpp"
@@ -28,7 +29,6 @@
 #include "../lobe-packing.hpp"
 #include <map>
 #include <set>
-#include "hidden.hpp"
 #include "../passes/visibility.hpp"
 #include "../passes/cluster-walk.hpp"
 #include "map-scene.hpp"
@@ -96,8 +96,7 @@ struct Pipeline::Impl final : MapScene {
     std::unique_ptr<clusters::Constants> clusterFrame;
     // The depth that both of them test against, and Quality::occlusionCulling.
     passes::visibility::DepthPyramid<webgpu::EffectContext> farthest;
-    webgpu::HiddenPass hiding;
-    passes::visibility::Writer visibilityWriter;
+    passes::visibility::HiddenObjects<webgpu::EffectContext> hiding;
     static constexpr passes::selection::Walk<wgpu::ComputePipeline> clusterWalk{};
     std::string cullingReason;
     std::array<bool, 2> depthSamples{}; // One sample and four.
@@ -139,8 +138,8 @@ struct Pipeline::Impl final : MapScene {
         unsigned words = 0;
         bool refused = false;
     };
-    std::array<Uncovered, webgpu::HiddenPass::SLOTS> uncovered; // The window, then each render target.
-    std::array<bool, webgpu::HiddenPass::SLOTS> flat{};         // Views without a depth pyramid for clusters, after a no.
+    std::array<Uncovered, webgpu::OutputPass::SLOTS> uncovered; // The window, then each render target.
+    std::array<bool, webgpu::OutputPass::SLOTS> flat{};         // Views without a depth pyramid for clusters, after a no.
     void askCulling() {
         farthest.retry(), hiding.retry(), hideWait.retry();
         for (auto& view : uncovered)
@@ -152,7 +151,7 @@ struct Pipeline::Impl final : MapScene {
     }
     // Why Quality::occlusionCulling cannot draw a view yet, or null.
     const char* cullingWaits(unsigned slot) {
-        if (!pyramidReady() || !hiding.arrived())
+        if (!pyramidReady() || hiding.state(shared()) != rhi::Compiled::ready)
             return "The browser is still compiling its shaders";
         if (hideWait.again(std::ranges::any_of(uncovered, &Uncovered::refused)))
             askCulling();
@@ -163,12 +162,16 @@ struct Pipeline::Impl final : MapScene {
     }
     // Whether culling has the memory for a view that tests so many objects. Until then every object draws.
     bool covers(unsigned slot, glm::uvec2 pixels, std::size_t tested, unsigned words) {
-        const auto depth = answer(farthest.reserve(shared(), slot, pixels)), lists = hiding.reserve(tested, words), fit = std::max(depth, lists);
-        uncovered[slot] = {fit == webgpu::Fit::yes ? nullptr
-                : fit == webgpu::Fit::later ? "The memory for occlusion culling is on its way"
-                                            : webgpu::shortOfCulling(depth == webgpu::Fit::no ? webgpu::Refused::depth : hiding.refused()),
-                pixels, tested, words, fit == webgpu::Fit::no};
-        return fit == webgpu::Fit::yes;
+        const auto depth = farthest.reserve(shared(), slot, pixels), lists = hiding.reserve(shared(), slot, tested, words), fit = std::max(depth, lists);
+        uncovered[slot] = {fit == rhi::Fit::yes ? nullptr
+                : fit == rhi::Fit::later ? "The memory for occlusion culling is on its way"
+                                         : webgpu::shortOfCulling(depth == rhi::Fit::no       ? webgpu::Refused::depth
+                                                                  : hiding.withoutResults() ? webgpu::Refused::readback
+                                                                                            : webgpu::Refused::lists),
+                pixels, tested, words, fit == rhi::Fit::no};
+        if (lists == rhi::Fit::yes) // In time, so that a view that finds a few more never waits for it.
+            (void)hiding.reserve(shared(), slot, tested + tested / 3, words + words / 3);
+        return fit == rhi::Fit::yes;
     }
     // Models came or went. Clear a refusal before the store tries to grow, or before the lists if it does not.
     void retryClusters() {
@@ -786,13 +789,14 @@ struct Pipeline::Impl final : MapScene {
         }
         // Every object in view draws until the browser has compiled these.
         const auto* hides = detail::cullingObstacle(quality, scene, cfg.shaderDirectory);
-        if (!hides)
-            hides = webgpu::HiddenPass::fit(limits);
+        if (!hides && (limits.maxStorageBuffersPerShaderStage < 4 || limits.maxComputeWorkgroupsPerDimension < hidden::COMMANDS ||
+                       limits.maxVertexBuffers < 4 || limits.maxVertexAttributes < 9))
+            hides = "This device allows too few resources for a compute shader";
         if (hides) {
             cullingReason = hides;
         } else {
             createFarthest(!cfg.repeatable);
-            hiding.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, !cfg.repeatable);
+            hiding.add(shared(), webgpu::OutputPass::SLOTS, !cfg.repeatable);
         }
         if (thin.prepare(scene, quality)) {
             std::vector<render::ThinFeature> packed;
@@ -2432,7 +2436,7 @@ struct Pipeline::Impl final : MapScene {
     void acceptTargets(DisplayTargets& next, bool replacement) {
         for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, sceneCopy);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -2867,7 +2871,6 @@ struct Pipeline::Impl final : MapScene {
             bindScene();
         }
         const bool picking = packet.store && packet.picked.active();
-        passes::visibility::Occlusion hiddenWork;
         bool culling = packet.hidden.active();
         if (culling && !covers(outputSlot, viewSize, packet.hidden.boxes.size(), packet.hidden.words())) {
             packet.hidden.refuse(uncovered[outputSlot].why); // Every object draws.
@@ -2879,11 +2882,11 @@ struct Pipeline::Impl final : MapScene {
             seen = farthest.begin(shared(), outputSlot, viewSize, reverse, uniforms.vp, packet.view.reset, looks);
         showing = {};
         if (hiding.ready())
-            hiding.collect();
+            hiding.collect(shared(), outputSlot);
         if (culling) {
-            hiding.begin(queue, outputSlot, packet.hidden, uniforms.vp, viewSize, reverse, seen,
-                         farthest.texels(outputSlot).buffer, hiddenWork, visibilityWriter);
-            showing = {&packet.hidden, hiding.listed(), hiding.counted(), hiding.arguments()};
+            hiding.begin(shared(), outputSlot, packet.hidden, uniforms.vp, viewSize, reverse, seen);
+            const auto [listed, objects, commands] = hiding.drawn(shared(), outputSlot);
+            showing = {&packet.hidden, listed.buffer, objects.buffer, commands.buffer};
         }
         collected.bins = picking ? unsigned(packet.picked.parts[clusters::PICTURE].bins.size()) : 0;
         if (picking) {
@@ -3180,7 +3183,8 @@ struct Pipeline::Impl final : MapScene {
         }, [&] {
             picks.pickAgain(encoder, outputSlot, clusterWalk);
         }, [&] {
-            hiding.look(encoder, hiddenWork);
+            webgpu::EffectContext::Recorder recorder(encoder);
+            hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
         }, [&](bool missing) {
             if (missing)
                 depthPass(false, true);
@@ -3718,7 +3722,7 @@ struct Pipeline::Impl final : MapScene {
                 }, [&] { pass.End(); });
             });
         if (culling)
-            hiding.close(queue, packet.hidden, hiddenWork);
+            hiding.close(shared(), packet.hidden);
         showing = {}; // The shadow pages of the next frame draw every object.
         timed.seal(encoder);
         cameraWork.seal(true);
@@ -3765,8 +3769,6 @@ struct Pipeline::Impl final : MapScene {
             mapping.submitted();
         if (picking)
             picks.submitted();
-        if (culling)
-            hiding.submitted();
         submission.submitted();
         drawn = true;
         if (preparedTrace)

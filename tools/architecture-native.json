@@ -22,7 +22,6 @@
     "ClusterPass::begin": "CopyBufferRegion*3 GetDesc",
     "ClusterPass::bind": "GetGPUVirtualAddress*7 SetComputeRootConstantBufferView SetComputeRootShaderResourceView*2 SetComputeRootSignature SetComputeRootUnorderedAccessView",
     "ClusterPass::bytes": "GetDesc",
-    "ClusterPass::create": "CreateCommandSignature",
     "ClusterPass::deepen": "GetDesc",
     "ClusterPass::drawnAddress": "GetGPUVirtualAddress",
     "ClusterPass::lend": "GetDesc GetGPUVirtualAddress",
@@ -108,7 +107,6 @@
     "SceneRecorder::table": "SetGraphicsRootDescriptorTable"
   },
   "engine/device/d3d12/effects.hpp": {
-    "EffectContext::EffectContext": "CreateCommandSignature",
     "EffectContext::Marks::number": "OMSetStencilRef",
     "EffectContext::Recorder::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
     "EffectContext::Recorder::copy": "CopyBufferRegion CopyTextureRegion*2 GetDesc",
@@ -151,14 +149,6 @@
   },
   "engine/device/d3d12/geometry.hpp": {
     "Geometry::bind": "IASetIndexBuffer IASetPrimitiveTopology IASetVertexBuffers*4"
-  },
-  "engine/device/d3d12/hidden.hpp": {
-    "HiddenPass::bytes": "GetDesc",
-    "HiddenPass::create": "CreateCommandSignature",
-    "HiddenPass::lend": "GetDesc GetGPUVirtualAddress*2",
-    "HiddenPass::look": "CopyBufferRegion*2 Dispatch*2 ExecuteIndirect GetGPUVirtualAddress*4 SetComputeRootConstantBufferView SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState*3",
-    "HiddenPass::occlusionStorage": "GetDesc*5",
-    "HiddenPass::reserve": "GetDesc"
   },
   "engine/device/d3d12/lobes.hpp": {
     "SceneColour::views": "CreateShaderResourceView*2"
@@ -224,6 +214,7 @@
     "create": "Reset",
     "environment": "CheckInterfaceSupport GetDesc1 SetPrivateData",
     "identify": "SetPrivateData",
+    "indirect": "CreateCommandSignature",
     "make": "CreateComputePipelineState CreateGraphicsPipelineState",
     "save": "GetBufferPointer GetBufferSize GetCachedBlob",
     "signature": "CreateRootSignature D3D12SerializeRootSignature GetBufferPointer*3 GetBufferSize*2"
@@ -331,7 +322,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*21 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*13 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*23 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*13 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -783,10 +774,6 @@
     "bindGeneral": "vkUpdateDescriptorSets",
     "publish": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/visibility.cpp": {
-    "Visibility::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDispatchIndirect vkCmdPipelineBarrier",
-    "barrier": "vkCmdPipelineBarrier"
-  },
   "engine/device/vulkan/volumes.cpp": {
     "VolumePass::State::State": "vkGetPhysicalDeviceFormatProperties",
     "VolumePass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline*5 vkCmdDraw*2 vkCmdEndRenderPass*4 vkCmdSetScissor*2",
@@ -907,11 +894,6 @@
     "FieldCopies::Slot::submitted": "MapAsync",
     "FieldCopies::checkMarker": "ReadMappedRange Unmap",
     "FieldCopies::poll": "ReadMappedRange Unmap"
-  },
-  "engine/device/webgpu/hidden.hpp": {
-    "HiddenPass::begin": "WriteBuffer*3",
-    "HiddenPass::close": "WriteBuffer*3",
-    "HiddenPass::look": "CopyBufferToBuffer DispatchWorkgroups*2 DispatchWorkgroupsIndirect End SetBindGroup*3 SetPipeline*3"
   },
   "engine/device/webgpu/map-scene.hpp": {
     "MapScene::Submission::Submission": "finish",

@@ -542,18 +542,15 @@ void capture() {
                     "No Vulkan capture session needs actionable guidance");
 }
 
-// Only a refused allocation may turn the object test off.
+// Only a refused allocation may count as missing memory.
 void cullingMemory() {
-    gpu::hidden::Plan plan;
     gpu::passes::visibility::MemoryWait wait;
     const auto attempt = [&](VkResult code) {
         wait.retry();
-        plan.begin(1);
-        plan.add(0, {}, gpu::hidden::LEAST);
-        return wait.reserve<gpu::vk::OutOfMemory>(plan, [&] { gpu::vk::fail(code, "Grow object lists", nullptr); });
+        return wait.reserve<gpu::vk::OutOfMemory>([&] { gpu::vk::fail(code, "Grow object lists", nullptr); });
     };
     for (const auto code : {VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY})
-        require(!attempt(code) && !plan.active() && wait.next(), "Refused object lists must rest and draw everything");
+        require(!attempt(code) && wait.next(), "Refused object lists must rest");
     for (const auto code : {VK_ERROR_DEVICE_LOST, VK_ERROR_VALIDATION_FAILED_EXT}) {
         bool lost = false, other = false;
         try {
@@ -563,7 +560,7 @@ void cullingMemory() {
         } catch (const std::runtime_error&) {
             other = true;
         }
-        require(lost == (code == VK_ERROR_DEVICE_LOST) && other != lost && plan.active() && !wait.next(),
+        require(lost == (code == VK_ERROR_DEVICE_LOST) && other != lost && !wait.next(),
                 "The object test hid an error other than missing memory");
     }
 }

@@ -8,6 +8,7 @@
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/depth-pyramid.hpp"
+#include "../passes/hidden-objects.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -48,7 +49,6 @@
 #include "upscale-part.hpp"
 #include "upscale/transport-owner.hpp"
 #include "clusters.hpp"
-#include "hidden.hpp"
 #include "../passes/visibility.hpp"
 #include "../passes/cluster-walk.hpp"
 #include "ray-shadows.hpp"
@@ -1126,8 +1126,8 @@ struct Pipeline::Impl {
     std::unique_ptr<clusters::Constants> clusterFrame;
     // The depth that both of them test against, and Quality::occlusionCulling.
     passes::visibility::DepthPyramid<d3d12::EffectContext> farthest;
-    d3d12::HiddenPass hiding;
-    passes::visibility::Writer visibilityWriter;
+    passes::visibility::HiddenObjects<d3d12::EffectContext> hiding;
+    d3d12::ComPtr<ID3D12CommandSignature> hidingDraws;
     static constexpr passes::selection::Walk<d3d12::Pipeline> clusterWalk{};
     std::string cullingReason;
     // Neither asks for memory again in the frames after it found none, unless the scene changes.
@@ -1357,8 +1357,10 @@ struct Pipeline::Impl {
         }
         if (const auto* obstacle = detail::cullingObstacle(quality, scene, config.shaderDirectory))
             cullingReason = obstacle;
-        else
-            hiding.create(context, config.shaderDirectory);
+        else {
+            hiding.add(shared(), d3d12::OutputPass::SLOTS, false);
+            hidingDraws = d3d12::indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+        }
         if (picks.ready() || hiding.ready()) {
             farthest.add(shared(), d3d12::OutputPass::SLOTS, 1, false);
             if (quality.sceneSamples == 4 || (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == 4))
@@ -2399,7 +2401,7 @@ struct Pipeline::Impl {
         // Adopt after display.resize; retain the explicit drain because Display::resize only drains
         // when images[0] is live (not on first resize or after an earlier failed display resize).
         adoptColour(std::move(nextColour));
-        passes::released(0, scatter, lightPoints, contacts, outlines, farthest); // They also read the old images.
+        passes::released(0, scatter, lightPoints, contacts, outlines, farthest, hiding); // They also read the old images.
         occlusion.unbind(0);
         if (colour)
             colour->copy.release(0);
@@ -2697,7 +2699,6 @@ struct Pipeline::Impl {
         passes::lost(rays, diffuse, rayShadows.scene, volumes, falling);
         if (frame.opened)
             openSky.lost(*context.gpu.Get());
-        hiding.lost(frame.view, frame.flight);
         picks.lost(frame.view, frame.flight);
         if (frame.view)
             views->failed = false; // Nothing of it was sent.
@@ -2990,14 +2991,12 @@ struct Pipeline::Impl {
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
         const bool picking = packet.store && packet.picked.active();
         auto* const feed = picking ? packet.store : packet.feed;
-        passes::visibility::Occlusion hiddenWork;
         bool culling = packet.hidden.active();
         pyramid::Seen seen;
-        const auto pyramidAddress = [&] { return farthest.texels(outputSlot).resource->GetGPUVirtualAddress(); };
         if (feed || hiding.ready())
             context.wait(slot.serial);
         if (hiding.ready())
-            hiding.collect(outputSlot, flightIndex);
+            hiding.collect(shared(), outputSlot);
         if (feed) {
             auto& looks = clusterFrame->views;
             passes::visibility::views(looks, frame.vp, pixels, packet.changes, [&] { return packet.shadowWords.front(); });
@@ -3005,15 +3004,14 @@ struct Pipeline::Impl {
             picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, looks, pixels, clusterWalk);
             pickWait.retry();
         }
-        if (culling && !(farthest.reserve(shared(), outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(context, outputSlot, flightIndex, packet.hidden))) {
+        if (culling && !(farthest.reserve(shared(), outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
             hideWait.refuse(packet.hidden); // Every object draws.
             culling = false;
         }
         if (picking || culling)
             seen = farthest.begin(shared(), outputSlot, pixels, reverse, frame.vp, packet.view.reset);
         if (culling)
-            hiding.begin(outputSlot, packet.hidden, frame.vp, pixels, reverse, seen, pyramidAddress(),
-                         hiddenWork, visibilityWriter);
+            hiding.begin(shared(), outputSlot, packet.hidden, frame.vp, pixels, reverse, seen);
         const bool upscaleForeground = fsr && widths;
         bool foregroundDrawn = false;
         const auto foreground = [&] {
@@ -3159,7 +3157,7 @@ struct Pipeline::Impl {
             farthest.keep(recorder, outputSlot);
         }
         if (feed)
-            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? pyramidAddress() : 0);
+            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.texels(outputSlot).resource->GetGPUVirtualAddress() : 0);
         auto* const cloudsOnBounce = airName.empty() ? nullptr : shade ? shade : air.none();
         uint64_t snapshotBytes = 0;
         if (technique != DiffuseTechnique::off) {
@@ -3173,8 +3171,13 @@ struct Pipeline::Impl {
         list.SetGraphicsRootSignature(states.mesh.Get());
         d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .slot = d3d12::Geometry::NUMBERS,
                                        .triangles = geometry.ibv, .numbers = geometry.numbersView};
-        if (culling)
-            hiding.lend(drawSources);
+        if (culling) {
+            const auto [listed, objects, commands] = hiding.drawn(shared(), outputSlot);
+            const UINT size = 4 * packet.hidden.places();
+            drawSources.expected = {listed.resource->GetGPUVirtualAddress() + listed.offset, size, 4};
+            drawSources.counted = {objects.resource->GetGPUVirtualAddress(), size, 4};
+            drawSources.tested = {hidingDraws.Get(), commands.resource.Get()};
+        }
         if (picking)
             picks.lend(drawSources);
         const auto setPoints = [&](UINT value) {
@@ -3537,8 +3540,8 @@ struct Pipeline::Impl {
             const TimedPass pass(list, "Pick clusters again");
             picks.pickAgain(list, outputSlot, flightIndex, instances, clusterWalk);
         }, [&] {
-            const TimedPass pass(list, "Look for hidden objects");
-            hiding.look(list, hiddenWork);
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
         }, [&](bool missing) {
             restore(false);
             if (missing) {
@@ -4308,7 +4311,7 @@ struct Pipeline::Impl {
         cameraWork.seal(true);
         try {
             if (culling)
-                hiding.close(packet.hidden, hiddenWork);
+                hiding.close(shared(), packet.hidden);
             unsent.sent = true; // Whether the card gets it is no longer sure, so a failure from here on ends the pipeline.
             if (transfer) {
                 slot.serial = context.submit(*transfer);
@@ -4824,11 +4827,11 @@ std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + im
 const char* Pipeline::cullingWaits(unsigned) {
     if (const auto* const wait = impl_->hideWait.next())
         return wait;
-    impl_->farthest.retry();
+    impl_->farthest.retry(), impl_->hiding.retry();
     return nullptr;
 }
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
-std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }
+std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + (d3d12::FRAME_COUNT - 1) * impl_->hiding.written() + impl_->farthest.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }

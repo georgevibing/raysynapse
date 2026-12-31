@@ -19,7 +19,7 @@ struct DrawSources {
     // Geometry::bind left these on the list.
     D3D12_INDEX_BUFFER_VIEW triangles;
     D3D12_VERTEX_BUFFER_VIEW numbers;
-    // HiddenPass.
+    // passes::visibility::HiddenObjects.
     D3D12_VERTEX_BUFFER_VIEW expected{}, counted{};
     Commands tested{};
     // ClusterPass.

@@ -175,7 +175,6 @@ struct TransportPasses::State {
     std::array<glm::vec3, 4> around{};
     Sampler wrap, clamp;
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
-    std::unique_ptr<Visibility> visibility;
     Pass windowOverlay, feedOverlay;
     mx::ContactPass<EffectContext> contacts;
     bool lastContact = false;
@@ -387,12 +386,13 @@ struct TransportPasses::State {
     EffectContext* effectContext; // For what is written once for every graphics API.
     EffectContext& shared() { return *effectContext; }
     DepthPyramid& farthest; // Of the pipeline, for clusters and hidden objects.
+    HiddenObjects& hiding;  // Of the pipeline, for Quality::occlusionCulling.
     std::unique_ptr<OutputPass> mapping;
     std::unique_ptr<HudPass> hud, mappedHud, overlayHud;
 
-    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, const Config& config, const Quality& quality,
+    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, const Config& config, const Quality& quality,
           const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
-        : context(ctx), effectContext(&effects), farthest(depths), pages(shadows), trace(tracing), directory(config.shaderDirectory),
+        : context(ctx), effectContext(&effects), farthest(depths), hiding(hidden), pages(shadows), trace(tracing), directory(config.shaderDirectory),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           lit(quality.photometric), reversed(quality.reversedDepth), split(!ctx.features.independentBlend),
           wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -430,9 +430,9 @@ struct TransportPasses::State {
         if (copies && quality.atmosphere)
             throw std::invalid_argument(
                 "Vulkan scene copies require the photometric camera without an atmosphere atlas");
-        if (quality.occlusionCulling)
-            visibility = std::make_unique<Visibility>(ctx, config);
-        if (visibility || quality.virtualGeometry)
+        if (quality.occlusionCulling && !hiding.ready())
+            hiding.add(shared(), 1 + unsigned(maxTargets), false);
+        if (hiding.ready() || quality.virtualGeometry)
             farthest.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), false);
         if (quality.shadowPages && (quality.diffuseGrid || quality.ambientOcclusion) &&
             !quality.differentialMotion) {
@@ -443,7 +443,7 @@ struct TransportPasses::State {
         if (quality.rayShadows)
             rays = std::make_unique<RayShadowPass>(ctx, config, quality, ctx.rayQueries);
         const bool queries = rays && rays->available();
-        const bool early = visibility || quality.contactShadows || canPoint || queries || quality.virtualGeometry;
+        const bool early = hiding.ready() || quality.contactShadows || canPoint || queries || quality.virtualGeometry;
         // A prepass samples the same image even if the final camera discards depth.
         if (readDepth || early)
             depthUsage |= VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -454,12 +454,12 @@ struct TransportPasses::State {
                                     false, {.resume = true});
         if (early) {
             depthPass = depthOnlyPass(d, depthType, samples);
-            if (visibility)
+            if (hiding.ready())
                 depthLoadPass = depthOnlyPass(d, depthType, samples, true);
         }
         if (quality.contactShadows)
             contacts.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples));
-        if (visibility || quality.contactShadows || canPoint || queries)
+        if (hiding.ready() || quality.contactShadows || canPoint || queries)
             afterDepth =
                 colorPass(d, depthType, sampled, hdr, true, samples, split, split && lit, readDepth, true);
         outputPass = colorPass(d, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, output, true,
@@ -849,8 +849,7 @@ struct TransportPasses::State {
             sum += local[k].size;
         if (diffuse)
             sum += diffuse->extraBytes();
-        if (visibility)
-            sum += visibility->extraBytes();
+        sum += (flights - 1) * hiding.written();
         if (volumes)
             sum += volumes->extraBytes();
         if (geometry.pictures)
@@ -904,10 +903,10 @@ struct TransportPasses::State {
     }
 };
 
-TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, const Config& config,
-                                 const Quality& quality, const Geometry& geometry, ThinGeometry& thin, Pages* pages,
+TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, HiddenObjects& hiding,
+                                 const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& thin, Pages* pages,
                                  RayTransport* trace)
-    : state(std::make_unique<State>(context, effects, farthest, config, quality, geometry, thin, pages, trace)) {
+    : state(std::make_unique<State>(context, effects, farthest, hiding, config, quality, geometry, thin, pages, trace)) {
     resize({config.width, config.height});
 }
 
@@ -1000,7 +999,7 @@ void TransportPasses::resize(VkExtent2D extent) {
         p.mapping->forget(0);
     if (p.weather)
         p.weather->forget(0);
-    passes::released(0, p.fog, p.occlusion, p.farthest, p.copy);
+    passes::released(0, p.fog, p.occlusion, p.farthest, p.hiding, p.copy);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -1039,7 +1038,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.copy);
+        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy);
     }
     p.feeds = std::move(next);
 }
@@ -1295,8 +1294,6 @@ void TransportPasses::edit(Geometry& geometry, const SceneEditSummary& summary,
     commit(wait);
     if (p.rays)
         p.rays->edited();
-    if (p.visibility)
-        p.visibility->edited();
     if (summary.instancesGrew) {
         p.extraInstances = {};
         const VkDescriptorBufferInfo instances{geometry.instances.buffer, 0, geometry.instances.size};
@@ -1356,9 +1353,6 @@ unsigned TransportPasses::contactLamps() const {
     return state->lastContactLamps;
 }
 
-Visibility* TransportPasses::visibility() const {
-    return state->visibility.get();
-}
 
 ScatterMode TransportPasses::scatterMode() const noexcept {
     return state->scattering;
@@ -1502,7 +1496,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const Lighting& light,
                              const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
                              const DiffuseWork& bounce, HostResolve* extension, ClusterPass* picks,
-                             const pyramid::Seen& seen, const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
+                             const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
     const unsigned flight = flightPlan.flight;
     const auto lightSet = p.lightSets[flight];
@@ -1788,9 +1782,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 
     const auto& ranges = packet.ranges.empty() ? geometry.draws : packet.ranges;
     auto* const plan = &packet.hidden;
-    auto* test = plan->active() ? p.visibility.get() : nullptr;
-    if (test && !test->prepare(*plan, view, frame.vp, viewport, p.reversed, seen, p.farthest.texels(view), flight))
-        test = nullptr;
+    const bool test = plan->active();
     const bool custom =
         extension && extension->prepare(frame, light.ambient, effects.resolve, packet.field, camera.scene.a.view,
                                         camera.scene.b.view, camera.history[1 - camera.write].view, flightImports.field);
@@ -1910,7 +1902,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
     const bool reuseOpaqueDepth = mr::separateDepth(
         reuseEarlyDepth && !early && p.afterDepth.value != VK_NULL_HANDLE, inspect, effects.jointFiltering);
-    const passes::visibility::Recovery recovery{picks && picks->again(), test != nullptr,
+    const passes::visibility::Recovery recovery{picks && picks->again(), test,
                                                 reuseEarlyDepth && (early || reuseOpaqueDepth)};
     passes::visibility::Rounds rounds(p.standing, picks ? &packet.picked : nullptr, *plan, geometry.draws.size(), recovery);
     const passes::GatheredDraws gathered{p.standing, unsigned(packet.picked.parts[gpu::clusters::PICTURE].bins.size()),
@@ -1929,8 +1921,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     }
     bool copied = false;
     DrawSources drawSources{.triangles = geometry.indices.buffer};
-    if (test)
-        test->lend(drawSources);
+    if (test) {
+        const auto [listed, objects, commands] = p.hiding.drawn(*p.effectContext, view);
+        drawSources.expected = listed.buffer, drawSources.listed = listed.offset;
+        drawSources.counted = objects.buffer, drawSources.tested = commands.buffer;
+    }
     if (picks)
         picks->lend(drawSources);
     using Recorder = SceneRecorder<>;
@@ -2099,7 +2094,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         picks->recover(cmd);
     }, [&] {
         p.timing.pass("Occlusion culling");
-        test->encode(cmd);
+        EffectContext::Recorder recorder(cmd);
+        p.hiding.record(*p.effectContext, recorder, p.farthest.texels(view));
     }, [&](bool missing) {
         if (missing) {
             p.timing.pass("Depth");
@@ -2193,7 +2189,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         drawSources.numbers = VK_NULL_HANDLE;
         rounds.untested();
         p.context.bindVertex(cmd, 1, p.numbers.buffer, first, sizeof(uint32_t));
-        test->close(*plan);
+        p.hiding.close(*p.effectContext, *plan);
     }
     const auto drawThin = [&](bool features) {
         p.thin.draw(cmd, geometry, features, [&](auto ids, auto splitRanges) {
@@ -2550,7 +2546,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
         passes::submitted(serial, upscale, p.trace, p.rays, overlay, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
-                          opened, p.weather, geometry.pictures, geometry.terrain, test, picks, p.diffuse, camera.reflection);
+                          opened, p.weather, geometry.pictures, geometry.terrain, picks, p.diffuse, camera.reflection);
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;

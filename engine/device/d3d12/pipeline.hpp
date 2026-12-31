@@ -20,6 +20,8 @@ D3D12_ROOT_PARAMETER table(const D3D12_DESCRIPTOR_RANGE& range);
 D3D12_STATIC_SAMPLER_DESC sampler(UINT slot, D3D12_FILTER filter, D3D12_TEXTURE_ADDRESS_MODE address);
 ComPtr<ID3D12RootSignature> signature(ID3D12Device& device, std::span<const D3D12_ROOT_PARAMETER> parameters,
                                       std::span<const D3D12_STATIC_SAMPLER_DESC> samplers);
+// Draws or dispatches whose counts are in a buffer, and nothing beside them.
+ComPtr<ID3D12CommandSignature> indirect(ID3D12Device& device, D3D12_INDIRECT_ARGUMENT_TYPE type, UINT stride);
 
 // Set target formats, optional depth bias and blend policy on the returned
 // descriptor before build(). Keep the shader bytecode alive through build().

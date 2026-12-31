@@ -66,8 +66,8 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     // The effects of the view in one list, each once.
     const listed = accept.match(/passes::submitted\(serial, ([^;]+)\);/)?.[1].split(/,\s*/) ?? [];
     assert.deepEqual(listed, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
-      'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'test', 'picks', 'p.diffuse', 'camera.reflection']);
-    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|fogWork|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|test|picks|p\.diffuse|camera\.reflection)(?:->|\.)submitted\(/,
+      'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'picks', 'p.diffuse', 'camera.reflection']);
+    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|fogWork|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|picks|p\.diffuse|camera\.reflection)(?:->|\.)submitted\(/,
       'An effect of the list is published twice');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),

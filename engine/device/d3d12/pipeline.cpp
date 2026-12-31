@@ -363,6 +363,14 @@ ComPtr<ID3D12RootSignature> signature(ID3D12Device& device, std::span<const D3D1
     return root;
 }
 
+ComPtr<ID3D12CommandSignature> indirect(ID3D12Device& device, D3D12_INDIRECT_ARGUMENT_TYPE type, UINT stride) {
+    const D3D12_INDIRECT_ARGUMENT_DESC what{.Type = type};
+    const D3D12_COMMAND_SIGNATURE_DESC desc{stride, 1, &what, 0};
+    ComPtr<ID3D12CommandSignature> made;
+    check(device.CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&made)), "Create an indirect call");
+    return made;
+}
+
 D3D12_GRAPHICS_PIPELINE_STATE_DESC graphics(ID3D12RootSignature* root, const Shader& vs,
                                             D3D12_SHADER_BYTECODE ps, bool doubleSided, bool screenPass,
                                             bool wireframe) {

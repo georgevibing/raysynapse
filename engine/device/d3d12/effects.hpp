@@ -409,9 +409,7 @@ class EffectContext {
         heap->views.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, CAPACITY);
         colour.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
         marks.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
-        const D3D12_INDIRECT_ARGUMENT_DESC groups{.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH};
-        const D3D12_COMMAND_SIGNATURE_DESC call{sizeof(D3D12_DISPATCH_ARGUMENTS), 1, &groups, 0};
-        check(context.gpu->CreateCommandSignature(&call, nullptr, IID_PPV_ARGS(&counted)), "Create the indirect dispatch of the effects");
+        counted = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
     }
 
     // Before the first effect of a frame, with the frame whose submission has completed.

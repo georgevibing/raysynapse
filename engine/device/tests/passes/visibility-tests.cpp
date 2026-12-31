@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/depth-pyramid.hpp"
+#include "../../passes/hidden-objects.hpp"
 #include "../../passes/cluster-walk.hpp"
 #include "draw-lists.hpp"
 #include "recorded.hpp"
@@ -80,11 +81,12 @@ void memory() {
             plan.add(id, {}, hidden::LEAST);
     };
     fill();
-    require(!wait.next() && wait.reserve<Refused>(plan, [] {}) && plan.active() && !wait.next(),
+    require(!wait.next() && wait.reserve<Refused>([] {}) && plan.active() && !wait.next(),
             "Lists that fit must keep the object test");
     require(!plan.refused(), "Lists that fit must report nothing");
-    require(!wait.reserve<Refused>(plan, [] { throw Refused("lists"); }) && !plan.active() && !plan.looks(),
-            "A refusal left objects to test");
+    require(!wait.reserve<Refused>([] { throw Refused("lists"); }) && wait.rests(), "A refusal must rest");
+    wait.refuse(plan);
+    require(!plan.active() && !plan.looks(), "A refusal left objects to test");
     require(plan.refused() == std::string_view(vis::MemoryWait::noMemory), "The view of a refusal must name its reason");
     plan.enter(hidden::BOTH);
     require(plan.ask(0, 3, 0, 36).way == hidden::Plan::Way::direct, "A refusal must draw every object");
@@ -98,9 +100,9 @@ void memory() {
     fill();
     require(!plan.refused(), "The next view must not repeat an old reason");
     reject<std::logic_error>("lists in use", [&] {
-        (void)wait.reserve<Refused>(plan, [] { throw std::logic_error("lists in use"); });
+        (void)wait.reserve<Refused>([] { throw std::logic_error("lists in use"); });
     });
-    require(plan.active() && !wait.next(), "Another error must not count as missing memory");
+    require(!wait.next(), "Another error must not count as missing memory");
 
     // rests() foretells the next view, for a choice that comes before it.
     wait.refuse();
@@ -223,22 +225,10 @@ void rounds() {
 
 struct Scene {
     hidden::Plan plan;
-    std::vector<unsigned> bits;
-    vis::Bindings bound{};
     explicit Scene(unsigned objects = 65) {
         plan.begin(objects);
         for (unsigned id = 0; id < objects; ++id)
             plan.add(id, {glm::vec3(0), glm::vec3(1)}, 1000);
-        bound = {{1, 4ull * (hidden::PARTS * plan.words() + hidden::COUNTS)}, {2, 16ull * plan.words()},
-                 {3, 4ull * plan.places()}, {4, 20ull * plan.calls()},
-                 {5, sizeof(hidden::Constants)}, {6, sizeof(hidden::Box) * objects},
-                 {7, 12}, {8, sizeof(hidden::Command) * plan.calls()}, {9, 4ull * plan.places()}};
-    }
-    void begin(vis::Writer& owner, vis::Occlusion& work, std::span<const unsigned> shown = {}) {
-        const auto info = work.prepare(owner, bound, plan, shown, bits, glm::mat4(1), {17, 9, 1, 0},
-                                       pyramid::Pyramid({17, 9}).mips);
-        require(info.sizes.x == plan.boxes.size() && info.sizes.y == plan.words() && info.screen.z == 1,
-                "Hidden uniform counts and reversed depth");
     }
 };
 
@@ -301,22 +291,58 @@ void clusterWalk() {
     require(draws.back() + sizeof(visibility::Indexed) == capacity, "Final recovery bin");
 }
 
+// The object test of some views, behind the pyramid of a small picture.
+struct Hiding {
+    using Gpu = test::Recorded;
+    static constexpr glm::uvec2 size{17, 9};
+    Gpu gpu;
+    vis::HiddenObjects<Gpu> objects;
+    vis::DepthPyramid<Gpu> farthest;
+    std::vector<Gpu::Recorder::Work> work; // Of the test alone.
+    Hiding() {
+        objects.add(gpu, 3, false);
+        farthest.add(gpu, 3, 1, false);
+    }
+    rhi::Fit reserve(const Scene& scene, unsigned view = 0) { return objects.reserve(gpu, view, scene.plan.boxes.size(), scene.plan.words()); }
+    void begin(Scene& scene, unsigned view = 0) {
+        objects.collect(gpu, view);
+        require(farthest.reserve(gpu, view, size) == rhi::Fit::yes && reserve(scene, view) == rhi::Fit::yes, "There is memory for the test");
+        objects.begin(gpu, view, scene.plan, glm::mat4(2), size, true, farthest.begin(gpu, view, size, true, glm::mat4(2), false));
+    }
+    void record(unsigned view = 0) {
+        Gpu::Recorder recorder(gpu);
+        farthest.record(gpu, recorder, view, 1, {{.id = -1, .texel = rhi::Texel::exact}});
+        const auto before = recorder.work.size();
+        objects.record(gpu, recorder, farthest.texels(view));
+        recorder.done();
+        work.assign(recorder.work.begin() + std::ptrdiff_t(before), recorder.work.end());
+    }
+    void frame(Scene& scene, unsigned view = 0) {
+        begin(scene, view);
+        record(view);
+        objects.close(gpu, scene.plan);
+    }
+    // What the graphics card finds in the frame that was recorded last.
+    void finds(std::vector<unsigned> bits, std::array<unsigned, hidden::COUNTS> counts) {
+        bits.insert(bits.end(), counts.begin(), counts.end());
+        const auto bytes = std::as_bytes(std::span(bits));
+        gpu.world->items.at(work.back().writes[0]).constants.assign(bytes.begin(), bytes.end());
+    }
+};
+
 void commands() {
-    vis::Writer owner;
     for (const auto count : {1u, 65u, hidden::MOST}) {
         Scene scene(count);
-        vis::Occlusion work;
-        const std::array shown{1u};
-        scene.begin(owner, work, shown);
+        Hiding all;
         auto& plan = scene.plan;
+        all.begin(scene);
+        std::vector<unsigned> bits;
+        plan.expect(std::array{1u}, bits);
         plan.enter(hidden::FIRST);
         require(plan.ask(0, count, 3, 9).way == (count == 1 ? hidden::Plan::Way::direct : hidden::Plan::Way::listed),
                 "Predicted set");
-        std::vector<unsigned> groups;
-        work.record(scene.bound, [&](unsigned x) { groups.push_back(x); }, [&](unsigned x) { groups.push_back(x); },
-                    [&] { groups.push_back(0); });
-        require(groups == std::vector<unsigned>{(count + 63) / 64, (count / 32 + 64) / 64, 0},
-                "Test, prefixes, indirect dispatch order");
+        all.record();
+        require(all.work[1].groups.x == (count + 63) / 64 && all.work[2].groups.x == (count / 32 + 64) / 64, "Test and prefixes");
         plan.enter(hidden::SECOND);
         const auto next = plan.ask(0, count, 3, 9);
         require(next.way == (count == 1 ? hidden::Plan::Way::nothing : hidden::Plan::Way::counted), "Recovery set");
@@ -326,22 +352,28 @@ void commands() {
                 require(plan.ask(1, 1, 0, 3).way == hidden::Plan::Way::counted, "Command capacity");
             require(plan.ask(1, 1, 0, 3).way == hidden::Plan::Way::direct, "Full list falls back to direct");
         }
-        const auto dispatch = work.close(scene.bound, plan);
-        require(dispatch == std::array{count == 1 ? 0u : count == 65 ? 1u : hidden::COMMANDS, 1u, 1u},
+        const auto list = all.objects.drawn(all.gpu, 0).list.id;
+        all.objects.close(all.gpu, plan);
+        const auto held = [&](int id) {
+            const auto& bytes = all.gpu.world->items.at(id).constants;
+            return std::span(reinterpret_cast<const unsigned*>(bytes.data()), bytes.size() / 4);
+        };
+        require(std::ranges::equal(held(all.work[3].counts).first(3), std::array{count == 1 ? 0u : count == 65 ? 1u : hidden::COMMANDS, 1u, 1u}),
                 "Late argument count, including zero");
-        reject<std::logic_error>("Stale or unordered occlusion recording", [&] { (void)work.close(scene.bound, plan); });
+        require(std::ranges::equal(held(list).first(plan.list.size()), plan.list) && plan.list.size() == (count == 1 ? 0u : 1u), "The predicted objects of a longer run");
+        reject<std::logic_error>("Stale or unordered occlusion recording", [&] { all.objects.close(all.gpu, plan); });
+        all.gpu.next();
     }
 }
 
 void routing() {
     Scene scene(4);
-    vis::Writer owner;
-    vis::Occlusion original, retry;
+    std::vector<unsigned> bits;
     auto& plan = scene.plan;
-    scene.begin(owner, original, std::array{15u});
+    plan.expect(std::array{15u}, bits);
     require(!plan.looks(), "First prediction covers the scene");
-    scene.begin(owner, retry, std::array{5u});
-    require(plan.looks() && scene.bits[0] == 5, "Retry forgot to replace a full prediction");
+    plan.expect(std::array{5u}, bits);
+    require(plan.looks() && bits[0] == 5, "Retry forgot to replace a full prediction");
 
     using enum hidden::Plan::Way;
     std::string calls;
@@ -374,79 +406,151 @@ void routing() {
             "Direct, predicted, empty and compacted routes");
 }
 
-void uploads() {
+// The test of a view, from what showed before to what comes back.
+void hiddenObjects() {
+    using rhi::Fit;
+    Hiding all;
+    auto& [gpu, objects, farthest, work] = all;
+    require(objects.ready() && objects.state(gpu) == rhi::Compiled::ready && !objects.bytes() && !gpu.requests && !gpu.fills, "Views without a test must cost nothing");
+    objects.collect(gpu, 2);
+    require(!objects.last(2)[hidden::BOXES] && !gpu.alive(), "A view without a test took memory");
+
     Scene scene;
-    auto& b = scene.bound;
-    vis::Writer owner;
-    vis::Occlusion work;
-    for (auto* slot : {&b.frame, &b.boxes, &b.dispatch, &b.commands, &b.listed}) {
-        --slot->bytes;
-        reject("Missing or short occlusion storage", [&] { scene.begin(owner, work); });
-        ++slot->bytes;
+    all.frame(scene);
+    const auto drawn = objects.drawn(gpu, 0);
+    require(work.size() == 5 && work[0].kernel == "copy" && work[1].kernel == "hidden-test" && work[2].kernel == "hidden-starts" &&
+                work[3].kernel == "hidden-draws" && work[4].kernel == "copy", "The test runs in another order");
+    const int bits = work[0].writes[0], starts = work[2].writes[0];
+    require(work[1].writes == std::vector{bits} && std::ranges::contains(work[1].reads, farthest.texels(0).id), "The test reads another pyramid");
+    require(std::ranges::contains(work[2].reads, bits) && std::ranges::contains(work[3].reads, starts) && work[4].reads == std::vector{bits}, "A step does not read the one before it");
+    require(work[3].writes == std::vector{drawn.objects.id, drawn.arguments.id}, "The draws take other lists");
+    const auto& kinds = gpu.world->items;
+    require(kinds.at(drawn.objects.id).numbers && kinds.at(drawn.list.id).numbers && kinds.at(drawn.arguments.id).indirect, "Draws cannot read their lists");
+    const auto constants = work[1].block<hidden::Constants>();
+    require(constants.now == glm::mat4(2) && constants.screen == glm::vec4(17, 9, 1, 0) && constants.sizes == glm::uvec4(65, 3, 0, 0) &&
+                constants.mips == pyramid::Pyramid(Hiding::size).mips, "Hidden uniform counts and reversed depth");
+
+    // What showed comes back once the frame is over, and the next plan starts with it.
+    all.finds({~0u, 1u, 0u}, {32, 32000, 65});
+    for (unsigned i = 0; i < Hiding::Gpu::flights; ++i) {
+        require(!objects.last(0)[hidden::BOXES], "A result came back before its frame was over");
+        gpu.next();
+        objects.collect(gpu, 0);
     }
-    // One upload allocation with independently bounded constants, dispatch
-    // parameters, objects, predictions, commands and listed draws.
-    const auto bytes = 40960ull;
-    b.frame = {5, bytes};
-    b.dispatch = {5, bytes, 448};
-    b.boxes = {5, bytes, 512};
-    b.prediction = {5, bytes, 2816};
-    b.commands = {5, bytes, 3072};
-    b.listed = {5, bytes, UINT64_MAX - 3};
-    reject("Missing or short occlusion storage", [&] { scene.begin(owner, work); });
-    b.listed.offset = b.commands.offset + sizeof(hidden::Command) * scene.plan.calls() - 4;
-    reject("Aliased occlusion storage", [&] { scene.begin(owner, work); });
-    b.listed.offset += 4;
-    scene.begin(owner, work);
-    b.prediction.offset += 4;
-    unsigned issued = 0;
-    auto issue = [&](auto...) { ++issued; };
-    reject<std::logic_error>("Stale or unordered occlusion recording", [&] { work.record(b, issue, issue, issue); });
-    require(!issued, "Stale upload reached encoder");
+    require(objects.last(0) == std::array{32u, 32000u, 65u, 0u} && !objects.last(1)[hidden::BOXES], "The counts of the frame");
+    Scene known;
+    all.begin(known);
+    known.plan.enter(hidden::FIRST);
+    require(known.plan.ask(0, 33, 0, 3).way == hidden::Plan::Way::direct && known.plan.ask(33, 32, 0, 3).way == hidden::Plan::Way::nothing, "The first round draws what showed");
+    all.record();
+    objects.close(gpu, known.plan);
+    gpu.next();
+
+    // A steady view makes and binds nothing. Another one has lists of its own.
+    const auto spin = [&] {
+        for (unsigned i = 0; i < 4 * Hiding::Gpu::flights; ++i) {
+            Scene same;
+            all.frame(same);
+            require(work.size() == 5, "A frame went without a result");
+            gpu.next();
+        }
+    };
+    spin();
+    const auto fills = gpu.fills, requests = gpu.requests;
+    const auto alive = gpu.alive();
+    spin();
+    require(gpu.fills == fills && gpu.requests == requests && gpu.alive() == alive && !gpu.waits, "A steady view made something");
+    all.frame(scene = Scene(), 1);
+    require(work[0].writes[0] == bits && objects.drawn(gpu, 1).list.id != drawn.list.id, "Views share the lists of the processor");
+    gpu.next();
+
+    // More objects take longer lists, with room for a few more. Nothing waits.
+    const auto small = objects.bytes();
+    Scene more(200), few(220);
+    all.frame(more);
+    require(objects.bytes() > small && work[0].writes[0] != bits && !gpu.waits, "The lists did not grow");
+    gpu.next();
+    const auto grown = gpu.requests;
+    all.frame(few);
+    require(gpu.requests == grown, "A few more objects took other lists");
+    gpu.next();
+
+    // Nobody looks at the results: the frames go on without another one. A frame that is given up returns nothing.
+    Hiding behind;
+    for (unsigned i = 0; i < 8; ++i) {
+        Scene same;
+        require(behind.reserve(same) == Fit::yes && behind.farthest.reserve(behind.gpu, 0, Hiding::size) == Fit::yes, "There is memory for the test");
+        behind.objects.begin(behind.gpu, 0, same.plan, glm::mat4(1), Hiding::size, true, behind.farthest.begin(behind.gpu, 0, Hiding::size, true, glm::mat4(1), false));
+        behind.record();
+        behind.objects.close(behind.gpu, same.plan);
+        require(behind.work.size() == (i < 6 ? 5u : 4u), "A result went over one that nobody read");
+        behind.gpu.next();
+    }
+    Hiding lost;
+    lost.frame(scene = Scene());
+    lost.finds({1, 0, 0}, {64, 64000, 65});
+    lost.gpu.abandon();
+    for (unsigned i = 0; i < 2 * Hiding::Gpu::flights; ++i) {
+        lost.objects.collect(lost.gpu, 0);
+        require(!lost.objects.last(0)[hidden::BOXES], "A frame that was given up returned something");
+        lost.gpu.next();
+    }
+
+    // A full card, and a browser that answers later.
+    Hiding full;
+    full.gpu.world->room = 1000;
+    require(full.reserve(scene) == Fit::no && full.reserve(scene) == Fit::no && full.objects.withoutResults(), "A full card gave memory");
+    full.gpu.world->room = UINT64_MAX;
+    require(full.reserve(scene) == Fit::no, "A refusal rests until something changed");
+    full.objects.retry();
+    full.gpu.world->slow = true;
+    require(full.reserve(scene) == Fit::later, "The answer is on its way");
+    full.gpu.next();
+    require(full.reserve(scene) == Fit::yes, "The memory is there");
+    full.gpu.world->slow = false;
+    full.frame(scene = Scene());
+
+    // The pyramid of a view can go. Its lists stay.
+    gpu.idle();
+    objects.release(0);
+    const auto bound = gpu.fills;
+    all.frame(scene = Scene());
+    require(gpu.fills > bound, "A released view kept its pyramid");
 }
 
 void refusals() {
-    vis::Writer owner;
-    vis::Occlusion work;
-    Scene empty(0), scene;
-    reject("Invalid occlusion recording", [&] { empty.begin(owner, work); });
-    --scene.bound.arguments.bytes;
-    reject("Missing or short occlusion storage", [&] { scene.begin(owner, work); });
-    ++scene.bound.arguments.bytes;
-    scene.bound.arguments.object = scene.bound.objects.object;
-    reject("Aliased occlusion storage", [&] { scene.begin(owner, work); });
-    require(!owner.version && scene.bits.empty(), "Rejected before prediction");
-    scene.bound.arguments.object = 4;
-    scene.begin(owner, work);
-    unsigned issued = 0;
-    auto draw = [&](vis::Occlusion& job) {
-        job.record(scene.bound, [&](unsigned) { ++issued; }, [&](unsigned) { ++issued; }, [&] { ++issued; });
-    };
-    constexpr auto stale = "Stale or unordered occlusion recording";
-    reject<std::logic_error>(stale, [&] { (void)work.close(scene.bound, scene.plan); });
-    ++scene.bound.objects.object;
-    reject<std::logic_error>(stale, [&] { draw(work); });
-    --scene.bound.objects.object;
-    vis::Occlusion replacement;
-    scene.begin(owner, replacement);
-    reject<std::logic_error>(stale, [&] { draw(work); });
-    require(!issued, "Stale writer issued commands");
-    draw(replacement);
-    scene.bound.arguments.object = 42;
-    reject<std::logic_error>(stale, [&] { (void)replacement.close(scene.bound, scene.plan); });
-    const auto old = owner.arguments;
-    vis::Occlusion retry;
-    scene.begin(owner, retry);
-    require(owner.arguments != old, "Physical replacement needs a new generation");
-    draw(retry);
-    scene.plan.commands.resize(scene.plan.calls() + 1);
-    reject<std::logic_error>("Invalid occlusion argument prefix", [&] { (void)retry.close(scene.bound, scene.plan); });
-    scene.plan.commands.clear();
-    owner.session.invalidate();
-    reject<std::logic_error>(stale, [&] { (void)retry.close(scene.bound, scene.plan); });
-    require(issued == 6, "Only accepted recordings dispatched");
-}
+    Hiding all;
+    constexpr auto stale = "Stale or unordered occlusion recording", prefix = "Invalid occlusion argument prefix";
+    Scene empty(0), scene, large(2000);
+    const auto begin = [&](Scene& of) { all.objects.begin(all.gpu, 0, of.plan, glm::mat4(1), Hiding::size, true, {}); };
+    reject("Invalid occlusion recording", [&] { begin(empty); });
+    reject("Missing or short occlusion storage", [&] { begin(scene); });
+    test::Recorded::Recorder recorder(all.gpu);
+    const auto pyramid = all.gpu.buffer({64, "Depth bounds"});
+    const auto record = [&] { all.objects.record(all.gpu, recorder, pyramid); };
+    reject<std::logic_error>(stale, record);
+    require(recorder.work.empty() && !all.gpu.fills, "A refused recording reached the encoder");
 
+    all.begin(scene);
+    reject("Missing or short occlusion storage", [&] { begin(large); });
+    reject<std::logic_error>(stale, record); // The refusal took the frame with it.
+    all.begin(scene);
+    reject<std::logic_error>(stale, [&] { all.objects.close(all.gpu, scene.plan); });
+    all.begin(scene);
+    all.record();
+    reject<std::logic_error>(stale, record);
+    reject<std::logic_error>(prefix, [&] { all.objects.close(all.gpu, large.plan); });
+    all.gpu.abandon();
+    all.begin(scene);
+    all.record();
+    scene.plan.commands.resize(scene.plan.calls() + 1);
+    reject<std::logic_error>(prefix, [&] { all.objects.close(all.gpu, scene.plan); });
+    scene.plan.commands.clear();
+    all.gpu.abandon();
+    all.frame(scene);
+    all.gpu.next();
+    require(all.work.size() == 5, "A view goes on after a refused recording");
+}
 // Memory that a picture can do without: a full card says no, and a browser answers later.
 void asked() {
     using test::Recorded;
@@ -768,9 +872,9 @@ int main() try {
     clusterWalk();
     commands();
     routing();
-    uploads();
+    hiddenObjects();
     refusals();
-    std::cout << "Depth, recovery rounds, page views, cluster descent, retries, indirect limits and stale storage checks passed\n";
+    std::cout << "Depth, recovery rounds, page views, cluster descent, retries, hidden objects and stale recordings passed\n";
     return 0;
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';
