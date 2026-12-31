@@ -94,6 +94,8 @@ class EffectContext {
             for (const auto& change : changes)
                 if (change.image)
                     add(*change.image, change.from, change.to);
+                else if (change.lent)
+                    add(change.lent->source.buffer, change.lent->source.offset, change.lent->source.bytes, change.from, change.to);
                 else
                     add(change.buffer->buffer, 0, VK_WHOLE_SIZE, change.from, change.to);
             flush();

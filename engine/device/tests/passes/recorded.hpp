@@ -170,7 +170,15 @@ struct Recorded {
         }
         void order(std::span<const rhi::Change<Recorded>> changes) {
             for (const auto& change : changes) {
-                world.require(!change.image != !change.buffer, "A change names one image or one buffer");
+                world.require(bool(change.image) + bool(change.buffer) + bool(change.lent) == 1, "A change names one resource");
+                if (change.lent) {
+                    const auto loan = loans.find(change.lent->source.id);
+                    world.require(loan != loans.end() && change.lent->written && loan->second.state == change.from &&
+                                      change.to != rhi::State::none, "A change of a lent resource starts from another state");
+                    loan->second.state = change.to;
+                    dirty[change.lent->source.id].clear();
+                    continue;
+                }
                 auto& item = world.items.at(change.image ? change.image->id : change.buffer->id);
                 world.require(item.alive && (change.from == rhi::State::none ? rhi::State::read : change.from) == item.state,
                               "A change starts from another state");
@@ -183,7 +191,7 @@ struct Recorded {
         }
         void borrow(std::span<const Lent* const> list) {
             for (const auto* lent : list) {
-                world.require(lent->source.id < 0 && loans.emplace(lent->source.id, *lent).second, "A resource was lent twice");
+                world.require(lent->source.id < 0 && loans.emplace(lent->source.id, Loan{lent->written}).second, "A resource was lent twice");
                 dirty[lent->source.id].clear();
             }
         }
@@ -192,8 +200,12 @@ struct Recorded {
             dirty[lent.source.id].clear();
         }
         void give(std::span<const Lent* const> list) {
-            for (const auto* lent : list)
-                world.require(loans.erase(lent->source.id) == 1, "A resource was returned twice");
+            for (const auto* lent : list) {
+                const auto loan = loans.find(lent->source.id);
+                world.require(loan != loans.end(), "A resource was returned twice");
+                world.require(!lent->written || loan->second.state == rhi::State::write, "A resource was returned in another state");
+                loans.erase(loan);
+            }
         }
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
             auto& table = tables.tables.at(index);
@@ -236,6 +248,9 @@ struct Recorded {
             if (id < 0) { // Another part of the renderer orders what it only lends for reading.
                 const auto loan = loans.find(id);
                 world.require(!writes || (loan != loans.end() && loan->second.written), "An effect wrote what it did not borrow");
+                world.require(loan == loans.end() || !loan->second.written ||
+                                  loan->second.state == (writes ? rhi::State::write : rhi::State::read),
+                              "A lent resource is in the wrong state");
                 ordered(dirty[id], writes, program);
                 return;
             }
@@ -248,7 +263,11 @@ struct Recorded {
             item.used = world.frame;
         }
         World& world;
-        std::map<int, Lent> loans;
+        struct Loan {
+            bool written;
+            rhi::State state = rhi::State::write; // Of one that is written.
+        };
+        std::map<int, Loan> loans;
         std::map<int, std::string> dirty;
     };
 

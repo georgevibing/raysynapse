@@ -88,6 +88,7 @@ struct Change {
     const typename Gpu::Image* image = nullptr;
     const typename Gpu::Buffer* buffer = nullptr;
     State from, to;
+    const typename Gpu::Lent* lent = nullptr; // Instead of both: a buffer that the effect writes, between `borrow` and `give`.
 };
 
 template<class Gpu>
@@ -132,7 +133,8 @@ concept EffectDevice =
         recorder.begin(label);
         recorder.order(changes);
         // What another part of the renderer owns. It says how the resource rests and what the effect does with it.
-        // `again` lets a dispatch see what the dispatches before it wrote there. `give` puts it back.
+        // `again` lets a dispatch see what the dispatches before it wrote there. `give` puts it back. The owner of a
+        // resource that rests as the effect uses it orders the effect with the work around it.
         { lent.source } -> std::convertible_to<const typename Gpu::Source&>;
         recorder.borrow(loans);
         recorder.again(lent);

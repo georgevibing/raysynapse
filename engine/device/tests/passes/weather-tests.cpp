@@ -405,6 +405,51 @@ void shadowReader() {
     refuse("A depth and the sampler that compares it belong together", {pages, nearest}, rhi::Shape::layers);
 }
 
+// A step writes a lent buffer, the next one reads it there, and a third one writes over it.
+void lentScratch() {
+    using engine::gpu::test::Recorded;
+    namespace rhi = engine::gpu::rhi;
+    using enum rhi::BindingAccess;
+    using enum rhi::State;
+    constexpr rhi::Slot to{1, storageWrite}, from{2, storageRead};
+    const auto run = [&](bool opened, bool returned) {
+        Recorded gpu;
+        const auto save = gpu.kernel({"save", "save", "Save", std::span(&to, 1)}), load = gpu.kernel({"load", "load", "Load", std::span(&from, 1)});
+        auto tables = gpu.tables({2, std::span(&to, 1)});
+        const Recorded::Lent scratch{{-1}, true};
+        gpu.fill(tables, 0, save, std::span(&scratch.source, 1));
+        gpu.fill(tables, 1, load, std::span(&scratch.source, 1));
+        Recorded::Recorder recorder(gpu);
+        const std::array loans{&scratch};
+        const rhi::Change<Recorded> close[]{{.from = write, .to = read, .lent = &scratch}}, open[]{{.from = read, .to = write, .lent = &scratch}};
+        recorder.borrow(loans);
+        recorder.begin("Lent");
+        recorder.dispatch(save, tables, 0, {1});
+        if (opened)
+            recorder.order(close);
+        recorder.dispatch(load, tables, 1, {1});
+        if (returned) {
+            recorder.order(open);
+            recorder.dispatch(save, tables, 0, {1});
+        }
+        recorder.end();
+        recorder.give(loans);
+        recorder.done();
+        return recorder.work.size() == 3;
+    };
+    check(run(true, true), "the steps on a lent buffer");
+    const auto refuse = [&](std::string_view reason, bool opened, bool returned) {
+        try {
+            run(opened, returned);
+        } catch (const std::logic_error& issue) {
+            return check(issue.what() == reason, issue.what());
+        }
+        check(false, "a wrong use of a lent buffer passed");
+    };
+    refuse("A lent resource is in the wrong state", false, true);
+    refuse("A resource was returned in another state", true, false);
+}
+
 } // namespace
 
 // Fog and smoke without a weather plan, as Vulkan has them, scatter the same light as the plan's own.
@@ -420,6 +465,7 @@ int main() {
         aroundLight();
         sharedConstants();
         shadowReader();
+        lentScratch();
         history();
         abandonedFog();
         abandonedAtmosphere();

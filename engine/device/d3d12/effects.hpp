@@ -157,14 +157,17 @@ class EffectContext {
         }
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes) {
-                auto& resource = *(change.image ? change.image->resource : change.buffer->resource).Get();
+                auto& resource = *(change.image    ? change.image->resource
+                                   : change.buffer ? change.buffer->resource
+                                                   : change.lent->source.resource).Get();
                 move(resource, native(change.from), native(change.to));
             }
             flush();
         }
         void borrow(std::span<const Lent* const> loans) {
             for (const auto* lent : loans)
-                move(*lent->source.resource.Get(), lent->rest, lent->use);
+                if (lent->rest != lent->use)
+                    move(*lent->source.resource.Get(), lent->rest, lent->use);
             flush();
         }
         void again(const Lent& lent) {
@@ -173,7 +176,8 @@ class EffectContext {
         }
         void give(std::span<const Lent* const> loans) {
             for (const auto* lent : loans)
-                move(*lent->source.resource.Get(), lent->use, lent->rest);
+                if (lent->rest != lent->use)
+                    move(*lent->source.resource.Get(), lent->use, lent->rest);
             flush();
         }
         void dispatch(const Kernel& kernel, const Tables& tables, UINT index, rhi::Groups groups) {
