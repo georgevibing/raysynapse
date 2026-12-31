@@ -256,6 +256,28 @@ test('ARC-02/05: only shared submission can publish a view and only the adapter 
   assert.match(warn, /ARC-05.*emscripten_log/);
 });
 
+test('ARC-02: a public call that every API answers alike has one body, which only the three adapters include', () => {
+  const home = 'engine/device/pipeline-calls.hpp';
+  const adapters = ['d3d12', 'vulkan', 'webgpu'].map(api => 'engine/device/' + api + '/transport.cpp');
+  const bodies = text => [...text.replace(/\/\/[^\n]*/g, '').matchAll(/^[^\n{};]*?\bPipeline::(~?\w+)\([^;{}]*\)[\w\s]*(?:\{|try\b|=\s*default)/gm)].map(match => match[1]);
+  const shared = new Set(bodies(files.get(home)));
+  const faults = all => [...all].flatMap(([file, text]) => [
+    ...(/#include\s+"[^"]*pipeline-calls\.hpp"/.test(text) !== adapters.includes(file) ? [file + ' includes'] : []),
+    ...(file === home ? [] : bodies(text).filter(name => shared.has(name)).map(name => file + ' repeats ' + name)),
+  ]);
+  const code = [...files].filter(([file]) => /^engine\/.*\.(?:cpp|hpp|inl)$/.test(file));
+  assert.ok(shared.size >= 35 && shared.has('~Pipeline') && shared.has('pollField'), 'Find the bodies of the shared calls');
+  assert.deepEqual(faults(code), []);
+  // The same check sees a body that comes back, an adapter that leaves and a fourth reader.
+  const changed = (file, edit) => faults(code.map(([path, text]) => [path, path === file ? edit(text) : text]));
+  for (const file of adapters) {
+    assert.deepEqual(changed(file, text => text + '\nDeviceLimits Pipeline::limits() const noexcept {\n    return impl_->limits;\n}\n'), [file + ' repeats limits']);
+    assert.deepEqual(changed(file, text => text + '\nvoid Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) try {\n}'), [file + ' repeats presentTargets']);
+    assert.deepEqual(changed(file, text => text.replace('#include "../pipeline-calls.hpp"', '')), [file + ' includes']);
+  }
+  assert.deepEqual(changed('engine/device/view.cpp', text => '#include "pipeline-calls.hpp"\n' + text), ['engine/device/view.cpp includes']);
+});
+
 test('ARC-05: each native file states its reason, its shared owner, its tests and when to look again', () => {
   const inspect = records => violations(files, exceptions, undefined, undefined, records).join('\n');
   const change = (index, edit) => groups.map((group, at) => at === index ? { ...group, ...edit } : group);

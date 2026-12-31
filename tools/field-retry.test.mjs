@@ -7,8 +7,9 @@ import test from 'node:test';
 // caller retries the same simulation tick, including its snapshot tag.
 const path = new URL('../engine/device/webgpu/transport.cpp', import.meta.url);
 const source = readFileSync(path, 'utf8').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '');
+const publicCalls = readFileSync(new URL('../engine/device/pipeline-calls.hpp', import.meta.url), 'utf8');
 const start = source.indexOf('bool record(const Packet&');
-const end = source.indexOf('Pipeline::Pipeline(', start);
+const end = source.indexOf('MORE_COPIES', start); // The answers for pipeline-calls.hpp follow it.
 assert.ok(start >= 0 && end > start, 'Find the WebGPU pipeline recording');
 const record = source.slice(start, end);
 const calls = [...record.matchAll(/\b(field->(?:confirm|prepare|record)|ScenePass::submit|sendUnseen|passes::submitted\(0, mapping)\b/g)]
@@ -150,7 +151,7 @@ test('Vulkan capture and benchmark read only the last successful window submissi
     assert.match(work, /displaySerial\(\) const noexcept \{\s*return state->window->lastSerial;/);
     assert.match(work, /submitChecked\(display\(\)\.image, window\.color\.extent,[^{]*\{\s*window\.lastSerial = serial;/);
     assert.match(text, /hasPicture\(\) const noexcept \{\s*return lastPicture && lastPicture == passes->displaySerial\(\);/);
-    assert.match(text, /passes->present\(hud,[^}]+impl_->lastPicture = impl_->passes->displaySerial\(\);/);
+    assert.match(text, /passes->present\(overlay,[^}]+lastPicture = passes->displaySerial\(\);/);
     assert.match(text, /if \(directView\)\s+impl_->lastPicture = impl_->passes->displaySerial\(\);/);
     for (const name of ['benchmarkWait', 'capture']) {
       const start = text.indexOf(`void Pipeline::${name}(`);
@@ -239,7 +240,8 @@ test('WebGPU rejects late media failures before mutating another view', () => {
   assert.match(record, /\.occlusion = occlusion\.running\(\), \.current = occlusion\.current\(\),/);
   assert.match(record, /const bool media = opened \|\| falling \|\| fog\.ready\(\) \|\| \(packet\.volumes && !packet\.volumes->empty\(\)\)/);
   assert.match(record, /fieldSubmission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);
-  assert.match(source, /Pipeline::requireHistory\(\) const \{\s*impl_->checkEdits\(\);/);
+  assert.match(publicCalls, /Pipeline::requireHistory\(\) const \{\s*impl_->requireUsable\(\);/);
+  assert.match(source, /void requireUsable\(\) const \{ checkEdits\(\); \}/);
   const api = readFileSync(new URL('../engine/device/transport.cpp', import.meta.url), 'utf8');
   assert.equal([...api.matchAll(/Pipeline::exposure\([^{}]*\) const \{[^{}]*requireHistory\(\);[^{}]*manualReading\(/g)].length, 2);
   assert.ok(record.indexOf('checkEdits();') >= 0 && record.indexOf('checkEdits();') < record.indexOf('queue.WriteBuffer('));
@@ -251,7 +253,8 @@ test('WebGPU confirms the last submission and plans a field before new queue wri
   const plans = text => /field->confirm\(shared\(\)\);\s*field->prepare\(shared\(\), packet\.field\);/.test(text);
   assert.ok(plans(record.slice(0, firstWrite)), 'Confirm the previous submission before admitting the same public tag');
   assert.ok(!plans(record.replace('field->confirm(shared());', '')));
-  assert.match(source, /Pipeline::pollField\([^{]+\{\s*impl_->checkEdits\(\);[\s\S]+?field->confirm\([^;]+;\s*return impl_->field->poll\(/);
+  assert.match(publicCalls, /Pipeline::pollField\([^{]+\{\s*return impl_->run\(\[&\] \{\s*impl_->requireUsable\(\);[\s\S]+?impl_->openFieldRead\(\);\s*return field->poll\(/);
+  assert.match(source, /void openFieldRead\(\) \{ field->confirm\(shared\(\)\); \}/);
 });
 
 test('Every adapter publishes a pose through the shared frame right after queue acceptance', () => {

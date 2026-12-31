@@ -1814,7 +1814,7 @@ struct Pipeline::Impl {
         if (!sets || sets->budget.failed())
             throw std::logic_error("Material map edits unavailable");
         if (maps.empty()) {
-            sets->budget.reset();
+            sets->budget.reset(), sets->hidden = false;
             return;
         }
         const detail::MapSet plan(sets->originals.size(), maps);
@@ -1831,6 +1831,7 @@ struct Pipeline::Impl {
             context.diagnostics();
             return next;
         });
+        sets->hidden = false;
     }
     std::optional<UINT64> localHeadroom(UINT64 reserved = 0) const noexcept {
         DXGI_QUERY_VIDEO_MEMORY_INFO info{};
@@ -1937,7 +1938,7 @@ struct Pipeline::Impl {
     }
     // Replace what `next` keeps differently. The images and pictures of every view stay. Everything
     // new exists before the queue is drained, so a failure keeps the old profile drawing.
-    void configureViews(const ViewProfile& next) {
+    bool configureViews(const ViewProfile& next) {
         using namespace d3d12;
         requireUsable();
         const auto old = std::exchange(profile, next);
@@ -1996,6 +1997,7 @@ struct Pipeline::Impl {
             throw;
         }
         context.diagnostics();
+        return true;
     }
     bool lazyRaster() const {
         return upscalePrepared && alternate && alternate->profile.sceneSamples != primary.profile.sceneSamples;
@@ -4112,6 +4114,45 @@ struct Pipeline::Impl {
         rendered = true;
         return true;
     }
+    // What pipeline-calls.hpp asks of every graphics API.
+    static constexpr std::uint64_t MORE_COPIES = d3d12::FRAME_COUNT - 1;
+    decltype(auto) run(auto&& work) { return work(); } // The context itself notes a device that is lost.
+    const std::string& adapterName() const { return context.name; }
+    std::optional<LostDevice> lostDevice() const { return context.lost(); }
+    void lose() { context.gpu->RemoveDevice(); }
+    render::MemoryReport memory() const { return context.memory(); }
+    double allocated() const { return double(context.allocated()); }
+    std::optional<std::uint64_t> headroom() const noexcept { return localHeadroom(); }
+    static DeviceLimits largest() noexcept { return {UINT32_MAX, UINT32_MAX, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION}; } // A vertex buffer view counts its bytes in 32 bits.
+    ProgramState programs() const {
+        ProgramState result;
+        const auto* first = primary.states.upscaleCameras.get();
+        const auto* second = alternate ? alternate->states.upscaleCameras.get() : nullptr;
+        for (const auto* camera : {first, second == first ? nullptr : second}) if (camera) {
+            const auto counts = camera->stats();
+            result.compiling += counts.requested - counts.ready - counts.failed;
+            result.refused += counts.failed;
+            if (result.reason.empty() && counts.failed) result.reason = camera->detail();
+        }
+        return result;
+    }
+    TextureStats textureStats() const { return geometry.textureStats(); }
+    auto formats() const { return geometry.formats(); }
+    const OutputState& outputState() const { return state; }
+    bool traces() const { return bool(rays); }
+    bool raysReady() const { return rayShadows.created() && !rayShadows.scene.resting(); }
+    static bool coatMapsLimited() noexcept { return false; } // The material table holds every map.
+    const d3d12::OpenSkyPass* clouds() const { return &openSky; }
+    const detail::ThinDraws& thinDraws() const { return thin; }
+    std::pair<std::uint64_t, bool> shownHistory() const { return {submittedBytes, submittedEnhanced}; }
+    std::optional<ExposureReading> reading(unsigned slot) { return mapping.ready() ? mapping.latest(*effectContext, slot) : std::nullopt; }
+    void evaluate(const Output& next) { request = next, evaluate(); }
+    auto& terrain() { return requireUsable(), terrainLayers; }
+    auto& hostPictures() { return pictures; }
+    auto& clusters() { return picks; }
+    auto* fieldToRead() { return field.get(); }
+    // The fence of a device that is gone counts everything as finished.
+    void openFieldRead() { d3d12::check(context.gpu->GetDeviceRemovedReason(), "Graphics device lost during field readback"); }
 };
 
 Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
@@ -4143,14 +4184,6 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
         renderer.output().masks.resize(scene.draws.size());
     initializeUpscale(quality, !impl_->seeing.empty());
 }
-Pipeline::~Pipeline() = default;
-void Pipeline::reportTemporal(TemporalState& state) const noexcept {
-    state.splitCoverage &= !impl_->thin.features.empty();
-    state.radialCoverage &= !impl_->thin.features.empty();
-    state.historyBytes = impl_->submittedBytes;
-    if (impl_->submittedEnhanced)
-        state.technique = TemporalTechnique::supersampled;
-}
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->temporal.bytes;
     storage.window += impl_->scatter.bytes(0) + impl_->outlines.bytes();
@@ -4169,58 +4202,6 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
         }
         for (auto& view : impl_->upscales) if (view.part) storage.histories += view.part->bytes();
     }
-}
-std::string Pipeline::adapter() const {
-    return impl_->context.name;
-}
-std::optional<LostDevice> Pipeline::lost() const {
-    return impl_->context.lost();
-}
-void Pipeline::loseDevice() {
-    impl_->context.gpu->RemoveDevice();
-}
-bool Pipeline::cloudsArrive(unsigned target) const {
-    return impl_->openSky.arrives(target == UINT32_MAX ? 0 : 1 + target);
-}
-double Pipeline::graphicsBytes() const {
-    return double(impl_->context.allocated());
-}
-render::MemoryReport Pipeline::memory() const {
-    return impl_->context.memory();
-}
-TextureStats Pipeline::textureStats() const {
-    return impl_->geometry.textureStats();
-}
-bool Pipeline::coatMapsLimited() const noexcept {
-    return false; // The material table holds every map.
-}
-DeviceLimits Pipeline::limits() const noexcept {
-    return {UINT32_MAX, UINT32_MAX, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION}; // A vertex buffer view counts its bytes in 32 bits.
-}
-bool Pipeline::directSkinning() const noexcept {
-    return impl_->skins.direct();
-}
-std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
-    return impl_->localHeadroom();
-}
-unsigned Pipeline::compiling() const noexcept {
-    try { return programState().compiling; } catch (...) { return 0; }
-}
-ProgramState Pipeline::programState() const {
-    ProgramState result;
-    const auto* first = impl_->primary.states.upscaleCameras.get();
-    const auto* second = impl_->alternate ? impl_->alternate->states.upscaleCameras.get() : nullptr;
-    for (const auto* camera : {first, second == first ? nullptr : second}) if (camera) {
-        const auto counts = camera->stats();
-        result.compiling += counts.requested - counts.ready - counts.failed;
-        result.refused += counts.failed;
-        if (result.reason.empty() && counts.failed) result.reason = camera->detail();
-    }
-    return result;
-}
-bool Pipeline::raysReady() const { return impl_->rayShadows.created() && !impl_->rayShadows.scene.resting(); }
-bool Pipeline::tracing() const {
-    return bool(impl_->rays);
 }
 upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput input, upscaling::View& owner) {
     using Part = d3d12::UpscalePart;
@@ -4470,12 +4451,6 @@ bool Pipeline::switchRaster(bool wait) {
         impl_->sampleSwitch.report(direct.upscale->state);
     return false;
 }
-void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
-    prepareMaps(maps);
-    impl_->replaceMaps(maps);
-    impl_->sets->hidden = false;
-    commitMaps(maps);
-}
 bool Pipeline::selectResidentMaps(bool enabled) {
     auto& sets = *impl_->sets;
     if (sets.budget.failed())
@@ -4496,16 +4471,6 @@ std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detai
     impl.context.diagnostics();
     return bytes;
 }
-void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
-    impl_->pictures.paint(picture, where, pixels, stride);
-}
-std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
-                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
-    impl_->requireUsable();
-    return impl_->terrainLayers.paint(slot, {column, row, columns, rows}, rgba);
-}
-const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
-std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return impl_->picks.finished(slot); }
 const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early) {
     auto& my = *impl_;
     const auto fit = my.reservePyramid(slot, [&] { return my.picks.reserve(my.shared(), my.farthest, slot, *my.clusterStore, pixels, detail, objects, early); });
@@ -4513,26 +4478,11 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     return fit == rhi::Fit::yes ? nullptr : clusters::SHORT;
 }
 bool Pipeline::geometryBegun() const { return impl_->picks.begun(); }
-const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.room(); }
-unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) { return impl_->picks.holds(impl_->shared(), objects, share); }
-std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits(unsigned) {
     if (const auto* const wait = impl_->hideWait.next())
         return wait;
     impl_->farthest.retry(), impl_->hiding.retry();
     return nullptr;
-}
-std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
-std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + (d3d12::FRAME_COUNT - 1) * impl_->hiding.written() + impl_->farthest.bytes(); }
-SceneStorage Pipeline::store(const render::SceneEdit& change) {
-    return impl_->edit(change);
-}
-void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
-    if (!hud.empty()) {
-        detail::checkHud(hud.quads(), impl_->geometry.formats(), declared);
-        impl_->ensureHud();
-    }
-    impl_->hud = hud;
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     auto& p = *impl_;
@@ -4556,10 +4506,6 @@ void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     // configureTargets has drained old generations. No provider/history may
     // survive at the same numeric slot when it is given to another camera.
     if (!p.upscales.empty()) p.upscales.resize(1);
-}
-bool Pipeline::configureViews(const ViewProfile& profile) {
-    impl_->configureViews(profile);
-    return true;
 }
 bool Pipeline::resizePages(unsigned count, unsigned side, bool optional) {
     return impl_->resizePages(count, side, optional);
@@ -4595,24 +4541,6 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     if (!configured || index >= configured->targets.size()) return 0;
     const auto part = index + 1 < impl_->upscales.size() ? impl_->upscales[index + 1].part.get() : nullptr;
     return configured->targets[index].residentBytes() + impl_->scatter.bytes(1 + index) + (part ? part->bytes() : 0);
-}
-void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
-    impl_->presentTargets(hud, clear);
-}
-// Offscreen targets keep their size, contents and history. Only the window changes.
-void Pipeline::applyOutput(const Output& output) {
-    impl_->request = output;
-    impl_->evaluate();
-}
-OutputState Pipeline::outputState() const {
-    return impl_->state;
-}
-void Pipeline::requireHistory() const {
-    impl_->requireUsable();
-}
-std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
-    auto& impl = *impl_;
-    return impl.mapping.ready() ? impl.mapping.latest(*impl.effectContext, slot) : std::nullopt;
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);
@@ -4655,14 +4583,6 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .weatherBytes = impl_->falling.memory(),
         .sky = {sky.memory(), float(sky.age()), sky.waits(), sky.cloudy(), sky.fault()}};
 }
-bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
-    impl_->requireUsable();
-    if (!impl_->field)
-        throw std::invalid_argument("Enable a field program before polling a field copy");
-    // The fence of a device that is gone counts everything as finished.
-    d3d12::check(impl_->context.gpu->GetDeviceRemovedReason(), "Graphics device lost during field readback");
-    return impl_->field->poll(impl_->shared(), tag, destination);
-}
 void Pipeline::capture(const std::filesystem::path& path) const {
     impl_->requireUsable();
     d3d12::capture(impl_->context, impl_->display, impl_->rendered, path,
@@ -4695,3 +4615,4 @@ BenchmarkSample Pipeline::benchmarkSample() const {
 }
 #endif
 } // namespace engine::gpu
+#include "../pipeline-calls.hpp"

@@ -115,7 +115,7 @@ test('ordinary targets defer their budgeted pair until a temporal view while pro
   assert.match(prepare, /shareHistory\(waiting, std::min\(pending, impl_->localHeadroom\(\)\.value_or\(pending\)\)/);
   assert.match(prepare, /view\.prepareDetail\(passes::temporal::pairBytes\(shares\[target\],[^;]+historyPair\(bytes, true\)/);
   assert.match(body(transport, 'std::uint64_t Pipeline::targetStorage('), /targets\[index\]\.residentBytes\(\)/);
-  assert.match(body(transport, 'void configureViews('), /target\.temporal = std::move\(parts\[i\]\.temporal\)/);
+  assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(parts\[i\]\.temporal\)/);
   assert.match(transport, /const auto& fields = \(detailPair\.bytes \? detailPair : noDetail\)\.data;\s*in\.prior\.resource = fields\[1 - historyWrite\], next\.source\.resource = fields\[historyWrite\];/);
 });
 

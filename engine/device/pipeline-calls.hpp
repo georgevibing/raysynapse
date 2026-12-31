@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+// The calls of Pipeline that every graphics API answers in the same way. The transport.cpp of each API includes this file
+// once, after its Pipeline::Impl. No other file may, because these are definitions. An Impl offers what they ask for:
+//   run(work)           does the work, and notes a device that is lost on the way where nothing else would.
+//   requireUsable()     throws once this pipeline can no longer draw or change.
+//   adapterName(), lostDevice(), lose(), memory(), allocated(), headroom(), largest(), programs(), textureStats(),
+//   formats(), outputState(), traces(), raysReady(), coatMapsLimited(), clouds(), thinDraws(), shownHistory(), reading()
+//                       answer for the graphics card, its driver and the last picture.
+//   edit(), replaceMaps(), configureViews(), presentTargets(), evaluate(output)
+//                       change what the pipeline holds, and check first what they were given.
+//   terrain(), hostPictures(), clusters(), fieldToRead(), openFieldRead(), ensureHud(), hud, skins, hiding, farthest
+//                       lead to the shared effects. MORE_COPIES is what a frame writes, times the frames that wait beside it.
+#pragma once
+
+namespace engine::gpu {
+Pipeline::~Pipeline() = default;
+
+// The graphics card and its driver.
+std::string Pipeline::adapter() const { return impl_->adapterName(); }
+std::optional<LostDevice> Pipeline::lost() const { return impl_->lostDevice(); }
+void Pipeline::loseDevice() { impl_->lose(); }
+double Pipeline::graphicsBytes() const { return impl_->allocated(); }
+render::MemoryReport Pipeline::memory() const { return impl_->memory(); }
+std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept { return impl_->headroom(); }
+DeviceLimits Pipeline::limits() const noexcept { return impl_->largest(); }
+ProgramState Pipeline::programState() const { return impl_->programs(); }
+unsigned Pipeline::compiling() const noexcept {
+    try { return programState().compiling; } catch (...) { return 0; }
+}
+bool Pipeline::tracing() const { return impl_->traces(); }
+bool Pipeline::raysReady() const { return impl_->raysReady(); }
+void Pipeline::requireHistory() const { impl_->requireUsable(); }
+
+// The scene and its images.
+SceneStorage Pipeline::store(const render::SceneEdit& change) { return impl_->edit(change); }
+TextureStats Pipeline::textureStats() const { return impl_->textureStats(); }
+bool Pipeline::coatMapsLimited() const noexcept { return impl_->coatMapsLimited(); }
+bool Pipeline::directSkinning() const noexcept { return impl_->skins.direct(); }
+void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
+    prepareMaps(maps);
+    impl_->run([&] { impl_->replaceMaps(maps); });
+    commitMaps(maps);
+}
+void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
+    impl_->run([&] { impl_->hostPictures().paint(picture, where, pixels, stride); });
+}
+std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
+    return impl_->run([&] { return impl_->terrain().paint(slot, {column, row, columns, rows}, rgba); });
+}
+bool Pipeline::pollField(std::uint64_t tag, std::span<glm::vec4> destination) {
+    return impl_->run([&] {
+        impl_->requireUsable();
+        auto* const field = impl_->fieldToRead();
+        if (!field)
+            throw std::invalid_argument("Enable a field program before polling a field copy");
+        impl_->openFieldRead();
+        return field->poll(impl_->shared(), tag, destination);
+    });
+}
+
+// Clusters and hidden objects.
+const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->clusters().last(slot); }
+std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return impl_->clusters().finished(slot); }
+const clusters::Room& Pipeline::geometryRoom() const { return impl_->clusters().room(); }
+unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) { return impl_->clusters().holds(impl_->shared(), objects, share); }
+std::uint64_t Pipeline::geometryBytes() const { return impl_->clusters().bytes() + impl_->farthest.bytes(); }
+std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
+std::uint64_t Pipeline::cullingBytes() const {
+    return impl_->hiding.bytes() + Impl::MORE_COPIES * impl_->hiding.written() + impl_->farthest.bytes();
+}
+
+// The picture.
+bool Pipeline::configureViews(const ViewProfile& profile) {
+    return impl_->run([&] { return impl_->configureViews(profile); });
+}
+void Pipeline::storeHud(const Hud& hud, std::span<const std::uint8_t> declared) {
+    if (!hud.empty()) {
+        detail::checkHud(hud.quads(), impl_->formats(), declared);
+        impl_->ensureHud();
+    }
+    impl_->hud = hud;
+}
+void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) { impl_->presentTargets(hud, clear); }
+// Offscreen targets keep their size, contents and history. Only the window changes.
+void Pipeline::applyOutput(const Output& output) {
+    impl_->run([&] { impl_->evaluate(output); });
+}
+OutputState Pipeline::outputState() const { return impl_->outputState(); }
+std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
+    return impl_->run([&] { return impl_->reading(slot); });
+}
+bool Pipeline::cloudsArrive(unsigned target) const {
+    const auto* const sky = impl_->clouds();
+    return sky && sky->arrives(target == UINT32_MAX ? 0 : 1 + target);
+}
+void Pipeline::reportTemporal(TemporalState& state) const noexcept {
+    const bool thin = !impl_->thinDraws().features.empty();
+    state.splitCoverage &= thin;
+    state.radialCoverage &= thin;
+    const auto [bytes, supersampled] = impl_->shownHistory();
+    state.historyBytes = bytes;
+    if (supersampled)
+        state.technique = TemporalTechnique::supersampled;
+}
+} // namespace engine::gpu

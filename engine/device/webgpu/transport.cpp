@@ -303,7 +303,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<std::optional<LobeMapIds>> boundLobes; // The maps of each lobed material. See bindLobes.
     wgpu::BindGroup plainLobes;
     bool packedLobes = true;
-    bool coatMapsLimited = false; // Pipeline::coatMapsLimited.
+    bool coatsLimited = false; // Pipeline::coatMapsLimited.
     std::vector<std::optional<Sides>> otherLobeLayers;
     detail::ThinDraws thin;
     wgpu::Buffer widths, splitIndices;
@@ -1936,7 +1936,7 @@ struct Pipeline::Impl final : MapScene {
         const auto coatMapped = [](const render::MaterialLobes& l) {
             return l.coatMap >= 0 || l.coatRoughnessMap >= 0 || l.coatNormalMap >= 0;
         };
-        coatMapsLimited = false;
+        coatsLimited = false;
         const bool pack = lobesPack();
         if (pack != packedLobes) {
             for (size_t i = 0; i < otherLobes.size(); ++i) {
@@ -2006,13 +2006,13 @@ struct Pipeline::Impl final : MapScene {
                 const auto sheen = pair(l.sheenColourMap, l.sheenRoughnessMap, ids[1]);
                 const auto specular = pair(l.specularColourMap, l.specularMap, ids[5]);
                 const auto coat = l.coatMap < 0 && l.coatRoughnessMap < 0 ? neutral(6) : coatPair(l);
-                coatMapsLimited = coatMapsLimited || !coat;
+                coatsLimited = coatsLimited || !coat;
                 materials[m].lobes = group(lobeLayout, {bind(0, sceneViews[ids[0]]), bind(1, sheen),
                                                         bind(2, sceneViews[ids[3]]), bind(3, specular),
                                                         bind(4, coat ? coat : neutral(6)),
                                                         bind(5, coat ? sceneViews[ids[8]] : neutral(8))});
             } else {
-                coatMapsLimited = coatMapsLimited || coatMapped(l);
+                coatsLimited = coatsLimited || coatMapped(l);
                 materials[m].lobes =
                     group(independentLayout, {bind(0, sceneViews[ids[0]]), bind(1, sceneViews[ids[1]]),
                                               bind(2, sceneViews[ids[2]]), bind(3, sceneViews[ids[3]]),
@@ -3680,6 +3680,37 @@ struct Pipeline::Impl final : MapScene {
         }
         return true;
     }
+    // What pipeline-calls.hpp asks of every graphics API.
+    static constexpr std::uint64_t MORE_COPIES = 0; // The queue of the browser holds what a frame writes.
+    decltype(auto) run(auto&& work) { return work(); } // The page tells the watch about a device that is lost.
+    void requireUsable() const { checkEdits(); }
+    std::optional<LostDevice> lostDevice() { return watch.lost(adapterName()); }
+    static void lose() { engine_gpu_lose(); }
+    render::MemoryReport memory() const { return watch.memory(); }
+    double allocated() const { return watch.bytes(); }
+    static std::optional<std::uint64_t> headroom() noexcept { return std::nullopt; } // A browser does not tell.
+    OutputState outputState() const {
+        auto now = state;
+        if (lateImages.refused())
+            now.imagesReason = imagesReason;
+        if (earlier.refused())
+            now.imagesReason += ". There is no memory for this picture either, so the window stays empty";
+        return now;
+    }
+    static bool traces() { return false; }
+    static bool raysReady() { return false; }
+    bool coatMapsLimited() const noexcept { return coatsLimited; }
+    auto* clouds() const { return openSky.get(); }
+    const detail::ThinDraws& thinDraws() const { return thin; }
+    std::pair<std::uint64_t, bool> shownHistory() const { return {lastHistoryBytes, lastSupersampled}; }
+    std::optional<ExposureReading> reading(unsigned slot) { return mapping.ready() ? mapping.latest(*effectContext, slot) : std::nullopt; }
+    void replaceMaps(std::span<const MaterialMap> maps) { replace(maps); }
+    void evaluate(const Output& next) { request = next, evaluate(); }
+    auto& terrain() { return terrainLayers; }
+    auto& hostPictures() { return pictures; }
+    auto& clusters() { return picks; }
+    auto* fieldToRead() { return field.get(); }
+    void openFieldRead() { field->confirm(shared()); }
 };
 
 Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
@@ -3711,55 +3742,6 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
     lobedHosts = impl_->lobedHosts;
     initializeUpscale(quality, !impl_->seeing.empty());
-}
-Pipeline::~Pipeline() = default;
-bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
-    impl_->checkEdits();
-    if (!impl_->field)
-        throw std::invalid_argument("Unknown field copy tag");
-    impl_->field->confirm(impl_->shared());
-    return impl_->field->poll(impl_->shared(), tag, destination);
-}
-std::string Pipeline::adapter() const {
-    return impl_->adapterName();
-}
-std::optional<LostDevice> Pipeline::lost() const {
-    return impl_->watch.lost(impl_->adapterName());
-}
-void Pipeline::loseDevice() {
-    engine_gpu_lose();
-}
-bool Pipeline::cloudsArrive(unsigned target) const {
-    return impl_->openSky && impl_->openSky->arrives(target == UINT32_MAX ? 0 : 1 + target);
-}
-double Pipeline::graphicsBytes() const {
-    return impl_->watch.bytes();
-}
-render::MemoryReport Pipeline::memory() const {
-    return impl_->watch.memory();
-}
-TextureStats Pipeline::textureStats() const {
-    return impl_->textureStats();
-}
-bool Pipeline::coatMapsLimited() const noexcept {
-    return impl_->coatMapsLimited;
-}
-DeviceLimits Pipeline::limits() const noexcept {
-    return impl_->largest();
-}
-bool Pipeline::directSkinning() const noexcept {
-    return impl_->skins.direct();
-}
-std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
-    return std::nullopt;
-}
-unsigned Pipeline::compiling() const noexcept {
-    return impl_->compiling();
-}
-ProgramState Pipeline::programState() const { return impl_->programs(); }
-bool Pipeline::raysReady() const { return false; }
-bool Pipeline::tracing() const {
-    return false;
 }
 upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput input, upscaling::View& owner) {
     using Status = webgpu::UpscalePart::Status;
@@ -3960,8 +3942,6 @@ bool Pipeline::switchRaster(bool) { // setTargets leaves the change to prepareTa
     }
     return ready;
 }
-const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
-std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return impl_->picks.finished(slot); }
 const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool) {
     auto& my = *impl_;
     const auto* const compiles = my.wakeClusters();
@@ -3976,45 +3956,15 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     return compiles ? compiles : fit == rhi::Fit::later ? clusters::COMING : fit == rhi::Fit::no ? refused : nullptr;
 }
 bool Pipeline::geometryBegun() const { return true; } // Its buffers come together.
-const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.room(); }
-unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) { return impl_->picks.holds(impl_->shared(), objects, share); }
-std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits(unsigned slot) { return impl_->cullingWaits(slot); }
-std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
-std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }
-SceneStorage Pipeline::store(const render::SceneEdit& change) {
-    return impl_->edit(change);
-}
-void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
-    prepareMaps(maps);
-    impl_->replace(maps);
-    commitMaps(maps);
-}
 bool Pipeline::selectResidentMaps(bool enabled) {
     return impl_->selectResident(enabled);
 }
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
     return impl_->terrainLayers.place(impl_->shared(), material, slot, pack);
 }
-void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
-    impl_->pictures.paint(picture, where, pixels, stride);
-}
-std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
-                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
-    return impl_->terrainLayers.paint(slot, {column, row, columns, rows}, rgba);
-}
-void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
-    if (!hud.empty()) {
-        detail::checkHud(hud.quads(), impl_->formats(), declared);
-        impl_->ensureHud();
-    }
-    impl_->hud = hud;
-}
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);
-}
-bool Pipeline::configureViews(const ViewProfile& profile) {
-    return impl_->configureViews(profile);
 }
 bool Pipeline::resizePages(unsigned, unsigned side, bool optional) {
     if (optional)
@@ -4063,35 +4013,6 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
         }
         if (impl_->upscaleRetiring) storage.histories += impl_->upscaleRetiring->load();
     }
-}
-void Pipeline::reportTemporal(TemporalState& state) const noexcept {
-    state.splitCoverage &= !impl_->thin.features.empty();
-    state.radialCoverage &= !impl_->thin.features.empty();
-    state.historyBytes = impl_->lastHistoryBytes;
-    if (impl_->lastSupersampled)
-        state.technique = TemporalTechnique::supersampled;
-}
-void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
-    impl_->presentTargets(hud, clear);
-}
-void Pipeline::applyOutput(const Output& output) {
-    impl_->request = output;
-    impl_->evaluate();
-}
-OutputState Pipeline::outputState() const {
-    auto state = impl_->state;
-    if (impl_->lateImages.refused())
-        state.imagesReason = impl_->imagesReason;
-    if (impl_->earlier.refused())
-        state.imagesReason += ". There is no memory for this picture either, so the window stays empty";
-    return state;
-}
-void Pipeline::requireHistory() const {
-    impl_->checkEdits();
-}
-std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
-    auto& impl = *impl_;
-    return impl.mapping.ready() ? impl.mapping.latest(*impl.effectContext, slot) : std::nullopt;
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     if (impl_->resize(w, h))
@@ -4155,3 +4076,4 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
                 sky && sky->waits(), sky && sky->cloudy(), sky && sky->waits() ? sky->fault() : std::string{}}};
 }
 } // namespace engine::gpu
+#include "../pipeline-calls.hpp"

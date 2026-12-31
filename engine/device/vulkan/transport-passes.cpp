@@ -1191,12 +1191,8 @@ detail::ViewState TransportPasses::viewState(unsigned slot, const TemporalState&
             .reversed = p.reversed};
 }
 
-void TransportPasses::reportTemporal(TemporalState& temporal) const noexcept {
-    temporal.splitCoverage &= !state->thin.draws.features.empty();
-    temporal.radialCoverage &= !state->thin.draws.features.empty();
-    temporal.historyBytes = state->lastDetail;
-    if (state->lastSupersampled)
-        temporal.technique = TemporalTechnique::supersampled;
+std::pair<std::uint64_t, bool> TransportPasses::shownHistory() const noexcept {
+    return {state->lastDetail, state->lastSupersampled};
 }
 
 void TransportPasses::chargeViewStorage(RasterStorage& totals) const noexcept {

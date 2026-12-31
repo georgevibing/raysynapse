@@ -223,6 +223,8 @@
     "Pipeline::Impl::historyPair": "GetDesc GetResourceAllocationInfo",
     "Pipeline::Impl::lightTargets": "CreateDepthStencilView",
     "Pipeline::Impl::localHeadroom": "QueryVideoMemoryInfo",
+    "Pipeline::Impl::lose": "RemoveDevice",
+    "Pipeline::Impl::openFieldRead": "GetDeviceRemovedReason",
     "Pipeline::Impl::pageSlices": "CreateDepthStencilView",
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
@@ -235,8 +237,6 @@
     "Pipeline::Impl::stockPicture": "GetResourceAllocationInfo",
     "Pipeline::Impl::targetTables": "CreateShaderResourceView",
     "Pipeline::Impl::windowImages": "GetDesc GetResourceAllocationInfo",
-    "Pipeline::loseDevice": "RemoveDevice",
-    "Pipeline::pollField": "GetDeviceRemovedReason",
     "Pipeline::prepareUpscale": "Reset",
     "StudioTimestamps::create": "CreateQueryHeap",
     "StudioTimestamps::mark": "EndQuery*2 ResolveQueryData"

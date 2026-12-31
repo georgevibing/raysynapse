@@ -58,7 +58,7 @@ class TransportPasses {
     [[nodiscard]] uint64_t upscaleBytes(unsigned slot) const noexcept;
     // The facts of a camera and its scene pass. `enlarged`: this frame ends with an upscaler.
     [[nodiscard]] detail::ViewState viewState(unsigned slot, const TemporalState&, bool enlarged) const;
-    void reportTemporal(TemporalState&) const noexcept;
+    [[nodiscard]] std::pair<std::uint64_t, bool> shownHistory() const noexcept; // Its bytes, and whether it holds more than the picture.
     void chargeViewStorage(RasterStorage&) const noexcept;
     [[nodiscard]] std::uint64_t extraTargetBytes(unsigned index) const noexcept;
     [[nodiscard]] std::uint64_t pendingViewBytes(unsigned slot) const noexcept;
