@@ -87,6 +87,28 @@ void unpacked() {
     require(planned(scene).packed && !planned(scene).coatsLimited, "The rest fits");
 }
 
+// A compressed image that holds both maps of a pair binds as it is, like one of plain texels, and the coats keep their maps.
+void compressed() {
+    for (const auto format : {render::Format::rgba8, render::Format::bc7, render::Format::bc7srgb, render::Format::astc4x4}) {
+        auto scene = prepared(3);
+        const int both = add(scene, "both", 4, 200, format), other = add(scene, "other", 4, 100);
+        auto& cloth = scene.materials[0].lobes;
+        cloth.sheenColour = glm::vec3(1), cloth.sheenRoughness = .5f, cloth.sheenColourMap = cloth.sheenRoughnessMap = both;
+        auto& window = scene.materials[1].lobes;
+        window.transmission = 1, window.specularColourMap = window.specularMap = both;
+        auto& car = scene.materials[2].lobes;
+        car.coatRoughness = .2f, car.coatMap = car.coatRoughnessMap = both;
+        auto plan = planned(scene);
+        require(plan.packed && !plan.coatsLimited && plan.pairs.empty(), "One image for both maps shares nothing");
+        require(plan.rows[0][1] == Place{unsigned(both)} && plan.rows[1][3] == Place{unsigned(both)} && plan.rows[2][4] == Place{unsigned(both)}, "It binds as it is");
+        if (format == render::Format::rgba8)
+            continue;
+        cloth.sheenRoughnessMap = other;
+        plan = planned(scene);
+        require(!plan.packed && plan.coatsLimited, "Two images, one of them compressed, stay apart");
+    }
+}
+
 void coats() {
     auto scene = prepared(2);
     const int small = add(scene, "small", 2, 1), large = add(scene, "large", 4, 2);
@@ -178,6 +200,7 @@ int main() {
     try {
         packed();
         unpacked();
+        compressed();
         coats();
         edits();
         images();

@@ -131,7 +131,8 @@ struct LobePlan {
     }
 };
 
-// The images of the pairs. `View` names the image of a map in the scene, and holds it if its number could come back.
+// The images of the pairs. `View` names the image of a map in the scene. A later image must not get the same name while this
+// is there: a browser holds the image with it, and Vulkan makes the next images before the old ones go.
 template<class View, class Image>
 class LobeImages {
   public:

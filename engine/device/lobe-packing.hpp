@@ -6,18 +6,20 @@
 namespace engine::gpu::detail {
 // glTF uses RGB of the colour image and linear alpha of the scalar image, with
 // the same UVs and sampler. Keep every authored mip. Missing maps mean white.
-// Other sizes and formats take the independent-map shader, without resampling.
+// One image for both is what the shader reads already, compressed or not. Two
+// of other sizes or formats take the independent-map shader, without resampling.
 inline bool packable(const render::Texture *colour,
                      const render::Texture *scalar) {
   const auto bytes = [](const render::Texture *t) {
     return !t || t->format == render::Format::rgba8 ||
            t->format == render::Format::srgb8;
   };
-  return bytes(colour) && bytes(scalar) &&
-         (!colour || !scalar ||
-          (colour->width == scalar->width && colour->height == scalar->height &&
-           colour->levels == scalar->levels &&
-           colour->byteCount() == scalar->byteCount()));
+  return colour == scalar ||
+         (bytes(colour) && bytes(scalar) &&
+          (!colour || !scalar ||
+           (colour->width == scalar->width && colour->height == scalar->height &&
+            colour->levels == scalar->levels &&
+            colour->byteCount() == scalar->byteCount())));
 }
 
 inline render::Texture packLobePair(const render::Texture *colour,
