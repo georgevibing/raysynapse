@@ -35,9 +35,11 @@ struct ReflectionHit {
 };
 
 float reflectDither(float2 pixel,float frame) {
-    // Interleaved gradient noise (Jimenez 2014), shifted each frame.
-    float2 p=pixel+5.588238*frame;
-    return frac(52.9829189*frac(.06711056*p.x+.00583715*p.y));
+    // Interleaved gradient noise (Jimenez 2014), shifted each frame, for whole pixels. It counts in steps of 2^-32, where
+    // the overflow is the wanted fraction. As a float its last digit, which each compiler rounds in its own way, grew
+    // 2,400 times on the way to the angle of a ray.
+    uint at=288237660u*uint(pixel.x)+25070368u*uint(pixel.y)+1750839832u*uint(frame)+156654014u;
+    return float(((at>>11)*108509u)>>8)/16777216.;
 }
 float reflectDepth(float2 p,float2 extent) {
     int2 q=clamp(int2(floor(p)),int2(0),int2(extent)-1);
