@@ -177,8 +177,8 @@
   {
     "name": "Upscaling",
     "native": "Storage formats and binding limits differ. Two vendor libraries run on Windows only and fall back to the shared technique.",
-    "owner": ["engine/device/passes/temporal.hpp", "engine/device/passes/reconstruction.hpp", "engine/device/passes/fsr31.hpp", "engine/device/passes/upscale-bridge.hpp", "engine/device/passes/upscale.hpp", "engine/device/upscaling/plan.hpp", "engine/device/upscaling/policy.cpp"],
-    "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/vulkan/upscale-tests.cpp"],
+    "owner": ["engine/device/passes/temporal.hpp", "engine/device/passes/reconstruction.hpp", "engine/device/passes/fsr31.hpp", "engine/device/passes/upscale-bridge.hpp", "engine/device/passes/upscale.hpp", "engine/device/passes/upscale-view.hpp", "engine/device/upscaling/plan.hpp", "engine/device/upscaling/policy.cpp"],
+    "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/upscale-view-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/vulkan/upscale-tests.cpp"],
     "review": "A new provider, another input image or a change to what is refused.",
     "files": [
       "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/proof.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",

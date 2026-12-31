@@ -85,6 +85,7 @@ const owners = new Map([
   ['engine/device/passes/resolve.hpp', 'Camera resolve'],
   ['engine/device/passes/host-resolve.hpp', 'Camera resolve'],
   ['engine/device/passes/upscale.hpp', 'Upscaling'],
+  ['engine/device/passes/upscale-view.hpp', 'Upscaling'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
   ['engine/device/passes/view-images.hpp', 'Images of a view'],

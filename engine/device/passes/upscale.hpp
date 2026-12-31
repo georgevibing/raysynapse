@@ -38,8 +38,9 @@ static_assert(images.size() == unsigned(Picture::count));
 
 // What the steps use. `before` holds one thing after the other: the reflected light of the last frame, its clouds as this
 // frame lights them, and the scene without what is blended over it. The clouds follow, as upscaling::CloudInputs names them.
+// Only the upscaler itself reads the depth.
 enum class Resource : unsigned {
-    frame, colour, motion, reflected, before, composed, result, exposure, sky, drift, high, air, fibres, cells, wide, optics, mask, shown, count
+    frame, colour, motion, reflected, before, composed, result, exposure, sky, drift, high, air, fibres, cells, wide, optics, mask, shown, depth, count
 };
 enum class Program : unsigned { reflections, drift, clouds, snapshot, composite, coverage, remember, compose, display, linear, count };
 

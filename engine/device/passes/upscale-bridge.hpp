@@ -21,6 +21,16 @@ constexpr Constants prepare(Extent render, Extent output, bool reconstructed, bo
     return {render, output, unsigned(reconstructed), unsigned(photometric)};
 }
 
+// How far an upscaler of a view is, for the policy that asks for one.
+struct Status {
+    enum class State { empty, preparing, ready, failed } state = State::empty;
+    bool spatialReady = false; // The filter without a history can draw, also after a refusal.
+    Extent render{}, output{}; // Of what draws, and never of what was only asked for.
+    UpscaleReason reason = UpscaleReason::none;
+    std::string detail{};
+    std::uint64_t bytes = 0; // With those that frames on their way still read.
+};
+
 constexpr Extent groups(Extent render) {
     if (!render.width || !render.height)
         throw std::invalid_argument("Empty upscale dispatch");
