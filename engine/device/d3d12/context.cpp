@@ -387,6 +387,8 @@ UINT64 Context::submit(List& list) {
 }
 
 UINT64 Context::send(List* list) {
+    if (!queue)
+        wait(0); // It went with its device, and this says so.
     std::array<ID3D12CommandList*, 2> lists{};
     UINT count = 0;
     const bool waiting = copies && copies->open;
@@ -497,6 +499,16 @@ void Context::wait(UINT64 serial) {
 void Context::drain() {
     wait(send(nullptr));
     diagnostics();
+}
+
+void Context::end() {
+    try {
+        drain();
+    } catch (const gpu::DeviceLost&) {
+        if (!vendorOwner) // Its own end needs the queue.
+            queue.Reset();
+        throw;
+    }
 }
 
 void Context::diagnostics() {

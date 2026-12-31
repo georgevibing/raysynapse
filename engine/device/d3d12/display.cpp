@@ -77,6 +77,19 @@ void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
     height = h;
 }
 
+void Display::end(Context& context) {
+    try {
+        context.end();
+    } catch (const gpu::DeviceLost&) {
+        if (!vendorContext) {
+            for (auto& image : images)
+                image.Reset();
+            swap.Reset();
+        }
+        throw;
+    }
+}
+
 HRESULT Display::attach(Context& context, Descriptors& rtvs) {
     for (UINT i = 0; i < FRAME_COUNT; ++i) {
         if (const auto found = swap->GetBuffer(i, IID_PPV_ARGS(&images[i])); FAILED(found))

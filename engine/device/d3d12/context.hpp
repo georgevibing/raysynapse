@@ -161,6 +161,10 @@ class Context {
     [[nodiscard]] UINT64 latest() const { return submitted; }
     [[nodiscard]] bool finished(UINT64 serial) const { return fence->GetCompletedValue() >= serial; }
     void drain();
+    // Call this before what the commands use goes for good. It waits as drain() does. On a device that was removed there is
+    // no fence to wait for, and the software adapter still has work, so the queue itself goes, which waits for that work.
+    // Throws as drain() does, and so does each submission after it. Whoever has a Display calls Display::end instead.
+    void end();
     void diagnostics();
     // Nothing while the device works.
     [[nodiscard]] std::optional<gpu::LostDevice> lost() const;

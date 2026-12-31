@@ -20,6 +20,8 @@ class Display {
     void resize(Context& context, Descriptors& rtvs, UINT width, UINT height,
                 const D3D12_CLEAR_VALUE* offscreenClear = nullptr);
     void present(Context& context, bool vsync);
+    // Context::end() for a device with a display. A window holds the queue until its last image goes.
+    void end(Context& context);
     [[nodiscard]] UINT acquire() const { return swap ? swap->GetCurrentBackBufferIndex() : 0; }
     [[nodiscard]] ID3D12Resource& surface(UINT index) const { return *images[index].Get(); }
     [[nodiscard]] ComPtr<IDXGISwapChain3>& chain() { return swap; }

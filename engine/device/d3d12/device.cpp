@@ -153,7 +153,7 @@ struct ForwardAdapter {
     }
     void finish() noexcept {
         try {
-            context.drain();
+            display.end(context);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s\n", e.what());
         }

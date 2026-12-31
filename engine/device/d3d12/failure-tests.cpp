@@ -3,6 +3,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "display.hpp"
 #include "effects.hpp"
 #include "geometry.hpp"
 #include "texture-share.hpp"
@@ -21,9 +22,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace {
 using namespace engine;
@@ -145,6 +148,39 @@ void loseBusy() {
     }
     context.gpu->RemoveDevice();
     require(context.lost().has_value(), "a busy device is lost");
+}
+
+// What a device draws into goes before its context, so the queue has to be gone by then. A window holds it as well.
+void loseShown(bool window) {
+    constexpr UINT size = 64;
+    struct Close {
+        void operator()(HWND value) const noexcept { DestroyWindow(value); }
+    };
+    const std::unique_ptr<std::remove_pointer_t<HWND>, Close> shown(
+        window ? CreateWindowExW(0, L"STATIC", L"Lost", WS_POPUP, 0, 0, size, size, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr);
+    require(!window || shown, "a window opens");
+    Context context({.software = true, .follow = true});
+    Display display;
+    Descriptors targets;
+    targets.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT);
+    display.create(context, shown.get(), size, size);
+    display.resize(context, targets, size, size);
+    const auto queue = context.queue;
+    const auto holders = [&] { return queue->AddRef(), queue->Release(); };
+    display.end(context);
+    require(holders() > 1, "a device that works keeps its queue");
+    context.gpu->RemoveDevice();
+    const auto refused = [&](auto&& run) {
+        try {
+            run();
+        } catch (const gpu::DeviceLost&) {
+            return true;
+        }
+        return false;
+    };
+    require(refused([&] { display.end(context); }), "the end of a lost device says so");
+    require(holders() == 1, "nobody holds the queue of a lost device after its end");
+    require(refused([&] { context.drain(); }) && refused([&] { context.end(); }), "what comes later says so too");
 }
 
 // Copies that the next submission takes along.
@@ -1223,6 +1259,8 @@ int main(int argc, char** argv) {
         missingPrograms();
         lose(true);
         loseBusy();
+        for (const bool window : {false, true})
+            loseShown(window);
         ownCulling();
         memory();
         targetDetail();

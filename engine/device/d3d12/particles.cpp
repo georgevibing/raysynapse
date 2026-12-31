@@ -86,7 +86,7 @@ ParticleBatch::ParticleBatch(Context& device, const Shaders& shaders, unsigned c
 ParticleBatch::~ParticleBatch() {
     // Draws submitted by the caller may still reference pool, order and args.
     try {
-        state->context.drain();
+        state->context.end();
     } catch (...) { /* Destruction after device loss. */
     }
 }

@@ -890,7 +890,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     }
     ~Impl() {
         try {
-            context.drain();
+            display.end(context);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s\n", e.what());
         }
