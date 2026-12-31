@@ -76,6 +76,10 @@ class RecordedScene {
     void done() const { require(!recorder, "A place stays open"); }
 
   protected:
+    Recorder& current() {
+        require(recorder.has_value(), "Nothing is open");
+        return *recorder;
+    }
     static void require(bool ok, const char* message) {
         if (!ok)
             throw std::logic_error(message);

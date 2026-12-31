@@ -30,7 +30,8 @@ concept HasPrograms = requires(View& view, rhi::Look look, const material::Progr
                                unsigned number, bool gathered, rhi::Surface<typename View::Recorder>& surface) {
     // Those of a run of draws, once for each list. Null where the shader has none for this look, or none yet: a browser
     // still compiles it, and to ask is what starts the compiler. So ask only for what is going to draw. The version for
-    // this frame is up to the view.
+    // this frame is up to the view. For Look::record and recordBehind that can be one that goes on to the light, where the
+    // shader has none that ends before it.
     { view.programs(look, shader, run) } -> std::same_as<typename View::Programs*>;
     // Fills an empty surface for material `number`, at each change of the material. It must not search or allocate.
     view.surface(programs, number, gathered, surface);
@@ -40,6 +41,13 @@ template<class View>
 concept SceneView = OpensPlaces<View> && HasPrograms<View> && requires(View& view) {
     // The triangles of this view, its object test and its collected ones. They change between the steps.
     { view.draws() } -> std::same_as<SceneDraws>;
+};
+
+// An adapter that can lay the images of two places side by side, so that one pass fills both.
+template<class View>
+concept JoinsPlaces = SceneView<View> && requires(View& view, rhi::Place place) {
+    // Goes on in the open pass at a place beside the open one. Its images started with the pass.
+    { view.next(place) } -> std::same_as<typename View::Recorder&>;
 };
 
 // What the view has and an effect reads. An adapter knows in which state it rests at this step.

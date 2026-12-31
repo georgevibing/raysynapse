@@ -76,6 +76,7 @@ const owners = new Map([
   ['engine/device/passes/material.hpp', 'Camera materials'],
   ['engine/device/passes/reflection.hpp', 'Screen and planar reflections'],
   ['engine/device/passes/reflection-trace.hpp', 'Screen and planar reflections'],
+  ['engine/device/passes/capture-steps.hpp', 'Screen and planar reflections'],
   ['engine/device/passes/transparency.hpp', 'Transparency'],
   ['engine/device/passes/scene-copy.hpp', 'Transparency'],
   ['engine/device/passes/scatter.hpp', 'Skin light'],
