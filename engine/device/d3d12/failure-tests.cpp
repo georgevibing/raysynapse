@@ -54,13 +54,14 @@ void frame(Context& context, PassTimer& timer, ID3D12CommandAllocator& allocator
 
 // Every staged program goes through this reader. A folder that lacks one is refused by name before any work of the device.
 void missingPrograms() {
-    const auto file = std::filesystem::temp_directory_path() / "engine-absent-ps.dxil";
+    // Another copy of this test can run at the same time.
+    const auto file = std::filesystem::temp_directory_path() / ("engine-absent-" + std::to_string(GetCurrentProcessId()) + "-ps.dxil");
     const auto refused = [&](std::string_view why = "Missing or invalid") {
         try {
             const Shader program(file);
             return program.code().BytecodeLength == 0;
         } catch (const std::runtime_error& error) {
-            return std::string_view(error.what()).starts_with(std::string(why) + " DXIL file: engine-absent-ps.dxil");
+            return std::string_view(error.what()).starts_with(std::string(why) + " DXIL file: " + file.filename().string());
         }
     };
     const auto write = [&](std::string bytes) { std::ofstream(file, std::ios::binary) << bytes; };
