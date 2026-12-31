@@ -88,7 +88,6 @@ class TransportPasses {
         bool ownsDeform = false;
         bool hasTrace = false;
         bool enlarged = false;
-        bool hasShelter = false;
         bool hasExtension = false;
         bool hasLastPass = false;
         bool openSkyEnabled = false;

@@ -169,9 +169,9 @@ void pair(const gpu::Config& config, const fs::path& output) {
                             .sunCache = false});
     const gpu::RenderTarget target{config.width, config.height};
     pipeline.setTargets({&target, 1});
-    const auto window = gpu::test::camera(config);
-    auto other = window;
+    auto window = gpu::test::camera(config), other = window;
     other.camera.eye = {1.5f, .4f, 2};
+    const auto home = window.camera.eye.x, beyond = other.camera.eye.x;
     const gpu::Lighting light{.clear = {.003f, .01f, .026f, 1},
                               .ambient = glm::vec3(.25f),
                               .direction = {.45f, 1, .2f},
@@ -195,6 +195,10 @@ void pair(const gpu::Config& config, const fs::path& output) {
                 throw std::runtime_error(std::string("Incorrect weather state for weather-pair-") + name);
         };
         for (unsigned i = 0; i < 16; ++i) {
+            // Both eyes go away and come back. So each view draws its map of
+            // shelter again, one of them right after the other.
+            const float away = i / 2 % 2 ? 0.f : 20.f;
+            window.camera.eye.x = home + away, other.camera.eye.x = beyond + away;
             const auto& beside = i % 2 ? storm : mist;
             const auto drawTarget = [&] { pipeline.renderTo(0, other, light, beside), check(beside); };
             if (order == Order::last)

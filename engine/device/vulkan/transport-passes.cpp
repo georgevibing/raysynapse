@@ -209,7 +209,6 @@ struct TransportPasses::State {
     uint64_t deformSerial = 0;
     passes::deform::Frame posing;
     uint64_t skySerial = 0;
-    uint64_t weatherSerial = 0;
     using Sides = MaterialPass;
     Sides light, solids, blends;
     ClusterDraw gathered, gatheredDepth, gatheredCut, gatheredPoints, gatheredScatter;
@@ -1384,8 +1383,6 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         p.context.wait(p.deformSerial);
     if (p.openSky && req.openSkyEnabled)
         p.context.wait(p.skySerial);
-    if (p.falling.ready() && req.hasShelter)
-        p.context.wait(p.weatherSerial);
 
     if (!p.context.inFlight())
         return drainedPlan();
@@ -2561,8 +2558,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (opened)
             p.skySerial = serial;
         p.airUnsent = false;
-        if (p.falling.ready() && packet.weather.shelter != nullptr)
-            p.weatherSerial = serial;
         if (p.mapping)
             p.mapping->submitted(); // Manual views count even without a linear pass.
         if (p.occlusion.ready())

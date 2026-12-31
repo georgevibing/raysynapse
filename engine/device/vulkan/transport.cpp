@@ -506,7 +506,6 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
                           (impl_->quality.skinning && pose.owns(impl_->quality.skinning->vertices())),
             .hasTrace = impl_->trace != nullptr,
             .enlarged = enlarged,
-            .hasShelter = packet.weather.shelter != nullptr,
             .hasExtension = hasExtension,
             .hasLastPass = directView && effects.lastPass != nullptr,
             .openSkyEnabled = effects.openSky.enabled(),
