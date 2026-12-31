@@ -8,13 +8,14 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - Most effects are one source for Direct3D 12, Vulkan and WebGPU now. The public calls stay. Headers inside `device/d3d12`, `device/vulkan` and `device/webgpu` that only the renderer used are no longer installed. A host that included `webgpu/field-copies.hpp` sets `FieldFrame::copy` and calls [`Pipeline::pollField`](docs/fields.md) instead.
 - On Direct3D 12 [`ParticleBatch`](docs/particle-batch.md) is part of `engine::device`. Link that library if you used the header alone. An unresolved symbol of the class means that it is missing. New collision rules and moving poses go to the graphics card with the next `run`.
-- On Vulkan [virtual geometry](docs/virtual-geometry.md), [rain and snow](docs/rain-and-snow.md) and [debug shapes](docs/debug-draw.md) no longer make a view wait for all other views.
+- On Vulkan [virtual geometry](docs/virtual-geometry.md), [rain and snow](docs/rain-and-snow.md) and [debug shapes](docs/debug-draw.md) no longer make a view wait for all other views. A [pixel shader of your own](docs/fields.md) no longer does either, and it takes 16-bit images with several levels.
 
 ### Fixed
 
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) were too dark.
 - In a browser with [upscaling](docs/upscaling.md), a new set of [render targets](docs/display.md) no longer restarts the history of the window, which could show as a short flicker when a monitor or a portrait opened.
 - Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
+- In a browser without memory for a larger window, the window stayed empty. It [goes on with the scene of the earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, scaled, and `OutputState::imagesReason` says why.
 - On Vulkan the [picture layer](docs/picture-layers.md) `clusters` showed every mesh in grey. It has a colour for each cluster now, as on the other two.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
 
