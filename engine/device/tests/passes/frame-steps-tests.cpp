@@ -216,7 +216,8 @@ void splits() {
     high.sky.clouds = true, high.packet.transparent = {2};
     require(high.record<fo::webgpu>(), "Clouds alone end the view");
     high.is({"Open sky", "Pages", "Reflective shadow map", "Opaque", "The sky", "Behind", "Snapshot", "Clouds", "Transparent", "Covered", "Masks"},
-            "The solid scene and what covers the clouds share a pass");
+            "The steps of a view with clouds alone");
+    require(!high.passes.back().on, "The solid scene and what covers the clouds share a pass");
 
     Frame late;
     late.upscale = late.leaves = true;
