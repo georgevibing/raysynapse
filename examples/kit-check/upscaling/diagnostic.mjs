@@ -81,7 +81,7 @@ function instrument() {
       --seen.injectMemory;++seen.injectedMemory;seen.refusedScopes.push(scope.labels);
       return answer.then(error=>error||new GPUOutOfMemoryError('diagnostic injected FSR graph scope refusal'));}
     return answer;};
-  seen.injectMemory=seen.injectedMemory=0;seen.refusedScopes=[];
+  seen.injectMemory=seen.injectedMemory=0;seen.refusedScopes=[];seen.refusedImages=[];
   seen.injectTargetMemory=seen.injectedTargetMemory=0;seen.targetRefusedScopes=[];
   seen.injectCameraMemory=seen.injectedCameraMemory=seen.cameraScopes=0;seen.cameraRefusedScopes=[];
   const payload=d=>{
@@ -99,6 +99,10 @@ function instrument() {
     const original=GPUDevice.prototype[method], destroy=Type.prototype.destroy;
     GPUDevice.prototype[method]=function(desc){const feature=/fsr|upscal/i.test(desc.label||'');
       for(const scope of scopes.get(this)||[])scope.labels.push(desc.label||'');
+      // A view of an image that the browser refused is an error of its own, so the histories of FSR are really refused.
+      if(method==='createTexture' && seen.injectMemory && desc.label?.startsWith('FSR ') && scopes.get(this)?.some(scope=>scope.filter==='out-of-memory')){
+        seen.refusedImages.push(desc.label);push.call(this,'validation');
+        const bad=original.call(this,{...desc,size:{width:2**30}});void pop.call(this);return bad;}
       const value=original.call(this,desc),size=bytes(desc);sizes.set(value,size);
       seen.bytes+=size;seen.peak=Math.max(seen.peak,seen.bytes);++seen.allocations;if(feature)++seen.featureAllocations;
       seen.descriptors.push([method,JSON.stringify(desc)]);return value;};
@@ -519,9 +523,12 @@ async function memoryRefusal(page) {
   for(let n=0;n<40;++n){const row=await faultFrame(page,100+n);
     if(row.state.reason==='memoryRefused'){refusal=row;break;}}
   assert.ok(refusal,'injected FSR allocation refusal was observed');
-  const injection=await page.evaluate(()=>({count:window.proof.injectedMemory,scopes:window.proof.refusedScopes}));
+  const injection=await page.evaluate(()=>({count:window.proof.injectedMemory,scopes:window.proof.refusedScopes,images:window.proof.refusedImages}));
   checks.fsrAllocationRefusal(injection);
+  assert.ok(injection.images.length>1,'the histories of FSR were refused');
   checks.refused(refusal,'memoryRefused','forced memory refusal');
+  assert.match(refusal.state.detail,/no memory for its histories/,'the refusal names what has no memory');
+  assert.deepEqual(await page.evaluate(()=>window.gpuErrors),[],'views of refused histories leave no graphics error');
   await capture(page,'memory-refused',refusal.frame);
   const recovery=await recoverFsr(page,150);
   await capture(page,'memory-recovered',recovery.frame);
