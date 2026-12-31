@@ -42,6 +42,8 @@ struct LobePlan {
     explicit LobePlan(const render::Scene& scene) : packed(packs(scene)) {
         const auto maps = render::boundLobeMaps(scene);
         const auto none = render::plainLobeMaps(scene);
+        for (const auto& m : scene.materials)
+            asked.push_back(asks(m));
         const auto single = [&](const render::LobeMaps& of) -> Row {
             if (packed)
                 return {{{of[0]}, {of[1]}, {of[3]}, {of[5]}, {of[6]}, {of[8]}}};
@@ -93,6 +95,13 @@ struct LobePlan {
         const auto* const second = texture(scene, pair.second);
         return pair.coat ? packCoatPair(*first, *second) : packLobePair(first, second);
     }
+    // Whether each material still names the maps that it had. The plan then stays as it is, unless an image is another one.
+    // Never for a scene that a new plan refuses, also where the material with the wrong map has no lobes.
+    [[nodiscard]] bool serves(const render::Scene& scene) const {
+        const auto there = [images = int(scene.textures.size())](int map) { return map >= -1 && map < images; };
+        return std::ranges::equal(scene.materials, asked, {}, asks) &&
+               std::ranges::all_of(scene.materials, [&](const auto& m) { return std::ranges::all_of(m.lobes.maps(), there); });
+    }
     // Whether some material shows one of the maps that `changed` names.
     [[nodiscard]] bool reads(auto&& changed) const {
         return std::ranges::any_of(rows, [&](const Row& row) {
@@ -110,6 +119,13 @@ struct LobePlan {
     }
 
   private:
+    using Asked = decltype(render::MaterialLobes{}.maps());
+    [[nodiscard]] static Asked asks(const render::Material& m) {
+        Asked none;
+        none.fill(-1);
+        return m.lobes.active() ? m.lobes.maps() : none;
+    }
+    std::vector<Asked> asked; // By each material.
     [[nodiscard]] static const render::Texture* texture(const render::Scene& scene, int map) {
         return map < 0 ? nullptr : &scene.textures.at(std::size_t(map));
     }

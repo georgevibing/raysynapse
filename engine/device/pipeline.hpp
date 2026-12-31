@@ -1046,7 +1046,7 @@ class Pipeline final {
     [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
-    [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
+    [[nodiscard]] bool editable() const { return !tracing() && !fixedScene; }
     // Resize the window targets in pixels. Same-size calls are a cheap no-op. A device without the memory
     // throws and keeps the old size. A browser cannot tell at once: it shows the scene of the old size,
     // scaled, until it knows, and goes on so after a refusal. See OutputState::imagesReason.
@@ -1394,6 +1394,7 @@ class Pipeline final {
     void acceptWindow();
 #endif
     size_t bendSize{};
+    bool fixedScene = false; // Quality::computeBend or Quality::materialMaps, also for a scene that starts empty.
     bool bakedLight = false;
     detail::BakedDraws bakedDraws; // For Quality::virtualGeometry.
     const render::Skinning* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
@@ -1526,7 +1527,7 @@ class Pipeline final {
     bool pendingMasks{};
     std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
     std::vector<uint64_t> drawRevision; // Bumped when an edit gives a draw another mesh.
-    SceneStorage store(const render::SceneEdit& change);
+    SceneStorage store(const render::SceneEdit& change); // Of an editable() scene. The adapters do not ask again.
     SceneStorage editLevels(const render::SceneEdit& change);
     int terrainShader = -1;              // Quality::shaders index of terrainLayersShader, or -1.
     std::vector<int> terrainSlots;       // By material: its terrain layer slot, or -1.

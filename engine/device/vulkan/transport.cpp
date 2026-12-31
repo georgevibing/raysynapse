@@ -135,6 +135,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         const auto plan = passes::effects::plan(quality, {.limits = vk::largest(context),
                                                           .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory),
                                                           .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
+        // The passes plan again from this quality, without the limits and the obstacles. What they refuse is turned off here.
         clusterFallback = plan.noClusters ? plan.noClusters : "", cullingFallback = plan.noHiding ? plan.noHiding : "";
         quality.occlusionCulling = plan.hiding;
         moving = detail::movingShaders(config.shaderDirectory, quality);
@@ -220,6 +221,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
     std::optional<std::uint64_t> headroom() const noexcept { return watch.stopped() ? std::nullopt : context.headroom(); }
     const DeviceLimits& largest() const noexcept { return limits; }
     static ProgramState programs() { return {}; }
+    static unsigned compiling() { return 0; }
     const TextureStats& textureStats() const { return geometry->textures.stats; }
     const auto& formats() const { return geometry->textures.formats; }
     const OutputState& outputState() const { return display; }
@@ -250,9 +252,6 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         });
     }
     SceneStorage edit(const render::SceneEdit& change) {
-        if (trace || quality.computeBend || quality.materialMaps)
-            throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
-                                   "Quality::materialMaps = false");
         return run([&] {
             checkVulkan(scene, quality);
             skins.follows(scene);

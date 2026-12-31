@@ -371,6 +371,19 @@ void bindings() {
     require(later.size() == 3 && later[0] == first[0] && later[1] == first[1] && later[2] == MaterialMaps{1, 0, 1} &&
                 scene.textures.size() == 3,
             "Resolve appended materials against the maps a device added");
+    // An edit gets rows only when some material binds another map.
+    const auto fallback = fallbackMaps(fixed);
+    require(fallback.white == 1 && fallback.flat == 2, "Where the device appended its maps");
+    require(reboundMaterials(fixed, later, fallback).empty(), "Nothing changed");
+    require(reboundMaterials(fixed, first, fallback) == later, "A material more");
+    scene.materials[0].albedo = -1;
+    const auto other = reboundMaterials(fixed, later, fallback);
+    require(other == boundMaterials(fixed) && other[0][0] == 1, "Another map of the first material");
+    scene.materials[0].albedo = 0;
+    scene.textures.push_back(scene.textures[1]);
+    require(fallbackMaps(fixed, {3, 0}).white == 3 && fallbackMaps(fixed, {3, 0}).flat == 2 && fallbackMaps(fixed).white == 1,
+            "A map that stays where it was, and one that is not there any more");
+    scene.textures.pop_back();
     scene.materials[2].orm = 3;
     rejects([&] { boundMaterials(fixed); });
     scene.materials[2].orm = -1;

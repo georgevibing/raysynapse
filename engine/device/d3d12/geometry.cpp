@@ -506,8 +506,6 @@ UINT64 Geometry::collect(const Context& context) {
 SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Scene& scene,
                            const render::SceneEdit& change) {
     constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
-    if (hitDraws)
-        throw std::logic_error("Scene edits need Tracing::raster. Create a new pipeline for a ray traced scene");
     const auto width = [](const Resource& buffer) { return buffer ? buffer->GetDesc().Width : 0; };
     // The & of a ComPtr would empty it.
     const scene_data::Each<Resource*> live{{std::addressof(vertices), std::addressof(indices), std::addressof(baked), std::addressof(lamps)}};
@@ -526,7 +524,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         gpu::detail::requireBuffer(update.bytes[s], UINT32_MAX, scene_data::names[s]);
     if (scene.materials.size() > (limit - tableFirst) / stride)
         throw std::length_error("Scene materials exceed the descriptor limit of this device");
-    auto bindings = render::boundMaterials(scene);
+    const auto nextFallback = render::fallbackMaps(scene, fallback);
+    auto nextMaps = render::reboundMaterials(scene, maps, nextFallback); // None when every material binds what it did.
+    const std::span<const render::MaterialMaps> bindings = nextMaps.empty() ? maps : nextMaps;
     auto lobeBindings = stride == LOBED_STRIDE ? render::boundLobeMaps(scene) : std::vector<render::LobeMaps>{};
     const auto texture = [&](UINT m, UINT j) { return j < 3 ? bindings[m][j] : lobeBindings[m][j - 3]; };
 
@@ -718,7 +718,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     materialOffset = std::move(offsets);
     spareTables = std::move(spare);
     tableEnd = end;
-    maps = std::move(bindings);
+    fallback = nextFallback;
+    if (!nextMaps.empty())
+        maps = std::move(nextMaps);
     lobeMaps = std::move(lobeBindings);
     twoSided.resize(maps.size());
     for (size_t m = 0; m < maps.size(); ++m)

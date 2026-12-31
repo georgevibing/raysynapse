@@ -3,7 +3,11 @@
 #include "scene.hpp"
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace engine::render {
 using MaterialMaps = std::array<unsigned, 3>;
@@ -39,29 +43,59 @@ inline std::vector<MaterialMaps> bindMaterials(Scene& scene) {
     return maps;
 }
 
+// Where a device appended the two fallback maps. Anywhere until somebody has looked.
+struct FallbackMaps {
+    unsigned white = UINT32_MAX, flat = UINT32_MAX;
+};
+// Looks first where they were, so an edit does not search the images of the scene again.
+inline FallbackMaps fallbackMaps(const Scene& scene, FallbackMaps last = {}) {
+    const auto& images = scene.textures;
+    const auto find = [&](unsigned at, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+        const auto shows = [&](const Texture& t) {
+            return t.format == Format::rgba8 && t.width == 1 && t.height == 1 && t.levels == 1 &&
+                   std::ranges::equal(t.bytes, std::array<std::uint8_t, 4>{r, g, b, 255});
+        };
+        if (at < images.size() && shows(images[at]))
+            return at;
+        const auto found = std::ranges::find_if(images, shows);
+        if (found == images.end())
+            throw std::invalid_argument("Keep the white and flat fallback maps the device appended");
+        return static_cast<unsigned>(found - images.begin());
+    };
+    return {find(last.white, 255, 255, 255), find(last.flat, 128, 128, 255)};
+}
+inline MaterialMaps boundMaterial(const Scene& scene, const Material& m, const FallbackMaps& fallback) {
+    for (const int index : {m.albedo, m.normal, m.orm})
+        if (index < -1 || (index >= 0 && static_cast<size_t>(index) >= scene.textures.size()))
+            throw std::invalid_argument("Invalid material texture");
+    return {m.albedo < 0 ? fallback.white : static_cast<unsigned>(m.albedo),
+            m.normal < 0 ? fallback.flat : static_cast<unsigned>(m.normal),
+            m.orm < 0 ? fallback.white : static_cast<unsigned>(m.orm)};
+}
 // The same bindings for a scene whose device already appended the two fallback maps.
 // Never changes the scene, so a device can resolve materials added after its creation.
 inline std::vector<MaterialMaps> boundMaterials(const Scene& scene) {
-    const auto& images = scene.textures;
-    const auto find = [&](std::uint8_t r, std::uint8_t g, std::uint8_t b) {
-        for (unsigned i = 0; i < images.size(); ++i) {
-            const auto& t = images[i];
-            if (t.format == Format::rgba8 && t.width == 1 && t.height == 1 && t.levels == 1 &&
-                std::ranges::equal(t.bytes, std::array<std::uint8_t, 4>{r, g, b, 255}))
-                return i;
-        }
-        throw std::invalid_argument("Keep the white and flat fallback maps the device appended");
-    };
-    const unsigned white = find(255, 255, 255), flat = find(128, 128, 255);
+    const auto fallback = fallbackMaps(scene);
     std::vector<MaterialMaps> maps;
     maps.reserve(scene.materials.size());
-    for (const auto& m : scene.materials) {
-        for (const int index : {m.albedo, m.normal, m.orm})
-            if (index < -1 || (index >= 0 && static_cast<size_t>(index) >= images.size()))
-                throw std::invalid_argument("Invalid material texture");
-        maps.push_back({m.albedo < 0 ? white : static_cast<unsigned>(m.albedo),
-                        m.normal < 0 ? flat : static_cast<unsigned>(m.normal),
-                        m.orm < 0 ? white : static_cast<unsigned>(m.orm)});
+    for (const auto& m : scene.materials)
+        maps.push_back(boundMaterial(scene, m, fallback));
+    return maps;
+}
+// All of them after an edit, or none when each material binds what `last` says. Most edits only move vertices, and then
+// nothing is allocated. A scene grows under its device, so there are never fewer materials than before.
+inline std::vector<MaterialMaps> reboundMaterials(const Scene& scene, std::span<const MaterialMaps> last,
+                                                  const FallbackMaps& fallback) {
+    std::vector<MaterialMaps> maps;
+    for (size_t i = 0; i < scene.materials.size(); ++i) {
+        const auto row = boundMaterial(scene, scene.materials[i], fallback);
+        if (maps.empty()) {
+            if (i < last.size() && row == last[i])
+                continue;
+            maps.reserve(scene.materials.size());
+            maps.assign(last.begin(), last.begin() + std::ptrdiff_t(i));
+        }
+        maps.push_back(row);
     }
     return maps;
 }

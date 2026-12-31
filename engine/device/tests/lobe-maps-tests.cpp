@@ -109,16 +109,24 @@ void edits() {
     const auto first = planned(scene);
     const auto reads = [&](int map) { return first.reads([&](unsigned id) { return id == unsigned(map); }); };
     require(reads(cloth) && reads(rough) && reads(glass) && !reads(other), "The maps that the materials show");
-    require(planned(scene) == first && first.extends(first), "Nothing changed");
+    require(planned(scene) == first && first.extends(first) && first.serves(scene), "Nothing changed");
     scene.materials.resize(4);
-    require(planned(scene).extends(first) && planned(scene) != first, "Plain materials more");
-    scene.materials[3].lobes.transmission = 1, scene.materials[3].lobes.transmissionMap = glass;
-    require(!planned(scene).extends(first), "One with a map more");
+    require(planned(scene).extends(first) && planned(scene) != first && !first.serves(scene), "Plain materials more");
+    const auto four = planned(scene);
+    scene.materials[3].lobes.transmissionMap = glass;
+    require(four.serves(scene) && planned(scene) == four, "A map that a material without lobes does not show");
+    for (const int wrong : {-2, int(scene.textures.size())}) {
+        scene.materials[3].lobes.transmissionMap = wrong;
+        require(!four.serves(scene), "A plan hides a map that is not in the scene");
+    }
+    scene.materials[3].lobes.transmissionMap = glass;
+    scene.materials[3].lobes.transmission = 1;
+    require(!planned(scene).extends(first) && !four.serves(scene), "One with a map more");
     scene.materials.resize(1);
     require(!planned(scene).extends(first), "One material less");
     scene.materials.resize(2);
     scene.materials[0].lobes.transmissionMap = other;
-    require(!planned(scene).extends(first), "Another map");
+    require(!planned(scene).extends(first) && !first.serves(scene), "Another map");
     scene.materials[0].lobes.transmissionMap = other + 1000;
     try {
         (void)LobePlan(scene);

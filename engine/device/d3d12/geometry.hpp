@@ -110,6 +110,7 @@ struct Geometry {
     UINT tableFirst = 0, tableEnd = 0;            // Material tables occupy [tableFirst, tableEnd).
     std::vector<UINT> spareTables;
     std::vector<render::MaterialMaps> maps;       // Texture of every material slot.
+    render::FallbackMaps fallback;                // Where the last edit found them.
     std::vector<render::LobeMaps> lobeMaps;       // With Quality::lobes, its lobe maps.
     static constexpr UINT LOBED_STRIDE = 3 + UINT(std::tuple_size_v<render::LobeMaps>);
     UINT stride = 3;                              // Descriptors per material table, or LOBED_STRIDE.

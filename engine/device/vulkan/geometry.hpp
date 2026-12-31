@@ -18,6 +18,7 @@ struct Geometry {
     detail::SkinUpload skin;
     std::vector<render::Draw> draws;
     std::vector<render::MaterialMaps> maps;
+    render::FallbackMaps fallback; // Where the last edit found them.
     std::vector<uint8_t> twoSided;
     const render::Scene& source; // Pipeline material routing can change between draws.
     std::shared_ptr<Pictures> pictures;

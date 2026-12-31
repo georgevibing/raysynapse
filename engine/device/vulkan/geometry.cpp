@@ -333,12 +333,13 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
 
     const bool editTextures = !edit.textures.empty();
     materialsGrew = scene.materials.size() > old.maps.size();
-    nextMaps = render::boundMaterials(scene);
-    for (size_t m = 0; m < nextMaps.size(); ++m)
-        if (patch.dirty(m, old.maps, nextMaps[m]))
+    fallback = render::fallbackMaps(scene, old.fallback);
+    nextMaps = render::reboundMaterials(scene, old.maps, fallback);
+    for (size_t m = 0; m < maps().size(); ++m)
+        if (patch.dirty(m, old.maps, maps()[m]))
             dirtyMaterials.push_back(unsigned(m));
     std::optional<detail::LobePlan> lobes;
-    if (quality.lobes) {
+    if (quality.lobes && (editTextures || !old.lobes || !old.lobes->plan.serves(scene))) {
         lobes.emplace(scene);
         lobesDirty = !old.lobes || *lobes != old.lobes->plan || lobes->reads([&](unsigned map) { return patch.replaced(map); });
     }
@@ -522,7 +523,9 @@ void SceneUpdate::commit(bool waited) {
     old.lampBytes = size_t(update.bytes[Stream::lamps]);
     if (nextTextures)
         old.textures = std::move(*nextTextures);
-    old.maps = std::move(nextMaps);
+    old.fallback = fallback;
+    if (!nextMaps.empty())
+        old.maps = std::move(nextMaps);
     if (materialsGrew)
         old.original = std::move(nextOriginal);
     else if (!dirtyMaterials.empty())

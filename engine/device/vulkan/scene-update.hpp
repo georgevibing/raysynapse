@@ -17,7 +17,8 @@ class SceneUpdate {
     passes::scene_data::Each<VkDeviceSize> prefix; // What moves over into them.
     passes::scene_data::Each<std::vector<VkBufferCopy>> packed; // The rows that wait in `uploads`.
     std::optional<TextureSet> nextTextures;
-    std::vector<render::MaterialMaps> nextMaps;
+    render::FallbackMaps fallback;
+    std::vector<render::MaterialMaps> nextMaps; // None when every material binds what it did.
     std::vector<unsigned> dirtyMaterials;
     Geometry::Bindings nextOriginal;
     std::shared_ptr<LobeMaps> nextLobes;
@@ -35,7 +36,7 @@ class SceneUpdate {
         return nextTextures ? *nextTextures : old.textures;
     }
     [[nodiscard]] std::span<const render::MaterialMaps> maps() const noexcept {
-        return nextMaps;
+        return nextMaps.empty() ? old.maps : nextMaps;
     }
     [[nodiscard]] SceneEditSummary summary() const noexcept {
         return {.waitRequired = waitRequired,

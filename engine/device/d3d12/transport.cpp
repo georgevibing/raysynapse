@@ -1012,9 +1012,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         requireUsable();
         hideWait.retry();
         picks.retry(farthest);
-        if (rays || sets || bent)
-            throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
-                                   "Quality::materialMaps = false");
         (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
         skins.follows(scene);
         (void)geometry.collect(context);
@@ -3102,6 +3099,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         return result;
     }
+    unsigned compiling() const { return programs().compiling; }
     TextureStats textureStats() const { return geometry.textureStats(); }
     auto formats() const { return geometry.formats(); }
     const OutputState& outputState() const { return state; }

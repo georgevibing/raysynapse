@@ -155,7 +155,8 @@ struct Given {
     const std::array<glm::vec3, 4>& around;
     bool falls = false;
     std::uint64_t froxels = 0;
-    reflection::Source last; // What the last picture leaves for reflections.
+    // What the last picture leaves for reflections. Only Vulkan says it, whose cameras switch their history on their own.
+    reflection::Source last;
 };
 
 // A view before its first command. The body of the frame reads it, and nothing in it belongs to a graphics API. Not here

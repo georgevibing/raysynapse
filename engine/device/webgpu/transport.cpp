@@ -788,8 +788,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     SceneStorage edit(const render::SceneEdit& change) {
         checkEdits();
         checkMaps();
-        if (mapsEnabled || bent)
-            throw std::logic_error("Scene edits need Quality::computeBend = false and Quality::materialMaps = false");
         (void)detail::SkinUpload{scene};
         skins.follows(scene);
         const auto maps = render::boundMaterials(scene);
@@ -2103,7 +2101,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
         bool kept = false;
-        Submission submission(*this);
         passes::weather::Recording weatherRecording(opened ? openSky.get() : nullptr, falling.get(), &air);
         using PreparedView = passes::view::Prepared<detail::Constants>;
         const auto prepared = passes::view::prepare(
@@ -2150,6 +2147,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 return word;
             },
             [&] { return reflect.ready() && profile.screenReflections ? &images.reflect->trace.past : nullptr; });
+        Submission submission(*this); // Behind what can refuse the view: one that it leaves unfinished ends the queue of the maps.
         const auto& uniforms = prepared.frame;
         const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
         const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = prepared.lights;

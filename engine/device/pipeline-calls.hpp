@@ -4,7 +4,7 @@
 //   run(work)           does the work, and notes a device that is lost on the way where nothing else would.
 //   requireUsable()     throws once this pipeline can no longer draw or change.
 //   stopped()           says whether this pipeline has heard that its device is lost. It does not ask the device.
-//   adapterName(), lostDevice(), lose(), memory(), allocated(), headroom(), largest(), programs(), textureStats(),
+//   adapterName(), lostDevice(), lose(), memory(), allocated(), headroom(), largest(), programs(), compiling(), textureStats(),
 //   formats(), outputState(), traces(), raysReady(), coatMapsLimited(), clouds(), thinDraws(), shownHistory(), reading()
 //                       answer for the graphics card, its driver and the last picture.
 //   edit(), replaceMaps(), configureViews(), presentTargets(), evaluate(output)
@@ -26,7 +26,7 @@ std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept { re
 DeviceLimits Pipeline::limits() const noexcept { return impl_->largest(); }
 ProgramState Pipeline::programState() const { return impl_->programs(); }
 unsigned Pipeline::compiling() const noexcept {
-    try { return programState().compiling; } catch (...) { return 0; }
+    try { return impl_->compiling(); } catch (...) { return 0; }
 }
 bool Pipeline::tracing() const { return impl_->traces(); }
 bool Pipeline::raysReady() const { return impl_->raysReady(); }
