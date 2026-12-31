@@ -51,6 +51,36 @@ inline constexpr std::array<rhi::Slot, 13> traceSlots{{
     {12, rhi::BindingAccess::storageReadWrite, 2}, // How many there are.
 }};
 
+// What a view makes for them, also for an adapter that counts it first. The first level of both chains rounds up.
+[[nodiscard]] constexpr rhi::ImageDesc picture(rhi::Extent size, const char* label, bool zeroed = false) {
+    return {.size = size, .format = rhi::Format::rgba16f, .label = label, .zeroed = zeroed};
+}
+[[nodiscard]] constexpr std::array<rhi::ImageDesc, 2> halves(rhi::Extent size) {
+    auto color = picture({(size.width + 1) / 2, (size.height + 1) / 2}, "Reflection pyramid", true);
+    color.levels = detail::reflectionMipCount(size.width, size.height);
+    auto bounds = color;
+    bounds.label = "Reflection depth bounds";
+    return {color, bounds};
+}
+[[nodiscard]] constexpr std::array<rhi::ImageDesc, 3> images(rhi::Extent size) {
+    const auto [color, bounds] = halves(size);
+    return {picture(size, "Reflection result"), color, bounds};
+}
+[[nodiscard]] constexpr std::array<rhi::BufferDesc, 2> buffers(rhi::Extent size) {
+    return {{{.bytes = detail::reflectionTiles(size.width, size.height), .label = "Reflection tiles"},
+             {.bytes = 3 * sizeof(std::uint32_t), .label = "Trace dispatch", .indirect = true}}};
+}
+// Likewise, of its mirror: the smaller levels and the history, where it has them.
+[[nodiscard]] inline std::vector<rhi::ImageDesc> mirrorImages(rhi::Extent size, unsigned samples, bool blends) {
+    if (samples > 1 && !blends)
+        return {};
+    const auto [color, bounds] = halves(size);
+    std::vector<rhi::ImageDesc> list{color, bounds};
+    if (blends)
+        list.resize(4, picture(size, "Mirror history", true));
+    return list;
+}
+
 // Screen-space reflections and mirrors with Quality::screenReflections only. The rays of this frame start at its front
 // surfaces and look into the picture of the frame before. One program finds the tiles that have such rays, and the next one
 // runs for those alone. See shaders/reflect-trace.slang, shaders/reflect-pyramid.slang and docs/reflections.md.
@@ -133,26 +163,6 @@ class TracePass {
     }
     [[nodiscard]] bool ready() const { return made; }
 
-    // What a view makes, for an adapter that counts it first.
-    [[nodiscard]] static std::array<rhi::ImageDesc, 3> images(rhi::Extent size) {
-        const auto [color, bounds] = halves(size);
-        return {picture(size, "Reflection result"), color, bounds};
-    }
-    [[nodiscard]] static std::array<rhi::BufferDesc, 2> buffers(rhi::Extent size) {
-        return {{{.bytes = detail::reflectionTiles(size.width, size.height), .label = "Reflection tiles"},
-                 {.bytes = 3 * sizeof(std::uint32_t), .label = "Trace dispatch", .indirect = true}}};
-    }
-    // Likewise, of its mirror: the smaller levels and the history, where it has them.
-    [[nodiscard]] std::vector<rhi::ImageDesc> mirrorImages(rhi::Extent size) const {
-        if (kind.samples > 1 && !kind.blends)
-            return {};
-        const auto [color, bounds] = halves(size);
-        std::vector<rhi::ImageDesc> list{color, bounds};
-        if (kind.blends)
-            list.resize(4, picture(size, "Mirror history", true));
-        return list;
-    }
-
     [[nodiscard]] View view(Gpu& gpu, rhi::Extent size) const {
         View next;
         const auto [result, color, bounds] = images(size);
@@ -169,7 +179,7 @@ class TracePass {
     }
     // For a mirrored camera of this size. The adapter draws it into images of its own.
     void addMirror(Gpu& gpu, View& view, rhi::Extent size) const {
-        const auto list = mirrorImages(size);
+        const auto list = mirrorImages(size, kind.samples, kind.blends);
         if (!list.empty())
             view.mirrored = chain(gpu, list[0], list[1], view.tiles);
         if (kind.blends) {
@@ -270,17 +280,6 @@ class TracePass {
         return blendSlots<false>;
     }
     [[nodiscard]] static rhi::Groups groups(rhi::Extent size) { return {(size.width + 7) / 8, (size.height + 7) / 8}; }
-    [[nodiscard]] static rhi::ImageDesc picture(rhi::Extent size, const char* label, bool zeroed = false) {
-        return {.size = size, .format = rhi::Format::rgba16f, .label = label, .zeroed = zeroed};
-    }
-    // The first level rounds up.
-    [[nodiscard]] static std::array<rhi::ImageDesc, 2> halves(rhi::Extent size) {
-        auto color = picture({(size.width + 1) / 2, (size.height + 1) / 2}, "Reflection pyramid", true);
-        color.levels = detail::reflectionMipCount(size.width, size.height);
-        auto bounds = color;
-        bounds.label = "Reflection depth bounds";
-        return {color, bounds};
-    }
     [[nodiscard]] Halves chain(Gpu& gpu, const rhi::ImageDesc& color, const rhi::ImageDesc& bounds, const Buffer& tiles) const {
         Halves next{.color = gpu.image(color), .bounds = gpu.image(bounds), .levels = color.levels, .size = color.size};
         if (color.levels > 1)

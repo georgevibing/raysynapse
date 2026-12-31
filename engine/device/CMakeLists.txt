@@ -1,4 +1,4 @@
-add_library(engine-device STATIC lighting.cpp forward.cpp indirect.cpp diffuse.cpp transport.cpp view.cpp output.cpp temporal.cpp transcode.cpp
+add_library(engine-device STATIC lighting.cpp forward.cpp indirect.cpp diffuse.cpp transport.cpp view.cpp output.cpp temporal.cpp view-images.cpp transcode.cpp
     rhi/compute.cpp graph/plan.cpp passes/field.cpp passes/stream.cpp)
 add_library(engine::device ALIAS engine-device)
 target_link_libraries(engine-device PUBLIC engine::render)

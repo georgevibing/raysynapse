@@ -860,6 +860,8 @@ struct Recorded {
         return made;
     }
     Image image(const rhi::ImageDesc& desc) {
+        if (refuseImage && !--refuseImage)
+            throw std::runtime_error("Allocation failed");
         const bool marks = rhi::deep(desc.format);
         world->require(marks || desc.samples == 1 || (desc.drawn && desc.levels == 1), "Only an image that the scene draws has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
@@ -1169,6 +1171,7 @@ struct Recorded {
     rhi::Pending<Own> retired;
     int fills = 0, waits = 0, kernels = 0, requests = 0;
     int refuse = 0; // The first, second or a later buffer from now on finds no memory.
+    int refuseImage = 0; // Likewise of the images.
     int unstaged = 0; // Likewise what a list loads into one. An adapter needs memory for that too.
     bool full = false; // There is no room for tables.
     std::uint64_t places = 0; // Of image descriptors in all tables that were made.

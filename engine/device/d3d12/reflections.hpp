@@ -33,7 +33,7 @@ struct ReflectionView {
         color.SampleDesc.Count = z.SampleDesc.Count = samples;
         const auto cost = [&](const D3D12_RESOURCE_DESC& desc) { return gpu.GetResourceAllocationInfo(0, 1, &desc).SizeInBytes; };
         UINT64 bytes = 2 * cost(color) + cost(z);
-        for (const auto& image : pass.mirrorImages({size.x, size.y}))
+        for (const auto& image : passes::reflection::mirrorImages({size.x, size.y}, samples, temporal))
             bytes += cost(EffectContext::described(image));
         if (bytes > budget)
             return 0;

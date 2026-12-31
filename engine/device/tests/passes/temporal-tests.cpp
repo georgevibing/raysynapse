@@ -555,7 +555,7 @@ void traces() {
         TraceView raw({128, 128}, {.samples = 4});
         const auto alive = raw.gpu.alive();
         raw.pass.addMirror(raw.gpu, raw.view, {96, 96});
-        check(raw.gpu.alive() == alive && raw.pass.mirrorImages({96, 96}).empty(), "A mirror that is read raw takes memory");
+        check(raw.gpu.alive() == alive && engine::gpu::passes::reflection::mirrorImages({96, 96}, 4, false).empty(), "A mirror that is read raw takes memory");
         check(raw.draw(true) == "reflect-reset reflect-classify-4 reflect-trace-4" && raw.last("reflect-trace-4").reads[6] == TraceView::light,
               "A mirror without a history");
     }
@@ -583,7 +583,7 @@ void traces() {
         (void)moving.draw(true);
     check(moving.gpu.fills == fills && !moving.gpu.waits, "A steady mirror binds again or waits");
     // What an adapter counts beforehand is what the view makes.
-    check(moving.pass.mirrorImages({231, 157}).size() == 4 && moving.pass.images(moving.size)[1].levels == 6, "The plan names other images");
+    check(engine::gpu::passes::reflection::mirrorImages({231, 157}, 4, true).size() == 4 && engine::gpu::passes::reflection::images(moving.size)[1].levels == 6, "The plan names other images");
     // Without memory the old view stays.
     const auto alive = moving.gpu.alive();
     moving.gpu.refuse = 2;

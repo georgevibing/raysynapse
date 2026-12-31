@@ -119,9 +119,9 @@ inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::s
             charge(targetDesc(list[t], i, samples), 1);
         if (reflections) {
             const rhi::Extent size{list[t].width, list[t].height};
-            for (const auto& image : ReflectionPass::images(size))
+            for (const auto& image : passes::reflection::images(size))
                 charge(EffectContext::described(image), 1);
-            for (const auto& buffer : ReflectionPass::buffers(size))
+            for (const auto& buffer : passes::reflection::buffers(size))
                 charge(EffectContext::described(buffer), 1);
         }
     }

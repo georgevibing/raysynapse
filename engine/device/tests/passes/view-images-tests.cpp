@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: MIT
+#include "../../passes/view-images.hpp"
+#include "../../passes/reflection-trace.hpp"
+#include "../../transport.hpp"
+#include "recorded.hpp"
+#include <algorithm>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace engine::gpu;
+namespace view = passes::view;
+namespace temporal = passes::temporal;
+using view::Picture;
+
+void require(bool condition, const std::string& message) {
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+constexpr std::uint64_t KiB = 1024, MiB = 1024 * KiB;
+constexpr std::uint64_t buffer = 128 * MiB; // The largest history of one buffer.
+// A card that rounds up as far as cards document it: 64 KiB for an image, 4 MiB for one with several samples.
+struct Steps final : view::Sizes {
+    static std::uint64_t up(std::uint64_t bytes, std::uint64_t step) { return (bytes + step - 1) / step * step; }
+    std::uint64_t of(const rhi::ImageDesc& image) const override { return up(Sizes::of(image), image.samples > 1 ? 4 * MiB : 64 * KiB); }
+    std::uint64_t of(const rhi::BufferDesc& asked) const override { return up(asked.bytes, 64 * KiB); }
+};
+std::uint64_t all(const auto& list, const view::Sizes& sizes = {}) {
+    std::uint64_t bytes = 0;
+    for (const auto& item : list)
+        bytes += sizes.of(item);
+    return bytes;
+}
+std::vector<view::Share> shares(std::span<const RenderTarget> views, const view::Room& room, const view::Sizes& sizes = {}) {
+    auto each = view::charge(views, room, sizes);
+    view::divide(views, each, room, sizes);
+    return each;
+}
+bool refused(std::span<const RenderTarget> views, const view::Room& room, const view::Sizes& sizes = {}) {
+    try {
+        (void)view::charge(views, room, sizes);
+    } catch (const std::length_error& error) {
+        return std::string(error.what()) == "HDR render targets exceed 768 MiB. Reduce their size, count or samples";
+    }
+    return false;
+}
+
+// The images of a view, whatever draws them.
+void list() {
+    for (const unsigned samples : {1u, 4u}) {
+        const auto images = view::pictures({1920, 1080}, samples);
+        const auto is = [&](unsigned name, rhi::Format format, unsigned count) {
+            const auto& image = images[name];
+            return image.format == format && image.samples == count && image.levels == 1 && image.drawn && image.size.width == 1920 && image.size.height == 1080;
+        };
+        require(is(Picture::light, rhi::Format::rgba16f, samples) && is(Picture::motion, rhi::Format::rgba16f, samples) &&
+                    is(Picture::depth, rhi::Format::depth, samples), "The scene draws into other images");
+        require(is(Picture::history, rhi::Format::rgba16f, 1) && is(Picture::history + 1, rhi::Format::rgba16f, 1) &&
+                    is(Picture::shown, rhi::Format::display, 1), "The resolve writes other images");
+    }
+    // Guides and reports count views by formula. It has to stay the sum of this list, also for odd and tiny sizes.
+    for (const auto size : {rhi::Extent{1, 1}, {5, 3}, {1, 15}, {307, 209}, {1280, 720}, {1919, 1079}, {2560, 1440}})
+        for (const unsigned samples : {1u, 4u}) {
+            const RenderTarget target{size.width, size.height};
+            const auto at = std::to_string(size.width) + " x " + std::to_string(size.height);
+            for (const bool reflections : {false, true})
+                require(view::charge(std::span(&target, 1), {.samples = samples, .reflections = reflections})[0].pictures ==
+                            temporal::targetBytes(target, samples, reflections), "Another sum of the pictures at " + at);
+            const auto own = detail::mirrorExtent(size.width, size.height);
+            for (const bool blends : {false, true})
+                require(all(view::mirrored({own.x, own.y}, samples)) + all(passes::reflection::mirrorImages({own.x, own.y}, samples, blends)) ==
+                            detail::mirrorBytes(size.width, size.height, samples, blends), "Another sum of the mirror at " + at);
+        }
+}
+
+// Bytes of one view: its pictures, what its reflections add and its mirror with a history. First by formula, then on a card
+// that rounds up.
+void bytes() {
+    struct Row {
+        unsigned width, height, samples;
+        std::uint64_t plain, traced, mirror, plainPages, tracedPages, mirrorPages;
+    };
+    constexpr std::uint64_t page = 64 * KiB;
+    for (const Row& row : {Row{320, 180, 1, 2304000, 771060, 1340224, 40, 16, 22}, Row{320, 180, 4, 5760000, 771060, 3284224, 212, 16, 204},
+                           Row{1920, 1080, 1, 82944000, 27772820, 48204624, 1270, 427, 740}, Row{1920, 1080, 4, 207360000, 27772820, 118188624, 3195, 427, 1854}}) {
+        const RenderTarget target{row.width, row.height};
+        const std::span one(&target, 1);
+        const auto is = [&](const view::Sizes& sizes, std::uint64_t plain, std::uint64_t traced, std::uint64_t mirror) {
+            const auto alone = shares(one, {.samples = row.samples}, sizes)[0];
+            const auto whole = shares(one, {.samples = row.samples, .reflections = true, .mirrors = true, .blends = true}, sizes)[0];
+            return alone.pictures == plain && !alone.mirror && whole.pictures == plain + traced && whole.mirror == mirror;
+        };
+        const auto at = std::to_string(row.width) + " x " + std::to_string(row.height) + " with samples: " + std::to_string(row.samples);
+        require(is({}, row.plain, row.traced, row.mirror), "Another number of bytes at " + at);
+        require(is(Steps(), row.plainPages * page, row.tracedPages * page, row.mirrorPages * page), "Another number of rounded bytes at " + at);
+    }
+}
+
+// Who gets what is left beside the pictures.
+void order() {
+    constexpr RenderTarget hd{1920, 1080}, small{640, 360};
+    constexpr std::uint64_t pixels = 1920 * 1080, low = 8 * pixels, high = 40 * pixels;
+    view::Room room{.reflections = true, .mirrors = true, .blends = true, .finer = true, .history = TemporalHistory::automatic, .limit = buffer};
+    const auto traced = detail::reflectionBytes(1920, 1080), mirror = detail::mirrorBytes(1920, 1080, 1, true);
+
+    // The last view goes without the finer history, and the first one still has it.
+    const std::vector<RenderTarget> four(4, hd);
+    const auto left = temporal::targetBudget - 4 * (40 * pixels + traced);
+    auto each = shares(four, room);
+    std::uint64_t used = 0;
+    for (std::size_t i = 0; i < each.size(); ++i) {
+        require(each[i].history >= low, "A view lost its small history to a finer one of another");
+        require(!i || (each[i].history <= each[i - 1].history && each[i].mirror <= each[i - 1].mirror), "An earlier view lost to a later one");
+        used += 2 * each[i].history + each[i].mirror;
+    }
+    require(used <= left && each[0].history == high && each[3].history == low, "The room was not divided in rounds");
+
+    // Exactly room for the histories, for one mirror more, and one byte less than that.
+    const std::array two{hd, hd};
+    room.history = TemporalHistory::output;
+    room.free = 4 * low;
+    each = shares(two, room);
+    require(each[0].history == low && each[1].history == low && !each[0].mirror && !each[1].mirror, "A mirror came before a history");
+    room.free = 4 * low + mirror;
+    each = shares(two, room);
+    require(each[0].mirror == mirror && !each[1].mirror, "The first mirror does not fit into its exact room");
+    room.free = 4 * low + mirror - 1;
+    each = shares(two, room);
+    require(!each[0].mirror && !each[1].mirror && each[1].history == low, "A mirror overran the room");
+    // A mirror that does not fit leaves its room to a smaller one after it.
+    const std::array mixed{hd, small};
+    room.free = 2 * low + 16 * 640 * 360 + mirror - 1;
+    each = shares(mixed, room);
+    require(!each[0].mirror && each[1].mirror == detail::mirrorBytes(640, 360, 1, true), "A mirror that does not fit took the room of the next");
+
+    // An upscaled view has no use for a finer history, but keeps its mirror.
+    room.free.reset();
+    each = view::charge(two, room);
+    each[0].bare = true;
+    view::divide(two, each, room);
+    require(!each[0].history && each[1].history == low && each[0].mirror == mirror, "A bare view was given a history");
+    // Without the request there is none at all.
+    room.finer = false;
+    each = shares(two, room);
+    require(!each[0].history && !each[1].history && each[0].mirror, "A history that nobody asked for");
+    room.reflections = false;
+    require(!shares(two, room)[0].mirror, "A mirror without reflections");
+
+    // A device that rounds up needs the rounded room.
+    room = {.finer = true, .history = TemporalHistory::output, .limit = buffer, .unit = 64 * KiB, .free = 2 * low};
+    require(!shares(std::span(&hd, 1), room)[0].history, "The rounding of a buffer was not charged");
+    room.free = temporal::pairBytes(low, 64 * KiB);
+    require(shares(std::span(&hd, 1), room)[0].history == low, "The exact rounded room does not hold a history");
+}
+
+// The pictures alone can be too much. The driver's own sizes reach the limit first where they are larger.
+void limit() {
+    require(shares({}, {}).empty(), "An empty group has shares");
+    const std::array last{RenderTarget{20132659, 1}}, over{RenderTarget{20132660, 1}};
+    require(!refused(last, {}) && refused(over, {}), "The limit is not at its last pixel");
+    constexpr RenderTarget hd{1920, 1080};
+    const std::vector<RenderTarget> set{hd, hd, hd, {1280, 720}};
+    require(!refused(set, {.samples = 4}) && refused(set, {.samples = 4, .reflections = true}) && !refused(set, {.reflections = true}),
+            "Reflections did not count");
+    const std::vector<RenderTarget> many(58, {320, 180});
+    require(!refused(many, {.samples = 4}) && refused(many, {.samples = 4}, Steps()), "The sizes of the driver were not asked");
+    struct Never final : view::Sizes {
+        std::uint64_t of(const rhi::ImageDesc&) const override { return UINT64_MAX; } // How a driver says that it cannot make one.
+        std::uint64_t of(const rhi::BufferDesc&) const override { return UINT64_MAX; }
+    };
+    require(refused(std::span(&hd, 1), {}, Never()), "An impossible image fits");
+}
+
+// One image for the mirrored view and the front surfaces.
+void joined() {
+    constexpr RenderTarget hd{1920, 1080};
+    view::Room room{.reflections = true, .mirrors = true, .joined = 8192};
+    const auto growth = (std::uint64_t(1920) * (1080 + 810) - std::uint64_t(1440) * 810) * 20;
+    const auto mirror = detail::mirrorBytes(1920, 1080, 1);
+    const std::array two{hd, hd};
+    room.free = 2 * mirror + growth;
+    auto each = shares(two, room);
+    require(each[0].joined == growth && !each[1].joined && each[1].mirror == mirror, "A joined image came before the mirror of another view");
+    --*room.free;
+    require(!shares(two, room)[0].joined, "A joined image overran the room");
+    room.free.reset(), room.joined = 1889;
+    require(!shares(two, room)[0].joined, "A joined image is longer than the device allows");
+    room.joined = 1890;
+    require(shares(two, room)[0].joined == growth, "The longest side does not hold a joined image");
+    room.joined = 0;
+    require(!shares(two, room)[0].joined && !view::windowMirror({1920, 1080}, room).joined, "An adapter without joined images got one");
+    // An odd mirror leaves a row free, so that both keep their groups of two by two.
+    room.joined = 8192;
+    const auto odd = detail::mirrorExtent(640, 361);
+    require(odd.y == 271 && view::windowMirror({640, 361}, room).joined == (std::uint64_t(640) * (361 + 272) - std::uint64_t(odd.x) * odd.y) * 20,
+            "The front surfaces start on an odd row");
+    // Together they keep to the limit of one mirror.
+    room.samples = 4;
+    require(view::windowMirror({1920, 1080}, room).mirror && !view::windowMirror({1920, 1080}, room).joined, "A joined image is larger than a mirror may be");
+}
+
+void window() {
+    constexpr rhi::Extent hd{1920, 1080}, uhd{3840, 2160};
+    constexpr std::uint64_t low = 8ull * 1920 * 1080;
+    view::Room room{.finer = true, .history = TemporalHistory::automatic, .limit = buffer};
+    require(view::windowHistory(hd, room) == 5 * low && view::windowHistory(uhd, room) == 4 * low, "Another history of the window");
+    room.free = 2 * low;
+    require(view::windowHistory(hd, room) == low, "The window does not see the room of the card");
+    room.unit = 64 * KiB;
+    require(!view::windowHistory(hd, room), "The history of the window is not rounded");
+    room.free.reset(), room.finer = false;
+    require(!view::windowHistory(hd, room), "The window keeps a history that nobody asked for");
+    room = {.reflections = true, .mirrors = true, .blends = true, .free = detail::mirrorBytes(1920, 1080, 1, true)};
+    require(view::windowMirror(hd, room).mirror == *room.free, "The exact room does not hold the mirror of the window");
+    --*room.free;
+    require(!view::windowMirror(hd, room).mirror, "The mirror of the window overran the room");
+    room.free.reset();
+    require(!view::windowMirror(uhd, room).mirror, "A mirror above its limit");
+}
+
+// A view with real parts on the stand-in. Every image of the new set is refused in turn.
+struct Views {
+    using Gpu = test::Recorded;
+    using Trace = passes::reflection::TracePass<Gpu>;
+    struct Set {
+        rhi::Extent size;
+        std::vector<Gpu::Image> images, mirror;
+        Trace::View trace;
+    };
+    Gpu gpu;
+    Trace reflect;
+    std::unique_ptr<Set> now;
+    rhi::Extent wanted;
+    std::string steps;
+    bool quiet = false; // Refuses without an exception.
+
+    Views() { reflect.create(gpu, {.blends = true}); }
+    std::unique_ptr<Set> make() {
+        steps += "make ";
+        if (quiet)
+            return {};
+        auto next = std::make_unique<Set>();
+        next->size = wanted;
+        for (const auto& image : view::pictures(wanted, 1))
+            next->images.push_back(gpu.image(image));
+        next->trace = reflect.view(gpu, wanted);
+        const auto own = detail::mirrorExtent(wanted.width, wanted.height);
+        for (const auto& image : view::mirrored({own.x, own.y}, 1))
+            next->mirror.push_back(gpu.image(image));
+        reflect.addMirror(gpu, next->trace, {own.x, own.y});
+        return next;
+    }
+    bool to(rhi::Extent size) {
+        steps.clear(), wanted = size;
+        return view::replace([&] { return make(); }, [&] { steps += "settle "; }, [&] { steps += "forget "; },
+                             [&](std::unique_ptr<Set> next) { steps += "take", now = std::move(next); });
+    }
+};
+void refusals() {
+    Views views;
+    require(views.to({640, 360}) && views.steps == "make settle forget take", "Another order: " + views.steps);
+    const auto* old = views.now.get();
+    const auto alive = views.gpu.alive();
+    // Each part of the new set in turn, until the count is longer than the set.
+    const auto parts = [&](int& refuse) {
+        unsigned count = 0;
+        for (int part = 1;; ++part) {
+            refuse = part;
+            try {
+                (void)views.to({800, 600});
+            } catch (const std::exception&) {
+                ++count;
+                require(views.now.get() == old && old->size.width == 640 && old->images.size() == Picture::count && old->mirror.size() == view::Reflected::count,
+                        "A refused part changed the set in use");
+                require(views.gpu.alive() == alive && views.steps == "make ", "A refused set left something behind or went on: " + views.steps);
+                continue;
+            }
+            refuse = 0;
+            return count;
+        }
+    };
+    // The pictures, what the trace makes and the mirrored camera: none of them was left out.
+    const auto images = parts(views.gpu.refuseImage);
+    require(images == Picture::count + 3 + view::Reflected::count + 4, std::to_string(images) + " images can be refused");
+    require(views.now->size.width == 800, "The accepted set is not in use");
+    require(views.to({640, 360}), "The way back was refused");
+    old = views.now.get();
+    const auto buffers = parts(views.gpu.refuse);
+    require(buffers == 2, std::to_string(buffers) + " buffers can be refused");
+    require(views.now->size.width == 800, "The accepted set is not in use");
+    views.quiet = true;
+    require(!views.to({64, 64}) && views.steps == "make " && views.now->size.width == 800, "A quiet refusal changed the set in use");
+}
+} // namespace
+
+int main() {
+    try {
+        list();
+        bytes();
+        order();
+        limit();
+        joined();
+        window();
+        refusals();
+        std::cout << "Images of a view passed\n";
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

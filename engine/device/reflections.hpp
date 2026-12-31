@@ -183,8 +183,9 @@ inline std::uint64_t mirrorBytes(unsigned w, unsigned h, unsigned samples, bool 
                                                   reflectionTiles(size.x, size.y) - 12 : 0;
     return pixels * (samples * 20 + (temporal ? 16 : 0)) + mips;
 }
+inline constexpr std::uint64_t mirrorLimit = 128ull << 20; // Of one view.
 inline bool canMirror(unsigned w, unsigned h, unsigned samples, bool temporal = false) {
-    return w && h && mirrorBytes(w, h, samples, temporal) <= 128ull * 1024 * 1024;
+    return w && h && mirrorBytes(w, h, samples, temporal) <= mirrorLimit;
 }
 
 // The previous frame of one view: where its camera was and how it stored colour. The history it

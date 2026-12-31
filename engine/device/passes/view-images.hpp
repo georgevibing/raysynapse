@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "../rhi/effects.hpp"
+#include "temporal.hpp"
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+// The images of one view, how the views of a group share the memory beside them, and what happens when they change. An
+// adapter makes an image from its description and keeps the heaps, views and framebuffers that its API wants for it.
+namespace engine::gpu::passes::view {
+
+// A view has these. Draws of the scene fill `light` and `motion` together, the resolve turns the two pictures of `history`,
+// and `shown` is what a render target gives to the HUD and to monitors. The window shows an image of its own.
+struct Picture {
+    enum Name : unsigned { light, motion, history, shown = history + 2, depth, count };
+};
+[[nodiscard]] std::array<rhi::ImageDesc, Picture::count> pictures(rhi::Extent, unsigned samples);
+// Of a mirrored camera, in the order of the names above.
+struct Reflected {
+    enum Name : unsigned { light, motion, depth, count };
+};
+[[nodiscard]] std::array<rhi::ImageDesc, Reflected::count> mirrored(rhi::Extent, unsigned samples);
+
+// Where the front surfaces start in an image that they share with a mirrored view of this size. An even row, so that
+// derivatives keep their groups of two by two.
+[[nodiscard]] constexpr unsigned frontRow(rhi::Extent mirror) { return mirror.height + (mirror.height & 1); }
+
+// How much memory an image or a buffer takes. The sum of its texels, for an adapter that does not ask its driver.
+class Sizes {
+  public:
+    virtual ~Sizes() = default;
+    [[nodiscard]] virtual std::uint64_t of(const rhi::ImageDesc&) const;
+    [[nodiscard]] virtual std::uint64_t of(const rhi::BufferDesc&) const;
+};
+
+// What the views ask for and what the adapter says about its memory.
+struct Room {
+    unsigned samples = 1;
+    bool reflections = false; // Each view traces them.
+    bool mirrors = false;     // And can hold a mirrored camera.
+    bool blends = false;      // Which has a history of its own.
+    bool finer = false;       // Views can keep a finer history beside their pictures.
+    TemporalHistory history{};
+    std::uint64_t limit = 0;           // The largest buffer that a program reads.
+    std::uint64_t unit = 1;            // The device rounds each buffer up to this many bytes.
+    std::optional<std::uint64_t> free; // Of the card, where the driver tells. The pictures are not in it any more.
+    unsigned joined = 0; // The longest side of an image that a mirrored camera shares with the front surfaces. Zero where they never do.
+};
+
+// What one view of a group gets.
+struct Share {
+    std::uint64_t pictures = 0; // The images that it holds in any case, with those of its reflections.
+    std::uint64_t history = 0;  // Of one of the two buffers of its finer history, or zero for the stock resolve.
+    std::uint64_t mirror = 0;   // The mirrored camera, or zero without one.
+    std::uint64_t joined = 0;   // On top of that where it shares its images with the front surfaces.
+    bool bare = false;          // An upscaler draws it. It has no use for a finer history.
+};
+
+// Throws std::length_error when the pictures alone need more than the budget. Nothing is made before that.
+[[nodiscard]] std::vector<Share> charge(std::span<const RenderTarget>, const Room&, const Sizes& = {});
+// Divides what is left: the small histories, then finer ones, then mirrors, then what joins a mirror to the front surfaces.
+// Each round serves the views in order, so an earlier view never loses to a later one.
+void divide(std::span<const RenderTarget>, std::span<Share>, const Room&, const Sizes& = {});
+
+// The window does not share. These are its finer history and its mirrored camera.
+[[nodiscard]] std::uint64_t windowHistory(rhi::Extent, const Room&);
+[[nodiscard]] Share windowMirror(rhi::Extent, const Room&, const Sizes& = {});
+
+// The one order for another size, sample count or view profile, and for another set of render targets. `make` returns the
+// full new set. It throws or returns nothing when the device refuses a part, and the views go on with what they have. After
+// `settle` no frame in flight reads the old set, and after `forget` no pass does. `take` puts the new one in its place, and
+// that starts without a past.
+template<class Make, class Settle, class Forget, class Take>
+bool replace(Make&& make, Settle&& settle, Forget&& forget, Take&& take) {
+    auto next = make();
+    if (!next)
+        return false;
+    settle();
+    forget();
+    take(std::move(next));
+    return true;
+}
+
+} // namespace engine::gpu::passes::view
