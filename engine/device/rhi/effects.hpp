@@ -82,6 +82,16 @@ struct Slot {
         found += slot.resource();
     return found;
 }
+// How many places a table takes in a heap of image descriptors. Buffers and constants are bound by their address.
+[[nodiscard]] constexpr unsigned places(std::span<const Slot> slots) {
+    unsigned found = 0;
+    for (const auto& slot : slots)
+        found += slot.access == BindingAccess::sample || slot.access == BindingAccess::store;
+    return found;
+}
+// Of the heap for the tables of all shared effects on Direct3D 12, which cannot grow while frames read it. 32 bytes each.
+// Every effect at once in every view takes four fifths of it at most, see tables-tests.cpp.
+inline constexpr unsigned heapPlaces = 1 << 17;
 // Where a program is that a browser compiles in the background. The largest of several is that of all of them.
 enum class Compiled : std::uint8_t { ready, coming, refused };
 struct KernelDesc {

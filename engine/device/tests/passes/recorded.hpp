@@ -756,6 +756,7 @@ struct Recorded {
     Tables tables(const rhi::TableBudget& budget) {
         if (full)
             throw std::length_error("No room for tables");
+        places += std::uint64_t(budget.tables) * rhi::places(budget.slots);
         return {std::vector<Tables::Table>(budget.tables), rhi::resources(budget.slots), budget.constantBytes};
     }
     void fill(Tables& tables, unsigned index, const Kernel& kernel, std::span<const Source> sources) {
@@ -829,6 +830,7 @@ struct Recorded {
     int fills = 0, waits = 0, kernels = 0, requests = 0;
     int refuse = 0; // The first, second or a later buffer from now on finds no memory.
     bool full = false; // There is no room for tables.
+    std::uint64_t places = 0; // Of image descriptors in all tables that were made.
 
   private:
     void turn() {

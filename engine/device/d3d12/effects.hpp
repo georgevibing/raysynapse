@@ -23,7 +23,7 @@ namespace engine::gpu::d3d12 {
 // Effects that are written once, on Direct3D 12. All of them share one descriptor heap. Constants are root constants,
 // and kernels with the same shape share a root signature.
 class EffectContext {
-    static constexpr UINT CAPACITY = 1 << 16; // The clouds of one view take up to 3100.
+    static constexpr UINT CAPACITY = rhi::heapPlaces;
     static constexpr auto MARKS = DXGI_FORMAT_D24_UNORM_S8_UINT;
     static constexpr auto READABLE =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -673,8 +673,9 @@ class EffectContext {
     [[nodiscard]] static constexpr unsigned texelBytes(rhi::Format format, unsigned) { return rhi::texelBytes(format); }
     [[nodiscard]] Tables tables(const rhi::TableBudget& budget) {
         Tables made;
+        made.width = rhi::places(budget.slots);
         for (const auto& slot : budget.slots)
-            made.width += viewed(slot.access), made.roots += addressed(slot);
+            made.roots += addressed(slot);
         made.words = budget.constantBytes / 4;
         made.constants.resize(std::size_t(budget.tables) * made.words);
         made.addresses.resize(std::size_t(budget.tables) * made.roots);

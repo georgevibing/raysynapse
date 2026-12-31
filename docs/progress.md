@@ -41,7 +41,8 @@ The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) r
 
 - **Clouds on Vulkan.** Tiles that the same program writes in turns no longer wait for each other, as on Direct3D 12.
 - **Images of the clouds.** A replaced image lives one frame longer on Vulkan and until the next frame in a browser. The peak of memory while a size changes is a little higher.
-- **Descriptors on Direct3D 12.** The heap of the shared effects takes 2 MB. The clouds had a heap for each frame in flight and wrote it again for every pass.
+- **Descriptors on Direct3D 12.** The heap of the shared effects takes 4 MB. Every effect at once in the window and 16 render targets fills 56% of it, and a [test](../engine/device/tests/passes/tables-tests.cpp) keeps a fifth free. The clouds had a heap for each frame in flight and wrote it again for every pass.
+- **Profiler on Direct3D 12.** "Open sky" now ends before the clouds. What they need from the light follows as "Light of the open sky", as in a browser. Add both to compare with an earlier measurement of "Open sky".
 - **Reflecting surfaces on Direct3D 12.** Their depth is written before the others shade. Glass whose shader has no depth program draws after the other surfaces of the capture, as in a browser.
 - **Mirrors in a browser.** A view keeps its first depth when a mirror is the only thing that reflects. It drew that depth twice before.
 - **Focus blur on Direct3D 12.** A view whose history changes no longer waits for the frames before it.
