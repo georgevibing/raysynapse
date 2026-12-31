@@ -436,17 +436,17 @@ struct Recipe {
     unsigned mask;
     bool countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth;
     unsigned parts;
-    bool bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, through, transparent, bothSides;
+    bool bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, through, behind, transparent, bothSides;
     Recipe(const Program& of, bool transparent, bool bothSides)
         : layout(of.layout), vertex(of.vertex), fragment(of.fragment), colors(of.colors.begin(), of.colors.end()), vs(of.vs),
           ps(of.ps), fullscreen(of.fullscreen), bias(of.bias), invalidateMotion(of.invalidateMotion), samples(of.samples),
           reversed(of.reversed), mask(of.mask), countLayers(of.countLayers), emitterPass(of.emitterPass), thin(of.thin),
           splitCoverage(of.splitCoverage), depthFirst(of.depthFirst), afterDepth(of.afterDepth), parts(of.parts),
           bakedLight(of.bakedLight), marks(of.marks), collects(of.collects), upscaleBlend(of.upscaleBlend), layer(of.layer), strip(of.strip),
-          most(of.most), light(of.light), stack(of.stack), through(of.through), transparent(transparent), bothSides(bothSides) {}
+          most(of.most), light(of.light), stack(of.stack), through(of.through), behind(of.behind), transparent(transparent), bothSides(bothSides) {}
     [[nodiscard]] Program program(unsigned with) const {
         return {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidateMotion, samples, reversed, mask,
-                countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, through};
+                countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects, upscaleBlend, layer, strip, most, light, stack, through, behind};
     }
     // Whether it shades surfaces for the camera. The reflection pass records them for itself.
     [[nodiscard]] bool camera() const {
