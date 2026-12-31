@@ -167,7 +167,7 @@ struct ScreenDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;
     std::span<const Slot> slots;
-    Format target;
+    Format target; // None in a browser, for a program whose first colour nobody needs. The second target then is its only one.
     Blend blend = Blend::none;
     unsigned constantBytes = 0; // As those of a kernel, and the two below.
     Edge edge = Edge::clamp;
@@ -178,6 +178,7 @@ struct ScreenDesc {
     unsigned samples = 1; // Of a target that an adapter lends.
     // For a program that leaves texels out: zeros fill the whole level of its own target first, beyond the area as well.
     bool clears = false;
+    bool keeps = false; // Likewise for such a program without a blend: a lent target keeps its texels there.
     bool corners = false; // The first stage reads the table as well, to find the corners of small things.
 };
 struct Area {

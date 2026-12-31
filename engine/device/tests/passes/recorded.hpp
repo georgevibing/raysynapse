@@ -178,6 +178,7 @@ struct Recorded {
         bool over = false;                      // Likewise.
         unsigned samples = 1;                   // Likewise.
         bool clears = false;                    // Likewise.
+        bool keeps = false;                     // Likewise.
         bool corners = false;                   // Likewise.
         bool later = false, needed = false;
         std::optional<rhi::CoverDesc> cover{}; // Of one that draws in a scene. Its slots and the samples of that are above.
@@ -571,7 +572,7 @@ struct Recorded {
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
             world.require(!drawing(), "A draw with a target of its own while another is open");
-            world.require(target.id < 0 || !kernel.over, "A draw blends over content that it replaces");
+            world.require(target.id < 0 || !(kernel.over || kernel.keeps), "A draw blends over content that it replaces");
             draws(kernel, tables, index, target, area).cleared = kernel.clears;
             replace(target, {area.left + area.width, area.top + area.height});
         }
@@ -639,8 +640,8 @@ struct Recorded {
         }
         [[nodiscard]] bool drawing() const { return marking || canvas; }
         Work& draws(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
-            world.require(kernel.target != rhi::Format::none && kernel.target == target.format && kernel.second == target.beside,
-                          "A program draws into another format");
+            world.require((kernel.target != rhi::Format::none || kernel.second != rhi::Format::none) && kernel.target == target.format &&
+                              kernel.second == target.beside, "A program draws into another format");
             world.require(kernel.samples == target.samples, "A program draws into another number of samples");
             world.require(area.width && area.height, "An empty draw");
             const auto opened = std::exchange(canvas, std::nullopt);
@@ -669,7 +670,7 @@ struct Recorded {
                 const auto loan = loans.find(target.second);
                 world.require(loan != loans.end() && loan->second.written, "A draw needs its second target for itself");
             }
-            if (target.id < 0)
+            if (target.id <= 0) // Lent, or none.
                 return;
             world.require(world.items.at(target.id).samples == 1, "Only the scene draws several samples of an effect's own image");
             replace(target.id, size, 1, target.level);
@@ -776,7 +777,8 @@ struct Recorded {
     rhi::Compiled state(const Kernel& kernel) const { return kernel.later ? world->later.at(kernel.file) : rhi::Compiled::ready; }
     std::string fault(const Kernel& kernel) const { return state(kernel) == rhi::Compiled::refused ? "The driver refused " + kernel.file : std::string(); }
     Kernel screen(const rhi::ScreenDesc& desc) {
-        world->require(desc.target != rhi::Format::none && desc.target != rhi::Format::depthStencil, "A program draws into a colour");
+        const auto shown = desc.target == rhi::Format::none ? desc.second : desc.target;
+        world->require(shown != rhi::Format::none && desc.target != rhi::Format::depthStencil, "A program draws into a colour");
         world->require(desc.blend != rhi::Blend::add && desc.blend != rhi::Blend::fade, "A program blends as only draws in the scene do");
         for (const auto& slot : desc.slots)
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
@@ -784,10 +786,11 @@ struct Recorded {
                             .constantBytes = desc.constantBytes, .later = desc.later});
         made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
-        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners;
+        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners, made.keeps = desc.keeps;
         world->require(desc.samples == 1 || made.over, "Only a target that an adapter lends has several samples");
-        world->require(!made.clears || !made.over, "Zeros would replace the content that a program blends over");
-        world->require(made.second == rhi::Format::none || !made.over, "A program with two targets does not blend");
+        world->require(!made.clears || !(made.over || made.keeps), "Zeros would replace the content that a program blends over");
+        world->require(!(made.keeps && made.over), "A blend keeps what is there by itself");
+        world->require(made.second == rhi::Format::none || !(made.over || made.keeps), "A program with two targets replaces both");
         return made;
     }
     Image image(const rhi::ImageDesc& desc) {

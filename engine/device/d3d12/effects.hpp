@@ -561,6 +561,8 @@ class EffectContext {
     }
     [[nodiscard]] static std::string fault(const Kernel& kernel) { return state(kernel) == rhi::Compiled::refused ? kernel.apart->fault : ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
+        if (desc.target == rhi::Format::none)
+            throw std::invalid_argument("A Direct3D 12 program draws into its first target");
         auto made = layout(desc);
         const Shader vs(directory / (std::string(desc.vertex) + ".dxil")), ps(directory / (std::string(desc.pixel) + ".dxil"));
         auto drawn = graphics(made.root.Get(), vs, ps.code(), true, true);

@@ -382,11 +382,12 @@ class EffectContext {
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
         auto [made, shape] = layout(desc, desc.corners ? BOTH : FRAGMENT);
         const bool two = desc.second != gpu::rhi::Format::none;
-        const std::array formats{native(desc.target), two ? native(desc.second) : wgpu::TextureFormat::Undefined};
+        const std::array formats{desc.target == gpu::rhi::Format::none ? wgpu::TextureFormat::Undefined : native(desc.target),
+                                 two ? native(desc.second) : wgpu::TextureFormat::Undefined};
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
         Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
         program.layer = desc.blend == gpu::rhi::Blend::layer;
-        program.samples = desc.samples; // A pass clears all of what it replaces, so `clears` needs nothing here.
+        program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
         made.drawn = screens(program, desc.blend != gpu::rhi::Blend::none, desc.later);
         made.later = desc.later;
         return std::move(made);

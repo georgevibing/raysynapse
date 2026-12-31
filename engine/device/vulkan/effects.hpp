@@ -519,8 +519,10 @@ class EffectContext {
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         const bool two = desc.second != rhi::Format::none;
         const auto samples = VkSampleCountFlagBits(desc.samples);
+        if (desc.target == rhi::Format::none)
+            throw std::invalid_argument("A Vulkan program draws into its first target");
         made.clears = desc.clears;
-        made.program = graphics(context, {.pass = pass(native(desc.target), over, two ? native(desc.second) : VK_FORMAT_UNDEFINED, samples),
+        made.program = graphics(context, {.pass = pass(native(desc.target), over || desc.keeps, two ? native(desc.second) : VK_FORMAT_UNDEFINED, samples),
                                           .layout = made.layout,
                                           .vs = vs,
                                           .ps = ps,
