@@ -74,6 +74,12 @@ Mapping::Mapping(const Effects& request, unsigned slot, bool high, bool drops, b
       defocused(focus::select(detail::defocuses(request), layers) == FocusTechnique::layered),
       sharpen(detail::sharpens(request.finish)) {}
 
+bool Mapping::plain() const {
+    const auto& f = effects.finish;
+    return !linear(true) && detail::finishEnabled(f) && f.debug == 0 && f.layer == PictureLayer::finished &&
+           f.bloom == 0 && f.sharpen == 0 && f.defocus == 0 && f.shutter == 0;
+}
+
 detail::OutputFrame Mapping::frame(detail::Constants& camera, float pre, float historyScale,
                                    bool cut, unsigned stateSlot, rhi::Extent view, float headroom,
                                    float scale, std::uint64_t number, bool depthInAlpha) const {

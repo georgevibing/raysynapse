@@ -181,6 +181,9 @@ struct Mapping {
     [[nodiscard]] bool linear(bool available, bool revisit = false) const {
         return available && (revisit || rain || automatic || hdr || pyramid || defocused || sharpen);
     }
+    // The finish only changes each pixel of the resolved picture by itself, at the gain that the game set, and shows it on
+    // an ordinary display. Another program can then do the same work.
+    [[nodiscard]] bool plain() const;
 
     // The state slot is relative to the bound buffer (zero with a per-view slice).
     [[nodiscard]] detail::OutputFrame frame(detail::Constants& camera, float pre, float historyScale,

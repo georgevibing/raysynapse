@@ -437,6 +437,31 @@ void mapping() {
             "Existing exposure dispatch footprint changed");
 }
 
+// Another program can stand in for the display program only while the finish is a curve for each pixel.
+void plainFinish() {
+    const auto plain = [](auto&& change, unsigned slot = 0, bool high = false, bool drops = false) {
+        Effects request;
+        request.finish.filmic = true;
+        change(request);
+        return po::Mapping(request, slot, high, drops, true).plain();
+    };
+    const auto nothing = [](Effects&) {};
+    require(plain(nothing) && plain(nothing, 1, true), "A curve alone is plain, on a window and on a target");
+    require(plain([](Effects& e) { e.finish = {.temperature = .2f}; }) && plain([](Effects& e) { e.finish = {.contrast = 1.2f}; }) &&
+                plain([](Effects& e) { e.finish = {.saturation = .5f}; }), "Each colour setting is plain");
+    require(!plain([](Effects& e) { e.finish = {}; }), "A finish that does nothing has no curve");
+    require(!plain(nothing, 0, true) && !plain(nothing, 0, false, true), "HDR and drops on the lens need the display program");
+    const auto refused = [&](const char* what, auto&& change) { require(!plain(change), what); };
+    refused("The graphics card sets the gain", [](Effects& e) { e.exposure.mode = ExposureMode::automatic; });
+    refused("Bloom of the resolve reads neighbours", [](Effects& e) { e.finish.bloom = .1f; });
+    refused("The bloom pyramid reads neighbours", [](Effects& e) { e.finish.bloom = .1f, e.finish.bloomFilter = BloomFilter::pyramid; });
+    refused("Sharpening reads neighbours", [](Effects& e) { e.finish.sharpen = .1f; });
+    refused("Focus reads neighbours", [](Effects& e) { e.finish.defocus = 1; });
+    refused("A shutter reads neighbours", [](Effects& e) { e.finish.shutter = .5f; });
+    refused("An inspection has codes of its own", [](Effects& e) { e.finish.debug = Finish::layers; });
+    refused("A layer has codes of its own", [](Effects& e) { e.finish.layer = PictureLayer::normals; });
+}
+
 void extensions() {
     detail::Constants frame{};
     frame.reserved[2] = glm::vec4(77);
@@ -628,6 +653,7 @@ int main() try {
         displayState();
     bloomSchedule();
     mapping();
+    plainFinish();
     extensions();
     finishing();
     composition();

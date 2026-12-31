@@ -2800,15 +2800,12 @@ struct Pipeline::Impl {
             if (fsr && states.upscaleCameras->waiting()) return false;
         }
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
-        const auto& tone = effects.finish;
         const bool revisit = mapping.acceptsTiles(viewWidth, viewHeight) && packet.recoverEdges && !detailPair.enhanced &&
                              raster->profile.sceneSamples == 1 && packet.temporal.width < viewWidth &&
                              packet.temporal.height < viewHeight && !fsr && !spatial && !field &&
-                             !automatic && !defocused && !raining && !pyramid && (offscreen || !hdrActive) &&
+                             finishing.plain() &&
                              !(reflect.ready() && profile.screenReflections && effects.reflections > 0) &&
-                             !effects.openSky.enabled() && effects.measurement == Measurement::none &&
-                             detail::finishEnabled(tone) && tone.debug == 0 && tone.layer == PictureLayer::finished &&
-                             tone.bloom == 0 && tone.sharpen == 0 && tone.defocus == 0 && tone.shutter == 0;
+                             !effects.openSky.enabled() && effects.measurement == Measurement::none;
 #else
         constexpr bool revisit = false;
 #endif
