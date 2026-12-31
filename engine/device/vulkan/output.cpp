@@ -15,25 +15,22 @@ HdrOutput::HdrOutput(Context& ctx, VkExtent2D size) {
     over = framebuffer(device, overlay, size, std::array{color.view});
 }
 
-OutputPass::OutputPass(Context& ctx, EffectContext& shared, const Config& config, const Quality& quality,
-                       VkDescriptorSetLayout inputs, bool temporal)
-    : context(ctx), effects(shared) {
+OutputPass::OutputPass(Context& ctx, EffectContext& shared, const Quality& quality) : context(ctx), effects(shared) {
     const auto d = ctx.device;
     // The meter uses a 16x16 group. Vulkan 1.1 guarantees only 128
     // invocations. Keep the manual display effects available there.
     display.create(effects, po::viewSlots, quality.openSky ? "open-sky-output-ps" : "output-ps", quality.bloomPyramid,
                    ctx.properties.limits.maxComputeWorkGroupInvocations >= 256);
-    if (quality.focusBlur) {
+    if (quality.focusBlur)
         focus.create(effects, po::viewSlots);
-        layered = overlayPass(d, hdr);
-    }
+    layered = overlayPass(d, hdr);
     const auto shows = [&](VkImageLayout layout) {
         return colorPass(d, VK_FORMAT_UNDEFINED, layout, output, false, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
                          {.reused = true});
     };
     window = shows(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), target = shows(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     linear = colorPass(d, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, hdr, true, VK_SAMPLE_COUNT_1_BIT,
-                       false, false, false, false, {.reused = quality.lobes && quality.screenReflections});
+                       false, false, false, false, {.reused = true});
     constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     exposure = descriptorLayout(d, {{0, storage, VK_SHADER_STAGE_FRAGMENT_BIT}});
     pool = descriptorPool(d, po::viewSlots, {{storage, po::viewSlots}});
@@ -42,20 +39,6 @@ OutputPass::OutputPass(Context& ctx, EffectContext& shared, const Config& config
         exposures[i] = allocate(d, pool, exposure);
         bindBuffer(d, exposures[i], 0, {state.buffer, state.offset, state.bytes});
     }
-    layout = pipelineLayout(d, {inputs, exposure});
-    const std::string prefix = std::string(quality.openSky && temporal ? "open-sky-"
-                                           : quality.atmosphere        ? "atmosphere-"
-                                                                       : "physical-") +
-                               (temporal ? "temporal-linear-" : "linear-");
-    program = graphics(ctx, {.pass = linear,
-                             .layout = layout,
-                             .vs = shader(d, config.shaderDirectory / "resolve-vs.spv"),
-                             .ps = shader(d, config.shaderDirectory /
-                                                 (prefix + (quality.sceneSamples == 4 ? "resolve4-ps.spv" : "resolve-ps.spv"))),
-                             .mesh = false,
-                             .twoSided = true,
-                             .depth = false,
-                             .dual = true});
 }
 
 float OutputPass::begin(unsigned slot, float hostGain, bool cut, const Effects& settings) {
@@ -101,19 +84,9 @@ VkFramebuffer OutputPass::foreground(unsigned slot, VkRenderPass pass) {
     return frame;
 }
 
-VkDescriptorSet OutputPass::beginLinear(VkCommandBuffer cmd, unsigned slot, unsigned write) {
+void OutputPass::open(VkCommandBuffer cmd, unsigned slot) {
     EffectContext::Recorder recorder(cmd);
     display.open(recorder, slot);
-    beginPass(cmd, linear, views.at(slot)->histories[write], picture(slot).extent, {}, true, -1.f);
-    return exposures[slot];
-}
-
-void OutputPass::resolve(VkCommandBuffer cmd, unsigned slot, unsigned write, VkDescriptorSet source) {
-    const std::array sets{source, beginLinear(cmd, slot, write)};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets.data(), 0, nullptr);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
-    vkCmdEndRenderPass(cmd);
 }
 
 void OutputPass::defocus(VkCommandBuffer cmd, unsigned slot, unsigned write, const Finish& lens, const Image& feedback) {
@@ -121,7 +94,7 @@ void OutputPass::defocus(VkCommandBuffer cmd, unsigned slot, unsigned write, con
     EffectContext::Recorder recorder(cmd);
     focus.record(effects, recorder, slot, write,
                  detail::focusFrame(sharp.extent.width, sharp.extent.height, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
-                 {effects.source(sharp)}, {effects.source(feedback)}, {layered, foreground(slot, layered)});
+                 {effects.source(sharp)}, {effects.source(feedback)}, over(slot));
 }
 
 void OutputPass::map(VkCommandBuffer cmd, unsigned slot, const HdrOutput* high) {

@@ -298,7 +298,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced*2 GetDesc*6 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*9 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*9 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*6 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*14 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -308,7 +308,7 @@
     "Pipeline::Impl::targetTables": "CreateShaderResourceView",
     "Pipeline::Impl::windowImages": "GetDesc GetResourceAllocationInfo",
     "Pipeline::loseDevice": "RemoveDevice",
-    "Pipeline::prepareUpscale": "CreateShaderResourceView*3 Reset*4",
+    "Pipeline::prepareUpscale": "Reset",
     "StudioTimestamps::create": "CreateQueryHeap",
     "StudioTimestamps::mark": "EndQuery*2 ResolveQueryData"
   },
@@ -549,9 +549,6 @@
   "engine/device/vulkan/outline.cpp": {
     "OutlineMarks::bind": "vkCmdBindDescriptorSets"
   },
-  "engine/device/vulkan/output.cpp": {
-    "OutputPass::resolve": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass"
-  },
   "engine/device/vulkan/pages.cpp": {
     "Pages::State::State": "ref.vkCreateImageView*2 vkUpdateDescriptorSets",
     "Pages::Worker::Slot": "ref.vkDestroyCommandPool",
@@ -688,8 +685,7 @@
     "TerrainLayers::TerrainLayers": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/thin.cpp": {
-    "ThinForeground::prepare": "vkUpdateDescriptorSets",
-    "ThinPass::composite": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw"
+    "ThinForeground::prepare": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/thin.hpp": {
     "ThinGeometry::draw": "vkCmdBindIndexBuffer*2"
@@ -697,8 +693,8 @@
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
-    "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*6 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*11 vkCmdNextSubpass*6 vkCmdPipelineBarrier*5",
+    "TransportPasses::present": "vkCmdEndRenderPass*2",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*8 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -967,7 +963,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw*2 End*7 Finish GetHeight GetSampleCount GetSize*4 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
+    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*4 GetWidth OnSubmittedWorkDone SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::resolveSampler": "CreateSampler",

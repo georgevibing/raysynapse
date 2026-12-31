@@ -85,8 +85,7 @@ struct HudPass::State {
     std::vector<VkImageView> views;
     std::vector<Batch> batches;
 
-    State(Context& context, const std::filesystem::path& directory, VkRenderPass pass, bool dual,
-          uint32_t subpass) {
+    State(Context& context, const std::filesystem::path& directory, VkRenderPass pass) {
         const auto device = context.device;
         const auto vs = shader(device, directory / "hud-vs.spv");
         const auto ps = shader(device, directory / "hud-ps.spv");
@@ -105,9 +104,7 @@ struct HudPass::State {
                                     .twoSided = true,
                                     .depth = false,
                                     .blended = true,
-                                    .premultiplied = true,
-                                    .dual = dual,
-                                    .subpass = subpass});
+                                    .premultiplied = true});
         clamp = sampler(device, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
         frame = Buffer(context, sizeof(HudFrame), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     }
@@ -205,9 +202,8 @@ struct HudPass::State {
 };
 
 HudPass::HudPass(Context& device, const std::filesystem::path& directory, const TextureSet& sceneTextures,
-                 VkRenderPass renderPass, bool two, uint32_t index)
-    : context(device), shaders(directory), textures(sceneTextures), pass(renderPass), dual(two),
-      subpass(index) {}
+                 VkRenderPass renderPass)
+    : context(device), shaders(directory), textures(sceneTextures), pass(renderPass) {}
 
 HudPass::~HudPass() = default;
 
@@ -241,7 +237,7 @@ void HudPass::prepare(const Hud& hud, VkExtent2D extent, std::span<const VkImage
     });
 
     if (!state)
-        state = std::make_unique<State>(context, shaders, pass, dual, subpass);
+        state = std::make_unique<State>(context, shaders, pass);
     auto& s = *state;
     const auto bytes = hud.quads().size_bytes();
     if (bytes > s.records.size)

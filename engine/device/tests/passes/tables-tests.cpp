@@ -14,6 +14,7 @@
 #include "../../passes/open-sky.hpp"
 #include "../../passes/outline.hpp"
 #include "../../passes/reflection-trace.hpp"
+#include "../../passes/resolve.hpp"
 #include "../../passes/scatter.hpp"
 #include "../../passes/scene-copy.hpp"
 #include "../../passes/skinning.hpp"
@@ -147,6 +148,12 @@ int main() {
             for (unsigned view = 0; view < cameras; ++view) {
                 auto made = pass.view(gpu, large);
                 pass.addMirror(gpu, made, large);
+            }
+        });
+        count("Resolve", [](auto& gpu) {
+            for (const unsigned samples : {1u, 4u}) { // A pipeline can hold both kinds of camera.
+                passes::resolve::ResolvePass<Recorded> pass;
+                pass.create(gpu, cameras, {.light = "atmosphere-", .samples = samples, .atmosphere = true, .temporal = true}, true, true);
             }
         });
         count("Scene copy", [](auto& gpu) {

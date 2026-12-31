@@ -9,7 +9,7 @@ namespace engine::gpu::vk {
 class HudPass {
   public:
     HudPass(Context&, const std::filesystem::path& shaderDirectory, const TextureSet& sceneTextures,
-            VkRenderPass pass, bool dual = false, uint32_t subpass = 0);
+            VkRenderPass pass);
     ~HudPass();
 
     // After waiting for the previous submission and before recording the next one.
@@ -30,8 +30,6 @@ class HudPass {
     std::filesystem::path shaders;
     const TextureSet& textures;
     VkRenderPass pass;
-    bool dual;
-    uint32_t subpass;
     std::vector<uint8_t> modes;
     std::unique_ptr<State> state;
 };

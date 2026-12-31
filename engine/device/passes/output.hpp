@@ -211,10 +211,6 @@ class Overlays {
             throw std::invalid_argument("Invalid output view slot");
     }
 
-    // On Vulkan, where the resolve and the quads can share a render pass. A picture for the display has one of its own.
-    [[nodiscard]] bool separate(bool foreground, bool linear) const {
-        return outline || debug || last || (linear ? hud : foreground);
-    }
     template<class Marks, class Shapes, class Quads, class Host>
     void record(Marks&& marks, Shapes&& shapes, Quads&& quads, Host&& host) const {
         if (outline)

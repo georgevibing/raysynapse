@@ -19,10 +19,10 @@ struct HdrOutput {
 };
 
 // What Vulkan adds to the display and the focus blur that all three graphics APIs share: render passes with their
-// framebuffers, and the resolve into a linear picture beside the history.
+// framebuffers.
 class OutputPass {
   public:
-    OutputPass(Context&, EffectContext&, const Config&, const Quality&, VkDescriptorSetLayout resolveBindings, bool temporal);
+    OutputPass(Context&, EffectContext&, const Quality&);
     float begin(unsigned slot, float hostGain, bool cut, const Effects&);
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) { return display.latest(effects, slot); }
     void forget(unsigned slot);
@@ -33,12 +33,16 @@ class OutputPass {
     // After `prepare`.
     [[nodiscard]] const Image& picture(unsigned slot) const { return display.picture(slot); }
     [[nodiscard]] bool defocused() const { return blurred; }
-    // Prepare the optional linear foreground target before recording. It
-    // is composited after resolve and before the meter and lens effects.
+    // What lies over the linear picture, before the meter and the lens read it. The first one is for a pass of the caller,
+    // which has to be ready before the frame records.
     [[nodiscard]] VkFramebuffer foreground(unsigned slot, VkRenderPass);
+    [[nodiscard]] EffectContext::Target over(unsigned slot) { return {layered, foreground(slot, layered)}; }
+    // The linear picture beside the history that this frame writes. `open` comes before the resolve that draws into them.
+    void open(VkCommandBuffer, unsigned slot);
+    [[nodiscard]] EffectContext::Target both(unsigned slot, unsigned write) const { return {linear, views.at(slot)->histories[write]}; }
+    [[nodiscard]] EffectContext::Source state(unsigned slot) const { return display.state(effects, slot); }
     [[nodiscard]] VkRenderPass linearPass() const { return linear; }
-    [[nodiscard]] VkDescriptorSet beginLinear(VkCommandBuffer, unsigned slot, unsigned write);
-    void resolve(VkCommandBuffer, unsigned slot, unsigned write, VkDescriptorSet source);
+    [[nodiscard]] VkDescriptorSet linearState(unsigned slot) const { return exposures[slot]; } // For the finish of an upscaler.
     void defocus(VkCommandBuffer, unsigned slot, unsigned write, const Finish&, const Image& feedback);
     void map(VkCommandBuffer, unsigned slot, const HdrOutput*);
     void submitted() { display.submitted(); }
@@ -54,12 +58,10 @@ class OutputPass {
     passes::focus::FocusPass<EffectContext> focus;
     bool blurred = false; // The view that is recorded now.
     Pass window, target, linear;
-    Pass layered; // Lays the blur over the picture.
+    Pass layered;
     SetLayout exposure;
-    Layout layout;
-    Program program; // The resolve.
     Pool pool;
-    std::array<VkDescriptorSet, passes::output::viewSlots> exposures{}; // Of each view, for the resolve.
+    std::array<VkDescriptorSet, passes::output::viewSlots> exposures{}; // Of each view.
     std::array<std::optional<View>, passes::output::viewSlots> views;
 };
 } // namespace engine::gpu::vk

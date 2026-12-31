@@ -383,6 +383,31 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)));
 });
 
+test('ARC-02/07: all three devices resolve the camera with the shared pass', () => {
+  assert.ok(files.has('engine/device/tests/passes/resolve-tests.cpp'));
+  const changed = new Map(files);
+  const expected = [];
+  for (const [file, holder, legacy] of [
+    ['d3d12/transport.cpp', /std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;/, 'const Shader ps(directory / ("thin-" + samples + ".dxil"));'],
+    ['webgpu/transport.cpp', /passes::resolve::ResolvePass<webgpu::EffectContext> post;/, 'const auto pixel = load(four ? "resolve4-ps" : "resolve-ps");'],
+    ['vulkan/transport-passes.cpp', /passes::resolve::ResolvePass<EffectContext> post;/, 'const auto pixel = load(prefix + "temporal-resolve-ps");'],
+  ]) {
+    const path = 'engine/device/' + file;
+    const source = files.get(path);
+    assert.match(source, holder, 'Missing shared pass in ' + file);
+    // A thin foreground goes over the resolved picture, after the scene has drawn it.
+    const resolves = source.search(/\bpost(?:\.|->)record\(/), draws = source.indexOf('drawThin(', resolves), lays = source.search(/\bpost(?:\.|->)foreground\(/);
+    assert.ok(resolves > 0 && draws > resolves && lays > draws, 'The shared pass records nothing in ' + file);
+    changed.set(path, source + '\n' + legacy);
+    expected.push(path);
+  }
+  const refusal = 'resolve the camera and lay its thin foreground';
+  assert.ok(!violations(files).some(reason => reason.includes(refusal)));
+  const problems = violations(changed);
+  for (const path of expected)
+    assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)), path);
+});
+
 test('ARC-02/07: all three devices meter and show the picture with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/display-tests.cpp'));
   const changed = new Map(files);

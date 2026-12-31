@@ -683,11 +683,8 @@ void composition() {
     };
     const po::Overlays window(0, true, true, true, true), target(2, true, true, true, true),
         panel(0, false, false, true, false), host(0, false, false, false, true);
-    require(order(window) == "odhl" && order(target) == "od" && order(panel) == "h" && order(host) == "l" &&
-                host.separate(false, false) &&
-                // The quads share the pass of the resolve, but not that of the display.
-                !panel.separate(false, false) && panel.separate(true, false) && panel.separate(false, true) &&
-                panel.separate(true, true) && !target.last && !po::Overlays(0, false, false, false, false).separate(true, true),
+    require(order(window) == "odhl" && order(target) == "od" && order(panel) == "h" && order(host) == "l" && !target.last &&
+                order(po::Overlays(0, false, false, false, false)).empty(),
             "Wrong window, target or foreground composition");
     rejects([] { (void)po::Overlays(maxTargets + 1, false, false, false, false); });
     unsigned recorded = 0, closed = 0, submitted = 0;

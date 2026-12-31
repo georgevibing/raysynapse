@@ -19,7 +19,7 @@
 static float bloomExposureScale=1.;
 #ifdef LINEAR_OUTPUT
 // This view's exposure state: x EV100, y gain, z metered, w valid. See output.slang.
-[[vk::binding(0,1)]] StructuredBuffer<float4> exposureStates : register(t4);
+[[vk::binding(8,0)]] StructuredBuffer<float4> exposureStates : register(t4);
 #endif
 
 float3 sceneUnits(float3 stored) {

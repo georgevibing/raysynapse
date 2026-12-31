@@ -33,28 +33,21 @@ struct ThinGeometry {
 // A reconstructed scene no longer has the camera's depth or colour in
 // history. Draw the marked strips at output size against the FSR result.
 class ThinForeground {
-    Buffer constants;
     Pool descriptors;
     std::vector<VkCopyDescriptorSet> copies;
-    size_t resolveStart{};
 
   public:
-    VkDescriptorSet scene{}, resolve{};
+    Buffer constants;
+    VkDescriptorSet scene{};
     ThinForeground(Context&, VkDescriptorSetLayout sceneLayout, VkDescriptorSet sceneSet,
-                   std::span<const Slot> sceneSlots, VkDescriptorSetLayout resolveLayout,
-                   std::span<const Slot> resolveSlots);
-    void prepare(VkDevice, const detail::Constants&, VkExtent2D display, bool split, VkDescriptorSet sceneSet,
-                 VkDescriptorSet source, VkImageView result);
+                   std::span<const Slot> sceneSlots);
+    void prepare(VkDevice, const detail::Constants&, VkExtent2D display, bool split, VkDescriptorSet sceneSet);
 };
 
 struct ThinPass {
     std::unique_ptr<ThinForeground> foreground;
-    Pass linearPass;
     MaterialPass sides;
-    Program display, linear;
 
-    void prepare(MaterialShaders&, Graphics scene, VkPipelineLayout resolve, VkRenderPass overlay,
-                 bool reconstructs);
-    void composite(VkCommandBuffer, VkPipelineLayout resolve, VkDescriptorSet source, bool mapped) const;
+    void prepare(MaterialShaders&, Graphics scene);
 };
 } // namespace engine::gpu::vk

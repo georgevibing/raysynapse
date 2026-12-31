@@ -27,6 +27,7 @@
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
+#include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
@@ -340,15 +341,13 @@ struct Pipeline::Impl final : MapScene {
         unsigned samples;
         std::vector<Prepared> deferred; // Owned recipes of an optional inactive profile.
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
-        wgpu::BindGroupLayout postLayout;
-        Prepared post, postLinear, postKept; // The last two feed the output pass. postKept writes the history alone.
+        passes::resolve::ResolvePass<webgpu::EffectContext> post;
         Sides solids, blends, support;
         std::optional<Sides> depth;                // Depth alone of solids without an alpha cutoff.
         std::optional<Sides> holes;                // The same for cut-outs, through their alpha test.
         std::optional<Versions> front;             // Shades them after that.
         std::optional<Versions> lean;              // solids without what a frame does not use.
         std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
-        Prepared composite, compositeLinear;
         struct Surface {
             Sides opaque, blended;
             std::optional<Versions> lean; // opaque without what a frame does not use.
@@ -384,15 +383,12 @@ struct Pipeline::Impl final : MapScene {
         struct Stock {
             std::array<Image, 2> history;
             TemporalBuffers temporal;
-            std::array<wgpu::BindGroup, 2> resolve;
             std::shared_ptr<std::atomic<int>> checked;
             bool missingHistory = false;
             std::uint64_t bytes = 0, requestedBytes = 0;
         } stock;
         passes::temporal::Sample sample;
         wgpu::Texture inputColor, inputReflection;
-        wgpu::TextureView foregroundResult;
-        std::array<wgpu::BindGroup, 2> foregroundResolve;
         std::array<std::array<SceneColour::Binding, 3>, 2> foregroundShading;
     };
     std::vector<UpscaleView> upscales;
@@ -461,7 +457,7 @@ struct Pipeline::Impl final : MapScene {
                                });
     }
     po::DisplayPass<webgpu::EffectContext> mapping; // Quality::outputPass: automatic exposure and the extended-range canvas.
-    // A resolve into a linear picture reads the exposure of its view as a second group.
+    // An upscaler that finishes into a linear picture reads the exposure of its view as a second group.
     wgpu::BindGroupLayout exposureLayout;
     std::array<wgpu::BindGroup, po::viewSlots> exposures;
     passes::focus::FocusPass<webgpu::EffectContext> focus; // Quality::focusBlur.
@@ -518,6 +514,8 @@ struct Pipeline::Impl final : MapScene {
             fp::Resolve buffers;
         };
         std::array<std::array<Resolve, 2>, 2> resolve;
+        wgpu::BindGroupLayout layout; // Of that resolve.
+        Prepared post;
         wgpu::ComputePipeline compute;
         std::vector<Step> steps;
         FieldCopies copies;
@@ -1237,7 +1235,7 @@ struct Pipeline::Impl final : MapScene {
                 sceneCopy.add(shared(), po::viewSlots, view.samples, quality.lobes && quality.screenReflections, false,
                               !seeing.empty());
             });
-        if (quality.outputPass) { // Before the resolve pipelines, which take the layout.
+        if (quality.outputPass) {
             mapping.create(shared(), po::viewSlots, quality.openSky ? "open-sky-output-ps" : "output-ps", quality.bloomPyramid);
             exposureLayout = layout({storage(0, FRAGMENT)});
             for (unsigned i = 0; i < po::viewSlots; ++i) {
@@ -1269,11 +1267,11 @@ struct Pipeline::Impl final : MapScene {
             // Register their render pipelines with the normal background compiler.
             if (quality.field.enabled()) {
                 makeField(cfg, quality.field);
-                view.postLayout = layout({uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
-                                          sampler(4), storage(5, FRAGMENT), storage(6, FRAGMENT)});
+                field.layout = layout({uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
+                                       sampler(4), storage(5, FRAGMENT), storage(6, FRAGMENT)});
                 const auto pixel =
                     shader(shaderDirectory, view.samples == 4 ? "field-resolve4-ps" : "field-resolve-ps");
-                view.post = pipeline({pipelineLayout({view.postLayout}), resolve, pixel, targets, "vsResolve",
+                field.post = pipeline({pipelineLayout({field.layout}), resolve, pixel, targets, "vsResolve",
                                       "psResolve", true});
                 return;
             }
@@ -1285,44 +1283,11 @@ struct Pipeline::Impl final : MapScene {
                 extension.post = pipeline({pipelineLayout({extension.layout}), resolve, pixel, targets,
                                            "vsResolve", "psResolve", true});
             }
-            if (reconstruction) {
-                auto next = storage(7, FRAGMENT);
-                next.buffer.type = wgpu::BufferBindingType::Storage;
-                view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
-                                            sampler(4), storage(6, FRAGMENT), next);
-            } else {
-                view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
-                                            sampler(4));
-            }
-            if (widths && reconstruction) {
-                const auto foreground = [&](bool linear) {
-                    const auto name = std::string(linear ? "thin-linear-" : "thin-") + std::to_string(view.samples);
-                    const std::array color{linear ? HDR : OUTPUT};
-                    return pipeline({pipelineLayout({view.postLayout}), resolve, load(name), color,
-                                     "vsResolve", "psThin", true});
-                };
-                view.composite = foreground(false);
-                if (quality.outputPass)
-                    view.compositeLinear = foreground(true);
-            }
-            const auto post = [&](bool linear) {
-                std::string name = reconstruction ? "temporal-" : "";
-                if (linear)
-                    name += "linear-";
-                name += view.samples == 4 ? "resolve4-ps" : "resolve-ps";
-                return quality.openSky && (reconstruction || !linear) ? shader(shaderDirectory, ("open-sky-" + name).c_str()) : load(name);
-            };
-            view.post = pipeline({pipelineLayout({view.postLayout}), resolve, post(false), targets,
-                                  "vsResolve", "psResolve", true});
-            if (quality.outputPass) {
-                static constexpr std::array linearTargets{HDR, HDR};
-                view.postLinear = pipeline({pipelineLayout({view.postLayout, exposureLayout}), resolve,
-                                            post(true), linearTargets, "vsResolve", "psResolve", true});
-                static constexpr std::array keptTargets{wgpu::TextureFormat::Undefined, HDR};
-                if (!atmosphere.view && !field.program.enabled())
-                    view.postKept = pipeline({pipelineLayout({view.postLayout, exposureLayout}), resolve,
-                                              post(true), keptTargets, "vsResolve", "psResolve", true});
-            }
+            const bool aired = atmosphere.view != nullptr;
+            view.post.create(shared(), po::viewSlots,
+                             {.light = !quality.photometric ? "" : aired ? "atmosphere-" : "physical-", .samples = view.samples,
+                              .openSky = quality.openSky, .atmosphere = aired, .temporal = reconstruction},
+                             quality.outputPass, widths && reconstruction, quality.outputPass && !aired);
         });
         resize(cfg.width, cfg.height);
     }
@@ -1658,11 +1623,8 @@ struct Pipeline::Impl final : MapScene {
         if (!history)
             return false;
         window.temporal = makeHistory(size, history);
-        bindResolve(camera, window);
-        if (spareCamera && !lazyRaster) {
+        if (spareCamera && !lazyRaster)
             spareCamera->window.temporal = window.temporal;
-            bindResolve(*spareCamera, spareCamera->window);
-        }
         return true;
     }
 
@@ -1698,7 +1660,6 @@ struct Pipeline::Impl final : MapScene {
         }
         if (pending.temporal.bytes)
             images.temporal = std::move(pending.temporal);
-        images.resolve = std::move(pending.resolve);
         pending = {};
         return {};
     }
@@ -1722,13 +1683,6 @@ struct Pipeline::Impl final : MapScene {
                 pending.temporal = makeHistory(size, wanted.field);
                 pending.bytes += pending.temporal.bytes;
             }
-            auto candidate = images;
-            if (pending.missingHistory)
-                candidate.history = pending.history;
-            if (pending.temporal.bytes)
-                candidate.temporal = pending.temporal;
-            bindResolve(camera, candidate);
-            pending.resolve = std::move(candidate.resolve);
         } catch (...) {
             pending.checked->store(-1);
         }
@@ -1762,7 +1716,6 @@ struct Pipeline::Impl final : MapScene {
     void releaseStock(ViewImages& images) {
         if (!images.history[0].texture && !images.temporal.bytes) return;
         retireUpscaleBytes(stockBytes(images));
-        images.resolve = {};
         for (auto& item : images.history) {
             gpu.retire(item.texture);
             item = {};
@@ -1882,7 +1835,7 @@ struct Pipeline::Impl final : MapScene {
                 for (unsigned j = 0; j < field.buffers(); ++j) {
                     const auto input = bind(5, field.inputs), state = bind(6, field.states[j]);
                     auto& target = field.resolve[i][j];
-                    target.group = group(camera.postLayout, {bind(0, field.uniforms), bind(1, images.hdr.view),
+                    target.group = group(field.layout, {bind(0, field.uniforms), bind(1, images.hdr.view),
                                          bind(2, images.motion.view), bind(3, images.history[1 - i].view),
                                          bind(4, clamp), input, state});
                     target.buffers = {reinterpret_cast<std::uintptr_t>(input.buffer.Get()),
@@ -2262,19 +2215,6 @@ struct Pipeline::Impl final : MapScene {
         completeView(view, extent, v, allowMirror, extra);
     }
 
-    void bindResolve(const Camera& view, ViewImages& v) const {
-        if (field.program.enabled() || !v.history[0].texture)
-            return;
-        const auto& detail = v.temporal.bytes ? v.temporal.fields : noDetail;
-        for (unsigned i = 0; i < 2; ++i) {
-            const auto groupFor = [&](const auto&... extra) {
-                return skyGroup(view.postLayout, 5, bind(0, v.frames[i]), bind(1, v.hdr.view), bind(2, v.motion.view),
-                                bind(3, v.history[1 - i].view), bind(4, clamp), extra...);
-            };
-            v.resolve[i] = reconstruction ? groupFor(bind(6, detail[1 - i]), bind(7, detail[i])) : groupFor();
-        }
-    }
-
     // Bytes to combine the mirror with the front surface in one image, or zero to keep two passes.
     // The front surface starts on an even row to keep derivatives in the same 2x2 groups. The
     // mirror stays at the origin for the camera's light lists.
@@ -2292,7 +2232,6 @@ struct Pipeline::Impl final : MapScene {
     // What the view profile adds to a view's images.
     void completeView(const Camera& view, wgpu::Extent3D extent, ViewImages& v, bool allowMirror,
                       std::uint64_t extra) {
-        bindResolve(view, v);
         if (reflect.ready() && profile.screenReflections) {
             auto& r = *(v.reflect = std::make_shared<webgpu::ReflectionImages>());
             r.trace = reflect.view(*effectContext, {extent.width, extent.height});
@@ -2441,7 +2380,9 @@ struct Pipeline::Impl final : MapScene {
         for (unsigned i = 1; i < po::viewSlots; ++i) {
             if (mapping.ready())
                 mapping.forget(*effectContext, i);
-            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy);
+            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy, camera.post);
+            if (spareCamera)
+                spareCamera->post.release(i);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -2834,7 +2775,7 @@ struct Pipeline::Impl final : MapScene {
         // The resolve reads its own copy, one for each history. The next frame can then write the shared
         // constants and start while this resolve still runs.
         for (unsigned i = 0; i < 2; ++i)
-            if (i == images.write || (!fsr && !thin.features.empty())) // The foreground composite binds the other group.
+            if (i == images.write || (!fsr && !thin.features.empty())) // The foreground reads the other copy.
                 queue.WriteBuffer(images.frames[i], 0, &uniforms, sizeof(uniforms));
         if (fsr && widths) {
             const auto foreground = passes::temporal::Feedback::foreground(
@@ -3625,9 +3566,14 @@ struct Pipeline::Impl final : MapScene {
             if (snapshot)
                 snapshot->encode(gpu, encoder, field.states[fieldPlan.result], fieldPlan.copy);
         }
-        const auto& bindings = resolvePlan == po::Resolve::field ? field.resolve[images.write][fieldPlan.result].group
-                               : useCustom             ? extension.groups[images.write]
-                                                       : images.resolve[images.write];
+        namespace rs = passes::resolve;
+        const auto into = kept ? rs::Into::history : linear ? rs::Into::linear : rs::Into::display;
+        const auto lends = [&](unsigned constants, const wgpu::TextureView& picture) {
+            using Source = webgpu::EffectContext::Source;
+            return rs::ResolvePass<webgpu::EffectContext>::Inputs{
+                .frame = {.buffer = images.frames[constants]}, .scene = {images.hdr.view}, .motion = {images.motion.view},
+                .picture = {picture}, .atmosphere = {atmosphere.view}, .exposure = linear ? mapping.state(*effectContext, outputSlot) : Source{}};
+        };
         if (linear) {
             webgpu::EffectContext::Recorder recorder(encoder);
             mapping.open(recorder, outputSlot);
@@ -3646,15 +3592,25 @@ struct Pipeline::Impl final : MapScene {
                 (void)upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
                                       linear ? linearTarget : output, linear, images.write,
                                       linear ? exposures[outputSlot] : wgpu::BindGroup{});
-            } else pass("Temporal resolve", bindings, delivery.linear ? linearTarget : output,
-                 images.history[images.write].view, {},
-                 [&](auto& cmds) {
-                     cmds.SetPipeline(useCustom ? extension.post : kept ? camera.postKept : linear ? camera.postLinear : camera.post);
-                     if (linear)
-                         cmds.SetBindGroup(1, exposures[outputSlot]);
-                     cmds.Draw(3);
-                 },
-                 {0, 0, 0, 0});
+            } else if (resolvePlan == po::Resolve::stock) {
+                const auto& detail = images.temporal.bytes ? images.temporal.fields : noDetail;
+                auto in = lends(images.write, images.history[1 - images.write].view);
+                in.prior.buffer = detail[1 - images.write];
+                const webgpu::EffectContext::Lent next{{.buffer = detail[images.write]}};
+                webgpu::EffectContext::Recorder recorder(encoder);
+                camera.post.record(*effectContext, recorder, outputSlot, images.write, into, in, reconstruction ? &next : nullptr,
+                                   {.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},
+                                   {viewWidth, viewHeight});
+            } else {
+                const bool persistent = resolvePlan == po::Resolve::field;
+                pass("Temporal resolve", persistent ? field.resolve[images.write][fieldPlan.result].group : extension.groups[images.write], output,
+                     images.history[images.write].view, {},
+                     [&](auto& cmds) {
+                         cmds.SetPipeline(persistent ? field.post : extension.post);
+                         cmds.Draw(3);
+                     },
+                     {0, 0, 0, 0});
+            }
         };
         const auto drawForeground = [&] {
             // Recycle the now unused camera attachments at full output size.
@@ -3671,14 +3627,9 @@ struct Pipeline::Impl final : MapScene {
                      drawThin(cmds, true);
                  },
                  {0, 0, 0, 0});
-            const auto color = attachment(linear ? linearTarget : output, true);
-            const wgpu::RenderPassDescriptor desc{.label = "Depth-tested foreground",
-                                                  .colorAttachmentCount = 1, .colorAttachments = &color};
-            auto cmds = beginPass(encoder, desc);
-            cmds.SetPipeline(linear ? camera.compositeLinear : camera.composite);
-            cmds.SetBindGroup(0, fsr ? upscale->foregroundResolve[1 - images.write] : images.resolve[1 - images.write]);
-            cmds.Draw(3);
-            cmds.End();
+            webgpu::EffectContext::Recorder recorder(encoder);
+            camera.post.foreground(*effectContext, recorder, outputSlot, images.write, into, lends(1 - images.write, feedback),
+                                   {.view = linear ? linearTarget : output}, {viewWidth, viewHeight});
         };
         const auto drawDrops = [&] {
             const auto& plan = airPlan.work.drops;
@@ -3925,8 +3876,6 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         bool refresh(bool) override {
             const bool replaced = view.inputColor.Get() != images.hdr.texture.Get() || view.inputReflection.Get() != images.reflected().Get();
             if (replaced) {
-                view.foregroundResult = {};
-                view.foregroundResolve = {};
                 view.foregroundShading = {};
                 p.discardStock(view);
                 if (view.part && p.camera.samples == 1)
@@ -3981,14 +3930,6 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             if (auto answer = advance(input.availableBytes, true); answer.state != Answer::State::ready) return answer;
             if (status.state != Status::State::ready || status.render != choice.render || status.output != choice.output)
                 return {Answer::State::preparing};
-            if (p.widths && view.foregroundResult.Get() != view.part->resultView().Get()) {
-                view.foregroundResult = view.part->resultView();
-                for (unsigned i = 0; i < 2; ++i)
-                    view.foregroundResolve[i] = p.skyGroup(p.camera.postLayout, 5,
-                        bind(0, images.frames[i]), bind(1, images.hdr.view), bind(2, images.motion.view),
-                        bind(3, view.foregroundResult), bind(4, p.clamp),
-                        bind(6, p.noDetail[0]), bind(7, p.noDetail[1]));
-            }
             if (images.reflect && images.reflect->upscaleHistory.Get() != view.part->resultView().Get()) {
                 images.reflect->history(view.part->resultView());
                 if (images.colour) { images.colour->travel = {}; images.colour->glassSeen = {}; }

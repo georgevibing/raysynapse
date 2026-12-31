@@ -23,6 +23,7 @@
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/focus.hpp"
+#include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
@@ -300,10 +301,7 @@ const char* airPrefix(const Quality& quality) { return quality.weather ? "weathe
 struct TransportStates {
     std::shared_ptr<UpscaleCameras> upscaleCameras;
     using Sides = std::array<Pipeline, 2>;
-    ComPtr<ID3D12RootSignature> mesh, screen;
-    ComPtr<ID3D12RootSignature> screenLinear; // screen plus the view's exposure state, last parameter.
-    UINT historyState = 0; // First of the optional detail SRV and UAV.
-    UINT linearState = 0;                     // Root parameter of that state.
+    ComPtr<ID3D12RootSignature> mesh, screen; // The second one of a host's resolve or that of a field.
     UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
     UINT pictures = 0;                        // And of Quality::hostPictures.
     Sides light, opaque, blended, caster;
@@ -324,8 +322,9 @@ struct TransportStates {
 #endif
     std::optional<Camera> records;     // The reflection pass: ends with the surface, before the light.
     Pipeline resolve;
-    Pipeline composite, compositeLinear;
-    Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
+    // Otherwise, and shared with a raster that has as many samples.
+    std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;
+    bool detailed = false; // It keeps finer detail beside the history.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     UINT reflectTable = 0;
     // Quality::virtualGeometry: the root parameter of its three buffers, and the same programs with the
@@ -518,8 +517,8 @@ struct TransportStates {
         }
         return out;
     }
-    void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality, bool hasThin = false,
-                bool withClusters = false) {
+    void create(EffectContext& shared, Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality,
+                bool hasThin = false, bool withClusters = false) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
@@ -947,11 +946,22 @@ struct TransportStates {
             }
         }
         twins.reset();
-        const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
         const auto* program = quality.resolve;
-        const UINT textures = program ? static_cast<UINT>(program->textures.size()) : (sky ? 1u : 0u);
-        const D3D12_DESCRIPTOR_RANGE extra{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 3, 0, 0};
         const bool field = quality.field.enabled();
+        if (!program && !field) {
+            detailed = quality.temporalScale != TemporalScale::off || (physical && quality.upscale);
+            post = std::make_shared<passes::resolve::ResolvePass<EffectContext>>();
+            post->create(shared, po::viewSlots,
+                         {.light = sky        ? "atmosphere-"
+                                   : physical ? "physical-"
+                                              : "",
+                          .samples = samples, .openSky = quality.openSky, .atmosphere = sky, .temporal = detailed},
+                         quality.outputPass, hasThin && detailed);
+            return;
+        }
+        const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
+        const UINT textures = program ? static_cast<UINT>(program->textures.size()) : 0;
+        const D3D12_DESCRIPTOR_RANGE extra{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 3, 0, 0};
         const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs),
                                 field ? descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3) : table(extra),
                                 descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4)};
@@ -964,54 +974,14 @@ struct TransportStates {
                 ++samplerCount;
             }
         }
-        const size_t parameters = field ? 4 : (textures ? 3 : 2);
-        std::vector<D3D12_ROOT_PARAMETER> chosen(params.begin(), params.begin() + parameters);
-        std::string prefix;
-        if (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale)) {
-            historyState = UINT(chosen.size());
-            chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 5));
-            chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2));
-            prefix = "temporal-";
-        }
-        screen = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
-        // With an open sky another program hides the steps of 8 bits, unless the output pass does, and spares the history of an even sky.
-        const auto resolved = [&](const std::string& name) {
-            return quality.openSky && (!prefix.empty() || !name.starts_with("linear-")) ? dir / ("open-sky-" + prefix + name + "-ps.dxil") : pixel(prefix + name);
-        };
-        auto post = resolved(samples == 4 ? "resolve4" : "resolve");
-        if (program)
-            post = dir / (samples == 4 ? "custom-resolve4-ps.dxil" : "custom-resolve-ps.dxil");
-        if (field)
-            post = dir / (samples == 4 ? "field-resolve4-ps.dxil" : "field-resolve-ps.dxil");
-        const Shader screenVs(dir / "resolve-vs.dxil"), screenPs(post);
+        screen = signature(*ctx.gpu.Get(), std::span(params).first(field ? 4 : textures ? 3 : 2), std::span(samplers).first(samplerCount));
+        const Shader screenVs(dir / "resolve-vs.dxil"),
+            screenPs(dir / (std::string(field ? "field-" : "custom-") + (samples == 4 ? "resolve4-ps.dxil" : "resolve-ps.dxil")));
         auto desc = graphics(screen.Get(), screenVs, screenPs.code(), true, true);
         desc.NumRenderTargets = 2;
         desc.RTVFormats[0] = OUTPUT_FORMAT;
         desc.RTVFormats[1] = HDR_FORMAT;
         resolve = build(ctx, desc);
-        const auto foreground = [&](bool linear) {
-            auto layer = desc;
-            const auto path = std::string(linear ? "thin-linear-" : "thin-") + std::to_string(samples) + ".dxil";
-            const Shader ps(dir / path);
-            layer.PS = ps.code();
-            layer.NumRenderTargets = 1;
-            layer.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
-            return build(ctx, layer);
-        };
-        if (hasThin && historyState)
-            composite = foreground(false);
-        if (quality.outputPass) {
-            chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4));
-            linearState = UINT(chosen.size() - 1);
-            screenLinear = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
-            const Shader linearPs(resolved(samples == 4 ? "linear-resolve4" : "linear-resolve"));
-            desc.pRootSignature = screenLinear.Get();
-            desc.PS = linearPs.code();
-            desc.RTVFormats[0] = HDR_FORMAT;
-            resolveLinear = build(ctx, desc);
-            if (hasThin && historyState)
-                compositeLinear = foreground(true);
-        }
     }
 };
 } // namespace
@@ -1251,13 +1221,7 @@ struct Pipeline::Impl {
     bool upscalePrepared = false; // Optional history allocations may be refused without losing the frame.
     passes::temporal::SampleSwitch sampleSwitch;
     struct UpscaleView {
-        struct Foreground {
-            d3d12::Descriptors table;
-            d3d12::Resource color, motion, sharp;
-            UINT64 lastUse = 0;
-        };
         std::unique_ptr<d3d12::UpscalePart> part;
-        std::unique_ptr<Foreground> foreground;
         passes::temporal::UpscalePolicy policy;
         UpscaleReason lastVendorError = UpscaleReason::none;
         std::string lastVendorDetail;
@@ -1365,7 +1329,7 @@ struct Pipeline::Impl {
                 farthest.add(shared(), po::viewSlots, 4, false);
             readableDepth = true;
         }
-        primary.states.create(context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
+        primary.states.create(shared(), context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
         if (quality.field.enabled())
             field = std::make_unique<FieldPass>(context, config.shaderDirectory, quality.field);
         if (quality.photometric)
@@ -1428,7 +1392,7 @@ struct Pipeline::Impl {
                 if (quality.upscale)
                     alternate->deferred = Raster::Deferred{std::move(other), hasThin};
                 else
-                    alternate->states.create(context, config.shaderDirectory, false, other, hasThin, clusterStore.has_value());
+                    alternate->states.create(shared(), context, config.shaderDirectory, false, other, hasThin, clusterStore.has_value());
             }
         }
         auto bindings = render::bindMaterials(scene);
@@ -1572,7 +1536,7 @@ struct Pipeline::Impl {
         }
         clearHint = config.offscreenClear;
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
-        if (primary.states.historyState)
+        if (primary.states.detailed)
             noDetail = historyPair(16);
         resize(config.width, config.height);
         if (quality.outputPass) {
@@ -2103,6 +2067,8 @@ struct Pipeline::Impl {
                 furnish(parts, stock);
             }
             context.drain();
+            for (UINT i = 0; i < po::viewSlots; ++i)
+                unbindResolve(i);
             temporal = std::move(history);
             windowReflection = std::move(reflection);
             postViews(lazyRaster() ? *raster : primary, heap);
@@ -2144,6 +2110,13 @@ struct Pipeline::Impl {
         } else for (const auto& flight : slots) serial = std::max(serial, flight.serial);
         return serial;
     }
+    // The resolve holds the images that a view lent it, until others come or this lets go of them. Every frame in flight has
+    // tables of its own, so nothing waits.
+    void unbindResolve(unsigned slot) {
+        for (const auto* set : {&primary, alternate.get()})
+            if (set && set->states.post)
+                set->states.post->release(slot);
+    }
     // At an edit boundary only. Do not overwrite descriptors or release a view
     // still referenced by a submitted list. The display keeps its last picture
     // while the fence advances; this does not wait on the device.
@@ -2152,6 +2125,7 @@ struct Pipeline::Impl {
         if (!context.finished(viewFence(slot))) return false;
         const auto old = stockBytes(slot);
         reflectionView(slot).trace.unbind(); // Its tables hold the pictures.
+        unbindResolve(slot);
         if (stockDetail(slot).bytes && slot < upscales.size()) upscales[slot].policy.gaveUp();
         stockImage(slot, 0).Reset(); stockImage(slot, 1).Reset(); stockDetail(slot) = {};
         stockColorBytes(slot) = 0;
@@ -2272,7 +2246,7 @@ struct Pipeline::Impl {
                 if (next->deferred) {
                     d3d12::TransportStates states;
                     const auto& deferred = *next->deferred;
-                    states.create(context, shaderDirectory, false, deferred.quality, deferred.thin, clusterStore.has_value());
+                    states.create(shared(), context, shaderDirectory, false, deferred.quality, deferred.thin, clusterStore.has_value());
                     next->states = std::move(states);
                     next->deferred.reset();
                 }
@@ -2282,6 +2256,7 @@ struct Pipeline::Impl {
                 next->window = std::move(images);
                 windowViews(*next);
                 windowReflection.trace.unbind(); // It read the old images.
+                unbindResolve(0);
                 raster->window = {};
             } catch (const DeviceLost&) { throw; }
               catch (const std::bad_alloc&) {
@@ -2358,7 +2333,7 @@ struct Pipeline::Impl {
         }
         TemporalPair history;
         const auto planned = views ? views->pendingHistory() : 0;
-        if (primary.states.historyState) {
+        if (primary.states.detailed) {
             checkExtent(w, h);
             history = prepareHistory(w, h, planned);
         }
@@ -2373,6 +2348,7 @@ struct Pipeline::Impl {
         temporal = std::move(history);
         rendered = false;
         windowReflection.trace.unbind(); // It read the old images.
+        unbindResolve(0);
         if (lazyRaster()) {
             primary.window = {};
             alternate->window = {};
@@ -2440,6 +2416,7 @@ struct Pipeline::Impl {
             adaptive.release(i);
 #endif
             passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
+            unbindResolve(i);
             if (colour)
                 colour->copy.release(i);
         }
@@ -2998,7 +2975,6 @@ struct Pipeline::Impl {
         if (culling)
             hiding.begin(shared(), outputSlot, packet.hidden, frame.vp, pixels, reverse, seen);
         const bool upscaleForeground = fsr && widths;
-        bool foregroundDrawn = false;
         const auto foreground = [&] {
             return passes::temporal::Feedback::foreground(frame, viewWidth, viewHeight,
                                                           !thin.radialCoverage && !effects.continuousLighting);
@@ -4048,7 +4024,6 @@ struct Pipeline::Impl {
             // everything a provider changed on its private list.
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootSignature(states.mesh.Get());
-            list.SetPipelineState(states.resolve.Get());
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         // Offscreen views never touch the swap chain. presentTargets acquires it once per frame.
@@ -4064,15 +4039,23 @@ struct Pipeline::Impl {
             reinterpret_cast<std::uintptr_t>(linearImage), {thinOverlay, raining, defocused, delivery.linear});
         transition(list, target, idle, DRAWING);
         const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
-        D3D12_GPU_VIRTUAL_ADDRESS gain = 0; // Of the exposure that the resolve reads.
+        EffectContext::Source exposure; // That the resolve reads.
+        D3D12_GPU_VIRTUAL_ADDRESS gain = 0;
         if (delivery.linear) {
             EffectContext::Recorder recorder(list, *effectContext);
             mapping.open(recorder, outputSlot);
-            const auto exposure = mapping.state(*effectContext, outputSlot);
+            exposure = mapping.state(*effectContext, outputSlot);
             gain = exposure.resource->GetGPUVirtualAddress() + exposure.offset;
             transition(list, *linearImage, READABLE, DRAWING);
         }
         const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{delivery.linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
+        namespace rs = passes::resolve;
+        const auto into = delivery.linear ? rs::Into::linear : rs::Into::display;
+        const auto lends = [&](UINT64 constants, ID3D12Resource* picture) {
+            return rs::ResolvePass<EffectContext>::Inputs{
+                .frame = {.resource = slot.upload, .offset = constants}, .scene = {surface(*raster, HDR, offscreen)},
+                .motion = {surface(*raster, MOTION, offscreen)}, .picture = {picture}, .atmosphere = {atmosphere}, .exposure = exposure};
+        };
         passes::temporal::Sample currentSample;
         const auto drawResolve = [&] {
             if (delivery.resolve == mx::Resolve::upscale) {
@@ -4087,37 +4070,34 @@ struct Pipeline::Impl {
                 transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
             } else if (delivery.resolve == mx::Resolve::spatial) {
                 upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveBase, resolved[0], linear, gain);
+            } else if (states.post) {
+                transition(list, feedback, READ, DRAWING);
+                auto in = lends(resolveBase - base, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
+                EffectContext::Lent next{{}, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+                if (states.detailed) {
+                    // The buffer that is read promotes implicitly. The other one returns to common before it can become that of
+                    // the next frame.
+                    const auto& fields = (detailPair.bytes ? detailPair : noDetail).data;
+                    in.prior.resource = fields[1 - historyWrite], next.source.resource = fields[historyWrite];
+                }
+                EffectContext::Recorder recorder(list, *effectContext);
+                states.post->record(*effectContext, recorder, outputSlot, historyWrite, into, in, states.detailed ? &next : nullptr,
+                                    {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});
+                transition(list, feedback, DRAWING, READ);
             } else {
                 TimedPass resolving(list, "Temporal resolve");
                 transition(list, feedback, READ, DRAWING);
                 list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
-                list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
-                list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
+                list.SetGraphicsRootSignature(states.screen.Get());
+                list.SetPipelineState(states.resolve.Get());
                 list.SetGraphicsRootConstantBufferView(0, resolveBase);
                 list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
                 if (field)
                     field->bind(list, plan);
                 else if (!resolveTextures.empty())
                     list.SetGraphicsRootDescriptorTable(2, active.gpu(firstResolve()));
-                else if (atmosphere)
-                    list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
-                if (linear)
-                    list.SetGraphicsRootShaderResourceView(states.linearState, gain);
-                if (states.historyState) {
-                    const auto& fields = detailPair.bytes ? detailPair.data : noDetail.data;
-                    auto& destination = *fields[historyWrite].Get();
-                    // The read buffer promotes implicitly. The write buffer returns to
-                    // common before it can become the next frame's read buffer.
-                    transition(list, destination, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                    list.SetGraphicsRootShaderResourceView(states.historyState,
-                                                           fields[1 - historyWrite]->GetGPUVirtualAddress());
-                    list.SetGraphicsRootUnorderedAccessView(states.historyState + 1, destination.GetGPUVirtualAddress());
-                }
                 list.DrawInstanced(3, 1, 0, 0);
                 resolving.end();
-                if (states.historyState)
-                    transition(list, *(detailPair.bytes ? detailPair : noDetail).data[historyWrite].Get(),
-                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
                 transition(list, feedback, DRAWING, READ);
             }
             if (fsr || spatial)
@@ -4126,7 +4106,7 @@ struct Pipeline::Impl {
         const auto drawForeground = [&] {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
-            const TimedPass pass(list, "Thin foreground");
+            TimedPass pass(list, "Thin foreground");
             mirrorMoves = false;
             given = Given::nothing;
             bindScene();
@@ -4137,21 +4117,11 @@ struct Pipeline::Impl {
             start(HDR, 0, glm::vec4(0));
             drawThin(true);
             finish(HDR);
-            list.OMSetRenderTargets(1, resolved, FALSE, nullptr);
-            list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
-            list.SetPipelineState(linear ? states.compositeLinear.Get() : states.composite.Get());
-            list.SetGraphicsRootConstantBufferView(0, fsr ? base + 2 * sizeof(frame) : resolveBase);
-            if (fsr) {
-                ID3D12DescriptorHeap* foregroundHeaps[]{upscale->foreground->table.get()};
-                list.SetDescriptorHeaps(1, foregroundHeaps);
-                list.SetGraphicsRootDescriptorTable(1, upscale->foreground->table.gpu(0));
-            } else
-                list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite)));
-            list.DrawInstanced(3, 1, 0, 0);
-            if (fsr) {
-                foregroundDrawn = true;
-                list.SetDescriptorHeaps(1, heaps);
-            }
+            pass.end();
+            EffectContext::Recorder recorder(list, *effectContext);
+            states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
+                                    lends(fsr ? 2 * sizeof(frame) : resolveBase - base, &feedback), {.view = resolved[0]},
+                                    {viewWidth, viewHeight});
         };
         const auto drawDrops = [&] {
             const auto& rain = airPlan.work.drops;
@@ -4251,7 +4221,6 @@ struct Pipeline::Impl {
             // A vendor prefix alone does not advance this camera or its motion.
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
-            if (foregroundDrawn) upscale->foreground->lastUse = slot.serial;
             mapping.submitted();
             if (unsent.upscaleTicket.value) {
                 upPart->submitted(unsent.upscaleTicket, slot.serial);
@@ -4449,12 +4418,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
 
         void releaseUpscaleInputs() {
             view.reflectionHistory = nullptr;
-            if (view.foreground) {
-                // The bridge and raster own these images through their submission fences.
-                // Keep only the descriptor table until the last draw that used it finishes.
-                view.foreground->color.Reset(); view.foreground->motion.Reset(); view.foreground->sharp.Reset();
-                if (p.context.finished(view.foreground->lastUse)) view.foreground.reset();
-            }
+            // The bridge and raster own the images that these bind through their submission fences.
+            p.unbindResolve(slot);
             if (p.focus.ready())
                 p.focus.forget(slot);
             p.outlines.forget(slot);
@@ -4523,8 +4488,6 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 view.inputColor = single ? color : d3d12::Resource{};
                 view.inputReflection = single ? reflection : d3d12::Resource{};
             }
-            if (view.foreground && !view.foreground->sharp && p.context.finished(view.foreground->lastUse))
-                view.foreground.reset();
             if (view.part) status = view.part->status();
             if (status.state == Status::State::failed && status.provider == UpscaleActive::off)
                 view.policy.refuse(2, status.reason, status.detail);
@@ -4568,33 +4531,6 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                         if (p.sets && p.sets->budget.active()) p.postViews(*p.raster, p.sets->budget.active()->heap);
                     }
                     view.reflectionHistory = view.part->result();
-                }
-            }
-            if (status.state == Status::State::ready && p.widths &&
-                (!view.foreground || view.foreground->color.Get() != color.Get() ||
-                 view.foreground->motion.Get() != motion.Get() || view.foreground->sharp.Get() != view.part->result())) {
-                // Replacement descriptors cannot overwrite a table referenced by an earlier
-                // flight. Prepare once per attachment generation, before any command list.
-                if (view.foreground && !p.context.finished(view.foreground->lastUse)) {
-                    status.state = Status::State::preparing;
-                    waiting = "Waiting for the previous view before preparing thin foreground";
-                } else try {
-                    auto next = std::make_unique<Impl::UpscaleView::Foreground>();
-                    next->color = color; next->motion = motion; next->sharp = view.part->result();
-                    next->table.create(*p.context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3);
-                    p.context.gpu->CreateShaderResourceView(next->color.Get(), nullptr, next->table.cpu(0));
-                    p.context.gpu->CreateShaderResourceView(next->motion.Get(), nullptr, next->table.cpu(1));
-                    p.context.gpu->CreateShaderResourceView(next->sharp.Get(), nullptr, next->table.cpu(2));
-                    view.foreground = std::move(next);
-                } catch (const DeviceLost&) { throw; }
-                  catch (const std::bad_alloc&) {
-                    status.state = Status::State::failed;
-                    status.reason = UpscaleReason::memoryRefused;
-                    status.detail = "The graphics card refused thin foreground input descriptors";
-                } catch (const std::exception& e) {
-                    status.state = Status::State::failed;
-                    status.reason = UpscaleReason::evaluationFailed;
-                    status.detail = std::string("Thin foreground input preparation failed: ") + e.what();
                 }
             }
             if (status.state == Status::State::ready && p.atmosphere) {

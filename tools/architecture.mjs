@@ -66,6 +66,7 @@ const owners = new Map([
   ['engine/device/passes/scatter.hpp', 'Skin light'],
   ['engine/device/passes/reconstruction.hpp', 'Reconstruction'],
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
+  ['engine/device/passes/resolve.hpp', 'Camera resolve'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
   ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
@@ -365,6 +366,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'meter the picture with the shared display pass');
       if (/\bscatter-(?:gather|across|along|halve|vs)\b/.test(code))
         report('ARC-02', file, 'spread the skin light with the shared pass');
+      if (/\bpsThin\b|"thin-|"(?:temporal-|linear-)*resolve4?(?:-ps)?"/.test(code))
+        report('ARC-02', file, 'resolve the camera and lay its thin foreground with the shared pass');
       continue;
     }
     let body = code;

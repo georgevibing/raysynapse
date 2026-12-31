@@ -217,7 +217,7 @@ if(BUILD_TESTING)
     add_executable(engine-rhi-recording-tests device/tests/rhi/recording-tests.cpp)
     add_executable(engine-rhi-address-tests device/tests/rhi/address-tests.cpp)
     add_executable(engine-render-graph-tests device/graph/plan.cpp device/output.cpp device/tests/graph/tests.cpp device/tests/graph/focus.cpp
-                   device/tests/graph/display.cpp device/tests/graph/scatter.cpp)
+                   device/tests/graph/display.cpp device/tests/graph/resolve.cpp device/tests/graph/scatter.cpp)
     target_link_libraries(engine-render-graph-tests PRIVATE engine::render)
     target_compile_definitions(engine-rhi-recording-tests PRIVATE RHI_TEST_FAILURES=1)
     add_executable(engine-forward-schedule-tests device/tests/passes/forward-tests.cpp)
@@ -232,7 +232,7 @@ if(BUILD_TESTING)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/rhi/compute.cpp
                    device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume weather mixed lighting rays transparency scatter temporal reconstruction output display focus view-plan scene-draws skinning)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume weather mixed lighting rays transparency scatter temporal reconstruction output display resolve focus view-plan scene-draws skinning)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
@@ -274,7 +274,7 @@ if(BUILD_TESTING)
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-weather-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
-                          engine-output-schedule-tests engine-display-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
+                          engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
                           engine-terrain-layers-tests engine-upscale-policy-tests
                           engine-frame-order-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)

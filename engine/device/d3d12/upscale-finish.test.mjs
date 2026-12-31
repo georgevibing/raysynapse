@@ -10,6 +10,7 @@ const temporal = readFileSync(new URL('../passes/temporal.hpp', import.meta.url)
 const policy = readFileSync(new URL('../upscaling/policy.cpp', import.meta.url), 'utf8');
 const pipeline = ['../pipeline.hpp', '../view.cpp'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
 const focus = readFileSync(new URL('../passes/focus.hpp', import.meta.url), 'utf8');
+const shared = readFileSync(new URL('../passes/resolve.hpp', import.meta.url), 'utf8');
 const display = readFileSync(new URL('../passes/display.hpp', import.meta.url), 'utf8');
 const record = source.slice(source.indexOf('bool record(const Packet&'), source.indexOf('\nPipeline::Pipeline('));
 const prepare = source.slice(source.indexOf('upscaling::Choice Pipeline::prepareUpscale('), source.indexOf('bool Pipeline::switchRaster('));
@@ -67,11 +68,12 @@ function foreground(text) {
     assert.match(text, /upscaleForeground \? slot.begin\(context, std::array\{frame, post\(\), foreground\(\)\}, streams\.instances\)/);
     assert.match(text, /const auto instances = upscaleForeground \? base \+ 3 \* sizeof\(frame\) : resolveBase \+ sizeof\(frame\)/);
     assert.match(text, /SetGraphicsRootConstantBufferView\(FRAME, base \+ 2 \* sizeof\(frame\)\)/);
-    assert.match(text, /SetGraphicsRootDescriptorTable\(1, upscale->foreground->table.gpu\(0\)\)/);
+    // Its picture is the sharp result, or the history that the resolve has written.
+    assert.match(text, /states\.post->foreground\([^;]+lends\(fsr \? 2 \* sizeof\(frame\) : resolveBase - base, &feedback\), \{\.view = resolved\[0\]\}/);
     const start = text.indexOf('"Thin foreground"'), end = text.indexOf('const auto drawDrops', start);
     assert.ok(start >= 0 && end > start, 'the foreground pass must be present before drops');
     const composite = text.slice(start, end);
-    assert.match(composite, /DrawInstanced\(3, 1, 0, 0\);\s*if \(fsr\) \{\s*foregroundDrawn = true;\s*list.SetDescriptorHeaps\(1, heaps\);/);
+    assert.match(composite, /drawThin\(true\);\s*finish\(HDR\);\s*pass\.end\(\);[\s\S]*states\.post->foreground\(/, 'the scene must finish the foreground before it is laid over the picture');
     assert.ok(!text.includes('SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame))'), 'all rebinding must respect the private foreground block');
 }
 
@@ -90,24 +92,18 @@ test('native foreground bindings prepare before recording and keep depth-depende
     assert.match(temporal, /const bool only = input\.spatialNeedsDepth \|\|/);
     assert.match(prepare, /\.restores = p\.profile\.temporalScale != TemporalScale::off/);
     assert.match(policy, /const bool detail = off \? offer\.restores && input\.temporalSampling && \(!live\.pictures \|\| gone \|\| live\.unmade\) &&[^:;]*(?:::[^:;]*)*: upscaling::canRestoreTemporal\(input\);/);
-    assert.match(prepare, /view.foreground && !p.context.finished\(view.foreground->lastUse\)/);
-    assert.match(prepare, /next->color = color; next->motion = motion; next->sharp = view.part->result\(\)/);
-    for (const [image, slot] of [['color', 0], ['motion', 1], ['sharp', 2]])
-        assert.ok(prepare.includes(`CreateShaderResourceView(next->${image}.Get(), nullptr, next->table.cpu(${slot}))`));
-    assert.match(prepare, /UpscaleReason::memoryRefused;\s*status.detail = "The graphics card refused thin foreground input descriptors"/);
     assert.match(prepare, /case Status::State::failed: return \{Answer::State::refused, status.reason, status.detail\};/);
-    assert.ok(!record.includes('foreground->table.create(') && !record.includes('next->table.create('), 'recording cannot allocate foreground descriptors');
+    // The tables come with the programs, one for each frame in flight.
+    assert.match(body(shared, 'void create('), /tables\.create\(gpu, count, unsigned\(steps\.size\(\)\) \* histories,/);
+    assert.ok(!body(shared, 'void draw(').includes('.create('), 'recording cannot allocate foreground descriptors');
     assert.doesNotMatch(pipeline + record, /upscaleUnsupported|lateStock/,
         'supported blended, outlined and debug draws cannot override the prepared choice');
 });
 
 function borrowedInputs(text, drawing, focusPass) {
     const publish = drawing.replace(/\/\/[^\n]*/g, '');
-    assert.match(publish, /flightImports\.submitting\(\);\s*slot\.serial = context\.submit\(list\);\s*flightImports\.submitted\(slot\.serial\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);\s*if \(foregroundDrawn\) upscale->foreground->lastUse = slot\.serial;/);
-    assert.match(text, /view.foreground && !view.foreground->sharp && p.context.finished\(view.foreground->lastUse\)/);
-    assert.ok(!/view.foreground[^;]+p.viewFence\(slot\)/.test(text), 'fallback submissions cannot advance the foreground retirement fence');
-    assert.match(text, /view.foreground->color.Reset\(\); view.foreground->motion.Reset\(\); view.foreground->sharp.Reset\(\);/);
-    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*\}\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);/);
+    assert.match(publish, /flightImports\.submitting\(\);\s*slot\.serial = context\.submit\(list\);\s*flightImports\.submitted\(slot\.serial\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);/);
+    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
     for (const release of releases)
@@ -121,7 +117,9 @@ function borrowedInputs(text, drawing, focusPass) {
 test('native borrowed finish inputs release with the provider and retire descriptors at their own last use', () => {
     borrowedInputs(prepare, record, focus);
     assert.throws(() => borrowedInputs(prepare, record.replace('flightImports.submitted(slot.serial);', ''), focus));
-    assert.throws(() => borrowedInputs(prepare.replaceAll('view.foreground->lastUse', 'p.viewFence(slot)'), record, focus));
+    assert.throws(() => borrowedInputs(prepare.replace('p.unbindResolve(slot);', ''), record, focus));
+    // Both kinds of camera let go of what the bridge owns.
+    assert.match(body(source, 'void unbindResolve('), /for \(const auto\* set : \{&primary, alternate\.get\(\)\}\)\s*if \(set && set->states\.post\)\s*set->states\.post->release\(slot\);/);
     for (const effect of ['focus', 'outlines'])
         assert.throws(() => borrowedInputs(prepare.replace(`p.${effect}.forget(slot);`, ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
@@ -132,7 +130,7 @@ test('native linear finishing borrows the previous GPU exposure without a new st
     assert.match(bridge, /table\(finishSources\), descriptor\(D3D12_ROOT_PARAMETER_TYPE_SRV, 4\)/);
     assert.match(body(bridge, 'void finish(List& list, const Descriptors&'),
         /if \(linear\)\s*list.SetGraphicsRootShaderResourceView\(3, exposure\);/);
-    assert.match(record, /D3D12_GPU_VIRTUAL_ADDRESS gain = 0;[^\n]*\s*if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*const auto exposure = mapping\.state\(\*effectContext, outputSlot\);\s*gain = exposure\.resource->GetGPUVirtualAddress\(\) \+ exposure\.offset;/);
+    assert.match(record, /D3D12_GPU_VIRTUAL_ADDRESS gain = 0;\s*if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*exposure = mapping\.state\(\*effectContext, outputSlot\);\s*gain = exposure\.resource->GetGPUVirtualAddress\(\) \+ exposure\.offset;/);
     assert.match(record, /upPart->encode\([^;]+linear, flightIndex, gain\);/);
     assert.match(record, /upPart->spatial\([^;]+linear, gain\);/);
     assert.match(body(display, 'Source state(const Gpu& gpu, unsigned slot) const'),
@@ -151,7 +149,7 @@ function finishBeforeDrops(text, drawing) {
         'native encode must finish immediately after FSR');
     assert.doesNotMatch(encode, /CopyResource|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared|\.create\s*\(/);
     const encodeAt = drawing.indexOf('unsent.upscaleTicket = upPart->encode(');
-    const resolveAt = drawing.indexOf('TimedPass resolving(list, "Temporal resolve");');
+    const resolveAt = drawing.indexOf('states.post->record(');
     const dropsCall = 'falling.drops(context, list, rain, in, feedback, linearTarget, &slot);';
     const dropsAt = drawing.indexOf(dropsCall);
     assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < drawing.indexOf('focus.record(') && dropsAt < drawing.indexOf('mapping.record('),
