@@ -713,10 +713,12 @@ if (args[0] === '--vectors') {
     await close();
   }
 } else if (args[0] === '--options') {
-  const { capture, check } = await import('./options.mjs');
-  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
-  else if (args.length !== 2) throw Error('Usage: node check.mjs --options [--web <player folder>] <directory>');
-  check(args.at(-1));
+  const { capture, check, part } = await import('./options.mjs');
+  const [, wanted] = args[1] === '--part' ? args.splice(1, 2) : [];
+  part(wanted);
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], wanted);
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --options [--part <n>/<count>] [--web <player folder>] <directory>');
+  check(args.at(-1), wanted);
 } else if (args[0] === '--lobes' && args.length === 2) checkLobes(args[1]);
 else if (args[0] === '--lobes' && args[1] === '--vulkan' && args.length === 3) checkLobes(args[2], args[2], true);
 else if (args[0] === '--coats' && args[1] === '--vulkan' && args.length === 3) checkCoats(args[2], true);
