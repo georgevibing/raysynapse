@@ -75,7 +75,7 @@ To check native Vulkan, configure a third directory with `-DENGINE_VULKAN=ON` an
 
 Check the adapter, image differences and readbacks in `results.json`. Both players must report the target card. The test compares motion, pause, resize, reset, bypass, mixed edges, scatter totals and snapshot lifetimes at both sample counts. If a browser cannot expose the adapter, inspect its hardware acceleration setting.
 
-To exercise failed maps and dropped submissions without a GPU, run the [copy test](web-copy/mock.mjs) in an Emscripten shell. It uses the real staging queue with a simulated device.
+To exercise failed maps and dropped submissions without a GPU, run the [copy test](web-copy/mock.mjs) in an Emscripten shell. It uses the real field and browser adapter with a simulated device.
 
 ```sh
 emcmake cmake -S examples/fields/web-copy -B out/field-copy -G Ninja -DCMAKE_BUILD_TYPE=Release

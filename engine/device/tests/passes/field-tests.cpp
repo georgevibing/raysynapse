@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "../../passes/field.hpp"
-#include "../../passes/frame-imports.hpp"
+#include "../../passes/field-simulation.hpp"
+#include "recorded.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -10,8 +10,7 @@
 namespace {
 using namespace engine::gpu;
 namespace fp = passes::field;
-using fp::Policy;
-constexpr fp::Bindings pair{2, {3, 4}}, arena{2, {3, 0}};
+using test::Recorded;
 const std::array values{glm::vec4(1)};
 
 void require(bool condition, const char* message) {
@@ -30,18 +29,16 @@ template <class Test> void reject(const char* reason, Test test) {
     throw std::runtime_error(reason);
 }
 
-void ordinary(Policy mode) {
-    fp::Schedule owner;
+void ordinary() {
     constexpr FieldProgram program{1, 257};
+    fp::Schedule owner(program);
     const auto record = [&](const FieldFrame& frame) {
-        return owner.prepare(program, frame, mode, pair, frame.copy.tag ? std::optional{0u} : std::nullopt);
+        return owner.prepare(frame, frame.copy.tag ? std::optional{0u} : std::nullopt);
     };
-    const bool retain = mode == Policy::retain;
     auto off = record({});
-    require(!off.upload && off.steps.empty() && off.clearInputs == retain &&
-                off.clearStates == (mode != Policy::implicit),
-            "First bypass initializes only required buffers");
+    require(!off.upload && off.steps.empty() && !off.clearStates && !owner.started(), "A field starts with zeros and nothing to do");
     owner.submitted(off);
+    require(owner.started(), "The queue took a frame");
     auto step = record({values, 3});
     require(step.upload && !step.clearStates && step.start == 0 && step.result == 1 &&
                 step.buffers == 2 && step.steps.size() == 3 && step.compiled().order.size() == 5,
@@ -52,20 +49,17 @@ void ordinary(Policy mode) {
                     pass.groups == 5 && pass.dispatch.words == std::array<unsigned, 4>{1, 257, i, 3},
                 "Ordinary dispatch metadata");
     }
-    owner.check(step, pair);
+    owner.check(step);
     owner.submitted(step);
     require(owner.read() == 1, "Source committed on acceptance");
     auto bypass = record({});
-    require(!bypass.upload && !bypass.clearStates && !bypass.clearInputs &&
-                bypass.result == 1 && bypass.steps.empty() && bypass.compiled().order.empty() &&
+    require(!bypass.upload && !bypass.clearStates && bypass.result == 1 && bypass.steps.empty() && bypass.compiled().order.empty() &&
                 bypass.compiled().objects.size() == bypass.buffers,
             "Inactive frame preserves state");
     owner.submitted(bypass);
     auto abandoned = record({values, 1, false, {}, {122, 7, 2}});
     auto pause = record({values, 0, false, {}, {123, 251, 6}});
-    fp::Snapshot slot;
-    slot.accepted(owner.submitted(abandoned), 7);
-    require(!slot.ticket.tag && !slot.serial, "A superseded copy reserves nothing");
+    require(!owner.submitted(abandoned).tag, "A superseded copy reserves nothing");
     require(owner.read() == 1 && pause.steps.empty() && pause.result == 1 && pause.copy.tag == 123 &&
                 pause.compiled().order.size() == 3,
             "Paused copy must use last submitted source");
@@ -80,12 +74,12 @@ void ordinary(Policy mode) {
                        edge.destination.stage == graph::Stage::fragment &&
                        edge.destination.access == graph::Access::storageRead;
             }), "An active pause still reads freshly uploaded inputs");
-    const auto trailer = mode == Policy::implicit ? 4u : 0u;
+    constexpr auto trailer = 4u;
     require(pause.copySlot == 0u && std::ranges::any_of(pause.compiled().edges, [&](const auto& edge) {
                 return edge.after == copyIndex && edge.resource == pause.buffers + 1 &&
                        edge.destination.access == graph::Access::copyTarget &&
                        std::get<rhi::ByteRange>(edge.range) == rhi::ByteRange{0, 6 * 16 + trailer};
-            }), "Declare the reserved readback prefix including the completion word");
+            }), "Declare the reserved readback prefix including the receipt");
     const graph::State readable{graph::Stage::fragment, graph::Access::storageRead, graph::Layout::general};
     const graph::State copied{graph::Stage::transfer, graph::Access::copyTarget, graph::Layout::copyTarget};
     pause.compiled().requireReturn({pause.result, 0}, rhi::ByteRange{0, 257 * 16}, readable);
@@ -94,31 +88,28 @@ void ordinary(Policy mode) {
     reject("Incomplete returned range", [&] {
         pause.compiled().requireReturn({pause.buffers + 1, 1}, rhi::ByteRange{0, 6 * 16 + trailer + 1}, copied);
     });
-    slot.accepted(owner.submitted(pause), 10);
-    require(slot.ticket.tag == 123 && slot.ticket.first == 251 && slot.serial == 10, "Copy lost its queue serial");
-    slot.accepted({124, 0, 1}, 11);
-    require(slot.ticket.tag == 123 && slot.serial == 10, "A live copy cannot be replaced");
-    slot.consume();
-    slot.accepted(owner.submitted(pause), 12);
-    require(!slot.ticket.tag && slot.serial == 10, "A repeated notification resurrected a copy");
+    const auto taken = owner.submitted(pause);
+    require(taken.tag == 123 && taken.first == 251 && taken.count == 6, "The queue took another copy");
+    require(!owner.submitted(pause).tag, "A repeated notification resurrected a copy");
     auto reset = record({values, 0, true, {}, {124, 0, 1}});
-    require(reset.clearStates && reset.steps.empty() && reset.start == unsigned(retain) &&
+    require(reset.clearStates && reset.steps.empty() && reset.start == 1 &&
                 reset.result == reset.start && reset.buffers == 2,
-            "Preserve each backend's original reset-without-dispatch source");
+            "A reset clears both states, so the source stays");
     require(owner.submitted(reset).tag == 124 && !owner.submitted(reset).tag, "Accept one copy once");
     auto limit = record({values, FieldFrame::maxSteps});
     require(limit.steps.size() == 64 && limit.result == reset.start, "64 alternating updates");
 }
 
-void fieldGraph(Policy mode) {
-    fp::Schedule owner;
+void fieldGraph() {
     constexpr FieldProgram program{1, 65, true};
+    fp::Schedule owner(program);
+    owner.submitted(owner.prepare({}));
     const FieldRange read[]{{0, 65}}, write[]{{4, 2, FieldAccess::write}}, add[]{{3, 4, FieldAccess::atomic}};
     const unsigned first[]{0}, second[]{1}, third[]{2};
     FieldNode nodes[]{{4, 1, read, second}, {4, 64, add, third}, {4, 65, write}};
     FieldFrame frame{values, 1, true, nodes, {61, 2, 6}};
     const auto record = [&] {
-        return owner.prepare(program, frame, mode, arena, frame.copy.tag ? std::optional{1u} : std::nullopt);
+        return owner.prepare(frame, frame.copy.tag ? std::optional{1u} : std::nullopt);
     };
     const auto plan = record();
     const auto packed = detail::fieldSchedule(program, frame);
@@ -171,11 +162,9 @@ void fieldGraph(Policy mode) {
 }
 
 void reuse() {
-    fp::Schedule owner;
-    constexpr FieldProgram program{1, 257};
-    constexpr auto mode = Policy::retain;
+    fp::Schedule owner({1, 257});
     const auto record = [&](const FieldFrame& frame, std::optional<unsigned> slot = {}) {
-        return owner.prepare(program, frame, mode, pair, slot);
+        return owner.prepare(frame, slot);
     };
     owner.submitted(record({}));
     const auto even = record({values});
@@ -187,10 +176,10 @@ void reuse() {
     require(again.steps.data() == even.steps.data() && odd.steps.data() != even.steps.data() &&
                 &again.compiled() == &even.compiled(),
             "Alternate immutable recordings without retaining the caller's payload");
-    reject("Stale or foreign field recording", [&] { owner.check(even, pair); });
+    reject("Stale or foreign field recording", [&] { owner.check(even); });
     changed[0].x = std::numeric_limits<float>::quiet_NaN();
     reject("Field inputs must be finite", [&] { record({changed}); });
-    reject("Stale or foreign field recording", [&] { owner.check(again, pair); });
+    reject("Stale or foreign field recording", [&] { owner.check(again); });
 
     FieldFrame frame{values, 0, false, {}, {1, 3, 4}};
     constexpr auto error = "Invalid field copy staging slot";
@@ -211,8 +200,9 @@ void reuse() {
 }
 
 void fragmented() {
-    fp::Schedule owner;
     constexpr FieldProgram program{1, 1024, true};
+    fp::Schedule owner(program);
+    owner.submitted(owner.prepare({}));
     std::array<FieldNode, FieldFrame::maxSteps> nodes{};
     std::array<std::array<FieldRange, FieldNode::maxBindings>, 32> writes;
     const FieldRange atomic[]{{0, program.states, FieldAccess::atomic}};
@@ -231,12 +221,12 @@ void fragmented() {
         }
     }
     const auto record = [&] {
-        return owner.prepare(program, {values, 1, true, nodes}, Policy::reset, arena);
+        return owner.prepare({values, 1, true, nodes});
     };
     const auto plan = record();
     const auto& graph = plan.compiled();
-    require(graph.versions.size() == 418 && plan.steps.size() == 64,
-            "384 writes and 32 atomic bindings each publish one version, plus two initializations");
+    require(graph.versions.size() == 419 && plan.steps.size() == 64,
+            "384 writes and 32 atomic bindings each publish one version, plus the inputs, a clear and what was there");
     std::uint64_t bytes = 0;
     for (const auto& item : graph.returned)
         if (item.version.resource == 0) {
@@ -246,15 +236,13 @@ void fragmented() {
     require(bytes == 1024 * 16, "Complete arena coverage after 769 input intervals");
     require(&record().compiled() == &graph, "Repeated graph reuses immutable storage");
     const auto copy = [&](unsigned i) {
-        auto p = owner.prepare(program, {values, 1, true, nodes, {i + 1, 0, 16}}, Policy::reset,
-                               arena, i % FieldCopy::slots);
-        owner.check(p, arena);
+        auto p = owner.prepare({values, 1, true, nodes, {i + 1, 0, 16}}, i % FieldCopy::slots);
+        owner.check(p);
         owner.submitted(p);
         return p;
     };
-    (void)copy(0); // First use initializes the persistent graph arena.
-    const auto initial = copy(1);
-    for (unsigned i = 2; i < 32; ++i) {
+    const auto initial = copy(0);
+    for (unsigned i = 1; i < 32; ++i) {
         const auto next = copy(i);
         require(&next.compiled() == &initial.compiled() && next.copySlot == i % FieldCopy::slots &&
                     next.copy.tag == i + 1, "Rotating readbacks rebuilt a fragmented field graph");
@@ -269,9 +257,10 @@ void fragmented() {
 }
 
 void limits() {
-    fp::Schedule owner;
+    for (const auto wrong : {FieldProgram{0, 1}, FieldProgram{1, 0}, FieldProgram{FieldProgram::maxRecords + 1, 1}, FieldProgram{1, FieldProgram::maxRecords + 1}})
+        reject("Invalid field program", [&] { fp::Schedule refused(wrong); });
     constexpr FieldProgram program{1, FieldProgram::maxRecords, true};
-    constexpr auto mode = Policy::implicit;
+    fp::Schedule owner(program);
     const FieldRange add[]{{program.states - 1, 1, FieldAccess::atomic}};
     std::array<FieldNode, FieldFrame::maxSteps + 1> nodes;
     std::array<unsigned, FieldFrame::maxSteps> parents;
@@ -284,180 +273,45 @@ void limits() {
     }
     FieldFrame frame{values, 1, false, nodes};
     reject("Field passes require a graph with at most 64 dispatches", [&] {
-        (void)owner.prepare(program, frame, mode, arena);
+        (void)owner.prepare(frame);
     });
     frame.passes = frame.passes.first(FieldFrame::maxSteps);
-    const auto plan = owner.prepare(program, frame, mode, arena);
+    const auto plan = owner.prepare(frame);
     require(plan.steps.size() == 64 && plan.steps.back().groups == 65535 && plan.steps.back().node == 63,
             "Repeated dependent dispatches with unchanged bindings and maximum lane count");
 }
 
 void ownership() {
-    fp::Schedule owner, other;
-    constexpr auto mode = Policy::reset;
-    constexpr FieldProgram program{1, 64};
+    fp::Schedule owner({1, 64}), other({1, 64});
     constexpr auto stale = "Stale or foreign field recording";
-    const auto record = [&](fp::Bindings current) { return owner.prepare(program, {values}, mode, current); };
-    for (const auto& wrong : {fp::Bindings{}, arena, fp::Bindings{2, {2, 4}}, fp::Bindings{2, {3, 3}}})
-        reject("Missing or aliased field buffers", [&] { record(wrong); });
-    const auto dropped = record(pair);
-    const auto current = record(pair);
-    require(current.clearStates && owner.read() == 0, "Dropped first draw cannot initialize storage");
-    reject(stale, [&] { owner.check(dropped, pair); });
-    reject(stale, [&] { owner.check(current, {2, {3, 5}}); });
-    const auto foreign = other.prepare(program, {values}, mode, pair);
-    reject(stale, [&] { other.check(current, pair); });
+    const auto dropped = owner.prepare({values});
+    const auto current = owner.prepare({values});
+    require(!owner.started() && owner.read() == 0, "Dropped first draw cannot start the field");
+    reject(stale, [&] { owner.check(dropped); });
+    const auto foreign = other.prepare({values});
+    reject(stale, [&] { other.check(current); });
     owner.submitted(foreign);
-    require(!owner.read(), "Foreign acceptance");
-    owner.check(current, pair);
+    require(!owner.read() && !owner.started(), "Foreign acceptance");
+    owner.check(current);
     owner.submitted(current);
-    reject(stale, [&] { owner.check(current, pair); });
-    reject("Changed persistent field bindings, program or policy", [&] { record({2, {3, 5}}); });
-    require(owner.read() == 1, "Rejected binding replacement changed committed source");
-}
+    reject(stale, [&] { owner.check(current); });
+    require(owner.read() == 1, "The accepted step is the source");
 
-void compute(Policy mode) {
-    constexpr FieldProgram program{1, 257};
-    fp::Schedule owner;
-    fp::Lease flight;
-    auto commands = std::make_unique<fp::Compute>();
-    const auto root = mode == Policy::retain;
-    const fp::Kernel kernel{10, 11, {12, 13}, pair, root ? 0u : 14u, 5, 16, {257 * 16, 257 * 16}};
-    fp::Transfer pages{{14, 64 * 256}, {}, 0, 15, {2, 3}, {}};
-    const auto empty = owner.prepare(program, {}, mode, pair);
-    commands->prepare(owner, empty, pair, kernel, pages, flight);
-    require(flight.state() == rhi::QueueState::recorded && flight.size() == (root ? 4u : 3u),
-            "Bypass must retain the resolve buffers and any clear page");
-    unsigned calls = 0;
-    const auto count = [&](const fp::Step&, const rhi::Dispatch&) { ++calls; };
-    commands->record(owner, empty, pair, count);
-    require(!calls && flight.abandon(), "Drop bypass without dispatch");
-
-    const auto pause = owner.prepare(program, {values, 0, true, {}, {21, 64, 2}}, mode, pair, 2);
+    const auto pause = owner.prepare({values, 0, true, {}, {21, 60, 2}}, 2);
     const auto altered = [&](auto change) {
-        auto stale = pause;
-        change(stale);
-        reject("Stale or foreign field recording", [&] { owner.check(stale, pair); });
-        owner.check(pause, pair);
+        auto wrong = pause;
+        change(wrong);
+        reject(stale, [&] { owner.check(wrong); });
+        owner.check(pause);
     };
     altered([](auto& work) { work.copy.first = UINT32_MAX; });
     altered([](auto& work) { ++work.copy.count; });
     altered([](auto& work) { ++work.copy.tag; });
     altered([](auto& work) { work.copySlot = 1u; });
     altered([](auto& work) { work.clearStates = !work.clearStates; });
-    altered([](auto& work) { work.clearInputs = !work.clearInputs; });
     altered([](auto& work) { work.upload = !work.upload; });
     altered([](auto& work) { work.start = 1 - work.start; });
     altered([](auto& work) { work.result = 1 - work.result; });
-    pages.snapshot = {16, 32};
-    pages.copySlot = 2;
-    const auto wrong = [&](auto change) {
-        auto stale = pages;
-        change(stale);
-        reject("Field resolve or copy slot differs from the prepared recording",
-               [&] { commands->prepare(owner, pause, pair, kernel, stale, flight); });
-        require(!flight.size() && !calls, "Work encoded before field consumer preflight");
-    };
-    wrong([](auto& transfer) { transfer.copySlot.reset(); });
-    wrong([](auto& transfer) { transfer.copySlot = 0; });
-    wrong([](auto& transfer) { transfer.resolve.state = 4; });
-    wrong([](auto& transfer) { transfer.resolve.inputs = 1; });
-    const fp::Resolve::Read input{17, 2, 5, {0, 16}}, result{17, 3, 6, {0, 257 * 16}};
-    const auto descriptor = [&](auto change) {
-        auto in = input, out = result;
-        change(in, out);
-        reject("Invalid field resolve descriptors", [&] { fp::Resolve::descriptors(17, program, in, out); });
-        require(!flight.size() && !calls, "Invalid descriptor admitted a field recording");
-    };
-    descriptor([](auto& in, auto&) { ++in.table; });
-    descriptor([](auto&, auto& out) { ++out.table; });
-    descriptor([](auto& in, auto&) { ++in.slot; });
-    descriptor([](auto&, auto& out) { --out.slot; });
-    descriptor([](auto& in, auto&) { ++in.range.offset; });
-    descriptor([](auto&, auto& out) { --out.range.size; });
-    wrong([&](auto& transfer) {
-        auto stale = result;
-        stale.object = pair.states[1];
-        transfer.resolve = fp::Resolve::descriptors(17, program, input, stale);
-    });
-    pages.resolve = fp::Resolve::descriptors(17, program, input, result);
-    if (mode == Policy::implicit) {
-        reject("Invalid field readback allocation", [&] { commands->prepare(owner, pause, pair, kernel, pages, flight); });
-        pages.snapshot.bytes += 4;
-    }
-    commands->prepare(owner, pause, pair, kernel, pages, flight);
-    commands->record(owner, pause, pair, count);
-    const auto domain = flight.ticket().domain;
-    flight.require(rhi::Import<rhi::Buffer>{{{domain, 5, 1}}, 16});
-    require(!calls && flight.abandon(), "Pause must admit snapshot without dispatch");
-
-    pages.snapshot = {};
-    pages.copySlot.reset();
-    const auto work = owner.prepare(program, {values, 64}, mode, pair);
-    auto stale = kernel;
-    for (unsigned i = 0; i < 3; ++i) {
-        auto resized = kernel;
-        --(i == 0 ? resized.inputCapacity : resized.stateCapacity[i - 1]);
-        reject("Field buffers are shorter than the declared program",
-               [&] { commands->prepare(owner, work, pair, resized, pages, flight); });
-        require(!flight.size(), "Short field storage retained a partial table");
-    }
-    stale.bound.states[1] = 77;
-    reject("Stale or aliased field resources", [&] { commands->prepare(owner, work, pair, stale, pages, flight); });
-    stale = kernel;
-    stale.maximum = 4;
-    reject("Invalid compute program or dispatch dimensions",
-           [&] { commands->prepare(owner, work, pair, stale, pages, flight); });
-    stale = kernel;
-    stale.tables[1] = 0;
-    reject("Invalid, foreign or expired RHI import", [&] { commands->prepare(owner, work, pair, stale, pages, flight); });
-    auto shortPage = pages;
-    shortPage.parameters.bytes = root ? 15 : 64 * 256 - 1;
-    reject("Invalid field upload allocation", [&] { commands->prepare(owner, work, pair, kernel, shortPage, flight); });
-    require(flight.state() == rhi::QueueState::idle && !flight.size(), "Abandon the entire rejected batch");
-
-    commands->prepare(owner, work, pair, kernel, pages, flight);
-    reject("Stale or foreign field recording", [&] { commands->record(owner, work, {2, {3, 5}}, count); });
-    commands->record(owner, work, pair, [&](const fp::Step& step, const rhi::Dispatch& command) {
-        require(command.pipeline.object == 10 && command.layout.object == 11 &&
-                    command.table.object == 12 + calls % 2 && command.groups == rhi::Groups{5} &&
-                    command.bindings.size() == (root ? 3u : 4u) && step.dispatch.words[2] == calls &&
-                    (root || fp::Compute::dynamicOffset(command) == 256 * calls),
-                "Checked ping-pong table, constant offset and launch count");
-        const auto& out = std::get<rhi::BufferBinding>(command.bindings.back().resource);
-        require(out.buffer.object == pair.states[1 - calls % 2] && out.range.size == 257 * 16,
-                "Bound state size and generation");
-        ++calls;
-    });
-    require(calls == 64, "Every repeated invocation must execute");
-    flight.submitting();
-    require(flight.submitted({domain, 7}) && !flight.complete({domain, 6}) && flight.complete({domain, 7}),
-            "Retire only after the accepted update");
-}
-
-void graphCompute(Policy mode) {
-    fp::Schedule owner;
-    fp::Lease flight;
-    auto commands = std::make_unique<fp::Compute>();
-    const FieldRange add[]{{0, 65, FieldAccess::atomic}};
-    const unsigned after[]{1};
-    const FieldNode nodes[]{{4, 65, add, after}, {4, 1, add}};
-    const auto work = owner.prepare({1, 65, true}, {values, 1, true, nodes}, mode, arena);
-    const bool root = mode == Policy::retain;
-    const fp::Kernel kernel{10, 11, {12, 0}, arena, root ? 0u : 14u, 2, 16, {65 * 16, 0}};
-    const fp::Transfer pages{{14, 3 * 256}, {}, root ? 256u : 0u, 15, {2, 3}, {}};
-    commands->prepare(owner, work, arena, kernel, pages, flight);
-    unsigned calls = 0;
-    commands->record(owner, work, arena, [&](const fp::Step& step, const rhi::Dispatch& command) {
-        require(step.node == 1 - calls && command.groups.x == 1 + calls && command.table.object == 12 &&
-                    fp::Compute::dynamicOffset(command) == pages.offset + 256 * calls &&
-                    command.bindings.back().access == rhi::BindingAccess::storageReadWrite &&
-                    std::get<rhi::BufferBinding>(command.bindings.front().resource).range.size ==
-                        sizeof(detail::FieldDispatch),
-                "Ordered graph dispatches share the atomic arena with separate constants");
-        ++calls;
-    });
-    require(calls == 2 && flight.abandon(), "Graph abandonment does not publish");
 }
 
 void tags() {
@@ -485,85 +339,295 @@ void tags() {
     reject("Field copy tag already in use", [&] { request(3); });
     require(request(2) == &slots[1], "Consumed tag and slot may be reused");
 }
-// The imports of a frame follow the acceptance of the queue. A failed presentation can follow a submission that was
-// accepted, and must not free what that work reads.
-void retirement() {
-    using enum rhi::QueueState;
-    constexpr rhi::Domain domain{4, 9};
-    passes::FrameImports slot;
-    auto& field = slot.field;
-    const auto record = [&] {
-        field.begin(domain);
-        field.retain(rhi::Import<rhi::Buffer>{{{domain, 0, 1}}, 42});
-        field.seal();
-    };
-    const auto refuse = [](const char* reason, auto action) {
-        try {
-            action();
-        } catch (const std::logic_error&) {
-            return;
+
+// A field on the stand-in, as an adapter plays it.
+struct Host {
+    using Work = Recorded::Recorder::Work;
+    Recorded gpu;
+    fp::Simulation<Recorded> field;
+    explicit Host(FieldProgram program) : field(gpu, program) {}
+    [[nodiscard]] int inputs() const { return field.shown(gpu, 0)[0].id; }
+    [[nodiscard]] int state(unsigned i) const { return field.shown(gpu, i)[1].id; }
+    auto& item(int id) { return gpu.world->items.at(id); }
+    // The list of a view. Its resolve reads the inputs and the state of this frame.
+    std::vector<Work> record(const FieldFrame& frame) {
+        field.prepare(gpu, frame);
+        Recorded::Recorder recorder(gpu);
+        field.record(gpu, recorder);
+        recorder.done();
+        require(!gpu.world->reopened, "A state goes on from where the list left it");
+        for (const auto& source : field.shown(gpu, field.result())) {
+            auto& shown = item(source.id);
+            require(shown.alive && shown.written() && shown.rests() && shown.parts[0].dirty.empty(), "The resolve reads what is not ready");
+            gpu.world->use(shown);
         }
-        throw std::runtime_error(reason);
-    };
-    slot.submitting(); // A frame without a field.
-    slot.submitted(1);
-    slot.retire([](auto) { return false; });
-    field.begin(domain);
-    refuse("An unsealed field joined the final submission", [&] { slot.submitting(); });
-    require(field.abandon(), "An unsealed field stayed");
-    {
-        passes::FrameImports::Recording attempt{slot};
-        record();
+        require(recorder.labels == std::vector<std::string>{"Field"}, "A field has one scope");
+        return recorder.work;
     }
-    require(field.state() == idle, "An abandoned frame kept its imports");
-    record();
-    slot.submitting();
-    slot.rejected();
-    require(!field.size(), "A rejected submission left imports pinned");
-    {
-        passes::FrameImports::Recording attempt{slot};
-        record();
-        slot.submitting();
-        slot.submitted(11);
-        slot.rejected(); // A presentation error cannot reject the accepted list.
+    void sent() { field.submitted(), gpu.next(); }
+    std::vector<Work> play(const FieldFrame& frame) {
+        auto work = record(frame);
+        sent();
+        return work;
     }
-    refuse("Imports were released before the fence", [&] { slot.retire([](auto serial) { return serial < 11; }); });
-    require(field.size() == 1, "A failed presentation cancelled accepted imports");
-    slot.retire([](auto serial) { return serial == 11; });
-    record();
-    slot.submitting();
-    slot.submitted(21);
-    slot.finished(21, true);
-    require(!field.size(), "The callback of a browser failed to retire resources");
-    record();
-    slot.submitting();
-    slot.submitted(21);
-    slot.finished(21, true);
-    require(field.state() == uncertain && field.size() == 1, "A repeated ticket released imports");
-    field.queueDestroyed(domain);
-    record();
-    slot.submitting();
-    slot.submitted(22);
-    slot.finished(22, false);
-    slot.rejected();
-    require(field.state() == uncertain && field.size() == 1, "A late error recycled resources");
+    // What a poll finds: 1 for the records, 0 while they are on their way, -1 for a mistake of the host and -2 for a fault.
+    int poll(std::uint64_t tag, std::span<glm::vec4> to) {
+        const std::vector before(to.begin(), to.end());
+        try {
+            if (field.poll(gpu, tag, to))
+                return 1;
+        } catch (const std::invalid_argument&) {
+            require(std::ranges::equal(before, to), "A refused poll wrote records");
+            return -1;
+        } catch (const std::runtime_error&) {
+            require(std::ranges::equal(before, to), "A failed poll wrote records");
+            return -2;
+        }
+        require(std::ranges::equal(before, to), "An early poll wrote records");
+        return 0;
+    }
+    bool confirmed() {
+        try {
+            field.confirm(gpu);
+            return true;
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+    }
+};
+std::vector<std::string> names(const std::vector<Host::Work>& work) {
+    std::vector<std::string> all;
+    for (const auto& step : work)
+        all.push_back(step.kernel);
+    return all;
+}
+using Names = std::vector<std::string>;
+// Where the records of a frame went, and what the graphics card then has there. The receipt behind them stays.
+int snapshot(const std::vector<Host::Work>& work) {
+    require(work.size() > 1 && work.back().kernel == "copy" && work[work.size() - 2].writes == work.back().writes, "A snapshot has records and a receipt");
+    return work.back().writes[0];
+}
+void hold(Host& host, int buffer, std::span<const glm::vec4> records) {
+    std::ranges::copy(std::as_bytes(records), host.item(buffer).constants.begin());
+}
+
+void steps() {
+    Host host({1, 257});
+    auto& gpu = host.gpu;
+    const auto first = host.record({values, 3, false, {}, {7, 251, 6}});
+    require(names(first) == Names{"zero", "zero", "zero", "zero", "load", "field-step", "field-step", "field-step", "copy", "copy"},
+            "Zeros, inputs, steps and the snapshot in this order");
+    require(first[4].writes == std::vector{host.inputs()} && first[4].pieces.size() == 1 && first[4].pieces[0].bytes.size() == 16, "The inputs of the host");
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto& step = first[5 + i];
+        require(step.reads.size() == 3 && step.reads[1] == host.inputs() && step.reads[2] == host.state(i & 1) &&
+                    step.writes == std::vector{host.state(1 - (i & 1))} && step.groups == rhi::Groups{5} &&
+                    step.block<detail::FieldDispatch>().words == std::array<unsigned, 4>{1, 257, i, 3},
+                "Each step reads the result of the one before, with constants of its own");
+    }
+    const auto& records = first[8];
+    const auto& receipt = first[9];
+    require(records.reads == std::vector{host.state(1)} && records.regions == std::vector{rhi::CopyRegion{251 * 16, 0, 96}}, "The records of the last state");
+    require(receipt.reads == std::vector{first[5].reads[0]} && receipt.regions == std::vector{rhi::CopyRegion{sizeof(detail::FieldDispatch), 96, 4}},
+            "The receipt comes from the constants of the same list");
+    require(host.field.lasting(), "Steps stay");
+    host.sent();
+    const auto second = host.play({values});
+    require(names(second) == Names{"load", "field-step"} && second[1].reads[2] == host.state(1) && second[1].writes == std::vector{host.state(0)},
+            "The next frame starts from the last state");
+
+    // A pause shows new inputs over the same state, and a bypass does nothing.
+    const auto pause = host.record({values, 0});
+    require(names(pause) == Names{"load"} && !host.field.lasting() && host.field.result() == 0, "A pause only takes new inputs");
+    host.sent();
+    require(host.record({}).empty() && !host.field.lasting(), "A bypass costs nothing");
+    host.sent();
+    // Tables and memory settle.
+    for (unsigned i = 0; i < 12; ++i)
+        host.play({values});
+    const auto fills = gpu.fills;
+    const auto made = gpu.world->made;
+    for (unsigned i = 0; i < 12; ++i)
+        host.play({values});
+    require(gpu.fills == fills && gpu.world->made == made && !gpu.waits, "A steady field makes, binds and waits for nothing");
+}
+
+void clears() {
+    constexpr auto page = (1u << 20) / 16;
+    Host host({1, 2 * page + 3});
+    host.play({values});
+    const auto reset = host.record({values, 2, true});
+    require(names(reset) == Names{"load", "load", "load", "field-step", "field-step"}, "A reset clears both states before the steps");
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& clear = reset[1 + i];
+        require(clear.writes == std::vector{host.state(i)} && clear.pieces.size() == 3 && clear.pieces[1].at == 1u << 20 && clear.pieces[2].size == 48 &&
+                    host.item(clear.reads[0]).zeroed, "Zeros reach the end of a state");
+    }
+    require(reset[3].reads[2] == host.state(1) && host.field.lasting(), "The source stays");
+    host.sent();
+    require(host.play({values, 0, true}).size() == 3, "A reset without steps");
+    require(names(host.play({values})) == Names{"load", "field-step"}, "A reset is for one frame");
+}
+
+void arena() {
+    Host host({1, 65, true});
+    const FieldRange read[]{{0, 65}}, write[]{{4, 2, FieldAccess::write}}, add[]{{3, 4, FieldAccess::atomic}};
+    const unsigned second[]{1}, third[]{2};
+    const FieldNode nodes[]{{4, 1, read, second}, {4, 64, add, third}, {4, 65, write}};
+    const FieldFrame frame{values, 1, false, nodes, {61, 2, 6}};
+    const auto packed = detail::fieldSchedule({1, 65, true}, frame);
+    for (const bool reset : {false, true}) {
+        auto next = frame;
+        next.reset = reset, next.copy.tag += reset;
+        const auto work = host.play(next);
+        require(names(work) == (reset ? Names{"load", "load", "field-graph", "field-graph", "field-graph", "copy", "copy"}
+                                      : Names{"zero", "zero", "zero", "load", "field-graph", "field-graph", "field-graph", "copy", "copy"}),
+                "A graph works in one state");
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto& step = work[(reset ? 2 : 4) + i];
+            const auto sent = step.block<detail::FieldDispatch>();
+            require(step.reads == std::vector{step.reads[0], host.inputs(), host.state(0)} && step.writes == std::vector{host.state(0)} &&
+                        step.groups == rhi::Groups{i ? 1u : 2u} && !std::memcmp(&sent, &packed[i], sizeof(sent)),
+                    "Nodes in the order of their dependencies, with constants of their own");
+        }
+    }
+    require(host.field.buffers() == 1 && !host.gpu.waits, "One state is enough");
+}
+
+// A camera that has to wait, a list that fails and a picture that fails after the queue has the list.
+void lost() {
+    Host host({1, 64});
+    const FieldFrame frame{values, 1, false, {}, {5, 0, 2}};
+    std::array<glm::vec4, 2> to{glm::vec4(-1), glm::vec4(-1)};
+    host.record(frame), host.gpu.abandon();
+    require(host.poll(5, to) == -1, "A lost frame published its snapshot");
+    const auto again = host.record(frame);
+    require(std::ranges::count(names(again), "zero") == 4 && again[5].reads[2] == host.state(0), "The first frame starts again, with the same tag");
+    host.field.submitted(), host.field.submitted(); // A failed presentation reports nothing else.
+    host.gpu.next();
+    require(host.poll(5, to) == 1, "The queue took this frame");
+    const auto after = host.record({values});
+    require(names(after) == Names{"load", "field-step"} && after[1].reads[2] == host.state(1), "An accepted step counts once, whatever its picture did");
+    host.gpu.abandon();
+    require(host.play({values})[1].reads[2] == host.state(1), "A lost step changed the state");
+    // An earlier view submits a part of the work without the field, and the host asks again.
+    host.field.prepare(host.gpu, {values, 1, false, {}, {6, 0, 2}});
+    host.field.submitted();
+    host.gpu.next();
+    require(host.poll(6, to) == -1 && host.play({values})[1].reads[2] == host.state(0), "A step that nobody recorded was published");
+    // A mistake ends the plan before it.
+    host.field.prepare(host.gpu, {values});
+    std::array wrong{glm::vec4(1), glm::vec4(2)};
+    reject("Field input count must match Quality::field.inputs", [&] { host.field.prepare(host.gpu, {wrong}); });
+    Recorded::Recorder recorder(host.gpu);
+    reject("Stale or foreign field recording", [&] { host.field.record(host.gpu, recorder); });
+    host.field.submitted();
+    require(recorder.work.empty() && host.play({values})[1].reads[2] == host.state(1), "A refused frame left work behind");
+    require(!host.gpu.waits, "A lost frame waited");
+}
+
+void snapshots() {
+    Host host({1, 4096});
+    auto& gpu = host.gpu;
+    const std::array records{glm::vec4(1, 2, 3, 4), glm::vec4(5, 6, 7, 8)};
+    const std::array nothing{glm::vec4(-1), glm::vec4(-1)};
+    auto to = nothing;
+    const auto ask = [&](std::uint64_t tag, unsigned count = 2) { return FieldFrame{values, 0, false, {}, {tag, 9, count}}; };
+    require(host.poll(1, to) == -1, "Nothing was asked for");
+    const auto first = snapshot(host.record(ask(1)));
+    host.field.submitted();
+    require(host.poll(1, to) == 0, "The graphics card still works on it");
+    host.gpu.next();
+    hold(host, first, records);
+    const auto second = snapshot(host.play(ask(2))), third = snapshot(host.play(ask(3)));
+    require(first != second && second != third && third != first, "Three snapshots can wait");
+    reject("Poll a field copy before requesting another", [&] { host.record(ask(4)); });
+    reject("Field copy tag already in use", [&] { host.record(ask(2)); });
+    require(host.poll(1, std::span(to).first(1)) == -1 && host.confirmed(), "A wrong length takes nothing");
+    require(host.poll(1, to) == 1 && to == records && host.poll(1, to) == -1, "The records come once");
+
+    // The same memory serves again. More records need more of it, while older frames may still write there.
+    require(snapshot(host.play(ask(1))) == first && host.poll(1, to) == 1, "A free slot keeps its memory");
+    const auto alive = gpu.alive();
+    gpu.refuse = 1;
+    try {
+        host.record(ask(1, 3000));
+        throw std::logic_error("Memory appeared from nowhere");
+    } catch (const std::runtime_error&) {
+    }
+    require(gpu.alive() == alive && snapshot(host.play(ask(1))) == first && host.poll(1, to) == 1, "A refusal changes nothing");
+    const auto longer = snapshot(host.play(ask(1, 3000)));
+    require(longer != first && host.item(first).alive && host.item(longer).bytes == 3000 * 16 + 4, "Memory went away under a frame");
+    for (unsigned i = 0; i < Recorded::flights + 1; ++i)
+        host.play({values});
+    std::vector<glm::vec4> all(3000);
+    require(!host.item(first).alive && gpu.alive() == alive && host.poll(1, all) == 1, "Old memory stayed");
+
+    // The memory of a snapshot never came. Nobody doubts the state for that.
+    require(host.poll(2, to) == 1, "The second one waited all the time");
+    const auto gone = snapshot(host.play(ask(2)));
+    to = nothing;
+    gpu.lose(gone);
+    require(host.confirmed() && host.poll(2, to) == -2 && to == nothing && host.confirmed() && host.poll(2, to) == -1, "A lost snapshot says so once");
+    const auto fresh = snapshot(host.play(ask(2)));
+    require(fresh != gone && host.poll(2, to) == 1, "A lost snapshot can be asked for again");
+
+    // A browser took the list and dropped it later. What comes back is what an earlier one left there.
+    for (const bool polled : {true, false}) {
+        Host dropped({1, 4096});
+        (void)dropped.play(ask(1));
+        require(dropped.poll(1, to) == 1, "The first one ran");
+        const auto last = snapshot(dropped.record(ask(1)));
+        dropped.field.submitted();
+        auto& bytes = dropped.item(last).constants;
+        bytes.back() ^= std::byte(1);
+        dropped.gpu.next();
+        to = nothing;
+        if (polled)
+            require(dropped.poll(1, to) == -2 && to == nothing && dropped.poll(1, to) == -1, "A dropped list handed over old records");
+        require(!dropped.confirmed() && !dropped.confirmed(), "The next frame builds on a state that nobody knows");
+    }
+    require(!gpu.waits, "A snapshot waited");
+}
+
+void release() {
+    Recorded gpu;
+    const auto world = gpu.world;
+    for (int refuse = 1; refuse <= 4; ++refuse) {
+        gpu.refuse = refuse;
+        try {
+            fp::Simulation<Recorded> field(gpu, {1, 64});
+            throw std::logic_error("Memory appeared from nowhere");
+        } catch (const std::runtime_error&) {
+        }
+        require(!gpu.alive(), "A refused field kept its memory");
+    }
+    {
+        Host host({1, 64});
+        const auto kept = host.gpu.world;
+        host.play({values, 1, false, {}, {1, 0, 1}});
+        require(host.gpu.alive() == 1 + 1 + 2 + long(Recorded::flights) + 1, "Inputs, zeros, states, constants and a snapshot");
+    }
+    reject("Invalid field program", [&] { fp::Simulation<Recorded> field(gpu, {}); });
+    require(!gpu.alive(), "A field that is off has memory");
 }
 } // namespace
 
 int main() try {
-    retirement();
-    for (auto mode : {Policy::retain, Policy::reset, Policy::implicit}) {
-        ordinary(mode);
-        fieldGraph(mode);
-        compute(mode);
-        graphCompute(mode);
-    }
+    ordinary();
+    fieldGraph();
     limits();
     reuse();
     fragmented();
     ownership();
     tags();
-    std::cout << "Field schedules, graph ranges, bindings and copy slots passed\n";
+    steps();
+    clears();
+    arena();
+    lost();
+    snapshots();
+    release();
+    std::cout << "Field schedules, graph ranges, steps, lost frames and snapshots passed\n";
     return 0;
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';

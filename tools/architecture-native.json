@@ -134,15 +134,6 @@
     "EffectContext::show": "CreateShaderResourceView*2",
     "EffectContext::write": "CreateUnorderedAccessView*2 GetDesc"
   },
-  "engine/device/d3d12/field.hpp": {
-    "FieldPass::FieldPass": "GetDesc",
-    "FieldPass::bind": "GetGPUVirtualAddress*2 SetGraphicsRootShaderResourceView*2",
-    "FieldPass::clear": "CopyBufferRegion GetDesc*2",
-    "FieldPass::encode": "CopyBufferRegion Dispatch*2 GetDesc*4 GetGPUVirtualAddress*6 ResourceBarrier SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootShaderResourceView*2 SetComputeRootSignature SetComputeRootUnorderedAccessView*2 SetPipelineState",
-    "FieldPass::poll": "GetDeviceRemovedReason",
-    "FieldPass::prepare": "GetDesc",
-    "FieldPass::snapshot": "CopyBufferRegion"
-  },
   "engine/device/d3d12/geometry.cpp": {
     "Geometry::collect": "GetDesc Reset",
     "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*10 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
@@ -295,7 +286,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*7 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*14 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*7 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*15 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -305,6 +296,7 @@
     "Pipeline::Impl::targetTables": "CreateShaderResourceView",
     "Pipeline::Impl::windowImages": "GetDesc GetResourceAllocationInfo",
     "Pipeline::loseDevice": "RemoveDevice",
+    "Pipeline::pollField": "GetDeviceRemovedReason",
     "Pipeline::prepareUpscale": "Reset",
     "StudioTimestamps::create": "CreateQueryHeap",
     "StudioTimestamps::mark": "EndQuery*2 ResolveQueryData"
@@ -489,10 +481,7 @@
     "EffectContext::sampler": "ref.vkCreateSampler"
   },
   "engine/device/vulkan/field.cpp": {
-    "FieldRead::bind": "vkUpdateDescriptorSets",
-    "HostResolve::Simulation::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer vkCmdDispatch vkCmdFillBuffer vkCmdPipelineBarrier",
     "HostResolve::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "orderState": "vkCmdPipelineBarrier",
     "resolveSampler": "ref.vkCreateSampler"
   },
   "engine/device/vulkan/geometry.cpp": {
@@ -832,13 +821,6 @@
     "EffectContext::write": "GetQueue*2 GetSize WriteBuffer*2",
     "sampler": "CreateSampler"
   },
-  "engine/device/webgpu/field-copies.hpp": {
-    "FieldCopies::Slot::encode": "ClearBuffer CopyBufferToBuffer GetQueue WriteBuffer",
-    "FieldCopies::Slot::prepare": "CreateBuffer GetSize",
-    "FieldCopies::Slot::submitted": "MapAsync",
-    "FieldCopies::checkMarker": "ReadMappedRange Unmap",
-    "FieldCopies::poll": "ReadMappedRange Unmap"
-  },
   "engine/device/webgpu/map-scene.hpp": {
     "MapScene::Submission::Submission": "finish",
     "MapScene::Submission::submitted": "finish",
@@ -948,14 +930,12 @@
     "Pipeline::Impl::buildTargets": "CreateCommandEncoder CreateTexture CreateView*2 End Finish",
     "Pipeline::Impl::configureTargets": "GetLimits",
     "Pipeline::Impl::createUpscale": "HasFeature",
-    "Pipeline::Impl::encodeField": "ClearBuffer DispatchWorkgroups End GetSize SetBindGroup SetPipeline WriteBuffer*2",
     "Pipeline::Impl::fillViewImages": "GetHeight GetSampleCount GetWidth",
     "Pipeline::Impl::layered": "SetBindGroup",
-    "Pipeline::Impl::makeField": "CreateComputePipeline GetSize*3",
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
+    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::resolveSampler": "CreateSampler",

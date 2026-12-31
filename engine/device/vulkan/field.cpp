@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: MIT
 #include "field.hpp"
-#include "../passes/field.hpp"
 #include "../passes/maps.hpp"
 #include "../passes/output.hpp"
 #include "effects.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <stdexcept>
 
 namespace engine::gpu::vk {
-namespace fp = passes::field;
 namespace {
 constexpr auto texture = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-constexpr auto dynamic = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto filter = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
-constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
-constexpr auto record = sizeof(glm::vec4);
 
 Image resolveTexture(const Context& context, EffectContext& effects, const ResolveTexture& src) {
     if (!src.layers.empty()) {
@@ -50,193 +44,24 @@ Sampler resolveSampler(Context& ctx, ResolveSampler mode) {
                    aniso ? std::min(8.f, ctx.properties.limits.maxSamplerAnisotropy) : 1.f);
 }
 
-// Inspect and submit the same payload. This set persists across views, so
-// update binding 6 only after its last use and only after checking the plan.
-class FieldRead {
-    VkDescriptorBufferInfo info;
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-
-  public:
-    FieldRead(VkDescriptorSet target, unsigned slot, const Buffer& source)
-        : info{source.buffer, 0, source.size} {
-        write.dstSet = target;
-        write.dstBinding = slot;
-        write.descriptorCount = 1;
-        write.descriptorType = storage;
-        write.pBufferInfo = &info;
-    }
-    FieldRead(const FieldRead&) = delete;
-    FieldRead& operator=(const FieldRead&) = delete;
-
-    [[nodiscard]] fp::Resolve::Read descriptor() const {
-        const auto& source = *write.pBufferInfo;
-        return {std::bit_cast<uint64_t>(write.dstSet), std::bit_cast<uint64_t>(source.buffer),
-                write.dstBinding, {source.offset, source.range}};
-    }
-    void bind(VkDevice device) const { vkUpdateDescriptorSets(device, 1, &write, 0, nullptr); }
-};
-
-// State can be zeroed by transfer, stepped by compute, read by the next
-// dispatch or copied and shaded. Consecutive graph kernels may alias.
-void orderState(VkCommandBuffer cmd) {
-    VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    memory.dstAccessMask =
-        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-    constexpr auto writers = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-    vkCmdPipelineBarrier(cmd, writers, writers | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &memory, 0,
-                         nullptr, 0, nullptr);
+// The program of a host has up to three buffers and any number of its records.
+void requireField(const VkPhysicalDeviceLimits& limits, FieldProgram program) {
+    if (std::max(program.inputs, program.states) > limits.maxStorageBufferRange / sizeof(glm::vec4) ||
+        limits.maxPerStageDescriptorStorageBuffers < (program.graph ? 2u : 3u) ||
+        limits.maxComputeWorkGroupInvocations < 64 || limits.maxComputeWorkGroupSize[0] < 64 ||
+        (FieldProgram::maxRecords + 63) / 64 > limits.maxComputeWorkGroupCount[0])
+        throw std::invalid_argument("Field exceeds Vulkan compute or buffer limits");
 }
 } // namespace
 
-struct HostResolve::Simulation {
-    struct Step {
-        detail::FieldDispatch dispatch;
-        std::array<std::byte, 256 - sizeof(detail::FieldDispatch)> padding{};
-    };
-    static_assert(sizeof(Step) == 256);
-    struct Snapshot : fp::Snapshot {
-        Buffer staging;
-    };
-    const FieldProgram definition;
-    Buffer inputs, parameters;
-    std::array<Buffer, 2> states;
-    SetLayout bindings;
-    Layout layout;
-    Pool pool;
-    std::array<VkDescriptorSet, 2> sets{};
-    Program update;
-    std::array<Snapshot, FieldCopy::slots> copies;
-    std::array<Step, FieldFrame::maxSteps> steps{};
-    fp::Schedule schedule;
-    fp::Kernel shaderBindings;
-    fp::Resolve::Read inputRead;
-    fp::Compute commands;
-    fp::Plan plan;
-    uint64_t lastUse{};
-    Snapshot* planned{};
-
-    Simulation(Context& ctx, const Config& config, FieldProgram program) : definition(program) {
-        const auto d = ctx.device;
-        const auto& limits = ctx.properties.limits;
-        const auto buffers = program.graph ? 1u : 2u;
-        if (std::max(program.inputs, program.states) > limits.maxStorageBufferRange / record ||
-            sizeof(Step) % limits.minUniformBufferOffsetAlignment ||
-            !limits.maxDescriptorSetUniformBuffersDynamic ||
-            limits.maxPerStageDescriptorStorageBuffers < buffers + 1 ||
-            limits.maxComputeWorkGroupInvocations < 64 || limits.maxComputeWorkGroupSize[0] < 64 ||
-            (FieldProgram::maxRecords + 63) / 64 > limits.maxComputeWorkGroupCount[0])
-            throw std::invalid_argument("Field exceeds Vulkan compute or buffer limits");
-        inputs = Buffer(ctx, program.inputs * record, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        parameters = Buffer(ctx, sizeof(steps), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-        for (unsigned i = 0; i < buffers; ++i)
-            states[i] = Buffer(ctx, program.states * record,
-                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                               Buffer::Placement::local);
-        const Slot slots[]{
-            {0, dynamic, compute}, {1, storage, compute}, {2, storage, compute}, {3, storage, compute}};
-        bindings = descriptorLayout(d, std::span(slots).first(2 + buffers));
-        layout = pipelineLayout(d, {bindings});
-        pool = descriptorPool(d, buffers, {{dynamic, buffers}, {storage, buffers * (buffers + 1)}});
-        for (unsigned i = 0; i < buffers; ++i) {
-            const auto group = sets[i] = allocate(d, pool, bindings);
-            bindBuffer(d, group, 0, dynamic, parameters, 0,
-                       program.graph ? sizeof(detail::FieldDispatch) : sizeof(detail::FieldDispatch::words));
-            bindBuffer(d, group, 1, storage, inputs);
-            bindBuffer(d, group, 2, storage, states[i]);
-            if (!program.graph)
-                bindBuffer(d, group, 3, storage, states[1 - i]);
-        }
-        const auto kernel =
-            shader(d, config.shaderDirectory / (program.graph ? "field-graph.spv" : "field-step.spv"));
-        update = computePipeline(ctx, layout, kernel);
-        const auto id = [](auto handle) { return std::bit_cast<uint64_t>(handle); };
-        shaderBindings = {id(update.value), id(layout.value), {id(sets[0]), id(sets[1])},
-                          current(), id(parameters.buffer), limits.maxComputeWorkGroupCount[0],
-                          inputs.size, {states[0].size, states[1].size}};
-    }
-
-    [[nodiscard]] fp::Bindings current() const {
-        const auto id = [](const Buffer& buffer) { return std::bit_cast<uint64_t>(buffer.buffer); };
-        return {id(inputs), {id(states[0]), id(states[1])}};
-    }
-
-    void preflight(const FieldFrame& frame) {
-        auto* slot = detail::fieldCopySlot(copies, frame.copy.tag);
-        const auto index = slot ? std::optional<unsigned>(unsigned(slot - copies.data())) : std::nullopt;
-        auto work = schedule.prepare(definition, frame, fp::Policy::reset, current(), index);
-        planned = slot;
-        plan = std::move(work);
-    }
-
-    void prepare(Context& ctx, const FieldFrame& frame, VkDescriptorSet set, fp::Lease& lease) {
-        schedule.check(plan, current());
-        // A bypass still uses the shared resolve set. Other views may be in
-        // flight even when this camera is idle.
-        ctx.wait(lastUse);
-        if (planned && planned->staging.size < plan.copy.count * record)
-            planned->staging = Buffer(ctx, plan.copy.count * record, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        const auto memory = [](const Buffer& buffer) {
-            return fp::Memory{std::bit_cast<uint64_t>(buffer.buffer), buffer.size};
-        };
-        const FieldRead result(set, 6, states.at(plan.result));
-        const auto resolve = fp::Resolve::descriptors(std::bit_cast<uint64_t>(set), definition, inputRead, result.descriptor());
-        const fp::Transfer pages{.parameters = memory(parameters),
-                                 .snapshot = planned ? memory(planned->staging) : fp::Memory{},
-                                 .resolve = resolve,
-                                 .copySlot = planned ? std::optional{unsigned(planned - copies.data())} : std::nullopt};
-        commands.prepare(schedule, plan, current(), shaderBindings, pages, lease);
-        result.bind(ctx.device);
-        if (plan.upload)
-            inputs.write(frame.inputs.data(), frame.inputs.size_bytes());
-        for (size_t i = 0; i < plan.steps.size(); ++i)
-            steps[i].dispatch = plan.steps[i].dispatch;
-        if (!plan.steps.empty())
-            parameters.write(steps.data(), plan.steps.size() * sizeof(Step));
-    }
-
-    void encode(VkCommandBuffer cmd) {
-        schedule.check(plan, current());
-        if (plan.clearStates)
-            for (const auto& state : std::span(states).first(plan.buffers))
-                vkCmdFillBuffer(cmd, state.buffer, 0, VK_WHOLE_SIZE, 0);
-        orderState(cmd);
-        if (!plan.steps.empty())
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, update);
-        commands.record(schedule, plan, current(), [&](const fp::Step&, const rhi::Dispatch& command) {
-            const auto offset = fp::Compute::dynamicOffset(command);
-            const auto& set = sets[command.table.handle.id.slot];
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 1, &offset);
-            vkCmdDispatch(cmd, command.groups.x, command.groups.y, command.groups.z);
-            orderState(cmd);
-        });
-        if (planned) {
-            const VkBufferCopy region{plan.copy.first * record, 0, plan.copy.count * record};
-            vkCmdCopyBuffer(cmd, states[plan.result].buffer, planned->staging.buffer, 1, &region);
-            VkMemoryBarrier visible{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            visible.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            visible.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
-                                 &visible, 0, nullptr, 0, nullptr);
-        }
-    }
-
-    void submitted(uint64_t serial) noexcept {
-        const auto copy = schedule.submitted(plan);
-        lastUse = serial;
-        if (planned)
-            planned->accepted(copy, serial);
-        planned = nullptr;
-    }
-};
-
-HostResolve::HostResolve(Context& ctx, EffectContext& effects, const Config& config, const Quality& quality) : context(ctx) {
+HostResolve::HostResolve(Context& ctx, EffectContext& owner, const Config& config, const Quality& quality) : context(ctx), effects(owner) {
     const auto d = ctx.device;
     const auto& limits = ctx.properties.limits;
     const auto* custom = quality.resolve;
-    if (quality.field.enabled())
-        field = std::make_unique<Simulation>(ctx, config, quality.field);
+    if (quality.field.enabled()) {
+        requireField(limits, quality.field);
+        field = std::make_unique<Simulation>(effects, quality.field);
+    }
     if (bool(field) == bool(custom))
         throw std::invalid_argument("Configure either a Vulkan field or a custom resolve");
 
@@ -274,11 +99,6 @@ HostResolve::HostResolve(Context& ctx, EffectContext& effects, const Config& con
     constants = Buffer(ctx, sizeof(detail::Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     bindBuffer(d, set, 0, uniform, constants);
     bindSampler(d, set, 4, samplers.front());
-    if (field) {
-        const FieldRead input(set, 5, field->inputs);
-        input.bind(d);
-        field->inputRead = input.descriptor();
-    }
     for (unsigned i = 0; i < textures.size(); ++i)
         bindTexture(d, set, firstMap + i, textures[i].view);
     for (unsigned i = 1; i < samplers.size(); ++i)
@@ -300,33 +120,35 @@ HostResolve::HostResolve(Context& ctx, EffectContext& effects, const Config& con
                            .dual = true});
 }
 
-HostResolve::~HostResolve() = default;
-
 void HostResolve::preflight(const FieldFrame& frame) {
     if (field)
-        field->preflight(frame);
+        field->prepare(effects, frame);
 }
 
 bool HostResolve::prepare(const detail::Constants& frame, glm::vec3 ambient, const ResolveFrame& custom,
-                          const FieldFrame& request, VkImageView color, VkImageView motion,
-                          VkImageView history, fp::Lease& lease) {
+                          const FieldFrame& request, VkImageView color, VkImageView motion, VkImageView history) {
     if (passes::output::resolve(bool(field), custom.enabled) == passes::output::Resolve::stock)
         return false;
     const auto d = context.device;
-    if (field)
-        field->prepare(context, request, set, lease);
-    const auto copy = passes::output::resolveFrame(frame, ambient, custom, request,
-                                                   field ? field->definition : FieldProgram{});
+    context.wait(lastUse); // All frames share the set and its constants. Other views may be in flight when this one rests.
+    const auto copy = passes::output::resolveFrame(frame, ambient, custom, request, field ? field->program : FieldProgram{});
     constants.write(&copy, sizeof(copy));
     bindTexture(d, set, 1, color);
     bindTexture(d, set, 2, motion);
     bindTexture(d, set, 3, history);
+    if (field) {
+        const auto shown = field->shown(effects, field->result());
+        for (unsigned i = 0; i < shown.size(); ++i)
+            bindBuffer(d, set, 5 + i, {shown[i].buffer, shown[i].offset, shown[i].bytes});
+    }
     return true;
 }
 
 void HostResolve::encode(VkCommandBuffer cmd) {
-    if (field)
-        field->encode(cmd);
+    if (!field)
+        return;
+    EffectContext::Recorder recorder(cmd);
+    field->record(effects, recorder);
 }
 
 void HostResolve::draw(VkCommandBuffer cmd) const {
@@ -336,18 +158,14 @@ void HostResolve::draw(VkCommandBuffer cmd) const {
 }
 
 void HostResolve::submitted() noexcept {
+    lastUse = context.submittedSerial();
     if (field)
-        field->submitted(context.submittedSerial());
+        field->submitted();
 }
 
 bool HostResolve::poll(uint64_t tag, std::span<glm::vec4> destination) {
     if (!field)
         throw std::invalid_argument("Unknown field copy tag");
-    auto& item = detail::fieldCopyForPoll(field->copies, tag, destination.size());
-    if (!context.finished(item.serial))
-        return false;
-    item.staging.read(destination.data(), destination.size_bytes());
-    item.consume();
-    return true;
+    return field->poll(effects, tag, destination);
 }
 } // namespace engine::gpu::vk

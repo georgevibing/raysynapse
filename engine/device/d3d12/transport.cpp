@@ -29,7 +29,7 @@
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
-#include "../passes/frame-imports.hpp"
+#include "../passes/field-simulation.hpp"
 #include "../passes/frame-order.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -38,7 +38,6 @@
 #include "adaptive-resolve.hpp"
 #endif
 #include "draws.hpp"
-#include "field.hpp"
 #include "pipeline.hpp"
 #include "upscale-camera.hpp"
 #include "rays.hpp"
@@ -1132,7 +1131,7 @@ struct Pipeline::Impl {
         });
     }
     std::vector<d3d12::Resource> resolveTextures;
-    std::unique_ptr<d3d12::FieldPass> field;
+    std::unique_ptr<passes::field::Simulation<d3d12::EffectContext>> field; // Quality::field. Only the window has one.
     bool submissionFailed = false;
     // The solid scene behind transmissive surfaces (Quality::lobes) and those of `seeing`, and the lobe program.
     std::unique_ptr<d3d12::SceneColour> colour;
@@ -1192,7 +1191,6 @@ struct Pipeline::Impl {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
     d3d12::AdaptiveResolve adaptive;
 #endif
-    std::array<std::array<passes::FrameImports, d3d12::FRAME_COUNT>, po::viewSlots> imports;
     passes::focus::FocusPass<d3d12::EffectContext> focus; // Quality::focusBlur.
     passes::output::OutlinePass<d3d12::EffectContext> outlines;
     d3d12::OutlineMarks outlineMarks;
@@ -1331,7 +1329,7 @@ struct Pipeline::Impl {
         }
         primary.states.create(shared(), context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
         if (quality.field.enabled())
-            field = std::make_unique<FieldPass>(context, config.shaderDirectory, quality.field);
+            field = std::make_unique<passes::field::Simulation<EffectContext>>(shared(), quality.field);
         if (quality.photometric)
             ++firstMaterial;
         if (quality.shadowPages) {
@@ -2704,7 +2702,8 @@ struct Pipeline::Impl {
             throw std::logic_error("Recreate the pipeline after a failed submission");
         if (!geometry.retired.empty())
             (void)geometry.collect(context);
-        const auto plan = field ? field->prepare(context, packet.field) : FieldPass::Plan{};
+        if (field)
+            field->prepare(shared(), packet.field);
         auto* const offscreen = selectTarget(packet);
         const auto poseView = posing.begin(packet.windowFrame, offscreen != nullptr, packet.view.reset, skin);
         passes::pages::Batch pageWork;
@@ -3010,9 +3009,6 @@ struct Pipeline::Impl {
         unsent.list = &list;
         if (effectContext)
             effectContext->open();
-        auto& flightImports = imports[outputSlot][flightIndex];
-        flightImports.retire([&](auto fence) { return context.finished(fence); });
-        passes::FrameImports::Recording recording{flightImports};
         PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
         if (fsr) upPart->beginMasks(list);
         if (offscreen)
@@ -3976,9 +3972,8 @@ struct Pipeline::Impl {
         if (packet.temporal.scale != TemporalScale::off || fsr || spatial)
             viewport(list, viewWidth, viewHeight);
         if (field) {
-            const TimedPass pass(list, "Field");
-            field->encode(list, cursor, plan, flightImports.field);
-            field->snapshot(list, plan);
+            EffectContext::Recorder recorder(list, shared());
+            field->record(shared(), recorder);
         }
         if (vendor) {
             d3d12::upscale::vendor::Frame input;
@@ -4112,9 +4107,11 @@ struct Pipeline::Impl {
                 list.SetPipelineState(states.resolve.Get());
                 list.SetGraphicsRootConstantBufferView(0, resolveBase);
                 list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
-                if (field)
-                    field->bind(list, plan);
-                else if (!resolveTextures.empty())
+                if (field) {
+                    const auto shown = field->shown(shared(), field->result());
+                    for (UINT i = 0; i < shown.size(); ++i)
+                        list.SetGraphicsRootShaderResourceView(2 + i, shown[i].resource->GetGPUVirtualAddress());
+                } else if (!resolveTextures.empty())
                     list.SetGraphicsRootDescriptorTable(2, active.gpu(firstResolve()));
                 list.DrawInstanced(3, 1, 0, 0);
                 resolving.end();
@@ -4233,15 +4230,13 @@ struct Pipeline::Impl {
             if (transfer) {
                 slot.serial = context.submit(*transfer);
             }
-            flightImports.submitting();
             slot.serial = context.submit(list);
-            flightImports.submitted(slot.serial);
             submittedScene();
             passes::deform::submitted(posing, offscreen != nullptr, skin, poseOwner);
             // A vendor prefix alone does not advance this camera or its motion.
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
-            passes::submitted(slot.serial, mapping, effectContext, pictures, terrainLayers);
+            passes::submitted(slot.serial, mapping, effectContext, pictures, terrainLayers, field);
             if (unsent.upscaleTicket.value) {
                 upPart->submitted(unsent.upscaleTicket, slot.serial);
                 unsent.upscaleTicket = {};
@@ -4257,8 +4252,6 @@ struct Pipeline::Impl {
             timed.sent(slot.serial);
             if (feed)
                 picks.committed(shared(), outputSlot, flightIndex, *feed);
-            if (field)
-                field->submitted(plan, slot.serial);
             lightBuffer.submitted(*effectContext);
             diffuse.submitted(technique, slot.serial, deformed);
             rayShadows.scene.submitted(context, slot.serial);
@@ -4848,7 +4841,9 @@ bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
     impl_->requireUsable();
     if (!impl_->field)
         throw std::invalid_argument("Enable a field program before polling a field copy");
-    return impl_->field->poll(impl_->context, tag, destination);
+    // The fence of a device that is gone counts everything as finished.
+    d3d12::check(impl_->context.gpu->GetDeviceRemovedReason(), "Graphics device lost during field readback");
+    return impl_->field->poll(impl_->shared(), tag, destination);
 }
 void Pipeline::capture(const std::filesystem::path& path) const {
     impl_->requireUsable();

@@ -8,6 +8,7 @@
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/diffuse-light.hpp"
 #include "../../passes/display.hpp"
+#include "../../passes/field-simulation.hpp"
 #include "../../passes/focus.hpp"
 #include "../../passes/fog-volume.hpp"
 #include "../../passes/hidden-objects.hpp"
@@ -126,6 +127,7 @@ int main() {
             passes::output::DisplayPass<Recorded> pass;
             pass.create(gpu, cameras, "display-ps", true);
         });
+        count("Field", [](auto& gpu) { passes::field::Simulation<Recorded> pass(gpu, {1, 64}), graph(gpu, {1, 64, true}); }, false);
         count("Focus", [](auto& gpu) {
             passes::focus::FocusPass<Recorded> pass;
             pass.create(gpu, cameras);

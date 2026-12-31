@@ -102,7 +102,7 @@ test('native foreground bindings prepare before recording and keep depth-depende
 
 function borrowedInputs(text, drawing, focusPass) {
     const publish = drawing.replace(/\/\/[^\n]*/g, '');
-    assert.match(publish, /flightImports\.submitting\(\);\s*slot\.serial = context\.submit\(list\);\s*flightImports\.submitted\(slot\.serial\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);/);
+    assert.match(publish, /slot\.serial = context\.submit\(list\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);/);
     assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
@@ -116,7 +116,7 @@ function borrowedInputs(text, drawing, focusPass) {
 
 test('native borrowed finish inputs release with the provider and retire descriptors at their own last use', () => {
     borrowedInputs(prepare, record, focus);
-    assert.throws(() => borrowedInputs(prepare, record.replace('flightImports.submitted(slot.serial);', ''), focus));
+    assert.throws(() => borrowedInputs(prepare, record.replace('slot.serial = context.submit(list);', 'context.submit(list);'), focus));
     assert.throws(() => borrowedInputs(prepare.replace('p.unbindResolve(slot);', ''), record, focus));
     // Both kinds of camera let go of what the bridge owns.
     assert.match(body(source, 'void unbindResolve('), /for \(const auto\* set : \{&primary, alternate\.get\(\)\}\)\s*if \(set && set->states\.post\)\s*set->states\.post->release\(slot\);/);

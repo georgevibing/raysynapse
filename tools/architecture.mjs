@@ -28,9 +28,9 @@ const layers = ['rhi', 'graph', 'passes'];
 const owners = new Map([
   ['engine/device/passes/focus.hpp', 'Focus blur'],
   ['engine/device/passes/outside.hpp', 'What an effect takes from a frame'],
-  ['engine/device/passes/frame-imports.hpp', 'Frame submission'],
   ['engine/device/passes/submission.hpp', 'Frame submission'],
   ['engine/device/passes/field.hpp', 'Persistent fields'],
+  ['engine/device/passes/field-simulation.hpp', 'Persistent fields'],
   ['engine/device/passes/field-order.hpp', 'Persistent fields'],
   ['engine/device/passes/field.cpp', 'Persistent fields'],
   ['engine/device/passes/forward.hpp', 'Forward views'],

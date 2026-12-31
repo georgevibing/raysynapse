@@ -1,4 +1,5 @@
-#include <engine/device/webgpu/field-copies.hpp>
+#include <engine/device/passes/field-simulation.hpp>
+#include <engine/device/webgpu/effects.hpp>
 #include <engine/device/webgpu/submission-check.hpp>
 #include <emscripten/emscripten.h>
 #include <array>
@@ -6,43 +7,66 @@
 #include <stdexcept>
 #include <string_view>
 
+// The device library has these. A field binds ranges of buffers, without their help.
+namespace engine::webgpu {
+wgpu::BindGroupEntry bind(unsigned, const wgpu::TextureView&) { throw std::logic_error("A field reads no image"); }
+wgpu::BindGroupEntry bind(unsigned, const wgpu::Buffer&) { throw std::logic_error("A field has no constants of a table"); }
+wgpu::BindGroupEntry bind(unsigned, const wgpu::Sampler&) { throw std::logic_error("A field has no sampler"); }
+} // namespace engine::webgpu
+
 namespace {
-std::unique_ptr<engine::webgpu::FieldCopies> copies;
+using Context = engine::webgpu::EffectContext;
+// The field of a pipeline, over the browser's own adapter. Only its shader does nothing.
+struct Owner {
+    wgpu::Device device = wgpu::Device::Acquire(emscripten_webgpu_get_device());
+    Context context{device, [this](const char*) {
+        const wgpu::ShaderModuleDescriptor desc{};
+        return device.CreateShaderModule(&desc);
+    }, {}};
+    engine::gpu::passes::field::Simulation<Context> field{context, {1, 257}};
+    unsigned turn = 0;
+};
+std::unique_ptr<Owner> owner;
 engine::webgpu::SubmissionCheck submission;
 enum Result { pending = 0, success = 1, invalid = -1, wrongData = -2, failed = -3 };
+
+Owner& open() {
+    if (!owner)
+        owner = std::make_unique<Owner>();
+    return *owner;
+}
 } // namespace
 
 extern "C" {
+// A paused frame with a snapshot, as a view records and submits it.
 EMSCRIPTEN_KEEPALIVE int ask(unsigned tag) {
+    auto& [device, context, field, turn] = open();
+    const std::array inputs{glm::vec4(1)};
+    context.begin(turn);
     try {
-        if (!copies)
-            copies = std::make_unique<engine::webgpu::FieldCopies>();
-        auto* slot = copies->available(tag);
-        if (!slot)
-            return invalid;
-        const auto device = wgpu::Device::Acquire(emscripten_webgpu_get_device());
-        const auto encoder = device.CreateCommandEncoder();
-        const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-                                          .size = 257 * sizeof(glm::vec4)};
-        const auto source = device.CreateBuffer(&desc);
-        const engine::gpu::FieldCopy request{tag, 255, 2};
-        slot->encode(device, encoder, source, request);
-        const auto commands = encoder.Finish();
-        device.GetQueue().Submit(1, &commands);
-        slot->submitted(request);
-        return success;
+        field.prepare(context, {.inputs = inputs, .steps = 0, .copy = {tag, 255, 2}});
     } catch (const std::invalid_argument&) {
         return invalid;
     }
+    const auto encoder = device.CreateCommandEncoder();
+    context.open();
+    Context::Recorder recorder(encoder);
+    field.record(context, recorder);
+    const auto commands = encoder.Finish();
+    device.GetQueue().Submit(1, &commands);
+    turn ^= 1;
+    context.submitted();
+    field.submitted();
+    return success;
 }
 
 EMSCRIPTEN_KEEPALIVE int pollCopy(unsigned tag, unsigned length) {
     const std::array untouched{glm::vec4(-1.f), glm::vec4(-1.f)};
     auto values = untouched;
-    if (!copies || length > values.size())
+    if (!owner || length > values.size())
         return invalid;
     try {
-        if (!copies->poll(tag, std::span(values).first(length)))
+        if (!owner->field.poll(owner->context, tag, std::span(values).first(length)))
             return values == untouched ? pending : wrongData;
         return values[0].x == 255.f && values[1].x == 256.f ? success : wrongData;
     } catch (const std::invalid_argument&) {
@@ -53,9 +77,7 @@ EMSCRIPTEN_KEEPALIVE int pollCopy(unsigned tag, unsigned length) {
 }
 
 EMSCRIPTEN_KEEPALIVE int update(unsigned mode) {
-    if (!copies)
-        copies = std::make_unique<engine::webgpu::FieldCopies>();
-    const auto device = wgpu::Device::Acquire(emscripten_webgpu_get_device());
+    const auto& device = open().device;
     try {
         if (!mode)
             return success;
@@ -79,10 +101,11 @@ EMSCRIPTEN_KEEPALIVE int reportedReason() {
     }
 }
 
+// What a pipeline looks at before each frame.
 EMSCRIPTEN_KEEPALIVE int checkSubmission() {
     try {
         submission.check("Unconfirmed submission");
-        copies->checkSubmission();
+        owner->field.confirm(owner->context);
         return success;
     } catch (const std::runtime_error&) {
         return failed;
@@ -90,7 +113,7 @@ EMSCRIPTEN_KEEPALIVE int checkSubmission() {
 }
 
 EMSCRIPTEN_KEEPALIVE void drop() {
-    copies.reset();
+    owner.reset();
     submission = {};
 }
 }

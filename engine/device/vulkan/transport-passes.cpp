@@ -52,7 +52,6 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
-#include "../passes/frame-imports.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 
@@ -270,7 +269,6 @@ struct TransportPasses::State {
         std::array<Framebuffer, 2> frames;
         Framebuffer overlayFrame;
         std::unique_ptr<UpscalePart> upscale;
-        passes::FrameImports imports;
         uint64_t lastSerial = 0;
         bool enlarged = false;
         unsigned write = 0;
@@ -1470,9 +1468,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.upload(stream.instances);
     }
     auto& camera = view ? *p.feeds.cameras.at(view - 1) : *p.window;
-    auto& flightImports = camera.imports;
-    flightImports.retire([&](auto serial) { return p.context.finished(serial); });
-    passes::FrameImports::Recording recording{flightImports};
     const auto extent = camera.color.extent;
     auto* upscale = scale ? camera.upscale.get() : nullptr;
     const bool fsr = scale && scale->fsr;
@@ -1730,7 +1725,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool test = plan->active();
     const bool custom =
         extension && extension->prepare(frame, light.ambient, effects.resolve, packet.field, camera.scene.a.view,
-                                        camera.scene.b.view, camera.history[1 - camera.write].view, flightImports.field);
+                                        camera.scene.b.view, camera.history[1 - camera.write].view);
     auto cmd = flightPlan.waitedAll ? p.timing.begin() : p.timing.beginSlot(flight);
     p.shared().open();
     Pages::Recording pageRecording(p.context, picks || last ? nullptr : p.pages, constants, geometry, lobes);
@@ -2485,7 +2480,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     // queue submission, also joining on any earlier exception via RAII.
     upload.finish();
     const auto accepted = [&](std::uint64_t serial, bool returned) {
-        flightImports.submitted(serial);
         p.effectContext->submitted(serial);
         p.lightBuffer.submitted(p.shared());
         camera.lastSerial = serial;
@@ -2522,9 +2516,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         camera.last = {returned, returned};
     };
     cameraWork.seal(true);
-    flightImports.submitting();
-    p.timing.submitChecked(delivery.presents() ? display().image : VK_NULL_HANDLE, extent, accepted,
-                           [&] { flightImports.rejected(); });
+    p.timing.submitChecked(delivery.presents() ? display().image : VK_NULL_HANDLE, extent, accepted, [] {});
     p.lastPoints = points;
     p.lastPointBytes = pointBytes;
     p.lastDetail = camera.locks.bytes();

@@ -11,7 +11,7 @@ const start = source.indexOf('bool record(const Packet&');
 const end = source.indexOf('Pipeline::Pipeline(', start);
 assert.ok(start >= 0 && end > start, 'Find the WebGPU pipeline recording');
 const record = source.slice(start, end);
-const calls = [...record.matchAll(/\b(field\.copies\.available|field\.schedule\.(?:prepare|submitted)|encodeField|snapshot->(?:encode|submitted)|ScenePass::submit|sendUnseen)\s*\(/g)]
+const calls = [...record.matchAll(/\b(field->(?:confirm|prepare|record)|ScenePass::submit|sendUnseen|passes::submitted\(0, mapping)\b/g)]
   .map(match => match[1]);
 
 // What an adapter tells its effects once the queue has their commands: each effect of a list once, and none beside its list.
@@ -29,9 +29,9 @@ test('Direct3D 12 and a browser hand the effects of a view over in one list', ()
   const cut = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
   const adapters = {
     d3d12:[cut(read('d3d12/transport.cpp'), 'bool record(const Packet&', 'Pipeline::Pipeline('),
-      ['gasWork', 'fogWork'], ['mapping', 'effectContext', 'pictures', 'terrainLayers']],
+      ['gasWork', 'fogWork'], ['mapping', 'effectContext', 'pictures', 'terrainLayers', 'field']],
     webgpu:[record.replace(/\/\/[^\n]*/g, ''),
-      ['gasWork', 'fogWork', 'weatherRecording'], ['mapping', 'effectContext', 'terrainLayers']],
+      ['gasWork', 'fogWork', 'weatherRecording'], ['mapping', 'effectContext', 'terrainLayers', 'field']],
   };
   for (const [text, scene, picture] of Object.values(adapters)) {
     handsOver(text, scene, picture);
@@ -60,17 +60,19 @@ test('D3D12 checks actual completion before rewriting either forward upload slot
   assert.throws(() => check(dx.replace('fw::retire(flight, completed)', 'fw::retire(flight, slot.serial)')));
 });
 
-test('Vulkan checks the camera fence before changing any focus descriptor', () => {
+test('Vulkan waits for the last work of a camera before it changes what that reads', () => {
   const vk = readFileSync(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url), 'utf8');
   function check(text) {
-    const start = text.indexOf('void TransportPasses::render(');
-    const prepare = text.indexOf('p.mapping->prepare(', start);
-    assert.ok(start > 0 && prepare > start);
-    assert.match(text.slice(start, prepare),
-      /flightImports\.retire\(\[&\]\(auto serial\) \{ return p\.context\.finished\(serial\); \}\)/);
+    const begin = text.slice(text.indexOf('TransportPasses::beginFlight('), text.indexOf('void TransportPasses::render('));
+    assert.match(begin, /return drainedPlan\(\);\s*\}\s*p\.context\.waitSlot\(flight\);\s*p\.context\.wait\(camera\.lastSerial\);/);
+    assert.equal(text.split('camera.lastSerial = serial;').length, 2);
   }
   check(vk);
-  assert.throws(() => check(vk.replace('return p.context.finished(serial);', 'return serial <= camera.lastSerial;')));
+  assert.throws(() => check(vk.replace('p.context.wait(camera.lastSerial);', '')));
+  assert.throws(() => check(vk.replace('camera.lastSerial = serial;', '')));
+  const frame = readFileSync(new URL('../engine/device/vulkan/transport.cpp', import.meta.url), 'utf8');
+  const view = frame.slice(frame.indexOf('passes::Submission Pipeline::encodeView('));
+  assert.ok(view.indexOf('passes->beginFlight(') > 0 && view.indexOf('passes->beginFlight(') < view.indexOf('passes->render('));
 });
 
 test('Vulkan publishes camera resources only on queue acceptance, including presentation failure', () => {
@@ -83,9 +85,9 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     const end = render.indexOf('cameraWork.seal(true);', start);
     assert.ok(start > 0 && end > start);
     const accept = render.slice(start, end);
-    assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted,\s*\[&\] \{ flightImports\.rejected\(\);/);
+    assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted, \[\] \{\}\);/);
     for (const statement of [
-      'flightImports.submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
+      'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
       'p.mapping->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
     ]) {
@@ -139,7 +141,7 @@ test('WebGPU camera and surface retries submit a prefix without changing the per
   const last = calls.lastIndexOf('sendUnseen');
   assert.ok(last >= 0);
   assert.deepEqual(calls.slice(0, last + 1).filter(call => call !== 'sendUnseen').sort(),
-    ['field.copies.available', 'field.schedule.prepare'],
+    ['field->confirm', 'field->prepare'],
     'An unseen prefix may admit a request but cannot clear, update, copy or publish it');
 });
 
@@ -161,38 +163,35 @@ test('WebGPU publishes only encoded gas and fog on the accepted prefix or full s
   assert.match(record, /fog\.record\([^;]+,\s*fogWork\), loans\);/);
 });
 
-test('WebGPU commits the field and the reserved snapshot exactly once after full submission', () => {
+// The owner of a field publishes its state and the snapshot together. Its own test covers a plan that another one replaced.
+test('WebGPU records the field after the last wait and publishes it once, after full submission', () => {
   const full = calls.slice(calls.lastIndexOf('sendUnseen') + 1);
-  assert.deepEqual(full, ['encodeField', 'snapshot->encode', 'ScenePass::submit',
-    'field.schedule.submitted', 'snapshot->submitted']);
-  assert.ok(/snapshot->encode\(\s*gpu,\s*encoder,\s*field\.states\[fieldPlan\.result\],\s*fieldPlan\.copy\s*\)/.test(record),
-    'Copy the state selected by the field plan');
-  // Only the schedule can say which copy the queue accepted. The plan itself may be superseded.
-  const admits = text => /const auto admitted = field\.schedule\.submitted\(fieldPlan\);\s*if \(snapshot && admitted\.tag\)\s*snapshot->submitted\(admitted\);/.test(text);
-  assert.ok(admits(record), 'Publish the copy that the schedule admitted');
-  assert.ok(!admits(record.replace('snapshot->submitted(admitted)', 'snapshot->submitted(fieldPlan.copy)')));
-  assert.ok(!admits(record.replace('snapshot && admitted.tag', 'snapshot')));
+  assert.deepEqual(full, ['field->record', 'ScenePass::submit', 'passes::submitted(0, mapping']);
+  // The errors of that submission belong to the field when it leaves something behind. The effects start the copies back first.
+  const watched = text => /if \(field && field->lasting\(\)\)\s*fieldSubmission\.submit\(gpu, send\);[\s\S]+passes::submitted\(0, [^;]*\beffectContext, [^;]*\bfield\);/.test(text);
+  assert.ok(watched(record), 'Watch the submission of a field');
+  assert.ok(!watched(record.replace('fieldSubmission.submit(gpu, send)', 'historySubmission.submit(gpu, send)')));
+  assert.ok(!watched(record.replace(', field);', ');')));
 });
 
 test('WebGPU rejects late media failures before mutating another view', () => {
-  assert.match(source, /void checkEdits\(\) const {\s*historySubmission\.check\([^;]+;\s*field\.submission\.check\(/);
+  assert.match(source, /void checkEdits\(\) const {\s*historySubmission\.check\([^;]+;\s*fieldSubmission\.check\(/);
   assert.match(record, /\.occlusion = occlusion\.running\(\), \.current = occlusion\.current\(\),/);
   assert.match(record, /const bool media = opened \|\| falling \|\| fog\.ready\(\) \|\| \(packet\.volumes && !packet\.volumes->empty\(\)\)/);
-  assert.match(record, /field\.submission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);
+  assert.match(record, /fieldSubmission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);
   assert.match(source, /Pipeline::requireHistory\(\) const \{\s*impl_->checkEdits\(\);/);
   const api = readFileSync(new URL('../engine/device/transport.cpp', import.meta.url), 'utf8');
   assert.equal([...api.matchAll(/Pipeline::exposure\([^{}]*\) const \{[^{}]*requireHistory\(\);[^{}]*manualReading\(/g)].length, 2);
   assert.ok(record.indexOf('checkEdits();') >= 0 && record.indexOf('checkEdits();') < record.indexOf('queue.WriteBuffer('));
 });
 
-test('WebGPU validates prior submission and selects the requested slot before new queue writes', () => {
+test('WebGPU confirms the last submission and plans a field before new queue writes', () => {
   const firstWrite = record.indexOf('queue.WriteBuffer(');
   assert.ok(firstWrite >= 0);
-  const preparation = record.slice(0, firstWrite);
-  assert.ok(/field\.checkSubmission\(\);[\s\S]+snapshot\s*=\s*field\.copies\.available\(packet\.field\.copy\.tag\);/.test(preparation),
-    'Confirm the previous submission before admitting the same public tag');
-  assert.ok(/field\.schedule\.prepare\([^;]+field\.copies\.index\(snapshot\)/.test(preparation),
-    'Bind the actual free copy slot to the field plan');
+  const plans = text => /field->confirm\(shared\(\)\);\s*field->prepare\(shared\(\), packet\.field\);/.test(text);
+  assert.ok(plans(record.slice(0, firstWrite)), 'Confirm the previous submission before admitting the same public tag');
+  assert.ok(!plans(record.replace('field->confirm(shared());', '')));
+  assert.match(source, /Pipeline::pollField\([^{]+\{\s*impl_->checkEdits\(\);[\s\S]+?field->confirm\([^;]+;\s*return impl_->field->poll\(/);
 });
 
 test('Every adapter publishes a pose through the shared frame right after queue acceptance', () => {

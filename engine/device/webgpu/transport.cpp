@@ -5,7 +5,7 @@
 #include "../transport.hpp"
 #include "../passes/weather.hpp"
 #include "../passes/rays.hpp"
-#include "../passes/field.hpp"
+#include "../passes/field-simulation.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
 #include "../passes/bend.hpp"
@@ -30,7 +30,6 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
-#include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
 #include "../lobe-packing.hpp"
 #include <map>
@@ -42,7 +41,6 @@
 #include "../../render/atmosphere.hpp"
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
-#include "field-copies.hpp"
 #include "submission-check.hpp"
 #include "overlay.hpp"
 #include "debug-draw.hpp"
@@ -70,7 +68,6 @@ void passes::warn(const char* message) {
 }
 
 using namespace engine::webgpu;
-namespace fp = passes::field;
 namespace st = passes::stream;
 namespace mx = passes::mixed;
 namespace fo = passes::frame;
@@ -497,126 +494,22 @@ struct Pipeline::Impl final : MapScene {
         std::array<wgpu::BindGroup, 2> groups;
     } extension;
 
-    struct FieldStage {
-        // A queue write precedes the whole submission. Each dispatch needs
-        // its own aligned view of its constants, even in one compute pass.
-        struct Step {
-            detail::FieldDispatch dispatch;
-            std::byte padding[256 - sizeof(detail::FieldDispatch)];
-        };
-        static_assert(sizeof(Step) == 256);
-        FieldProgram program{};
-        wgpu::Buffer inputs, parameters, uniforms;
-        std::array<wgpu::Buffer, 2> states;
-        std::array<wgpu::BindGroup, 2> updates;
-        struct Resolve {
-            wgpu::BindGroup group;
-            fp::Resolve buffers;
-        };
-        std::array<std::array<Resolve, 2>, 2> resolve;
-        wgpu::BindGroupLayout layout; // Of that resolve.
-        Prepared post;
-        wgpu::ComputePipeline compute;
-        std::vector<Step> steps;
-        FieldCopies copies;
-        SubmissionCheck submission;
-        void checkSubmission() {
-            submission.check("Unconfirmed WebGPU field update. Recreate the pipeline and restore the field");
-            copies.checkSubmission();
-        }
-        fp::Schedule schedule;
-        wgpu::BindGroupLayout schema;
-        fp::Kernel shaderBindings;
-        std::unique_ptr<fp::Compute> commands;
+    // Quality::field, with the groups of its resolve: by the history that it writes and the state that it shows.
+    std::unique_ptr<passes::field::Simulation<webgpu::EffectContext>> field;
+    wgpu::Buffer fieldUniforms;
+    wgpu::BindGroupLayout fieldLayout;
+    Prepared fieldPost;
+    std::array<std::array<wgpu::BindGroup, 2>, 2> fieldResolves;
+    SubmissionCheck fieldSubmission;
 
-        [[nodiscard]] fp::Bindings bindings() const {
-            const auto id = [](const wgpu::Buffer& buffer) { return reinterpret_cast<std::uintptr_t>(buffer.Get()); };
-            return {id(inputs), {id(states[0]), id(states[1])}};
-        }
-        unsigned buffers() const { return program.graph ? 1u : 2u; }
-    } field;
-
-    void makeField(const Config& cfg, FieldProgram program) {
-        constexpr auto stage = wgpu::ShaderStage::Compute;
-        if (!limits.minUniformBufferOffsetAlignment ||
-            sizeof(FieldStage::Step) % limits.minUniformBufferOffsetAlignment ||
-            !limits.maxDynamicUniformBuffersPerPipelineLayout ||
-            limits.maxStorageBuffersPerShaderStage < (program.graph ? 2u : 3u) ||
-            program.states > limits.maxStorageBufferBindingSize / sizeof(glm::vec4) ||
+    void makeField(FieldProgram program) {
+        if (limits.maxStorageBuffersPerShaderStage < (program.graph ? 2u : 3u) ||
+            std::max(program.inputs, program.states) > limits.maxStorageBufferBindingSize / sizeof(glm::vec4) ||
             limits.maxComputeWorkgroupSizeX < 64 || limits.maxComputeInvocationsPerWorkgroup < 64 ||
             (program.states + 63) / 64 > limits.maxComputeWorkgroupsPerDimension)
             throw std::invalid_argument("WebGPU field exceeds compute or binding limits");
-        field.program = program;
-        field.inputs = buffer(wgpu::BufferUsage::Storage, sizeof(glm::vec4) * program.inputs, nullptr, "Host field");
-        for (unsigned i = 0; i < field.buffers(); ++i)
-            field.states[i] = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-                                     sizeof(glm::vec4) * program.states, nullptr, "Host field");
-        field.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
-        field.steps.resize(FieldFrame::maxSteps);
-        field.parameters = buffer(wgpu::BufferUsage::Uniform, sizeof(FieldStage::Step) * field.steps.size(), nullptr, "Host field");
-        auto step = uniform(0, stage);
-        step.buffer.hasDynamicOffset = true;
-        auto output = storage(program.graph ? 2 : 3, stage);
-        output.buffer.type = wgpu::BufferBindingType::Storage;
-        auto& schema = field.schema;
-        schema = program.graph ? layout({step, storage(1, stage), output})
-                               : layout({step, storage(1, stage), storage(2, stage), output});
-        const wgpu::ComputePipelineDescriptor desc{
-            .layout = pipelineLayout({schema}),
-            .compute = {.module = shader(cfg.shaderDirectory, program.graph ? "field-graph" : "field-step"),
-                        .entryPoint = "csField"}};
-        field.compute = gpu.CreateComputePipeline(&desc);
-        auto range = bind(0, field.parameters);
-        range.size = program.graph ? sizeof(detail::FieldDispatch) : sizeof(detail::FieldDispatch::words);
-        if (program.graph)
-            field.updates[0] = group(schema, {range, bind(1, field.inputs), bind(2, field.states[0])});
-        else
-            for (unsigned i = 0; i < 2; ++i)
-                field.updates[i] = group(schema, {range, bind(1, field.inputs), bind(2, field.states[i]),
-                                                  bind(3, field.states[1 - i])});
-        const auto id = [](const auto& native) { return reinterpret_cast<std::uintptr_t>(native.Get()); };
-        field.shaderBindings = {id(field.compute), id(schema), {id(field.updates[0]), id(field.updates[1])},
-                                field.bindings(), id(field.parameters), limits.maxComputeWorkgroupsPerDimension,
-                                field.inputs.GetSize(), {field.states[0].GetSize(),
-                                field.states[1] ? field.states[1].GetSize() : 0}};
-        field.commands = std::make_unique<fp::Compute>();
-    }
-
-    void encodeField(const wgpu::CommandEncoder& encoder, std::span<const glm::vec4> inputs, const fp::Plan& plan,
-                     FieldCopies::Slot* snapshot, fp::Resolve resolve, fp::Lease& lease) {
-        const auto memory = [](const wgpu::Buffer& buffer) {
-            return fp::Memory{reinterpret_cast<std::uintptr_t>(buffer.Get()), buffer.GetSize()};
-        };
-        if (snapshot)
-            snapshot->prepare(gpu, field.states[plan.result]);
-        const fp::Transfer pages{.parameters = memory(field.parameters),
-                                 .snapshot = snapshot ? memory(snapshot->staging) : fp::Memory{},
-                                 .resolve = resolve, .copySlot = field.copies.index(snapshot)};
-        field.commands->prepare(field.schedule, plan, field.bindings(), field.shaderBindings, pages, lease);
-        if (!plan.upload)
-            return;
-        queue.WriteBuffer(field.inputs, 0, inputs.data(), inputs.size_bytes());
-        // WebGPU zero-initializes new buffers. Encode subsequent resets on
-        // this submission so an abandoned recording cannot erase the field.
-        if (plan.clearStates)
-            for (unsigned i = 0; i < plan.buffers; ++i)
-                encoder.ClearBuffer(field.states[i]);
-        if (plan.steps.empty())
-            return;
-        const auto count = plan.steps.size();
-        for (unsigned i = 0; i < count; ++i)
-            field.steps[i].dispatch = plan.steps[i].dispatch;
-        queue.WriteBuffer(field.parameters, 0, field.steps.data(), count * sizeof(FieldStage::Step));
-        auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Field"});
-        pass.SetPipeline(field.compute);
-        // Each dispatch is a separate usage scope. Graph passes share one
-        // atomic arena, while ordinary steps alternate their state buffers.
-        field.commands->record(field.schedule, plan, field.bindings(), [&](const fp::Step&, const rhi::Dispatch& command) {
-            const auto offset = fp::Compute::dynamicOffset(command);
-            pass.SetBindGroup(0, field.updates[command.table.handle.id.slot], 1, &offset);
-            pass.DispatchWorkgroups(command.groups.x, command.groups.y, command.groups.z);
-        });
-        pass.End();
+        field = std::make_unique<passes::field::Simulation<webgpu::EffectContext>>(shared(), program);
+        fieldUniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
     }
 
     // The textures outlive the caller's CPU bake.
@@ -1266,13 +1159,13 @@ struct Pipeline::Impl final : MapScene {
             // Both programmable paths use the direct window and the primary raster profile.
             // Register their render pipelines with the normal background compiler.
             if (quality.field.enabled()) {
-                makeField(cfg, quality.field);
-                field.layout = layout({uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
-                                       sampler(4), storage(5, FRAGMENT), storage(6, FRAGMENT)});
+                makeField(quality.field);
+                fieldLayout = layout({uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
+                                      sampler(4), storage(5, FRAGMENT), storage(6, FRAGMENT)});
                 const auto pixel =
                     shader(shaderDirectory, view.samples == 4 ? "field-resolve4-ps" : "field-resolve-ps");
-                field.post = pipeline({pipelineLayout({field.layout}), resolve, pixel, targets, "vsResolve",
-                                      "psResolve", true});
+                fieldPost = pipeline({pipelineLayout({fieldLayout}), resolve, pixel, targets, "vsResolve",
+                                     "psResolve", true});
                 return;
             }
             if (quality.resolve) {
@@ -1373,12 +1266,11 @@ struct Pipeline::Impl final : MapScene {
     }
 
     SubmissionCheck editSubmission, historySubmission;
-    std::uint64_t importSerial = 0;
     bool incompleteEdit = false;
 
     void checkEdits() const {
         historySubmission.check("WebGPU rejected a view update. Recreate the pipeline and restore the scene");
-        field.submission.check("Unconfirmed WebGPU field update. Recreate the pipeline and restore the field");
+        fieldSubmission.check("Unconfirmed WebGPU field update. Recreate the pipeline and restore the field");
         if (incompleteEdit)
             throw std::runtime_error("Incomplete WebGPU scene bindings. Recreate the pipeline before drawing");
         editSubmission.check("WebGPU rejected a scene update. Recreate the pipeline from the current scene");
@@ -1615,7 +1507,7 @@ struct Pipeline::Impl final : MapScene {
     // The window makes its history on its first draw. A game that shows only render targets has none.
     bool windowDetail() {
         auto& window = camera.window;
-        if (!reconstruction || field.program.enabled() || window.temporal.bytes)
+        if (!reconstruction || field || window.temporal.bytes)
             return window.temporal.bytes != 0;
         if (!upscales.empty() && upscales[0].policy.missesHistory())
             return false; // The policy of this view asks for it, within the budgets of upscaling.
@@ -1830,16 +1722,13 @@ struct Pipeline::Impl final : MapScene {
         old.retire(gpu);
         const auto& images = camera.window;
         for (unsigned i = 0; i < 2; ++i) {
-            if (field.program.enabled()) {
+            if (field) {
                 // Frame history and simulation steps have independent parity. Resize never resets state.
-                for (unsigned j = 0; j < field.buffers(); ++j) {
-                    const auto input = bind(5, field.inputs), state = bind(6, field.states[j]);
-                    auto& target = field.resolve[i][j];
-                    target.group = group(field.layout, {bind(0, field.uniforms), bind(1, images.hdr.view),
-                                         bind(2, images.motion.view), bind(3, images.history[1 - i].view),
-                                         bind(4, clamp), input, state});
-                    target.buffers = {reinterpret_cast<std::uintptr_t>(input.buffer.Get()),
-                                      reinterpret_cast<std::uintptr_t>(state.buffer.Get())};
+                for (unsigned j = 0; j < field->buffers(); ++j) {
+                    const auto shown = field->shown(shared(), j);
+                    fieldResolves[i][j] = group(fieldLayout, {bind(0, fieldUniforms), bind(1, images.hdr.view),
+                                                bind(2, images.motion.view), bind(3, images.history[1 - i].view),
+                                                bind(4, clamp), bind(5, shown[0].buffer), bind(6, shown[1].buffer)});
                 }
             } else if (extension.uniforms) {
                 auto& entries = extension.resources;
@@ -2607,15 +2496,11 @@ struct Pipeline::Impl final : MapScene {
         if (packet.upscalePrepared && !packet.upscale.draw)
             return false;
         layer = {};
-        if (field.program.enabled())
-            field.checkSubmission();
-        auto* snapshot = field.copies.available(packet.field.copy.tag);
-        const auto fieldPlan = field.program.enabled()
-                                   ? field.schedule.prepare(field.program, packet.field,
-                                                            fp::Policy::implicit, field.bindings(),
-                                                            field.copies.index(snapshot))
-                                   : fp::Plan{};
-        const auto resolvePlan = po::resolve(field.program.enabled(), effects.resolve.enabled);
+        if (field) {
+            field->confirm(shared());
+            field->prepare(shared(), packet.field);
+        }
+        const auto resolvePlan = po::resolve(bool(field), effects.resolve.enabled);
         const bool useCustom = resolvePlan == po::Resolve::custom;
         auto* const target = select(packet);
         const auto poseView = posing.begin(packet.windowFrame, target != nullptr, packet.view.reset, skin);
@@ -2709,7 +2594,7 @@ struct Pipeline::Impl final : MapScene {
         // thin draws over it change what is shown.
         const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
         const bool kept = !fsr && !spatial && linear && !raining && !defocused && !atmosphere.view &&
-                          !field.program.enabled() && !useCustom && !thinOverlay && detail::showsHistory(uniforms);
+                          !field && !useCustom && !thinOverlay && detail::showsHistory(uniforms);
         if (linear)
             mapping.prepare(*effectContext, outputSlot, finishing, uniforms, {viewWidth, viewHeight},
                             finishing.hdr ? state.peak / state.paperWhite : 1.f, 1.f,
@@ -2827,10 +2712,9 @@ struct Pipeline::Impl final : MapScene {
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(collected.now, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
         if (resolvePlan != po::Resolve::stock) {
-            if (resolvePlan == po::Resolve::field)
-                field.schedule.check(fieldPlan, field.bindings());
-            const auto postFrame = po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field, field.program);
-            queue.WriteBuffer(resolvePlan == po::Resolve::field ? field.uniforms : extension.uniforms,
+            const auto postFrame = po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field,
+                                                    field ? field->program : FieldProgram{});
+            queue.WriteBuffer(resolvePlan == po::Resolve::field ? fieldUniforms : extension.uniforms,
                               0, &postFrame, sizeof(postFrame));
         }
         const webgpu::EffectContext::Lent tail{{.buffer = vertices, .offset = skin.offset(), .bytes = skinning.count * sizeof(render::Vertex)}};
@@ -3557,17 +3441,12 @@ struct Pipeline::Impl final : MapScene {
             delivery.presents(), delivery.bind(imageId(feedbackTexture)),
             linearImage ? imageId(linearImage->texture) : 0,
             {thinOverlay, raining, defocused, delivery.linear, kept});
-        std::shared_ptr<passes::FrameImports> imports;
-        if (field.program.enabled())
-            imports = std::make_shared<passes::FrameImports>();
         // A camera or surface wait can submit a prefix and retry the same
         // simulation tick. Only the encoder that resolves this view may
         // change its persistent state or write the requested snapshot.
-        if (field.program.enabled()) {
-            encodeField(encoder, packet.field.inputs, fieldPlan, snapshot,
-                        field.resolve.at(images.write).at(fieldPlan.result).buffers, imports->field);
-            if (snapshot)
-                snapshot->encode(gpu, encoder, field.states[fieldPlan.result], fieldPlan.copy);
+        if (field) {
+            webgpu::EffectContext::Recorder recorder(encoder);
+            field->record(shared(), recorder);
         }
         namespace rs = passes::resolve;
         const auto into = kept ? rs::Into::history : linear ? rs::Into::linear : rs::Into::display;
@@ -3606,10 +3485,10 @@ struct Pipeline::Impl final : MapScene {
                                    {viewWidth, viewHeight});
             } else {
                 const bool persistent = resolvePlan == po::Resolve::field;
-                pass("Temporal resolve", persistent ? field.resolve[images.write][fieldPlan.result].group : extension.groups[images.write], output,
+                pass("Temporal resolve", persistent ? fieldResolves[images.write][field->result()] : extension.groups[images.write], output,
                      images.history[images.write].view, {},
                      [&](auto& cmds) {
-                         cmds.SetPipeline(persistent ? field.post : extension.post);
+                         cmds.SetPipeline(persistent ? fieldPost : extension.post);
                          cmds.Draw(3);
                      },
                      {0, 0, 0, 0});
@@ -3697,31 +3576,20 @@ struct Pipeline::Impl final : MapScene {
         timed.seal(encoder);
         cameraWork.seal(true);
         const auto send = [&] {
-            if (imports) imports->submitting();
             ScenePass::submit(encoder);
             submittedScene();
             passes::deform::submitted(posing, target != nullptr, skin, poseOwner);
             // Unseen prefixes do not advance the camera's motion or field history.
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
-            if (imports) {
-                // Submit only transfers ownership. The browser may complete
-                // after this view and even the renderer have been destroyed.
-                const auto serial = ++importSerial;
-                imports->submitted(serial);
-                queue.OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
-                    [imports, serial](wgpu::QueueWorkDoneStatus status, wgpu::StringView) {
-                        imports->finished(serial, status == wgpu::QueueWorkDoneStatus::Success);
-                    });
-            }
         };
-        if (fieldPlan.clearStates || !fieldPlan.steps.empty() || snapshot)
-            field.submission.submit(gpu, send);
+        if (field && field->lasting())
+            fieldSubmission.submit(gpu, send);
         else
             // Every full submission publishes a new history, including
             // manual exposure and offscreen views without any effects.
             historySubmission.submit(gpu, send);
-        passes::submitted(0, mapping, effectContext, terrainLayers);
+        passes::submitted(0, mapping, effectContext, terrainLayers, field);
         if (upscaleSubmission.ticket.value) {
             upPart->submitted(upscaleSubmission.ticket);
             upscaleSubmission.ticket = {};
@@ -3730,11 +3598,6 @@ struct Pipeline::Impl final : MapScene {
         timed.sent();
         if (effectContext)
             lightBuffer.submitted(*effectContext);
-        if (field.program.enabled()) {
-            const auto admitted = field.schedule.submitted(fieldPlan);
-            if (snapshot && admitted.tag)
-                snapshot->submitted(admitted);
-        }
         if (feed)
             picks.submitted(shared(), *feed, picking);
         submission.submitted();
@@ -3790,8 +3653,10 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
 Pipeline::~Pipeline() = default;
 bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
     impl_->checkEdits();
-    impl_->field.checkSubmission();
-    return impl_->field.copies.poll(tag, destination);
+    if (!impl_->field)
+        throw std::invalid_argument("Unknown field copy tag");
+    impl_->field->confirm(impl_->shared());
+    return impl_->field->poll(impl_->shared(), tag, destination);
 }
 std::string Pipeline::adapter() const {
     return impl_->adapterName();

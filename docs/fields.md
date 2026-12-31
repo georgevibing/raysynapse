@@ -101,7 +101,7 @@ For an untagged field that needs an exact tick count, use the [example's draw ca
 
 - The pixel shader runs across the primary view. At 4× sampling the field shader can run four times at an edge. A resolve can upload up to 12 images and use four extra samplers. Budget four bytes per RGBA8 texel or eight per RGBA16F texel, including every layer and mip.
 - An active field uploads 16 bytes per input record each draw. Each state record needs 32 bytes across two alternating buffers, or 16 bytes in a graph. Allow extra space for upload buffers and dispatch constants. The GPU executes passes in order.
-- A requested copy transfers up to 65,536 records. Three copies may be outstanding. Each used slot holds up to 1 MiB of payload, plus eight bytes on WebGPU. Waiting for every copy before submitting the next draw can stall the game.
+- A requested copy transfers up to 65,536 records. Three copies may be outstanding. Each used slot holds the largest copy it has carried, up to 1 MiB, plus four bytes. A reset copies zeros from up to 1 MiB that the field keeps. Waiting for every copy before submitting the next draw can stall the game.
 
 ## Limits
 
@@ -111,6 +111,6 @@ Each field count is 1–4,194,240. Use up to 64 steps or graph nodes per draw an
 
 ## When it fails
 
-If staging fails, check the selected helper, shader directory and entry point. For an invalid input count, supply the exact reserved count of finite records or pass `{}` to `drawField` to show the scene without the effect. For a graph error, check the reported nodes for overlapping writes, missing edges or a cycle. Consume an outstanding copy before requesting a fourth. A wrong destination size leaves the request valid. Discard pending tags when recreating the Pipeline after device loss.
+If staging fails, check the selected helper, shader directory and entry point. For an invalid input count, supply the exact reserved count of finite records or pass `{}` to `drawField` to show the scene without the effect. For a graph error, check the reported nodes for overlapping writes, missing edges or a cycle. If a browser loses the records of a snapshot, `pollField` reports it and frees the tag. The field goes on, so request them again. Consume an outstanding copy before requesting a fourth. A wrong destination size leaves the request valid. Discard pending tags when recreating the Pipeline after device loss.
 
 [Compiled example](../examples/fields/main.cpp) · [How this was measured](progress.md#programmable-pixels-and-field-passes)

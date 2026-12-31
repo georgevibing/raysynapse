@@ -110,6 +110,7 @@ struct Recorded {
         std::string fault;            // Of a destructor, which cannot throw.
         std::map<std::string, rhi::Compiled> later{}; // Programs that compile in the background, by file. A test says what comes of them.
         bool recording = false;          // This frame has a command.
+        int reopened = 0; // Buffers that went on from `none` in the frame that had opened them. In one list Direct3D 12 takes that for a wrong state.
         std::uint64_t room = UINT64_MAX; // The largest request that there is memory for.
         std::uint64_t memory = UINT64_MAX; // What everything together can take.
         bool slow = false;               // The answer comes a frame later, as in a browser.
@@ -562,6 +563,7 @@ struct Recorded {
                 else if (item.buffer)
                     world.require(item.opened == world.frame || (change.from == rhi::State::none && item.fresh(world.frame)),
                                   "A frame writes on in a buffer that it did not open");
+                world.reopened += item.buffer && item.opened == world.frame && change.from == rhi::State::none;
                 item.opened = world.frame, item.ranges.clear();
                 for (auto& part : item.of(change.level)) {
                     world.require((change.from == rhi::State::none ? rhi::State::read : change.from) == part.state, "A change starts from another state");
