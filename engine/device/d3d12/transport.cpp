@@ -1115,7 +1115,7 @@ struct Pipeline::Impl {
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
         if (lightBuffer.reserve(shared(), bytes)) // A table would hold on to the old one.
-            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), diffuse.unbind();
+            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), volumes.gas.unbind(), diffuse.unbind();
     }
     detail::PointDepthCoverage depthCoverage;
     bool probeLight = false;
@@ -1529,7 +1529,7 @@ struct Pipeline::Impl {
             readableDepth = true;
         }
         if (quality.volumes) {
-            volumes.create(context, config.shaderDirectory, d3d12::airPrefix(quality), quality.shadowPages != 0, quality.sceneSamples, quality.volumes);
+            volumes.create(context, shared(), config.shaderDirectory, d3d12::airPrefix(quality), quality.shadowPages != 0, quality.sceneSamples, quality.volumes);
             readableDepth = true;
         }
         clearHint = config.offscreenClear;
@@ -2435,7 +2435,7 @@ struct Pipeline::Impl {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             adaptive.release(i);
 #endif
-            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding);
+            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding);
             unbindResolve(i);
             if (colour)
                 colour->copy.release(i);
@@ -2647,6 +2647,26 @@ struct Pipeline::Impl {
         }
         EffectContext::Recorder recorder(list, *effectContext);
         fog.record(recorder, fog.prepare(*effectContext, slot, wanted, loans, pending), loans);
+    }
+
+    // What the smoke reads of a view, and the lights that follow its flames.
+    auto lendSmoke(const d3d12::Resource& frame, d3d12::TargetView* offscreen, ID3D12Resource* clouds, bool skyLit) {
+        using namespace d3d12;
+        using Lent = EffectContext::Lent;
+        constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, all = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        decltype(volumes.gas)::Loans loans{.frame = {frame},
+                                           .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS},
+                                           .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, all},
+                                           .lamps = {{localData()}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
+        if (shadowDepth) {
+            loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
+            loans.pageDepth = {EffectContext::depth(*shadowDepth.Get()), pixel, all};
+        }
+        if (clouds)
+            loans.clouds = EffectContext::Source{clouds};
+        if (skyLit)
+            loans.around = EffectContext::Source{&openSky.shares(), DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
+        return loans;
     }
 
     // A frame until the graphics card has it. One that ends before, for example because there is no memory for something
@@ -3030,6 +3050,7 @@ struct Pipeline::Impl {
 #endif
         ID3D12Resource* shade = nullptr; // Of clouds on everything.
         VolumePass::Inputs gas;
+        decltype(volumes.gas)::Loans smokeLoans;
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
@@ -3380,26 +3401,12 @@ struct Pipeline::Impl {
             case fo::smoke:
                 // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
                 passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
-                                    [&] { return volumes.reserve(context, smoke, packet.lamps.size()); });
+                                    [&] { return volumes.gas.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size()); });
                 if (!smoke.jobs.empty()) {
-                    gas.frame = slot.upload->GetGPUVirtualAddress();
-                    gas.lights = localData().Get();
-                    gas.sunMap = surface(*raster, NORMALS, offscreen).Get();
-                    if (shadowDepth) {
-                        gas.pageTable = localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
-                        gas.pageAtlas = shadowDepth.Get();
-                        gas.pages = shadowDepth->GetDesc().DepthOrArraySize;
-                    }
-                    gas.clouds = shade;
-                    gas.owner = &slot;
-                    gas.view = outputSlot;
-                    gas.flight = flightIndex;
-                    {
-                        const TimedPass pass(list, "Fire and smoke");
-                        volumes.step(context, list, smoke, *packet.volumes, gas, gasWork);
-                        if (opened)
-                            volumes.around(context, list, smoke, gas, openSky.shares(), OpenSkyPass::EVERYWHERE);
-                    }
+                    gas = {.frame = slot.upload->GetGPUVirtualAddress(), .view = outputSlot, .flight = flightIndex};
+                    smokeLoans = lendSmoke(slot.upload, offscreen, shade, opened);
+                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
+                    volumes.gas.step(*effectContext, recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
                 }
                 break;
             case fo::edits: // Copied before the view.
@@ -3553,8 +3560,8 @@ struct Pipeline::Impl {
                 break;
             case fo::smokeLight:
                 if (smoke.any()) {
-                    const TimedPass pass(list, "Light on smoke");
-                    volumes.shine(context, list, smoke, gas);
+                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
+                    volumes.gas.shine(*effectContext, recorder, outputSlot, smoke, smokeLoans);
                     given = Given::nothing;
                 }
 #ifdef ENGINE_STUDIO_BENCHMARK

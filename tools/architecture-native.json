@@ -286,7 +286,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*7 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*15 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*6 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*15 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -373,18 +373,10 @@
     "VisibilityPass::upload": "CopyBufferRegion GetDesc*2"
   },
   "engine/device/d3d12/volumes.hpp": {
-    "VolumePass::allocate": "CreateShaderResourceView CreateUnorderedAccessView QueryVideoMemoryInfo",
-    "VolumePass::around": "CopyBufferRegion*2 GetDesc GetGPUVirtualAddress*2",
-    "VolumePass::draw": "ClearRenderTargetView*2 DrawInstanced*2 GetGPUVirtualAddress*2 IASetPrimitiveTopology OMSetRenderTargets*4 RSSetScissorRects*2 RSSetViewports SetDescriptorHeaps SetGraphicsRootConstantBufferView*5 SetGraphicsRootDescriptorTable*7 SetGraphicsRootShaderResourceView*2 SetGraphicsRootSignature SetPipelineState*5",
+    "VolumePass::draw": "ClearRenderTargetView*2 DrawInstanced*2 GetGPUVirtualAddress*3 IASetPrimitiveTopology OMSetRenderTargets*4 RSSetScissorRects*2 RSSetViewports SetDescriptorHeaps SetGraphicsRootConstantBufferView*2 SetGraphicsRootDescriptorTable*7 SetGraphicsRootShaderResourceView*2 SetGraphicsRootSignature SetPipelineState*5",
     "VolumePass::flush": "ResourceBarrier",
-    "VolumePass::image": "CreateCommittedResource GetResourceAllocationInfo SetName",
-    "VolumePass::lost": "Reset",
-    "VolumePass::open": "CreateShaderResourceView*2",
-    "VolumePass::paint": "CopyTextureRegion CreateShaderResourceView GetCopyableFootprints",
-    "VolumePass::resize": "CreateRenderTargetView*2 CreateShaderResourceView*4 Reset*2",
-    "VolumePass::shine": "CreateShaderResourceView*2 Dispatch GetGPUVirtualAddress*4 SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*2 SetComputeRootShaderResourceView*4 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
-    "VolumePass::step": "Dispatch*3 GetGPUVirtualAddress*5 SetComputeRootConstantBufferView*3 SetComputeRootDescriptorTable*2 SetComputeRootShaderResourceView SetComputeRootSignature*3 SetComputeRootUnorderedAccessView*4 SetDescriptorHeaps SetPipelineState*3",
-    "VolumePass::upload": "GetDesc GetGPUVirtualAddress"
+    "VolumePass::open": "CreateShaderResourceView*3",
+    "VolumePass::resize": "CreateRenderTargetView*2 CreateShaderResourceView*4 Reset*2"
   },
   "engine/device/d3d12/weather.hpp": {
     "WeatherPass::Turn::put": "GetGPUVirtualAddress",
@@ -707,13 +699,8 @@
     "publish": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/volumes.cpp": {
-    "VolumePass::State::State": "vkGetPhysicalDeviceFormatProperties",
-    "VolumePass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline*5 vkCmdDraw*2 vkCmdEndRenderPass*4 vkCmdSetScissor*2",
-    "VolumePass::shine": "vkCmdCopyBuffer vkCmdPipelineBarrier*3",
-    "VolumePass::step": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdClearColorImage vkCmdCopyBufferToImage vkCmdDispatch vkCmdFillBuffer vkCmdPipelineBarrier*2",
-    "cell": "vkUpdateDescriptorSets",
-    "initialize": "vkCmdPipelineBarrier",
-    "publish": "vkCmdPipelineBarrier"
+    "VolumePass::VolumePass": "vkGetPhysicalDeviceFormatProperties",
+    "VolumePass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline*5 vkCmdDraw*2 vkCmdEndRenderPass*4 vkCmdSetScissor*2"
   },
   "engine/device/vulkan/weather-air.hpp": {
     "AirVolume::ambient": "vkCmdCopyBuffer vkCmdPipelineBarrier"
@@ -973,19 +960,11 @@
     "createVisibility": "beginComputePass copyBufferToBuffer createBindGroup createBindGroupLayout createBuffer createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups drawIndexedIndirect end getCompilationInfo setBindGroup setPipeline setVertexBuffer writeBuffer*3"
   },
   "engine/device/webgpu/volumes.hpp": {
-    "VolumePass::allocate": "CreateBuffer*3",
-    "VolumePass::around": "CopyBufferToBuffer",
-    "VolumePass::create": "CreateBindGroupLayout CreateBuffer*2 CreateComputePipeline CreatePipelineLayout*2 CreateRenderPipeline CreateSampler*2",
+    "VolumePass::create": "CreateBindGroupLayout CreateBuffer CreatePipelineLayout CreateRenderPipeline CreateSampler",
     "VolumePass::draw": "Draw*2 End*4 SetBindGroup*5 SetPipeline*5 SetScissorRect*2 SetViewport",
-    "VolumePass::drop": "Destroy*2",
     "VolumePass::group": "CreateBindGroup",
     "VolumePass::image": "CreateTexture CreateView",
-    "VolumePass::paint": "Destroy WriteTexture",
-    "VolumePass::reserve": "PopErrorScope PushErrorScope",
-    "VolumePass::resize": "Destroy",
-    "VolumePass::shine": "CreateBindGroup DispatchWorkgroups End SetBindGroup SetPipeline",
-    "VolumePass::step": "DispatchWorkgroups End SetBindGroup SetPipeline",
-    "VolumePass::upload": "WriteBuffer*2"
+    "VolumePass::resize": "Destroy"
   },
   "engine/device/webgpu/watch.hpp": {
     "Watch::memory": "emscripten_get_heap_size",

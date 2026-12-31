@@ -21,6 +21,7 @@
 #include "../../passes/scatter.hpp"
 #include "../../passes/scene-copy.hpp"
 #include "../../passes/skinning.hpp"
+#include "../../passes/smoke.hpp"
 #include "recorded.hpp"
 #include <cstdio>
 
@@ -195,6 +196,10 @@ int main() {
             pass.create(gpu, cameras, 4);
             for (unsigned view = 0; view < cameras; ++view)
                 pass.reserve(gpu, view, {large.width, large.height});
+        });
+        count("Smoke", [](auto& gpu) {
+            passes::volume::SmokePass<Recorded> pass;
+            pass.create(gpu, cameras, maxVolumes, "sky-", true);
         });
         const auto others = total;
         sky(false);

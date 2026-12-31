@@ -383,6 +383,33 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)));
 });
 
+test('ARC-02/07: all three devices step and light the smoke with the shared pass', () => {
+  assert.ok(files.has('engine/device/tests/passes/smoke-tests.cpp'));
+  const changed = new Map(files);
+  const expected = [];
+  for (const [file, holder, legacy] of [
+    ['d3d12/volumes.hpp', /passes::volume::SmokePass<EffectContext> gas;/, 'const Shader cs(directory / "volume-advect.dxil");'],
+    ['webgpu/volumes.hpp', /passes::volume::SmokePass<EffectContext> gas;/, 'light = compute(lightLayout, pages ? "volume-light-pages" : "volume-light", "lightMain");'],
+    ['vulkan/volumes.hpp', /passes::volume::SmokePass<EffectContext> gas;/, 'program(settle, "settle", {{13, uniform, cs}});'],
+  ]) {
+    const path = 'engine/device/' + file;
+    assert.match(files.get(path), holder, 'Missing shared pass in ' + file);
+    changed.set(path, files.get(path) + '\n' + legacy);
+    expected.push(path);
+  }
+  for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
+    const source = files.get('engine/device/' + file);
+    const [reserves, steps, lights] = ['reserve', 'step', 'shine'].map(name => source.search(new RegExp(`\\bvolumes(?:\\.|->)gas\\.${name}\\(`)));
+    assert.ok(steps > 0 && lights > steps, 'The shared pass records nothing in ' + file);
+    assert.ok(file.startsWith('vulkan') || (reserves > 0 && reserves < steps), 'Room comes before the steps in ' + file);
+  }
+  const refusal = 'step and light the smoke with the shared pass';
+  assert.ok(!violations(files).some(reason => reason.includes(refusal)));
+  const problems = violations(changed);
+  for (const path of expected)
+    assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)), path);
+});
+
 test('ARC-02/07: all three devices resolve the camera with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/resolve-tests.cpp'));
   const changed = new Map(files);

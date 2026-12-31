@@ -820,7 +820,7 @@ struct Pipeline::Impl final : MapScene {
                            quality.fogTile, quality.fogSlices);
             }
             if (quality.volumes)
-                volumes.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, quality.shadowPages != 0,
+                volumes.create(gpu, shared(), [&](const char* name) { return shader(cfg.shaderDirectory, name); }, quality.shadowPages != 0,
                                quality.sceneSamples, quality.volumes);
             if (quality.openSky) {
                 const auto* local = quality.probeEnvironment;
@@ -2266,7 +2266,7 @@ struct Pipeline::Impl final : MapScene {
         for (unsigned i = 1; i < po::viewSlots; ++i) {
             if (mapping.ready())
                 mapping.forget(*effectContext, i);
-            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy, camera.post);
+            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy, camera.post);
             if (spareCamera)
                 spareCamera->post.release(i);
         }
@@ -2939,7 +2939,7 @@ struct Pipeline::Impl final : MapScene {
                              {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData()}},
                               .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData()}}, lens);
         };
-        webgpu::VolumePass::Inputs gas;
+        decltype(volumes.gas)::Loans smokeLoans;
         const bool cloudy = opened && pictured && openSky->marched();
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
@@ -2963,15 +2963,19 @@ struct Pipeline::Impl final : MapScene {
             case fo::smoke:
                 // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
                 passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
-                                    [&] { return volumes.reserve(queue, smoke, *packet.volumes, packet.lamps.size()); });
+                                    [&] { return volumes.gas.reserve(shared(), smoke, *packet.volumes, packet.lamps.size()); });
                 if (!smoke.jobs.empty()) {
-                    gas = {.frame = frame, .lights = localData(), .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
+                    using Source = webgpu::EffectContext::Source;
+                    smokeLoans = {.frame = {.buffer = frame}, .lights = {{.buffer = localData()}}, .normals = {{.view = sun.normals.view}},
+                                  .lamps = {{.buffer = localData()}}};
                     if (pageTable)
-                        gas.pageAtlas = pageArray;
-                    gas.clouds = shade;
-                    volumes.step(queue, encoder, smoke, *packet.volumes, gas, gasWork);
+                        smokeLoans.pageTable = {.buffer = pageTable}, smokeLoans.pageDepth = {{.view = pageArray}};
+                    if (shade)
+                        smokeLoans.clouds = Source{.buffer = shade};
                     if (opened)
-                        volumes.around(encoder, smoke, openSky->shares(), webgpu::OpenSkyPart::EVERYWHERE);
+                        smokeLoans.around = Source{.buffer = openSky->shares(), .offset = webgpu::OpenSkyPart::EVERYWHERE};
+                    webgpu::EffectContext::Recorder recorder(encoder);
+                    volumes.gas.step(shared(), recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
                 }
                 break;
             case fo::pose:
@@ -3040,7 +3044,10 @@ struct Pipeline::Impl final : MapScene {
                     openSky->farAir(encoder, air.buffer(), airs);
                 break;
             case fo::smokeLight:
-                volumes.shine(encoder, smoke, gas);
+                if (smoke.any()) {
+                    webgpu::EffectContext::Recorder recorder(encoder);
+                    volumes.gas.shine(shared(), recorder, outputSlot, smoke, smokeLoans);
+                }
                 break;
             case fo::clusters: {
                 EffectContext::Recorder recorder(encoder);
@@ -3321,7 +3328,7 @@ struct Pipeline::Impl final : MapScene {
                     };
                     const auto smokeRun = [&](std::size_t from, std::size_t to) {
                         pause();
-                        volumes.draw(encoder, from, to, gas, behind);
+                        volumes.draw(encoder, from, to, frame, behind);
                     };
                     // The copy is a scene input. Keep the same AO read field as the opaque pass.
                     const auto currentCopy = [&] {

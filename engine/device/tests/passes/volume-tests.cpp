@@ -261,7 +261,7 @@ void retry() {
     view.size = {1280, 720};
     view.vp = glm::perspective(.7f, 16.f / 9, .1f, 100.f) * glm::lookAt(view.eye, glm::vec3(0, .8f, 0), glm::vec3(0, 1, 0));
     Schedule schedule;
-    unsigned gas = 0;
+    Gas gas;
     enum class Result { shown, earlyWait, timeout, abandoned };
     const auto draw = [&](Result result, unsigned expected, bool reset = false) {
         Pending pending;
@@ -276,7 +276,7 @@ void retry() {
         check(job.visible && job.steps.size() == expected, "warm frame or retry has unexpected steps");
         if (expected)
             check((job.steps.front().control.w != 0) == reset, "unexpected volume restart");
-        pending.encoded(plan, frame, [&](unsigned slot) -> unsigned& {
+        pending.encoded(plan, frame, [&](unsigned slot) -> Gas& {
             check(!slot, "wrong gas slot");
             return gas;
         });
@@ -287,16 +287,16 @@ void retry() {
         return result == Result::shown;
     };
     plan.set(list, 0, 0);
-    check(draw(Result::shown, 1, true) && gas == 1, "cold gas");
+    check(draw(Result::shown, 1, true) && gas.now == 1, "cold gas");
     plan.set(list, 1. / 60, 0);
-    check(!draw(Result::earlyWait, 0) && gas == 1, "wait before simulation");
-    check(!draw(Result::timeout, 1) && gas == 0, "accepted prefix advances once");
-    check(draw(Result::shown, 0) && gas == 0, "retry reuses the accepted prefix");
+    check(!draw(Result::earlyWait, 0) && gas.now == 1, "wait before simulation");
+    check(!draw(Result::timeout, 1) && gas.now == 0, "accepted prefix advances once");
+    check(draw(Result::shown, 0) && gas.now == 0, "retry reuses the accepted prefix");
     plan.set(list, 1. / 60, 0);
-    check(!draw(Result::abandoned, 1) && gas == 0, "throw before submission");
-    check(draw(Result::shown, 1) && gas == 1, "retry abandoned steps");
+    check(!draw(Result::abandoned, 1) && gas.now == 0, "throw before submission");
+    check(draw(Result::shown, 1) && gas.now == 1, "retry abandoned steps");
     plan.set(list, 2. / 60, 0);
-    check(!draw(Result::timeout, 2) && gas == 1 && draw(Result::shown, 0), "even steps");
+    check(!draw(Result::timeout, 2) && gas.now == 1 && draw(Result::shown, 0), "even steps");
     plan.shrink("allocation refused");
     check(draw(Result::shown, 1, true), "reduced same-list restart");
     plan.set(list, 1. / 60, 0);

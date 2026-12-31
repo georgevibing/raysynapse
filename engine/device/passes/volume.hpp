@@ -68,6 +68,15 @@ inline unsigned latest(const detail::VolumeJob& job, unsigned initial) {
     return initial ^ (unsigned(job.steps.size()) & 1u);
 }
 
+// What a slot has on the graphics card. Only a list that was submitted changes it.
+struct Gas {
+    static constexpr std::uint64_t never = ~std::uint64_t(0);
+    unsigned now = 0;  // Which of the two images is the latest.
+    bool fresh = true; // Nothing has cleared the cells yet.
+    // Versions of the picture of its solids: the one that is there, and the one that this list may bring.
+    std::uint64_t painted = never, painting = never;
+};
+
 // One command list. The persistent slots and the plan outlive recording.
 // Abandoning a list drops these references without consuming any steps.
 class Pending {
@@ -76,27 +85,34 @@ class Pending {
     Pending(const Pending&) = delete;
     Pending& operator=(const Pending&) = delete;
 
+    // `index` returns the Gas of a slot.
     template <class Index>
     void encoded(detail::VolumePlan& input, const detail::VolumeFrame& frame, Index index) {
         plan = &input;
-        count = 0;
-        for (const auto& job : frame.jobs)
-            if (job.steps.size() % 2)
-                flips.at(count++) = &index(job.slot);
+        count = flips = 0;
+        for (const auto& job : frame.jobs) {
+            flips |= std::uint32_t(job.steps.size() % 2) << count;
+            slots.at(count++) = &index(job.slot);
+        }
     }
 
     void submitted() noexcept {
         if (!plan)
             return;
-        for (unsigned i = 0; i < count; ++i)
-            *flips[i] ^= 1;
+        for (unsigned i = 0; i < count; ++i) {
+            auto& gas = *slots[i];
+            gas.now ^= flips >> i & 1u;
+            gas.fresh = false;
+            gas.painted = gas.painting;
+        }
         plan->recorded();
         plan = nullptr;
     }
 
   private:
     detail::VolumePlan* plan = nullptr;
-    std::array<unsigned*, maxVolumes> flips;
+    std::array<Gas*, maxVolumes> slots;
+    std::uint32_t flips = 0;
     unsigned count = 0;
 };
 

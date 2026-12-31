@@ -7,7 +7,7 @@
 #include "../passes/light-buffer.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/submission.hpp"
-#include "../passes/volume.hpp"
+#include "volumes.hpp"
 #include "../passes/weather.hpp"
 #include "open-sky.hpp"
 #include "hud.hpp"
@@ -581,7 +581,7 @@ struct TransportPasses::State {
             around = detail::environmentLobes(*quality.environment);
         }
         if (quality.volumes)
-            volumes = std::make_unique<VolumePass>(ctx, config, quality, pages, constants, sun->a);
+            volumes = std::make_unique<VolumePass>(ctx, shared(), config, quality, constants);
         if (quality.openSky)
             openSky = std::make_unique<OpenSkyPass>(ctx, shared(), quality, EffectContext::SceneLayout{scenePass, sceneLayout, sceneBindings, samples, reversed});
         if (quality.weather || quality.openSky) {
@@ -801,8 +801,6 @@ struct TransportPasses::State {
             sum += local[k].size;
         sum += effectContext->extraBytes();
         sum += (flights - 1) * hiding.written();
-        if (volumes)
-            sum += volumes->extraBytes();
         if (geometry.pictures)
             sum += geometry.pictures->extraBytes();
         return sum;
@@ -880,8 +878,6 @@ void TransportPasses::replacePages(Pages& pages) {
         pages.bind(p.sceneSets[k], k);
     if (p.extraInstances.buffer)
         pages.rebind(p.extraInstances, 1);
-    if (p.volumes)
-        p.volumes->replacePages(pages);
     if (p.weather)
         p.weather->replacePages(pages);
     p.pages = &pages;
@@ -991,7 +987,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy, p.scatter, p.post);
+        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy, p.scatter, p.post, p.volumes);
     }
     p.feeds = std::move(next);
 }
@@ -1679,8 +1675,21 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     } else if (p.fog.ready())
         p.fog.disable(view, fogWork);
     if (p.volumes)
-        p.volumes->prepare(packet, effects, frame, airView, camera.scene.a, camera.scene.depth, *lights, air, media.shadow,
-                           media.shares, flight);
+        p.volumes->prepare(packet, effects, frame, airView, camera.scene.a, camera.scene.depth, air, flight);
+    const auto smokeLoans = [&] {
+        auto& effect = p.shared();
+        decltype(p.volumes->gas)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)},
+                                              .normals = {effect.source(p.sun->a)}, .lamps = {effect.source(*lights), true}};
+        if (p.pages) {
+            const auto [layers, serial] = p.pages->layers();
+            loans.pageTable = effect.source(p.pages->table(flight)), loans.pageDepth = {{.view = layers, .serial = serial}};
+        }
+        if (media.shadow)
+            loans.clouds = effect.source(*media.shadow);
+        if (media.shares)
+            loans.around = effect.part(effect.source(*media.shares), AirVolume::everywhere, 12);
+        return loans;
+    };
     const bool smoke = p.volumes && p.volumes->frame().any();
     const auto previous = fsr ? upscale->previous() : VK_NULL_HANDLE;
     const bool reflectionCut = passes::reflection::cut(
@@ -1750,7 +1759,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.timing.pass("Clear history");
         clearSampled(cmd, camera.history[1 - camera.write], 0);
     }
-    const bool advance = p.volumes && p.volumes->advancing();
     passes::volume::Pending gasWork; // An abandoned list drops it.
     const bool indirect = bounced && packet.diffuseOffset && !packet.diffuseReuse && packet.diffuseCells;
     const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
@@ -1904,9 +1912,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::smoke:
-            if (advance) {
-                p.timing.pass("Fire and smoke");
-                p.volumes->step(cmd, *packet.volumes, gasWork);
+            if (p.volumes && !p.volumes->frame().jobs.empty()) {
+                if (p.volumes->gas.advances())
+                    p.timing.pass("Fire and smoke");
+                EffectContext::Recorder recorder(cmd);
+                p.volumes->gas.step(p.shared(), recorder, view, p.volumes->frame(), *packet.volumes, smokeLoans(), gasWork);
             }
             break;
         case fo::edits:
@@ -2032,7 +2042,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         case fo::smokeLight:
             if (smoke) {
                 p.timing.pass("Light on smoke");
-                p.volumes->shine(cmd);
+                EffectContext::Recorder recorder(cmd);
+                p.volumes->gas.shine(p.shared(), recorder, view, p.volumes->frame(), smokeLoans());
             }
 #ifdef ENGINE_STUDIO_BENCHMARK
             if (p.studio)

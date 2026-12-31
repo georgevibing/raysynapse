@@ -35,7 +35,7 @@ test('skin, upscaler masks and clouds keep one order on every adapter', () => {
 
 // The smoke asks how much memory is left and can go on with fewer cells. Clouds cannot, so they come first.
 test('smoke asks for its cells after the clouds have their images', () => {
-  const calls = { 'd3d12/transport.cpp': ['openSky.encode(', 'volumes.reserve('], 'webgpu/transport.cpp': ['openSky->encode(', 'volumes.reserve('] };
+  const calls = { 'd3d12/transport.cpp': ['openSky.encode(', 'volumes.gas.reserve('], 'webgpu/transport.cpp': ['openSky->encode(', 'volumes.gas.reserve('] };
   for (const [file, order] of Object.entries(calls)) {
     ordered(read(file), order);
     assert.throws(() => ordered(order.toReversed().join(' '), order), /comes too early/);
