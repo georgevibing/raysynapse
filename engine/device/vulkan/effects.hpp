@@ -349,7 +349,7 @@ class EffectContext {
                 if (lent->image)
                     add(lent->image, rhi::State::none, rhi::State::write);
                 else if (lent->writer)
-                    add(lent->source, WRITES, SHADER | VK_ACCESS_TRANSFER_WRITE_BIT, lent->readers, lent->writer);
+                    add(lent->source, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, poses(*lent, true), lent->readers, lent->writer);
             flush();
         }
         void again(const Lent& lent) {
@@ -361,7 +361,7 @@ class EffectContext {
                 if (lent->written)
                     wait(*lent, rhi::State::read);
                 else if (lent->writer)
-                    add(lent->source, WRITES, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT, lent->writer,
+                    add(lent->source, poses(*lent), VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT, lent->writer,
                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
             flush();
         }
@@ -528,9 +528,11 @@ class EffectContext {
                                      VK_QUEUE_FAMILY_IGNORED, buffer, offset, bytes};
             stages(from, to, indices);
         }
-        // For vertices, which more than programs read.
-        static constexpr VkAccessFlags SHADER = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                                       WRITES = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        // For vertices, which more than programs read. A program that writes a pose can keep parts of the last one.
+        static VkAccessFlags poses(const Lent& lent, bool reads = false) {
+            return lent.writer == VK_PIPELINE_STAGE_TRANSFER_BIT ? VK_ACCESS_TRANSFER_WRITE_BIT
+                                                                 : VK_ACCESS_SHADER_WRITE_BIT | (reads ? VK_ACCESS_SHADER_READ_BIT : 0u);
+        }
         void add(const Source& of, VkAccessFlags from, VkAccessFlags to, VkPipelineStageFlags first, VkPipelineStageFlags then) {
             if (buffers == bufferWork.size())
                 flush();
