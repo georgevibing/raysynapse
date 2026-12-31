@@ -14,6 +14,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) could be too dark where smoke had been in an earlier frame or another view.
 - Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
+- `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
 
 ## [0.1.0-alpha.14](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) · 2026-12-30
 

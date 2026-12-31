@@ -18,6 +18,9 @@
 - **Views that overlap on Vulkan.** A view with debug shapes, rain, snow or wet ground waits for its own last frame and no longer for all other views. The [weather test](../engine/device/vulkan/weather-tests.cpp) compares a window in the rain alone with one beside a target that has other weather, in both orders. A frame that was given up no longer clears the air that views share while another view reads it.
 - **Bounce light after a frame without a picture.** With two targets that share the store, a frame that sent its work and showed no picture could replace the bounce light of the last picture. The next frame under the light of that picture then showed the wrong one. It works the light out again now, on all three.
 - **Frame recorder.** The recorder behind `--temporal` of [kit-check](../examples/kit-check/README.md) follows the shared resolve. Since the resolve had moved, none of its five observations could be prepared, and the prepared copy had not compiled since the camera constants grew to 1024 bytes. A [portable test](../examples/kit-check/record.test.mjs) prepares all five now.
+- **Refused images in a browser.** When the browser has no memory for an image that an effect asked for, the errors of its views no longer reach the game. The effect waits for the answer and then goes on without the image.
+- **Refused targets on Direct3D 12.** The images of the HUD are made only after the new size has passed its checks. A refused change had left 64 KB in use.
+- **Driver messages on Vulkan.** With `--debug`, a layer of another product whose file is gone is a warning. It had ended the first frame. Errors of the validation layer still end a frame.
 - **New picture cases.** The image profiles also draw the colours of clusters, rain with the roof on the other side, heat in the view of the window and behind glass, sparks where smoke had been, and a HUD sprite of a texture that an edit added.
 
 RESULTS
