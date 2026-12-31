@@ -69,7 +69,7 @@ test('all bridges treat inactive clouds as ready and commit previous state only 
   assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /\.submitted\(\);/);
   assert.match(body(vulkanBridge, 'void UpscalePart::reset('), /\.cut\(\);/);
   assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?around->discarded\(\);/);
-  assert.match(nativeTransport, /if \(vendor\) \{\s*upPart->submitted\(\{\}, slot\.serial\);/);
+  assert.match(nativeTransport, /if \(vendor\) \{\s*upPart->submitted\(\{\}\);/);
 });
 
 test('clouds borrow the snapshot only after the preceding reflections were compared', () => {

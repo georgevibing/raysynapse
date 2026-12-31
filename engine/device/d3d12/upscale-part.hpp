@@ -1,6 +1,6 @@
 #pragma once
 
-#include "upscaling.hpp"
+#include "../upscaling/fsr31.hpp"
 #include "upscale/steps.hpp"
 #include "upscale/vendor.hpp"
 
@@ -11,7 +11,7 @@ namespace engine::gpu::d3d12 {
 class UpscalePart {
   public:
     using Extent = upscaling::Extent;
-    using Ticket = Fsr31::Ticket;
+    struct Ticket { std::uint64_t value = 0; };
     using Inputs = UpscaleInputs;
     struct Status {
         enum class State { empty, preparing, ready, failed } state = State::empty;
@@ -47,11 +47,11 @@ class UpscalePart {
     // Exposure borrows the output pass's previous adapted state; only a linear
     // finish reads it.
     virtual Ticket encode(List&, upscaling::fsr31::Constants, const EffectContext::Source& frame,
-                          D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, UINT flight,
-                          const EffectContext::Source& exposure) = 0;
+                          D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) = 0;
     virtual void spatial(List&, Extent render, Extent output, const EffectContext::Source& frame,
                          D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) = 0;
-    virtual void submitted(Ticket, UINT64 serial) = 0;
+    // One of these two for each list that holds an encode, before the next one. A stale ticket throws.
+    virtual void submitted(Ticket) = 0;
     virtual void discarded(Ticket) = 0;
     virtual void release() = 0;
     virtual void reset() = 0;

@@ -242,8 +242,11 @@
     "UpscaleCameras::Impl::launch": "CreateGraphicsPipelineState"
   },
   "engine/device/d3d12/upscale-part.cpp": {
+    "Bridge::aligned": "GetResourceAllocationInfo",
+    "Bridge::encode": "GetDesc",
     "Bridge::prepare": "GetResourceAllocationInfo",
-    "Bridge::prepareSpatial": "GetDesc"
+    "Bridge::prepareSpatial": "GetDesc",
+    "Shared::runs": "CheckFeatureSupport"
   },
   "engine/device/d3d12/upscale/amd.cpp": {
     "defined": "CreateCommittedResource CreateHeap GetDesc*2 GetDevice*2 GetDeviceRemovedReason GetResourceAllocationInfo QueryInterface*2 Release*6 Reset*2"
@@ -282,14 +285,6 @@
     "Part::evaluateVendor": "Close*3 Dispatch GetDeviceRemovedReason Reset*3 SetComputeRoot32BitConstants SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::prepareVendor": "Close CreateShaderResourceView CreateUnorderedAccessView Dispatch GetDeviceRemovedReason GetResourceAllocationInfo Reset SetComputeRootDescriptorTable SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::~Part": "GetDeviceRemovedReason"
-  },
-  "engine/device/d3d12/upscaling.cpp": {
-    "Fsr31::Impl::bindInputs": "CreateShaderResourceView CreateUnorderedAccessView GetDesc*4",
-    "Fsr31::Impl::encode": "ClearRenderTargetView CopyBufferRegion CopyTextureRegion Dispatch GetGPUVirtualAddress*2 SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
-    "Fsr31::Impl::prepare": "CreateRenderTargetView GetDesc",
-    "Fsr31::Impl::requests": "GetResourceAllocationInfo",
-    "Fsr31::Programs::Programs": "CheckFeatureSupport",
-    "uavBarrier": "ResourceBarrier"
   },
   "engine/device/d3d12/visibility.hpp": {
     "VisibilityPass::bind": "IASetVertexBuffers",
@@ -538,17 +533,9 @@
     "Pipeline::Impl::Impl": "vkGetPhysicalDeviceProperties2"
   },
   "engine/device/vulkan/upscale-part.cpp": {
-    "coveragePass": "ref.vkCreateRenderPass"
-  },
-  "engine/device/vulkan/upscaling.cpp": {
-    "Fsr31::limits": "vkGetPhysicalDeviceProperties2",
-    "Fsr31::supported": "vkGetPhysicalDeviceFormatProperties",
-    "Programs::Programs": "ref.vkCreateSampler",
-    "Resources::begin": "vkCmdClearColorImage vkCmdPipelineBarrier vkCmdUpdateBuffer",
-    "Resources::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDispatch",
-    "Resources::makeMips": "ref.vkCreateImageView",
-    "bindGeneral": "vkUpdateDescriptorSets",
-    "publish": "vkCmdPipelineBarrier"
+    "coveragePass": "ref.vkCreateRenderPass",
+    "upscaleLimits": "vkGetPhysicalDeviceProperties2",
+    "upscaleTier": "vkGetPhysicalDeviceFormatProperties"
   },
   "engine/device/webgpu/bend.cpp": {
     "BendPass::create": "GetLimits",
@@ -709,30 +696,14 @@
     "Pipeline::Impl::uploadAtlas": "WriteTexture",
     "passes::warn": "emscripten_log"
   },
-  "engine/device/webgpu/upscale-async.hpp": {
-    "UpscaleAsync::onCompute": "Acquire wgpuComputePipelineRelease",
-    "UpscaleAsync::onRender": "Acquire wgpuRenderPipelineRelease",
-    "UpscaleAsync::push": "wgpuPipelineLayoutAddRef wgpuShaderModuleAddRef*2",
-    "UpscaleAsync::start": "wgpuDeviceCreateComputePipelineAsync wgpuDeviceCreateRenderPipelineAsync",
-    "UpscaleAsync::~UpscaleAsync": "wgpuPipelineLayoutRelease wgpuShaderModuleRelease*2"
-  },
   "engine/device/webgpu/upscale-part.cpp": {
     "Charge::~Charge": "GetQueue OnSubmittedWorkDone",
     "Scope::Scope": "PushErrorScope",
     "Scope::~Scope": "PopErrorScope",
-    "UpscaleBridge::allocate": "CreateBuffer CreateTexture",
+    "UpscaleBridge::allocate": "CreateTexture",
     "UpscaleBridge::makeImages": "CreateView GetHeight GetWidth",
-    "UpscaleBridge::makeSpatial": "CreateView*3 GetFormat*3 GetHeight*4 GetSampleCount*3 GetWidth*4",
+    "UpscaleBridge::makeSpatial": "CreateView*4 GetFormat*3 GetHeight*4 GetSampleCount*3 GetWidth*4",
     "UpscaleBridge::spatial": "GetHeight GetWidth"
-  },
-  "engine/device/webgpu/upscaling.cpp": {
-    "ErrorScopes::ErrorScopes": "PushErrorScope",
-    "ErrorScopes::~ErrorScopes": "PopErrorScope",
-    "Fsr31::Impl::bindInputs": "CreateBindGroup CreateView*6 GetDepthOrArrayLayers GetFormat GetHeight*2 GetSampleCount GetSize GetUsage*2 GetWidth*2",
-    "Fsr31::Impl::encode": "BeginRenderPass CopyBufferToBuffer DispatchWorkgroups End*2 GetHeight GetQueue*2 GetWidth SetBindGroup SetPipeline WriteBuffer*2",
-    "Fsr31::Impl::prepare": "CreateView*3 GetLimits GetQueue*2 WriteBuffer WriteTexture",
-    "Fsr31::Programs::Programs": "CreateBindGroupLayout CreatePipelineLayout CreateSampler GetLimits HasFeature",
-    "ResourceAllocator::allocate": "CreateBuffer CreateTexture"
   },
   "engine/device/webgpu/visibility.mjs": {
     "createVisibility": "beginComputePass copyBufferToBuffer createBindGroup createBindGroupLayout createBuffer createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups drawIndexedIndirect end getCompilationInfo setBindGroup setPipeline setVertexBuffer writeBuffer*3"

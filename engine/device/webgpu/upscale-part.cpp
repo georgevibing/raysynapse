@@ -1,4 +1,5 @@
 #include "upscale-part.hpp"
+#include "../passes/fsr31.hpp"
 #include "../passes/upscale.hpp"
 #include "upscale-load.hpp"
 #include <algorithm>
@@ -11,9 +12,9 @@ namespace engine::webgpu {
 namespace {
 namespace sr = gpu::upscaling;
 namespace up = gpu::passes::upscale;
+namespace fsr31 = gpu::passes::reconstruction;
 using Reason = gpu::UpscaleReason;
 using State = UpscalePart::Status::State;
-using Allocation = sr::Allocation;
 struct Check {
     std::mutex mutex;
     unsigned remaining = 3;
@@ -52,14 +53,14 @@ struct Budget {
     std::uint64_t limit = sr::viewBudget;
 };
 struct BudgetRefusal : std::runtime_error { using std::runtime_error::runtime_error; };
+// Bytes that a view counts, with an image of its own or for the histories of FSR.
 struct Charge {
     Device gpu;
     std::shared_ptr<Budget> budget;
-    wgpu::Texture texture;
-    wgpu::Buffer buffer;
     std::uint64_t bytes = 0;
+    wgpu::Texture texture;
     ~Charge() {
-        gpu.retire(texture); gpu.retire(buffer);
+        gpu.retire(texture);
         // Keep retiring payload charged until the same queue has completed the
         // work which could reference it. Replacements cannot hide overlap.
         gpu.GetQueue().OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
@@ -73,13 +74,12 @@ bool same(const UpscalePart::Inputs& a, const UpscalePart::Inputs& b) {
 struct BridgePrograms final : UpscalePart::Programs {
     Device device;
     EffectContext& effects;
-    UpscalePart::Load load;
     std::filesystem::path directory;
     gpu::UpscaleFormatTier tier;
-    bool started = false, ready = false, fsrAttempted = false, fsrReady = false;
+    bool started = false, ready = false, fsrReady = false;
     up::Programs<EffectContext> around;
-    std::shared_ptr<Check> programCheck;
-    sr::Fsr31::SharedPrograms fsr;
+    fsr31::Programs<EffectContext> fsr;
+    std::shared_ptr<Check> programCheck, fsrCheck;
     Reason failure = Reason::none, fsrFailure = Reason::none;
     std::string detail, fsrDetail;
     bool retire() const override {
@@ -87,18 +87,17 @@ struct BridgePrograms final : UpscalePart::Programs {
         forgetUpscaleGroup(directory);
         return true;
     }
-    BridgePrograms(const Device& from, EffectContext& shared, const UpscalePart::Load& loader, gpu::UpscaleFormatTier formats,
-                   const std::filesystem::path& path)
-        : device(from), effects(shared), load(loader), directory(path), tier(formats) {}
+    BridgePrograms(const Device& from, EffectContext& shared, gpu::UpscaleFormatTier formats, const std::filesystem::path& path)
+        : device(from), effects(shared), directory(path), tier(formats) {}
     static Reason exceptionReason(const std::string& text) {
         return text.find("issing") != std::string::npos ? Reason::programMissing : Reason::evaluationFailed;
     }
     void fail(Reason why, std::string text) { failure = why; detail = std::move(text); }
     void prepareFsr() {
-        if (fsr || fsrAttempted || tier == gpu::UpscaleFormatTier::none) return;
-        fsrAttempted = true;
+        if (tier == gpu::UpscaleFormatTier::none) return;
+        Scope scope(device); fsrCheck = scope.check; // Its own, because the spatial filter does without them.
         try {
-            fsr = sr::Fsr31::preparePrograms(device, load, tier);
+            fsr.create(effects, tier);
         } catch (const std::bad_alloc&) { fsrFailure = Reason::memoryRefused; fsrDetail = "FSR program preparation"; }
           catch (const std::exception& error) { fsrDetail = error.what(); fsrFailure = exceptionReason(fsrDetail); }
     }
@@ -117,46 +116,39 @@ struct BridgePrograms final : UpscalePart::Programs {
         // even while prepared-off, without allocating any view images or histories.
         prepareFsr();
     }
+    // Whether some of them are ready to draw. `why` and `text` change only when something refused them.
+    bool arrived(const auto& programs, Check& check, const char* name, Reason& why, std::string& text) const {
+        Reason found; std::string said;
+        const auto state = check.read(found, said);
+        const auto compiled = programs.state(effects);
+        if (compiled == gpu::rhi::Compiled::refused && !(state == State::failed && found == Reason::memoryRefused)) {
+            why = Reason::evaluationFailed;
+            text = std::string(name) + " program refused: " + programs.fault(effects);
+        } else if (state == State::failed) {
+            why = found; text = std::move(said);
+        }
+        return state == State::ready && compiled == gpu::rhi::Compiled::ready;
+    }
     void advance() {
         if (failure != Reason::none) return;
         try {
             initialize();
             if (!started || failure != Reason::none) return;
-            if (!ready) {
-                Reason why; std::string text;
-                const auto state = programCheck->read(why, text);
-                if (state == State::failed && why == Reason::memoryRefused) { fail(why, std::move(text)); return; }
-                const auto compiled = around.state(effects);
-                if (compiled == gpu::rhi::Compiled::refused) {
-                    fail(Reason::evaluationFailed, "Upscale bridge program refused: " + around.fault(effects)); return;
-                }
-                if (state == State::failed) { fail(why, std::move(text)); return; }
-                if (state == State::ready && compiled == gpu::rhi::Compiled::ready) ready = true;
-            }
-            if (fsr && !fsrReady && fsrFailure == Reason::none) {
-                const auto fsrState = sr::Fsr31::programState(*fsr);
-                if (fsrState.state == sr::Fsr31::Preparation::State::failed) {
-                    fsrFailure = fsrState.reason; fsrDetail = fsrState.detail;
-                } else if (fsrState.state == sr::Fsr31::Preparation::State::ready) fsrReady = true;
-            }
+            if (!ready) ready = arrived(around, *programCheck, "Upscale bridge", failure, detail);
+            if (failure != Reason::none || fsrReady || !fsrCheck || fsrFailure != Reason::none) return;
+            fsrReady = arrived(fsr, *fsrCheck, "FSR", fsrFailure, fsrDetail);
         } catch (const std::bad_alloc&) { fail(Reason::memoryRefused, "Upscale bridge program preparation"); }
           catch (const std::exception& error) { std::string text = error.what(); fail(exceptionReason(text), std::move(text)); }
-    }
-    std::unique_ptr<sr::Fsr31> graph(const std::shared_ptr<sr::ResourceAllocator>& allocator) {
-        if (fsr) return std::make_unique<sr::Fsr31>(allocator, fsr);
-        if (fsrAttempted) return {};
-        prepareFsr();
-        return fsr ? std::make_unique<sr::Fsr31>(allocator, fsr) : std::unique_ptr<sr::Fsr31>{};
     }
 };
 class UpscaleBridge final : public UpscalePart {
     using Picture = up::Picture;
     struct Images {
         Extent render{}, output{};
-        std::array<Allocation, unsigned(Picture::count)> all;
+        std::array<std::unique_ptr<Charge>, unsigned(Picture::count)> all;
         std::array<wgpu::TextureView, unsigned(Picture::count)> views;
+        std::unique_ptr<Charge> histories; // Of FSR, which it keeps itself.
         std::shared_ptr<Check> check;
-        [[nodiscard]] const wgpu::Texture& operator[](Picture one) const { return all[unsigned(one)].texture; }
         [[nodiscard]] const wgpu::TextureView& view(Picture one) const { return views[unsigned(one)]; }
         [[nodiscard]] bool compares() const { return bool(view(Picture::before)); }
     };
@@ -165,11 +157,10 @@ class UpscaleBridge final : public UpscalePart {
     bool photometric = false, programsReady = false;
     std::shared_ptr<BridgePrograms> shared;
     std::shared_ptr<Budget> budget = std::make_shared<Budget>();
-    std::shared_ptr<sr::ResourceAllocator> allocator;
-    std::unique_ptr<sr::Fsr31> fsr;
+    fsr31::View<EffectContext> fsr;
     std::unique_ptr<Images> images, candidate;
     std::optional<up::View<EffectContext>> around;
-    struct { wgpu::TextureView color, motion, reflection; } scene; // There once the spatial filter can draw.
+    struct { wgpu::TextureView color, motion, depth, reflection; } scene; // There once the spatial filter can draw.
     Inputs requestedInputs;
     bool haveInputs = false, spatialFailed = false, requested = false;
     bool compositeSnapshot = false;
@@ -178,25 +169,25 @@ class UpscaleBridge final : public UpscalePart {
     std::string failureDetail;
     bool fatal = false;
 
-    Allocation allocate(const sr::ResourceRequest& request) {
+    std::unique_ptr<Charge> charge(const char* label, std::uint64_t bytes) {
         const auto live = budget->bytes.load();
-        if (request.bytes > budget->limit || live > budget->limit - request.bytes)
-            throw BudgetRefusal("Upscale view budget: " + request.label);
-        auto charge = std::make_shared<Charge>();
-        charge->gpu = device; charge->budget = budget; charge->bytes = request.bytes;
-        budget->bytes.fetch_add(request.bytes);
-        if (request.kind == sr::ResourceRequest::Kind::texture) {
-            const wgpu::TextureDescriptor desc{.label = request.label.c_str(), .usage = request.textureUsage,
-                .dimension = wgpu::TextureDimension::e2D, .size = {request.size.width, request.size.height, 1},
-                .format = request.format, .mipLevelCount = request.mipLevels, .sampleCount = 1};
-            charge->texture = device.CreateTexture(&desc);
-            if (!charge->texture) throw std::runtime_error("Upscale allocation refused: " + request.label);
-        } else {
-            const wgpu::BufferDescriptor desc{.label = request.label.c_str(), .usage = request.bufferUsage, .size = request.bytes};
-            charge->buffer = device.CreateBuffer(&desc);
-            if (!charge->buffer) throw std::runtime_error("Upscale allocation refused: " + request.label);
-        }
-        return {charge->texture, charge->buffer, request.bytes, std::move(charge)};
+        if (bytes > budget->limit || live > budget->limit - bytes)
+            throw BudgetRefusal("Upscale view budget: " + std::string(label));
+        auto made = std::make_unique<Charge>(device, budget, bytes);
+        budget->bytes.fetch_add(bytes);
+        return made;
+    }
+    std::unique_ptr<Charge> allocate(const up::Image& image, Extent size) {
+        auto made = charge(image.label, std::uint64_t(size.width) * size.height * gpu::rhi::texelBytes(image.format));
+        const wgpu::TextureDescriptor desc{.label = image.label,
+            .usage = wgpu::TextureUsage::TextureBinding |
+                (image.stored ? wgpu::TextureUsage::StorageBinding : wgpu::TextureUsage::None) |
+                (image.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::None),
+            .size = {size.width, size.height, 1},
+            .format = image.format == gpu::rhi::Format::rg8 ? wgpu::TextureFormat::RG8Unorm : wgpu::TextureFormat::RGBA16Float};
+        made->texture = device.CreateTexture(&desc);
+        if (!made->texture) throw std::runtime_error("Upscale allocation refused: " + std::string(image.label));
+        return made;
     }
     // The steps let go of the old images first, and of the clouds that went with them.
     void draw(std::unique_ptr<Images> next) {
@@ -207,7 +198,7 @@ class UpscaleBridge final : public UpscalePart {
     void fail(Reason reason, std::string detail, bool permanent = false) {
         // No candidate dimension survives refusal. Compiled programs and the
         // allocation-independent fallback bindings remain available.
-        if (fsr) fsr->release();
+        fsr.release(shared->effects);
         candidate.reset();
         if (images) draw({});
         failure = reason; failureDetail = std::move(detail); fatal = permanent;
@@ -226,7 +217,7 @@ class UpscaleBridge final : public UpscalePart {
             return;
         }
         around->create(false);
-        scene = {in.color.CreateView(), in.motion.CreateView(), in.reflection ? in.reflection.CreateView() : wgpu::TextureView{}};
+        scene = {in.color.CreateView(), in.motion.CreateView(), in.depth.CreateView(), in.reflection ? in.reflection.CreateView() : wgpu::TextureView{}};
     }
     void makeImages() {
         if (!requested || failure != Reason::none || !programsReady || !scene.color || candidate ||
@@ -248,36 +239,21 @@ class UpscaleBridge final : public UpscalePart {
         const auto retiring = budget->bytes.load();
         if (retiring > budget->limit - required) {
             if (images) {
-                if (fsr) fsr->release();
+                fsr.release(shared->effects);
                 draw({});
             }
             return;
         }
-        if (!fsr) fsr = shared->graph(allocator);
-        if (!fsr) { fail(shared->fsrFailure, shared->fsrDetail); return; }
         auto next = std::make_unique<Images>();
-        {
-            Scope scope(device);
-            next->render = requestedRender; next->output = requestedOutput; next->check = scope.check;
-            for (unsigned i = 0; i != up::images.size(); ++i) {
-                const auto& image = up::images[i];
-                if (Picture(i) == Picture::before && !compositeSnapshot) continue;
-                const auto size = image.shown ? next->output : next->render;
-                next->all[i] = allocator->allocate({.label = image.label, .size = size,
-                    .format = Picture(i) == Picture::mask ? wgpu::TextureFormat::RG8Unorm : wgpu::TextureFormat::RGBA16Float,
-                    .textureUsage = wgpu::TextureUsage::TextureBinding |
-                        (image.stored ? wgpu::TextureUsage::StorageBinding : wgpu::TextureUsage::None) |
-                        (image.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::None),
-                    .bytes = std::uint64_t(size.width) * size.height * gpu::rhi::texelBytes(image.format)});
-                next->views[i] = next->all[i].texture.CreateView();
-            }
+        Scope scope(device);
+        next->render = requestedRender; next->output = requestedOutput; next->check = scope.check;
+        for (unsigned i = 0; i != up::images.size(); ++i) {
+            const auto& image = up::images[i];
+            if (Picture(i) == Picture::before && !compositeSnapshot) continue;
+            next->all[i] = allocate(image, image.shown ? next->output : next->render);
+            next->views[i] = next->all[i]->texture.CreateView();
         }
-        // Keep FSR's own OOM error scope separate from bridge allocations, while
-        // issuing prepare and bindInputs in the same frame for one validation round-trip.
-        fsr->prepare(next->render, next->output);
-        const auto& made = *next;
-        fsr->bindInputs({made[Picture::composed], requestedInputs.depth, requestedInputs.motion,
-            made[Picture::mask], made[Picture::result], {}});
+        next->histories = charge("FSR histories", sr::memory(next->render, next->output, tier, false).internalBytes);
         candidate = std::move(next);
     }
     void advance() {
@@ -292,16 +268,15 @@ class UpscaleBridge final : public UpscalePart {
             Reason why; std::string detail;
             makeSpatial();
             makeImages();
-            if (!candidate) return;
+            if (!candidate || fsr.pending()) return;
+            // Asked in the frame that asks for the images here, but in a scope of its own.
+            const auto fit = fsr.prepare(shared->effects, shared->fsr, candidate->render, candidate->output);
+            if (fit == gpu::rhi::Fit::no) { fail(Reason::memoryRefused, "FSR preparation: the browser has no memory for its histories"); return; }
             const auto bridgeState = candidate->check->read(why, detail);
-            // The images here and the histories of FSR change in the same frame, never one before the other.
-            const auto preparation = fsr->preparation(bridgeState == State::ready);
-            if (preparation.state == sr::Fsr31::Preparation::State::failed &&
-                (bridgeState != State::preparing || preparation.reason == Reason::memoryRefused)) {
-                fail(preparation.reason, "FSR preparation: " + preparation.detail); return;
-            }
             if (bridgeState == State::failed) { fail(why, std::move(detail)); return; }
-            if (bridgeState != State::ready || preparation.state != sr::Fsr31::Preparation::State::ready) return;
+            // The images here and the histories of FSR change in the same frame, never one before the other.
+            if (bridgeState != State::ready || fit != gpu::rhi::Fit::yes) return;
+            fsr.accept(shared->effects);
             draw(std::move(candidate));
         } catch (const BudgetRefusal& error) { fail(Reason::memoryBudget, error.what(), !programsReady); }
           catch (const std::bad_alloc& error) { fail(Reason::memoryRefused, error.what(), !programsReady); }
@@ -338,16 +313,15 @@ class UpscaleBridge final : public UpscalePart {
         }, exposure);
     }
   public:
-    void create(const Device& from, EffectContext& effects, const Load& loader, gpu::UpscaleFormatTier formats,
-                bool exposed, const std::filesystem::path& shaderDirectory, SharedPrograms programSet) override {
-        if (device || !from || !loader) throw std::invalid_argument("Upscale bridge creation");
+    void create(const Device& from, EffectContext& effects, gpu::UpscaleFormatTier formats, bool exposed,
+                const std::filesystem::path& shaderDirectory, SharedPrograms programSet) override {
+        if (device || !from) throw std::invalid_argument("Upscale bridge creation");
         shared = programSet ? std::static_pointer_cast<BridgePrograms>(std::move(programSet)) :
-            std::make_shared<BridgePrograms>(from, effects, loader, formats, shaderDirectory);
+            std::make_shared<BridgePrograms>(from, effects, formats, shaderDirectory);
         if (shared->device.Get() != from.Get() || &shared->effects != &effects || shared->tier != formats || shared->directory != shaderDirectory)
             throw std::invalid_argument("Upscale shared program configuration");
         around.emplace(effects, shared->around);
         device = from; tier = formats; photometric = exposed;
-        allocator = std::make_shared<sr::ResourceAllocator>(device, [this](const sr::ResourceRequest& r) { return allocate(r); });
         // Start only the optional file fetch. All GPU setup waits until the owner
         // has admitted this view against the current whole-frame budget.
         std::string error;
@@ -363,13 +337,12 @@ class UpscaleBridge final : public UpscalePart {
         budget->limit = bytes;
         if (requested && requestedRender == render && requestedOutput == output && compositeSnapshot == snapshot) return;
         candidate.reset();
-        if (images) {
-            if (images->render == render && images->output == output && images->compares() == snapshot) {
-                if (fsr) fsr->prepare(render, output);
-            } else if (images->output != output || images->compares() != snapshot) {
-                if (fsr) fsr->release();
-                draw({});
-            }
+        if (images && images->output == output && images->compares() == snapshot) {
+            // It draws until the next size is ready. Asking for the accepted one drops what an earlier request left.
+            (void)fsr.prepare(shared->effects, shared->fsr, images->render, output);
+        } else {
+            fsr.release(shared->effects);
+            if (images) draw({});
         }
         requested = true; requestedRender = render; requestedOutput = output;
         compositeSnapshot = snapshot;
@@ -425,12 +398,16 @@ class UpscaleBridge final : public UpscalePart {
     wgpu::TextureView maskView() const override { return images ? images->view(Picture::mask) : wgpu::TextureView{}; }
     Ticket encode(const wgpu::CommandEncoder& encoder, sr::fsr31::Constants constants, const wgpu::TextureView& target,
                   bool linear, const Source& frame, const Source& exposure) override {
-        if (!images || !fsr || !target) throw std::logic_error("Upscale bridge is not ready");
+        if (!images || !target) throw std::logic_error("Upscale bridge is not ready");
         if (linear && !exposure.buffer) throw std::invalid_argument("Linear upscale finish requires exposure state");
         record(encoder, frame, [&](auto& recorder, const auto& lend) { around->compose(recorder, lend, area()); });
-        const auto ticket = fsr->encode(encoder, constants);
+        const EffectContext::Lent color{{.view = images->view(Picture::composed)}}, depth{{.view = scene.depth}}, motion{{.view = scene.motion}},
+            masks{{.view = images->view(Picture::mask)}}, result{{.view = images->view(Picture::result)}};
+        EffectContext::Recorder recorder(encoder);
+        const Ticket ticket{fsr.record(shared->effects, recorder, shared->fsr,
+            {.color = color, .depth = depth, .motion = motion, .masks = masks, .result = result, .scene = images->output}, constants)};
         try { finish(encoder, frame, target, linear, exposure, area()); }
-        catch (...) { fsr->discarded(ticket); throw; }
+        catch (...) { (void)fsr.discarded(ticket.value); throw; }
         return ticket;
     }
     bool spatial(const wgpu::CommandEncoder& encoder, Extent render, Extent output, const wgpu::TextureView& target,
@@ -444,19 +421,22 @@ class UpscaleBridge final : public UpscalePart {
         return true;
     }
     void submitted(Ticket ticket) override {
-        if (fsr) fsr->submitted(ticket);
+        if (!fsr.submitted(ticket.value)) throw std::invalid_argument("FSR WebGPU: stale submitted ticket");
         around->submitted();
     }
-    void discarded(Ticket ticket) override { if (fsr) fsr->discarded(ticket); around->discarded(); }
-    void reset() override { if (fsr) fsr->reset(); around->cut(); }
+    void discarded(Ticket ticket) override {
+        if (!fsr.discarded(ticket.value)) throw std::invalid_argument("FSR WebGPU: stale discarded ticket");
+        around->discarded();
+    }
+    void reset() override { fsr.reset(); around->cut(); }
     void release() override {
-        if (fsr) fsr->release();
+        fsr.release(shared->effects);
         candidate.reset();
         if (images) draw({});
         requested = false; requestedRender = {}; requestedOutput = {};
         if (!fatal && shared->fsrFailure == Reason::none) { failure = Reason::none; failureDetail.clear(); }
     }
-    wgpu::Texture resultTexture() const override { return images ? (*images)[Picture::result] : wgpu::Texture{}; }
+    wgpu::Texture resultTexture() const override { return images ? images->all[unsigned(Picture::result)]->texture : wgpu::Texture{}; }
     wgpu::TextureView resultView() const override { return images ? images->view(Picture::result) : wgpu::TextureView{}; }
 };
 } // namespace

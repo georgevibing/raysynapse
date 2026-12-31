@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "upscale-part.hpp"
 #include "../passes/temporal.hpp"
+#include <algorithm>
 #include <array>
 
 namespace engine::gpu::vk {
@@ -60,6 +61,52 @@ Pass coveragePass(Context& ctx, bool keepMask = false) {
 
 } // namespace
 
+upscaling::Limits upscaleLimits(const Context& context) noexcept {
+    const auto& l = context.properties.limits;
+    VkPhysicalDeviceMaintenance3Properties memory{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    properties.pNext = &memory;
+    vkGetPhysicalDeviceProperties2(context.physical, &properties);
+    return {
+        .sampledTextures = std::min(l.maxPerStageDescriptorSampledImages, l.maxDescriptorSetSampledImages),
+        .storageTextures = std::min(l.maxPerStageDescriptorStorageImages, l.maxDescriptorSetStorageImages),
+        .storageBuffers = std::min(l.maxPerStageDescriptorStorageBuffers, l.maxDescriptorSetStorageBuffers),
+        .uniformBuffers = std::min(l.maxPerStageDescriptorUniformBuffers, l.maxDescriptorSetUniformBuffers),
+        .samplers = std::min(l.maxPerStageDescriptorSamplers, l.maxDescriptorSetSamplers),
+        .bindGroups = l.maxBoundDescriptorSets,
+        .invocations = l.maxComputeWorkGroupInvocations,
+        .workgroupSizeX = l.maxComputeWorkGroupSize[0],
+        .workgroupStorage = l.maxComputeSharedMemorySize,
+        .textureDimension2D = l.maxImageDimension2D,
+        .storageBindingBytes = l.maxStorageBufferRange,
+        .bufferBytes = memory.maxMemoryAllocationSize};
+}
+
+UpscaleFormatTier upscaleTier(const Context& context) noexcept {
+    const auto supports = [&](VkFormat format, VkFormatFeatureFlags needed) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(context.physical, format, &properties);
+        return (properties.optimalTilingFeatures & needed) == needed;
+    };
+    constexpr auto storage = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                             VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    constexpr auto filtered = VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    constexpr auto blend =
+        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+    if (!supports(hdr, storage | filtered | blend) ||
+        !supports(VK_FORMAT_R8G8B8A8_UNORM, storage | filtered) || !supports(VK_FORMAT_R32_SFLOAT, storage) ||
+        !supports(VK_FORMAT_R8G8_UNORM, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | filtered | blend) ||
+        !supports(VK_FORMAT_D32_SFLOAT,
+                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+        return UpscaleFormatTier::none;
+    if (context.features.shaderStorageImageExtendedFormats &&
+        supports(VK_FORMAT_R8_UNORM, storage | filtered) &&
+        supports(VK_FORMAT_R16_SFLOAT, storage | filtered) &&
+        supports(VK_FORMAT_R16G16_SFLOAT, storage | filtered))
+        return UpscaleFormatTier::narrow;
+    return UpscaleFormatTier::wide;
+}
+
 UpscaleCamera::UpscaleCamera(Context& ctx, const std::filesystem::path& directory, const Quality& quality,
                              Graphics base, const std::string& vertex, const std::string& pixel,
                              const std::string& host, VkRenderPass depth, VkPipelineLayout lobeLayout,
@@ -113,6 +160,7 @@ UpscaleCamera::UpscaleCamera(Context& ctx, const std::filesystem::path& director
 struct UpscalePart::State {
     using Picture = passes::upscale::Picture;
     EffectContext& effects;
+    const Programs& programs;
     const Extent render, displaySize;
     const UpscaleFormatTier tier;
     const UpscaleCamera* camera;
@@ -120,16 +168,18 @@ struct UpscalePart::State {
     Pass clears, shows;
     Framebuffer cleared, marked, kept, blended, shown;
     passes::upscale::View<EffectContext> view;
-    Source color, motion, numbers, reflected;
-    std::unique_ptr<Fsr31> fsr;
+    Source color, motion, depth, numbers, reflected;
+    const Extent sceneSize;
+    passes::reconstruction::View<EffectContext> fsr;
     passes::temporal::Sample last, next;
     bool valid{};
     uint64_t charge{};
 
-    State(Context& ctx, EffectContext& shared, const Programs& programs, const std::filesystem::path& directory, const Scene& scene,
-          const UpscaleCamera* cameras, Extent r, Extent o, UpscaleFormatTier format, bool compares)
-        : effects(shared), render(r), displaySize(o), tier(format), camera(cameras), view(shared, programs),
-          color(shared.source(scene.color)), motion(shared.source(scene.motion)) {
+    State(Context& ctx, EffectContext& shared, const Programs& made, const Scene& scene, const UpscaleCamera* cameras, Extent r, Extent o,
+          UpscaleFormatTier format, bool compares)
+        : effects(shared), programs(made), render(r), displaySize(o), tier(format), camera(cameras), view(shared, made.around),
+          color(shared.source(scene.color)), motion(shared.source(scene.motion)), depth(shared.source(scene.depth)),
+          sceneSize{scene.color.extent.width, scene.color.extent.height} {
         const auto d = ctx.device;
         shows = colorPass(d, VK_FORMAT_UNDEFINED, scene.rest, scene.shown.format);
         shown = framebuffer(d, shows, scene.shown.extent, std::array{scene.shown.view});
@@ -155,23 +205,23 @@ struct UpscalePart::State {
             marked = framebuffer(d, effects.over(coverage), size, std::array{mask.view});
             kept = framebuffer(d, effects.over(hdr), size, std::array{before.view});
         }
-        fsr = std::make_unique<Fsr31>(ctx, directory, tier);
-        fsr->prepare(size, scene.color.extent);
-        fsr->bindInputs(own(Picture::composed), scene.depth, scene.motion, mask, own(Picture::result));
+        if (fsr.prepare(effects, programs.fsr, render, sceneSize) != rhi::Fit::yes)
+            throw OutOfMemory("Vulkan FSR 3.1 histories");
+        fsr.accept(effects);
         charge = upscaling::memory(render, displaySize, tier, compares).totalBytes;
     }
     [[nodiscard]] const Image& own(Picture one) const { return images[unsigned(one)]; }
+    [[nodiscard]] EffectContext::Lent lent(Picture one, bool stores) const {
+        const auto& image = own(one);
+        return {effects.source(image), stores, stores ? image.image : VK_NULL_HANDLE};
+    }
     [[nodiscard]] passes::bridge::Constants area() const { return passes::bridge::prepare(render, displaySize, bool(fsr), true); }
     [[nodiscard]] bool compares() const noexcept { return own(Picture::before).view; }
     [[nodiscard]] Target marks() { return {effects.over(coverage), marked}; }
     void record(VkCommandBuffer cmd, auto&& step, const Source& exposure = {}) {
         using R = passes::upscale::Resource;
         const auto lend = [&](R one, graph::State use) -> EffectContext::Lent {
-            const auto mine = [&](Picture picture) -> EffectContext::Lent {
-                const auto& image = own(picture);
-                const bool stores = use.access == graph::Access::storageWrite;
-                return {effects.source(image), stores, stores ? image.image : VK_NULL_HANDLE};
-            };
+            const auto mine = [&](Picture picture) { return lent(picture, use.access == graph::Access::storageWrite); };
             switch (one) {
             case R::frame: return {numbers};
             case R::colour: return {color};
@@ -189,10 +239,9 @@ struct UpscalePart::State {
     }
 };
 
-UpscalePart::UpscalePart(Context& ctx, EffectContext& effects, const Programs& programs, const std::filesystem::path& directory,
-                         const Scene& scene, const UpscaleCamera* cameras, Extent render, Extent displaySize, UpscaleFormatTier tier,
-                         bool compares)
-    : state(std::make_unique<State>(ctx, effects, programs, directory, scene, cameras, render, displaySize, tier, compares)) {}
+UpscalePart::UpscalePart(Context& ctx, EffectContext& effects, const Programs& programs, const Scene& scene, const UpscaleCamera* cameras,
+                         Extent render, Extent displaySize, UpscaleFormatTier tier, bool compares)
+    : state(std::make_unique<State>(ctx, effects, programs, scene, cameras, render, displaySize, tier, compares)) {}
 UpscalePart::~UpscalePart() = default;
 
 bool UpscalePart::matches(Extent render, Extent displaySize, UpscaleFormatTier tier, bool compares) const noexcept {
@@ -278,7 +327,13 @@ void UpscalePart::encode(VkCommandBuffer cmd, const UpscaleFrame& plan, const de
     reset |= !p.valid || p.next.seconds < p.last.seconds;
     const auto constants = passes::temporal::camera(p.next, reset ? p.next : p.last, plan.clipPlanes,
                                                      eye.halfExtent(), plan.phase, reversed, reset);
-    p.fsr->encode(cmd, constants);
+    using Picture = State::Picture;
+    (void)p.fsr.discarded(p.fsr.pending()); // Of a list that was given up. Nobody says so here.
+    const EffectContext::Lent composed = p.lent(Picture::composed, false), mask = p.lent(Picture::mask, false),
+                              result = p.lent(Picture::result, true), depth{p.depth}, motion{p.motion};
+    EffectContext::Recorder recorder(cmd);
+    (void)p.fsr.record(p.effects, recorder, p.programs.fsr,
+                       {.color = composed, .depth = depth, .motion = motion, .masks = mask, .result = result, .scene = p.sceneSize}, constants);
 }
 
 void UpscalePart::finish(VkCommandBuffer cmd) {
@@ -292,8 +347,7 @@ void UpscalePart::finish(VkCommandBuffer cmd, const Target& linear, const Source
 
 void UpscalePart::submitted() noexcept {
     auto& p = *state;
-    if (p.fsr) {
-        p.fsr->submitted();
+    if (p.fsr.submitted(p.fsr.pending())) {
         p.view.submitted();
         p.last = p.next;
         p.valid = true;
@@ -301,8 +355,11 @@ void UpscalePart::submitted() noexcept {
 }
 void UpscalePart::reset() noexcept {
     state->view.cut();
-    if (state->fsr)
-        state->fsr->reset();
+    (void)state->fsr.discarded(state->fsr.pending());
+    state->fsr.reset();
     state->valid = false;
 }
 } // namespace engine::gpu::vk
+
+// Native staging retains this object with the same symbol on both platforms.
+extern "C" const int raysynapse_upscaling = 1;

@@ -392,7 +392,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
     'reflection history rebinding must exist in one shared block');
   assert.equal((transport.match(/p\.sky\.createAtmosphere\(/g) ?? []).length, 1,
     'the atmosphere behind an upscaled camera must be made inside the shared prepareEffects block');
-  assert.match(transport, /if \(vendor\) \{\s*upPart->submitted\(\{\}, slot\.serial\);/);
+  assert.match(transport, /if \(vendor\) \{\s*upPart->submitted\(\{\}\);/);
 
   // Context destroys vendorOwner last; Display stops vendors before releasing the swap chain.
   const classContext = contextHeader.slice(contextHeader.indexOf('class Context {'));

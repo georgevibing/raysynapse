@@ -32,8 +32,8 @@ function maskOrder(own, part) {
   const encode = body(part, 'Ticket encode(');
   assert.match(begin, /transition\(list, \*own\(Picture::mask\), UpscaleImages::REST, D3D12_RESOURCE_STATE_RENDER_TARGET\);[\s\S]*ClearRenderTargetView\(maskView\(\)/);
   assert.doesNotMatch(encode, /ClearRenderTargetView/);
-  const closed = encode.indexOf('Picture::mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute)');
-  assert.ok(closed > 0 && closed < encode.indexOf('fsr->encode('), 'the mask enters a transition in the wrong state');
+  const closed = encode.indexOf('own[mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute)');
+  assert.ok(closed > 0 && closed < encode.indexOf('fsr.record('), 'the mask enters a transition in the wrong state');
   assert.match(own, /REST = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
 }
 
@@ -47,8 +47,8 @@ test('one mask clear precedes scene draws and encode only consumes it', () => {
 });
 
 test('mask ordering rejects late clears and incorrect native states', () => {
-  assert.throws(() => maskOrder(steps, bridge.replace('Picture::mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute)', 'Picture::mask].Get(), pixel, compute)')), /wrong state/);
-  assert.throws(() => maskOrder(steps, bridge.replace('const auto ticket = fsr->encode', 'list.ClearRenderTargetView(); const auto ticket = fsr->encode')));
+  assert.throws(() => maskOrder(steps, bridge.replace('own[mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute)', 'own[mask].Get(), pixel, compute)')), /wrong state/);
+  assert.throws(() => maskOrder(steps, bridge.replace('const Ticket ticket{fsr.record', 'list.ClearRenderTargetView(); const Ticket ticket{fsr.record')));
   assert.throws(() => maskOrder(steps.replace('UpscaleImages::REST, D3D12_RESOURCE_STATE_RENDER_TARGET);', 'UpscaleImages::KEPT, D3D12_RESOURCE_STATE_RENDER_TARGET);'), bridge));
 });
 

@@ -172,9 +172,9 @@
     "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/vulkan/upscale-tests.cpp"],
     "review": "A new provider, another input image or a change to what is refused.",
     "files": [
-      "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscaling.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/proof.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",
-      "vulkan/upscale-part.cpp", "vulkan/upscaling.cpp",
-      "webgpu/upscale-async.hpp", "webgpu/upscale-part.cpp", "webgpu/upscaling.cpp"
+      "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/proof.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",
+      "vulkan/upscale-part.cpp",
+      "webgpu/upscale-part.cpp"
     ]
   },
   {

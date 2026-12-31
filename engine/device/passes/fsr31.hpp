@@ -100,7 +100,6 @@ class Programs {
     void create(Gpu& gpu, UpscaleFormatTier formats) {
         if (formats != UpscaleFormatTier::narrow && formats != UpscaleFormatTier::wide)
             throw std::invalid_argument("FSR needs a tier of formats");
-        tierOf = formats;
         for (const auto& info : fsr::passes) {
             const auto name = std::string(info.shaderStem) + (formats == UpscaleFormatTier::narrow ? "-narrow" : "-wide");
             const auto slots = detail::slots(info, formats);
@@ -108,7 +107,9 @@ class Programs {
                                                        .constantBytes = info.reductionConstants ? unsigned(sizeof(fsr::ReductionConstants)) : 0u,
                                                        .later = true, .behind = true});
         }
+        tierOf = formats;
     }
+    // None before all of them were created.
     [[nodiscard]] UpscaleFormatTier tier() const { return tierOf; }
     // Of all of them. No view may record before they are ready.
     [[nodiscard]] rhi::Compiled state(Gpu& gpu) const {

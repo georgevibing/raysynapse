@@ -9,7 +9,7 @@ const device = resolve(import.meta.dirname, '..');
 const read = (file) => readFileSync(resolve(device, file), 'utf8');
 const header = read('upscaling/fsr31.hpp');
 const callbacks = read('shaders/upscaling/fsr31-callbacks.slang');
-const graph = read('d3d12/upscaling.cpp');
+const graph = read('passes/fsr31.hpp');
 const bridge = read('d3d12/upscale-part.cpp');
 const clean = (text) => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
@@ -97,25 +97,25 @@ function body(source, signature) {
 }
 
 function sharedPrograms(graphSource, bridgeSource) {
-  const graphView = body(graphSource, 'struct Fsr31::Impl');
+  const graphView = body(graphSource, 'class View');
   const bridgeView = body(bridgeSource, 'class Bridge final');
-  const prepareCall = /\b(?:build|signature|preparePrograms)\s*\(|\bShader\b|is_regular_file/;
+  const prepareCall = /\b(?:build|signature|kernel|runs)\s*\(|\bfsr\.create\s*\(|\bShader\b|is_regular_file/;
   assert.doesNotMatch(graphView, prepareCall, 'a graph view must borrow prepared programs');
   assert.doesNotMatch(bridgeView, prepareCall, 'a bridge view must borrow prepared programs');
-  assert.match(graphView, /std::shared_ptr<const Programs> shared/);
-  assert.match(graphView, /programs\(shared->programs\)/);
+  assert.match(graphView, /const auto& kernel = programs\[step\.pass\];/);
   assert.match(bridgeView, /std::shared_ptr<const Shared> shared/);
-  assert.match(bridgeView, /std::make_unique<Fsr31>\(shared->fsr\)/);
-  assert.match(body(graphSource, 'struct Fsr31::Programs'), /p\.pipeline = build\(context/);
-  assert.match(body(bridgeSource, 'class Shared final'), /Fsr31::preparePrograms\(gpu, directory\)/);
+  assert.match(bridgeView, /fsr\.prepare\(shared->effects, shared->fsr, render, output\)/);
+  assert.match(bridgeView, /fsr\.record\(shared->effects, recorder, shared->fsr,/);
+  assert.match(body(graphSource, 'class Programs'), /kernels\[unsigned\(info\.pass\)\] = gpu\.kernel\(/);
+  assert.match(body(bridgeSource, 'class Shared final'), /if \(runs\(\*gpu\.gpu\.Get\(\), directory\)\) fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
   assert.match(body(bridgeSource, 'std::unique_ptr<UpscalePart> Shared::makeView('), /std::make_unique<Bridge>\(shared_from_this\(\)\)/);
 }
 test('all views borrow one immutable bridge and graph program set', () => {
   sharedPrograms(graph, bridge);
   assert.match(body(bridge, 'class Bridge final'), /failure\(shared->failure\), detail\(shared->detail\)/);
-  assert.match(body(graph, 'explicit Impl('), /if \(!programsReady\) status = shared->status/);
-  const movedCompile = bridge.replace('if (!fsr) fsr = std::make_unique<Fsr31>(shared->fsr);',
-    'if (!fsr) fsr = std::make_unique<Fsr31>(Fsr31::preparePrograms(*context, directory));');
+  assert.match(body(bridge, 'void prepare('), /if \(fatal \|\| portableUnavailable \|\| !bound\) return;/);
+  const movedCompile = bridge.replace('if (fsr.prepare(shared->effects, shared->fsr,',
+    'own.kernel(desc); if (fsr.prepare(shared->effects, shared->fsr,');
   assert.throws(() => sharedPrograms(graph, movedCompile), /a bridge view must borrow prepared programs/);
 });
 
@@ -128,28 +128,29 @@ test('idle release and unchanged spatial inputs return before retirement or allo
   assert.doesNotMatch(spatial.slice(0, spatial.indexOf('return;')), work);
   assert.doesNotMatch(release.slice(0, release.indexOf('return;')), work);
   assert.doesNotMatch(release, /spatialHeap\s*=|inputs\s*=|std::move\(inputs\)|std::move\(spatialHeap\)/);
-  assert.match(body(graph, 'void Fsr31::release('), /if \(!impl->set\)[^]*?return;/);
+  assert.match(body(graph, 'void release(Gpu& gpu)'), /next\.reset\(\);\s*leave\(gpu\);/);
+  assert.match(body(graph, 'void leave(Gpu& gpu)'), /^\s*if \(now\) \{[^]*\}\s*recording\.retire\(\);\s*$/);
 });
 
 test('native recording creates no resources, buffers, descriptors or programs', () => {
-  for (const [source, signature] of [[graph, 'Ticket encode('], [bridge, 'Ticket encode('], [bridge, 'void spatial(']]) {
-    assert.doesNotMatch(body(source, signature), /\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared)\s*\(|\.create\s*\(/);
+  for (const [source, signature] of [[graph, 'std::uint64_t record('], [bridge, 'Ticket encode('], [bridge, 'void spatial(']]) {
+    assert.doesNotMatch(body(source, signature), /\bgpu\.(?:image|buffer|block|request|kernel|tables)\s*\(|\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared)\s*\(|\.create\s*\(/);
   }
-  const encode = body(graph, 'Ticket encode(');
-  assert.match(encode, /recording\.encode\(set->schedule, bindings\.scene, c, begin, invoke, finish\)/);
-  assert.match(encode, /change\(i, D3D12_RESOURCE_STATE_COMMON\)/);
+  const encode = body(graph, 'std::uint64_t record(');
+  assert.match(encode, /return recording\.encode\(now->plan, loans\.scene, camera, begin, invoke, \[\] \{\}\);/);
+  assert.match(encode, /if \(&step == &steps\.back\(\)\) \{\s*order\.rest\(recorder\);\s*recorder\.give\(lent\);/);
   assert.doesNotMatch(encode, /previous\s*(?:\^=|\+\+|=)|recording\.submitted\(/);
-  assert.match(encode, /set->uploads\.begin\(recording, flight, context\.latest\(\),/);
-  const submitted = body(graph, 'void Fsr31::submitted(');
-  assert.match(submitted, /!impl->set->uploads\.submitted\(impl->recording, ticket\.value, serial, impl->context\.latest\(\)\)/);
-  const discarded = body(graph, 'void Fsr31::discarded(');
-  assert.match(discarded, /!impl->recording\.discard\(ticket\.value\)/);
-  assert.doesNotMatch(discarded, /recording\.submitted\(/);
+  // The constants of a frame lie in its own part of the upload, which its fence has freed.
+  assert.match(encode, /constants = gpu\.write\(block, /);
+  const effects = read('d3d12/effects.hpp'), transport = clean(read('d3d12/transport.cpp'));
+  assert.match(body(effects, 'Source write(Block& block'), /block\.place = current \* block\.stride;/);
+  const waits = transport.indexOf('context.wait(slot.serial)'), begins = transport.indexOf('effectContext->begin(flightIndex)');
+  assert.ok(waits > 0 && waits < begins, 'a flight is written only after its last reader');
+  assert.match(body(bridge, 'void submitted('), /if \(!fsr\.submitted\(ticket\.value\)\) throw/);
+  const discarded = body(bridge, 'void discarded(');
+  assert.match(discarded, /if \(!fsr\.discarded\(ticket\.value\)\) throw/);
+  assert.doesNotMatch(discarded, /submitted\(/);
   const recorder = clean(read('passes/reconstruction.hpp'));
-  const uploads = body(recorder, 'class Uploads');
-  assert.match(uploads, /readers\[flight\] && !finished\(readers\[flight\]\)/);
-  assert.match(uploads, /serial <= before \|\| serial > latest \|\| !recording\.submitted\(ticket\)/);
-  assert.match(uploads, /readers\[active\] = serial/);
   const dispatch = body(recorder, 'std::uint64_t encode(');
   assert.match(dispatch, /begin\(frame\);\s*for \(const auto &step : schedule\.steps\(\)\)\s*invoke\(step, history\.previous\);\s*finish\(\);/);
   assert.doesNotMatch(dispatch, /history\.submitted\(/);
@@ -161,7 +162,7 @@ test('spatial fallback samples borrowed scene inputs independently of FSR alloca
   const spatial = body(bridge, 'void spatial(');
   assert.match(spatial, /if \(!bound \|\| fatal\) throw/);
   assert.match(spatial, /around\.spatial\(list, render, output, frame, target, linear, exposure\)/);
-  assert.doesNotMatch(spatial, /images|fsr->/);
+  assert.doesNotMatch(spatial, /images|fsr\./);
   // It reads the picture of the scene where a finish reads the result, so it needs none of those images.
   assert.match(body(read('d3d12/upscale/steps.hpp'), 'void spatial('), /passes::bridge::prepare\(render, output, false, photometric\)/);
   assert.match(read('passes/upscale.hpp'), /read\.of == Resource::result && !area->fromFsr \? sources\[1\]/);

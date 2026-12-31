@@ -25,11 +25,14 @@ function body(source, signature) {
 const blockingCreate = /\bCreate(?:Compute|Render)Pipeline\s*\(/;
 
 function assertNoBlockingUpscaling(files) {
-  for (const name of ['upscaling.cpp', 'upscale-part.cpp', 'upscale-load.cpp', 'upscale-async.hpp']) {
+  for (const name of ['fsr31.hpp', 'upscale-part.cpp', 'upscale-load.cpp']) {
     assert.doesNotMatch(files[name], blockingCreate, `${name}: blocking pipeline create call remains`);
   }
-  assert.match(files['upscaling.cpp'], /UpscaleAsync::addCompute\(/,
+  assert.match(files['fsr31.hpp'], /gpu\.kernel\(\{[^;]*\.later = true, \.behind = true\}\);/,
     'FSR compute programs must use async compilation on the shared queue');
+  assert.equal(files['fsr31.hpp'].match(/gpu\.(?:kernel|screen)\(/g).length, 1, 'one call makes every program of FSR');
+  assert.match(body(files['effects.hpp'], 'Kernel kernel(const gpu::rhi::KernelDesc& desc)'), /if \(desc\.behind && turns\)\s*turns->add\(std::move\(start\), true\);/,
+    'compute programs must take their turn on the shared queue');
   assert.match(files['upscale-part.cpp'], /around\.add\(effects, some, true\);/,
     'the programs around the upscaler must compile later');
   assert.equal(files['upscale-part.cpp'].match(/\.add\(/g).length, 1, 'one call adds every program around the upscaler');
@@ -57,10 +60,10 @@ function assertNoBlockingUpscaling(files) {
 
 test('no blocking create call remains for browser upscaling (with negative controls)', () => {
   const files = {
-    'upscaling.cpp': clean(read('engine/device/webgpu/upscaling.cpp')),
+    'fsr31.hpp': clean(read('engine/device/passes/fsr31.hpp')),
+    'effects.hpp': clean(read('engine/device/webgpu/effects.hpp')),
     'upscale-part.cpp': clean(read('engine/device/webgpu/upscale-part.cpp')),
     'upscale-load.cpp': clean(read('engine/device/webgpu/upscale-load.cpp')),
-    'upscale-async.hpp': clean(read('engine/device/webgpu/upscale-async.hpp')),
     'scene-pass.cpp': clean(read('engine/device/webgpu/scene-pass.cpp')),
     'transport.cpp': clean(read('engine/device/webgpu/transport.cpp')),
     'upscale.hpp': clean(read('engine/device/passes/upscale.hpp')),
@@ -70,8 +73,17 @@ test('no blocking create call remains for browser upscaling (with negative contr
   // Negative controls: any blocking create call or counted camera must fail.
   assert.throws(() => assertNoBlockingUpscaling({
     ...files,
-    'upscaling.cpp': files['upscaling.cpp'] + '\nvoid bad() { gpu.CreateComputePipeline(&d); }',
+    'fsr31.hpp': files['fsr31.hpp'] + '\nvoid bad() { gpu.CreateComputePipeline(&d); }',
   }), /blocking pipeline create/);
+  assert.throws(() => assertNoBlockingUpscaling({
+    ...files,
+    'effects.hpp': files['effects.hpp'].replace('turns->add(std::move(start), true)', 'start()'),
+  }), /turn on the shared queue/);
+  for (const late of ['.later = true, .behind = true', '.later = true'])
+    assert.throws(() => assertNoBlockingUpscaling({
+      ...files,
+      'fsr31.hpp': files['fsr31.hpp'].replace(late, late === '.later = true' ? '.later = false' : '.later = true'),
+    }), /async compilation on the shared queue/);
   assert.throws(() => assertNoBlockingUpscaling({
     ...files,
     'upscale-part.cpp': files['upscale-part.cpp'].replace('around.add(effects, some, true)', 'around.add(effects, some)'),
@@ -132,8 +144,10 @@ test('browser starts FSR, bridge and scene camera preparation while off without 
   const makeImages = body(part, 'void makeImages()');
   assert.match(makeImages, /if \(!requested\b/, 'prepared-off never allocates FSR images');
   assert.match(makeImages, /if \(!shared->fsrReady\) return;/, 'images wait until FSR programs are ready');
-  assert.match(makeImages, /fsr->prepare\(next->render, next->output\)/);
-  assert.match(makeImages, /fsr->bindInputs\(/);
+  const advance = body(part, 'void advance() {\n        if (fatal) return;');
+  assert.match(advance, /if \(!candidate \|\| fsr\.pending\(\)\) return;/, 'only a wanted size asks for histories');
+  assert.match(advance, /fsr\.prepare\(shared->effects, shared->fsr, candidate->render, candidate->output\)/);
+  assert.doesNotMatch(body(part, 'struct BridgePrograms final'), /fsr\.(?:prepare|accept|record)\(/, 'the programs own no histories');
 
   const prepareUpscale = body(transport, 'upscaling::Choice Pipeline::prepareUpscale(');
   assert.match(prepareUpscale, /if \(!view\.part\) return;\s*if \(auto answer = advance\(available, !off \|\| p\.drawn\)/);
@@ -182,14 +196,13 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
 });
 
 test('refused browser upscaling programs name the program in their diagnostic', () => {
-  const fsr = clean(read('engine/device/webgpu/upscaling.cpp'));
   const part = clean(read('engine/device/webgpu/upscale-part.cpp'));
-  const async = clean(read('engine/device/webgpu/upscale-async.hpp'));
   const pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
-  assert.match(async, /g\.fault\.assign\(e->name\)/);
-  assert.match(fsr, /"FSR program refused: " \+ async->fault/);
-  assert.match(part, /"Upscale bridge program refused: " \+ around\.fault\(effects\)/);
-  assert.match(clean(read('engine/device/passes/upscale.hpp')), /== rhi::Compiled::refused\)\s*return gpu\.fault\(kernel\);/);
+  assert.match(body(part, 'bool arrived('), /text = std::string\(name\) \+ " program refused: " \+ programs\.fault\(effects\);/);
+  assert.match(part, /arrived\(around, \*programCheck, "Upscale bridge", failure, detail\)/);
+  assert.match(part, /arrived\(fsr, \*fsrCheck, "FSR", fsrFailure, fsrDetail\)/);
+  for (const pass of ['upscale.hpp', 'fsr31.hpp'])
+    assert.match(clean(read('engine/device/passes/' + pass)), /== rhi::Compiled::refused\)\s*return gpu\.fault\(kernel\);/, pass);
   assert.match(pass, /if \(\(refused \|\| optional\) && !state->pipeline\)/);
   assert.match(pass, /"The graphics driver refused " \+ shader\.name/);
   assert.match(pass, /"The graphics driver refused " \+ name \+ ": "/);
@@ -199,40 +212,36 @@ test('Direct3D 12 creates FSR and bridge programs at Pipeline construction, neve
   const transport = clean(read('engine/device/d3d12/transport.cpp'));
   const sharedTransport = clean(read('engine/device/transport.cpp'));
   const part = clean(read('engine/device/d3d12/upscale-part.cpp'));
-  const graph = clean(read('engine/device/d3d12/upscaling.cpp'));
   assert.match(transport, /initializeUpscale\(quality/);
   assert.match(body(sharedTransport, 'void Pipeline::initializeUpscale('), /planUpscale\(UINT32_MAX/);
   assert.match(body(transport, 'upscaling::Choice Pipeline::prepareUpscale('), /p\.upscaleShared = d3d12::makeUpscale\(/);
   const shared = body(part, 'Shared(Context& gpu');
-  assert.match(shared, /fsr = Fsr31::preparePrograms\(gpu, directory\)/);
+  assert.match(shared, /if \(runs\([^;]*\)\) fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
   assert.match(part, /const UpscalePrograms around;/);
   assert.match(part, /photometric\(exposed\), around\(owner, directory\)/);
   const around = body(clean(read('engine/device/d3d12/upscale/steps.hpp')), 'struct UpscalePrograms');
   assert.match(around, /add\(\{up::finishes\}\);[\s\S]*add\(\{up::masks, up::gas, up::clouds\}\);/);
-  assert.doesNotMatch(body(part, 'void prepare('), /\b(?:build|preparePrograms|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
-  assert.match(body(graph, 'Programs(Context& c'), /p\.pipeline = build\(context/);
+  assert.doesNotMatch(body(part, 'void prepare('), /\b(?:build|kernel|fsr\.create|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
 });
 
 // Quality to Performance while FSR draws: the accepted size keeps its histories and inputs until the
 // images around it are ready too, then both change in one frame.
 function replacesTogether(fsr, part) {
-  const preparation = body(fsr, 'Preparation preparation(bool accept');
-  for (const taken of ['set = std::move(candidate)', 'bindings = std::move(candidateBindings);\n            } else']) {
-    const at = preparation.indexOf(taken);
-    assert.ok(at > 0, taken);
-    assert.ok(preparation.lastIndexOf('if (!accept) return', at) > preparation.lastIndexOf('state.state == Preparation::State::ready', at),
-      'a replacement must not be taken over before the caller accepts it');
-  }
-  assert.match(body(fsr, 'void bindInputs('), /preparation\(false\)/, 'binding inputs must not take a replacement over');
-  assert.match(body(fsr, 'Ticket encode('), /set && bindings && \(candidate \|\| candidateBindings\)/, 'the accepted size must draw meanwhile');
-  assert.match(body(part, 'void advance() {\n        if (fatal) return;'), /fsr->preparation\(bridgeState == State::ready\)/,
+  const prepare = body(fsr, 'rhi::Fit prepare(Gpu& gpu');
+  assert.doesNotMatch(prepare, /leave\(|now\.(?:emplace|reset)|std::move\(\*next\)/, 'a replacement must not be taken over before the caller accepts it');
+  assert.equal(fsr.match(/now\.emplace\(/g).length, 1, 'one place changes the size');
+  assert.match(body(fsr, 'void accept(Gpu& gpu)'), /!= rhi::Fit::yes\)\s*throw[\s\S]*leave\(gpu\);\s*now\.emplace\(std::move\(\*next\)\);/);
+  assert.doesNotMatch(body(fsr, 'std::uint64_t record(Gpu& gpu'), /(?<!\.)\bnext\b/, 'the accepted size must draw meanwhile');
+  assert.equal(part.match(/fsr\.accept\(/g).length, 1);
+  assert.match(body(part, 'void advance() {\n        if (fatal) return;'),
+    /if \(bridgeState != State::ready \|\| fit != gpu::rhi::Fit::yes\) return;\s*fsr\.accept\(shared->effects\);\s*draw\(std::move\(candidate\)\);/,
     'the images of the bridge decide when FSR changes');
 }
 test('a new size takes over with its images in one frame, and the old size draws until then', () => {
-  const fsr = clean(read('engine/device/webgpu/upscaling.cpp')), part = clean(read('engine/device/webgpu/upscale-part.cpp'));
+  const fsr = clean(read('engine/device/passes/fsr31.hpp')), part = clean(read('engine/device/webgpu/upscale-part.cpp'));
   replacesTogether(fsr, part);
-  assert.throws(() => replacesTogether(fsr, part.replace('preparation(bridgeState == State::ready)', 'preparation()')), /images of the bridge/);
-  assert.throws(() => replacesTogether(fsr.replaceAll('if (!accept) return', 'if (false) return'), part), /before the caller accepts/);
+  assert.throws(() => replacesTogether(fsr, part.replace('bridgeState != State::ready || fit', 'fit')), /images of the bridge/);
+  assert.throws(() => replacesTogether(fsr.replace('const auto answer = next->memory.state();', 'const auto answer = next->memory.state(); leave(gpu);'), part), /before the caller accepts/);
 });
 
 test('a reflection snapshot leaves the fourth channel alone', () => {

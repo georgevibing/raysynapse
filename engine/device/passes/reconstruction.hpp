@@ -160,42 +160,6 @@ constexpr unsigned mip(Resource name) {
   return singleMip(name) ? unsigned(name) - unsigned(Resource::shadingMip0) : 0;
 }
 
-// Keys identify parent objects in this device, never descriptor views. The
-// owner pins them for the accepted descriptor set. A borrow can be read in
-// multiple roles, but cannot overlap a writable image (including history).
-struct Images {
-  std::uint64_t color, motion, depth, masks, exposure, result;
-};
-struct Object {
-  Physical slot;
-  std::uint64_t image, buffer;
-};
-template <class Inspect>
-void checkBindings(Images inputs, std::size_t count, Inspect inspect) {
-  if (!inputs.result || count != allocations.size())
-    throw std::invalid_argument("Incomplete FSR allocation set");
-  const std::array reads{inputs.color, inputs.motion, inputs.depth,
-                         inputs.masks, inputs.exposure};
-  for (auto id : reads)
-    if (!id || id == inputs.result)
-      throw std::invalid_argument("Missing FSR input or overlapping result");
-  std::array<std::uint64_t, allocations.size()> ids{};
-  for (unsigned i = 0; i != count; ++i) {
-    const Object item = inspect(i);
-    const auto &expected = allocations[i];
-    if (item.slot != expected.slot || bool(item.image) != bool(expected.levels) ||
-        bool(item.image) == bool(item.buffer))
-      throw std::invalid_argument("Wrong FSR allocation slot or kind");
-    if (item.image && (item.image == inputs.result ||
-                       std::ranges::find(reads, item.image) != reads.end()))
-      throw std::invalid_argument("Borrowed image overlaps FSR storage");
-    ids[i] = item.image ? item.image : item.buffer;
-    for (unsigned j = 0; j != i; ++j)
-      if (bool(allocations[j].levels) == bool(expected.levels) && ids[j] == ids[i])
-        throw std::invalid_argument("FSR allocations overlap");
-  }
-}
-
 struct Storage {
   fsr::Format format;
   Extent size{};
@@ -459,35 +423,6 @@ public:
     if (busy())
       throw std::logic_error("Retirement during FSR recording");
     history = {};
-  }
-};
-
-// For directly mapped constants, each slice belongs to its last GPU reader,
-// even across a history reset. Keep these fences with the upload allocation.
-template <std::size_t Flights> class Uploads {
-  std::array<std::uint64_t, Flights> readers{};
-  std::uint64_t before = 0;
-  std::size_t active = Flights;
-
-public:
-  template <class Finished>
-  void begin(const Recording &recording, unsigned flight, std::uint64_t latest,
-             Finished finished) {
-    if (recording.busy() || flight >= Flights || (readers[flight] && !finished(readers[flight])))
-      throw std::invalid_argument("FSR upload flight is invalid or busy");
-    active = flight;
-    before = latest;
-  }
-
-  // An unrelated list can be submitted before the caller reports this one.
-  // Reject impossible fences before consuming the ticket or advancing history.
-  bool submitted(Recording &recording, std::uint64_t ticket, std::uint64_t serial,
-                 std::uint64_t latest) noexcept {
-    if (active == Flights || serial <= before || serial > latest || !recording.submitted(ticket))
-      return false;
-    readers[active] = serial;
-    active = Flights;
-    return true;
   }
 };
 

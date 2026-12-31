@@ -475,7 +475,7 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
     assert.match(source, holder, 'Missing shared steps in ' + file);
     // The upscaler takes what one step fills, and another one reads its result.
     if (!file.startsWith('d3d12')) {
-      const fills = source.search(/\.compose\(|->compose\(/), draws = source.search(/fsr->(?:encode|record)\(/), shows = source.search(/(?:\.|->)finish\(/);
+      const fills = source.search(/\.compose\(|->compose\(/), draws = source.search(/\bfsr\.record\(/), shows = source.search(/(?:\.|->)finish\(/);
       assert.ok(fills > 0 && draws > fills && shows > 0, 'The shared steps record nothing in ' + file);
     }
     changed.set(path, source + '\n' + legacy);
@@ -484,6 +484,29 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
   for (const part of ['d3d12/upscale-part.cpp', 'd3d12/upscale/vendor-part.cpp'])
     assert.match(files.get('engine/device/' + part), /around(?:\.|->)compose\(/, part);
   const refusal = 'fill the pictures around an upscaler with the shared pass';
+  assert.ok(!violations(files).some(reason => reason.includes(refusal)));
+  const problems = violations(changed);
+  for (const path of expected)
+    assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)), path);
+});
+
+test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the shared pass', () => {
+  assert.ok(files.has('engine/device/tests/passes/fsr31-tests.cpp'));
+  const changed = new Map(files);
+  const expected = [];
+  for (const [file, legacy] of [
+    ['d3d12/upscale-part.cpp', 'const Shader cs(directory / "fsr31-accumulate-narrow.dxil");'],
+    ['webgpu/upscale-part.cpp', 'const auto module = load("fsr31-clear-wide");'],
+    ['vulkan/upscale-part.cpp', 'const bool reads = b.kind == fsr31::BindingKind::sampled;'],
+  ]) {
+    const path = 'engine/device/' + file;
+    const source = files.get(path);
+    assert.match(source, /\b(?:fsr31|passes::reconstruction)::View<EffectContext> fsr;/, 'Missing shared FSR 3.1 in ' + file);
+    assert.match(source, /\bfsr\.record\(/, 'The shared pass records nothing in ' + file);
+    changed.set(path, source + '\n' + legacy);
+    expected.push(path);
+  }
+  const refusal = 'sharpen the picture of FSR 3.1 with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
   for (const path of expected)

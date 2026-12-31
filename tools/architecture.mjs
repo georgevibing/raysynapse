@@ -382,7 +382,9 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'step, light and draw the smoke with the shared pass');
       if (/\bpsThin\b|"thin-|"(?:temporal-|linear-)*resolve4?(?:-ps)?"/.test(code))
         report('ARC-02', file, 'resolve the camera and lay its thin foreground with the shared pass');
-      // The programs of each upscaler and the vertex program of a full screen stay with their adapter. The loader of a browser
+      if (/"fsr31-\w|\bBindingKind::/.test(code))
+        report('ARC-02', file, 'sharpen the picture of FSR 3.1 with the shared pass');
+      // The programs of the vendors and the vertex program of a full screen stay with their adapter. The loader of a browser
       // names what a download has to hold.
       if (/\bupscale-(?:compose|composite|snapshot|reactive|reflection|cloud|finish)\b/.test(code) && file !== device + 'webgpu/upscale-load.cpp')
         report('ARC-02', file, 'fill the pictures around an upscaler with the shared pass');

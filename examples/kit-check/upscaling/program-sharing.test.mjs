@@ -18,29 +18,27 @@ function body(source, signature, delimiters = '{}') {
   }
   assert.fail(`Unclosed ${signature}`);
 }
-const compile = /\b(?:CreateComputePipeline|CreateRenderPipeline|CreatePipelineLayout|CreateBindGroupLayout|build|signature)\s*\(/;
+const compile = /\b(?:CreateComputePipeline|CreateRenderPipeline|CreatePipelineLayout|CreateBindGroupLayout|build|signature|kernel|screen)\s*\(/;
 function graphOwnership(source) {
-  const programs = body(source, 'struct Fsr31::Programs');
-  const view = body(source, 'struct Fsr31::Impl');
+  const programs = body(source, 'class Programs');
+  const view = body(source, 'class View');
   assert.match(programs, compile, 'immutable programs own compilation');
   assert.doesNotMatch(view, compile, 'a view must not compile programs or layouts');
-  assert.doesNotMatch(programs, /\b(?:Inputs|Allocation|Set|Bindings|ResourceAllocator)\b/, 'shared programs must not own view data');
-  assert.match(view, /SharedPrograms shared;/);
-  assert.match(view, /std::unique_ptr<Set> set;/);
-  assert.match(body(view, 'struct Set'), /reconstruction::Schedule schedule;/, 'each view keeps its own history');
+  assert.doesNotMatch(programs, /\b(?:Image|Buffer|Set|Held|LiveTables|Block)\b/, 'shared programs must not own view data');
+  assert.match(view, /std::optional<Held> now, next;/);
+  assert.match(body(view, 'struct Held'), /Schedule plan;/, 'each view keeps its own history');
   assert.doesNotMatch(programs, /\b(?:Schedule|Recording)\b/, 'shared programs must not own a history');
-  assert.match(view, /shared->programs\[/);
+  assert.match(view, /const Programs<Gpu>& programs/);
+  assert.match(view, /const auto& kernel = programs\[/);
 }
+test('FSR shares immutable programs and keeps history private', () => {
+  const source = clean(read('passes', 'fsr31.hpp'));
+  graphOwnership(source);
+  assert.throws(() => graphOwnership(source.replace('class View {', 'class View { void wrong() { gpu.kernel(); }')), /must not compile/);
+  assert.throws(() => graphOwnership(source.replace('class Programs {', 'class Programs { typename Gpu::Set wrong;')), /must not own view data/);
+});
 {
   const backend = 'webgpu';
-  test(`${backend}: FSR shares immutable programs and keeps history private`, () => {
-    const source = clean(read(backend, 'upscaling.cpp'));
-    graphOwnership(source);
-    assert.match(read(backend, 'upscaling.hpp'), /using SharedPrograms = std::shared_ptr<const Programs>/);
-    assert.match(source, /Fsr31::SharedPrograms Fsr31::sharedPrograms\(\) const \{ return impl->shared; \}/);
-    assert.throws(() => graphOwnership(source.replace('struct Fsr31::Impl {', 'struct Fsr31::Impl { void wrong() { build(); }')), /must not compile/);
-    assert.throws(() => graphOwnership(source.replace('struct Fsr31::Programs {', 'struct Fsr31::Programs { Inputs wrong;')), /must not own view data/);
-  });
   test(`${backend}: Pipeline retains programs outside its replaceable views`, () => {
     const source = clean(read(backend, 'transport.cpp'));
     assert.match(source, /UpscalePart::SharedPrograms upscalePrograms;/);
@@ -52,19 +50,19 @@ function graphOwnership(source) {
     const source = clean(read(backend, 'upscale-part.cpp'));
     const programs = body(source, 'struct BridgePrograms final');
     const view = body(source, 'class UpscaleBridge final');
-    assert.match(programs, /Fsr31::SharedPrograms fsr;/);
+    assert.match(programs, /fsr31::Programs<EffectContext> fsr;/);
     assert.doesNotMatch(view, compile);
-    assert.doesNotMatch(view, /programs\.(?:begin|kind|add)\s*\(/);
+    assert.doesNotMatch(view, /(?:programs\.(?:begin|kind|add)|fsr\.create)\s*\(/);
     assert.match(view, /std::unique_ptr<Images> images/);
-    assert.match(view, /std::unique_ptr<(?:sr::)?Fsr31> fsr;/);
+    assert.match(view, /fsr31::View<EffectContext> fsr;/);
     assert.match(view, /programSet \? std::static_pointer_cast<BridgePrograms>/);
     assert.match(view, /SharedPrograms sharedPrograms\(\) const override \{ return shared; \}/);
     assert.doesNotMatch(body(view, 'void release()'), /shared\s*=|shared\.reset/);
-    assert.match(programs, /if \(fsr\) return std::make_unique<sr::Fsr31>\(allocator, fsr\)/);
-    assert.match(programs, /if \(fsrAttempted\) return/);
+    assert.match(body(programs, 'void initialize()'), /if \(started \|\| failure != Reason::none\) return;[^]*started = true;[^]*prepareFsr\(\);/, 'once for all views');
+    assert.equal(source.match(/prepareFsr\(\);/g).length, 1);
     assert.match(programs, /up::Programs<EffectContext> around;/);
     assert.match(view, /std::optional<up::View<EffectContext>> around;/, 'each view has tables and clouds of its own');
-    assert.doesNotMatch(programs, /Allocation|allocate\(|up::View/);
+    assert.doesNotMatch(programs, /Charge|allocate\(|(?:up|fsr31)::View/);
   });
 }
 
@@ -78,7 +76,8 @@ test('d3d12: views get their own images and one shared set of programs', () => {
   assert.doesNotMatch(view, /\b(?:build|signature)\s*\(/);
   assert.doesNotMatch(programs, /Descriptors|tryCreate|tryBuffer/);
   assert.match(view, /std::shared_ptr<const Shared> shared;/);
-  assert.match(view, /std::make_unique<Fsr31>\(shared->fsr\)/);
+  assert.match(view, /fsr31::View<EffectContext> fsr;/);
+  assert.match(view, /fsr\.prepare\(shared->effects, shared->fsr,/);
   assert.match(clean(read('d3d12', 'transport.cpp')), /if \(!p\.upscaleShared\)\s*p\.upscaleShared = d3d12::makeUpscale\(/);
 });
 

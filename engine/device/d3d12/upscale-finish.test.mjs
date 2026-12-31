@@ -133,7 +133,7 @@ test('native linear finishing borrows the previous GPU exposure without a new st
     assert.match(steps, /case R::exposure: return \{exposure, common, common\};/);
     assert.match(steps, /if \(linear && !exposure\.resource\)\s*throw/);
     assert.match(record, /if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*exposure = mapping\.state\(\*effectContext, outputSlot\);/);
-    assert.match(record, /upPart->encode\([^;]+linear, flightIndex, exposure\);/);
+    assert.match(record, /upPart->encode\([^;]+linear, exposure\);/);
     assert.match(record, /upPart->spatial\([^;]+linear, exposure\);/);
     assert.match(body(display, 'Source state(const Gpu& gpu, unsigned slot) const'),
         /return gpu\.part\(gpu\.source\(states\), std::uint64_t\(slot\) \* stateBytes, readingBytes\);/);
@@ -145,8 +145,8 @@ test('native linear finishing borrows the previous GPU exposure without a new st
 
 function finishBeforeDrops(text, drawing) {
     const encode = body(text, 'Ticket encode(');
-    assert.ok(encode.indexOf('fsr->encode(') > 0 &&
-        encode.indexOf('around.finish(list, frame, target, linear, exposure, both);') > encode.indexOf('fsr->encode('),
+    assert.ok(encode.indexOf('fsr.record(') > 0 &&
+        encode.indexOf('around.finish(list, frame, target, linear, exposure, both);') > encode.indexOf('fsr.record('),
         'native encode must finish immediately after FSR');
     assert.doesNotMatch(encode, /CopyResource|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared|\.create\s*\(/);
     const encodeAt = drawing.indexOf('unsent.upscaleTicket = upPart->encode(');

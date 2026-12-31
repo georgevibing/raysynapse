@@ -3,11 +3,15 @@
 
 #include "effects.hpp"
 #include "material.hpp"
-#include "upscaling.hpp"
+#include "../passes/fsr31.hpp"
 #include "../passes/upscale.hpp"
 #include "../transport.hpp"
 
 namespace engine::gpu::vk {
+// Into which formats FSR 3.1 can store on this device, or none, and what a device allows one of its programs.
+[[nodiscard]] UpscaleFormatTier upscaleTier(const Context&) noexcept;
+[[nodiscard]] upscaling::Limits upscaleLimits(const Context&) noexcept;
+
 struct UpscaleFrame {
     bool fsr{}; // Otherwise the spatial filter.
     unsigned phase{};
@@ -33,15 +37,19 @@ class UpscalePart {
     using Extent = upscaling::Extent;
     using Source = EffectContext::Source;
     using Target = EffectContext::Target;
-    using Programs = passes::upscale::Programs<EffectContext>;
+    // Made once for a pipeline, each group for the first view that needs it.
+    struct Programs {
+        passes::upscale::Programs<EffectContext> around;
+        passes::reconstruction::Programs<EffectContext> fsr;
+    };
     using CloudInputs = passes::upscale::View<EffectContext>::CloudInputs;
     struct Scene {
         const Image &color, &motion, &depth;
         const Image& shown; // Without an output pass the finish draws into this one.
         VkImageLayout rest; // Of that image.
     };
-    UpscalePart(Context&, EffectContext&, const Programs&, const std::filesystem::path&, const Scene&, const UpscaleCamera*,
-                Extent render, Extent displaySize, UpscaleFormatTier, bool snapshot);
+    UpscalePart(Context&, EffectContext&, const Programs&, const Scene&, const UpscaleCamera*, Extent render, Extent displaySize,
+                UpscaleFormatTier, bool snapshot);
     ~UpscalePart();
     [[nodiscard]] bool matches(Extent render, Extent displaySize, UpscaleFormatTier, bool snapshot) const noexcept;
     [[nodiscard]] VkExtent2D viewport() const noexcept;

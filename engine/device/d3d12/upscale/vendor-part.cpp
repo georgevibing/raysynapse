@@ -434,8 +434,8 @@ class Part final : public UpscalePart {
         return true;
     }
     Ticket encode(List& list, upscaling::fsr31::Constants constants, const EffectContext::Source& frame,
-                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, UINT flight, const EffectContext::Source& exposure) override {
-        if (!vendorActive()) return portable->encode(list, constants, frame, target, linear, flight, exposure);
+                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) override {
+        if (!vendorActive()) return portable->encode(list, constants, frame, target, linear, exposure);
         auto& result = *(*images)[Images::Picture::result].Get();
         transition(list, *inputs.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, pixel);
         transition(list, result, compute, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -461,9 +461,9 @@ class Part final : public UpscalePart {
                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) override {
         portable->spatial(list, render, output, frame, target, linear, exposure);
     }
-    void submitted(Ticket ticket, UINT64 serial) override {
+    void submitted(Ticket ticket) override {
         if (vendorActive()) { around->submitted(); return; }
-        portable->submitted(ticket, serial);
+        portable->submitted(ticket);
     }
     void discarded(Ticket ticket) override {
         if (vendorActive()) { around->discarded(); return; }

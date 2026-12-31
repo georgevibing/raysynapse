@@ -1,6 +1,8 @@
 #include "upscale-part.hpp"
+#include "../passes/fsr31.hpp"
 #include "upscale/vendor-part.hpp"
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -9,6 +11,7 @@ namespace {
 constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto writable = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+namespace fsr31 = passes::reconstruction;
 struct Refused : std::runtime_error { using std::runtime_error::runtime_error; };
 // Constructed exactly once by the optional Pipeline factory. This object
 // remains immutable after creation and survives replacement of every view.
@@ -18,7 +21,7 @@ class Shared final : public UpscaleShared, public std::enable_shared_from_this<S
     EffectContext& effects;
     const bool photometric;
     const UpscalePrograms around;
-    std::shared_ptr<const Fsr31::Programs> fsr;
+    fsr31::Programs<EffectContext> fsr;
     UpscaleReason failure = around.failure;
     std::string detail = around.detail;
     Shared(Context& gpu, EffectContext& owner, const std::filesystem::path& directory, bool exposed)
@@ -27,21 +30,43 @@ class Shared final : public UpscaleShared, public std::enable_shared_from_this<S
         try {
             // Presence prepares programs and format support even while off;
             // only prepare() allocates a view's active graph images.
-            fsr = Fsr31::preparePrograms(gpu, directory);
-            const auto preparation = Fsr31::programState(*fsr);
-            if (preparation.state == Fsr31::Preparation::State::failed) failure = preparation.reason, detail = preparation.detail;
+            if (runs(*gpu.gpu.Get(), directory)) fsr.create(owner, UpscaleFormatTier::narrow);
         } catch (const DeviceLost&) { throw; }
           catch (const std::bad_alloc&) { failure = UpscaleReason::memoryRefused; detail = "Upscale bridge program preparation"; }
           catch (const std::exception& e) { failure = UpscaleReason::evaluationFailed; detail = e.what(); }
     }
     std::unique_ptr<UpscalePart> makeView() const override;
     const UpscalePrograms& programs() const override { return around; }
+  private:
+    // Whether the programs of FSR are there and can run. They never read what they store into.
+    bool runs(ID3D12Device& gpu, const std::filesystem::path& directory) {
+        for (const auto format : {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM,
+                                  DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT}) {
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT support{format};
+            const auto needed = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_LOAD | D3D12_FORMAT_SUPPORT1_RENDER_TARGET |
+                                D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW |
+                                (format == DXGI_FORMAT_R32_FLOAT ? D3D12_FORMAT_SUPPORT1_NONE : D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE);
+            if (FAILED(gpu.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) ||
+                (support.Support1 & needed) != needed || !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE)) {
+                failure = UpscaleReason::hardwareUnsupported;
+                detail = "FSR narrow texture format is unsupported: " + std::to_string(unsigned(format));
+                return false;
+            }
+        }
+        for (const auto& info : upscaling::fsr31::passes)
+            if (const auto file = std::string(info.shaderStem) + "-narrow.dxil"; !std::filesystem::is_regular_file(directory / file)) {
+                failure = UpscaleReason::programMissing, detail = "FSR program missing: " + file;
+                return false;
+            }
+        return true;
+    }
 };
 
 class Bridge final : public UpscalePart {
     std::shared_ptr<const Shared> shared;
     Context* const context;
-    std::unique_ptr<Fsr31> fsr;
+    fsr31::View<EffectContext> fsr;
+    std::uint64_t fsrBytes = 0; // Of what it draws with.
     Inputs inputs;
     std::unique_ptr<UpscaleImages> images;
     UpscaleSteps around;
@@ -49,6 +74,8 @@ class Bridge final : public UpscalePart {
         UINT64 serial;
         std::unique_ptr<UpscaleImages> images;
         Inputs inputs;
+        std::uint64_t fsr = 0;
+        [[nodiscard]] std::uint64_t bytes() const { return fsr + (images ? images->bytes : 0); }
     };
     std::vector<Retired> retired;
     UpscaleReason failure = UpscaleReason::none;
@@ -61,11 +88,26 @@ class Bridge final : public UpscalePart {
         std::erase_if(retired, [&](const Retired& r) { return context->finished(r.serial); });
     }
     void retire() {
+        fsr.release(shared->effects);
         around.release();
-        if (images) retired.push_back({context->latest(), std::move(images), {}});
+        if (images) retired.push_back({context->latest(), std::move(images), {}, std::exchange(fsrBytes, 0)});
+    }
+    // What the histories of this size take, as the card places them.
+    std::uint64_t aligned(Extent render, Extent output) const {
+        const auto wanted = fsr31::wanted(UpscaleFormatTier::narrow, render, output);
+        std::uint64_t bytes = 0;
+        const auto add = [&](const auto& each) {
+            for (const auto& one : each) {
+                const auto desc = EffectContext::described(one);
+                const auto size = context->gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+                if (size == std::numeric_limits<UINT64>::max()) throw std::length_error("FSR resource exceeds device limits: " + std::string(one.label));
+                bytes += size;
+            }
+        };
+        add(wanted.images), add(wanted.buffers);
+        return bytes;
     }
     void fail(UpscaleReason reason, std::string why) {
-        if (fsr) fsr->release();
         retire();
         failure = reason; detail = std::move(why);
         collect();
@@ -108,14 +150,10 @@ class Bridge final : public UpscalePart {
         if (same && (images || failure != UpscaleReason::none)) return;
         if (!same) { release(); requestedRender = render; requestedOutput = output; compositeSnapshot = snapshot; }
         try {
-            if (!fsr) fsr = std::make_unique<Fsr31>(shared->fsr);
-            const auto preparation = fsr->preparation();
-            if (preparation.state == Fsr31::Preparation::State::failed) { fail(preparation.reason, preparation.detail); return; }
             const auto required = upscaling::memory(render, output, UpscaleFormatTier::narrow, compositeSnapshot).totalBytes;
             if (required > budget) { fail(UpscaleReason::memoryBudget, upscaling::budgetDetail("Upscale view", required, budget)); return; }
-            std::uint64_t bridgeRetiring = 0;
-            for (const auto& r : retired) if (r.images) bridgeRetiring += r.images->bytes;
-            const auto retiring = fsr->bytes() + bridgeRetiring;
+            std::uint64_t retiring = 0, histories = 0;
+            for (const auto& r : retired) retiring += r.bytes(), histories += r.fsr;
             if (retiring > budget - required) return;
             auto next = std::make_unique<UpscaleImages>();
             next->render = render; next->output = output;
@@ -130,14 +168,15 @@ class Bridge final : public UpscalePart {
                     if (!destination) throw Refused("The graphics card refused " + std::string(name));
                     next->bytes += bytes;
                 });
-            if (!fsr->prepare(render, output, budget - next->bytes - bridgeRetiring)) {
-                const auto ready = fsr->preparation();
-                if (ready.state == Fsr31::Preparation::State::failed) fail(ready.reason, ready.detail);
-                return;
-            }
-            using enum UpscaleImages::Picture;
-            fsr->bindInputs({(*next)[composed], inputs.depth, inputs.motion, (*next)[mask], (*next)[result], {}});
+            const auto needed = aligned(render, output);
+            const auto room = std::min(budget - next->bytes - (retiring - histories), upscaling::viewBudget);
+            if (needed > room) { fail(UpscaleReason::memoryBudget, upscaling::budgetDetail("FSR aligned graph", needed, room)); return; }
+            if (histories > room - needed) return; // Those of the last size leave first.
+            if (fsr.prepare(shared->effects, shared->fsr, render, output) != rhi::Fit::yes)
+                throw Refused("The graphics card refused the histories of FSR 3.1");
             around.use(inputs, next.get());
+            fsr.accept(shared->effects);
+            fsrBytes = needed;
             images = std::move(next);
         } catch (const DeviceLost&) { throw; }
           catch (const Refused& e) { fail(UpscaleReason::memoryRefused, e.what()); }
@@ -149,34 +188,37 @@ class Bridge final : public UpscalePart {
         collect();
         Status s;
         s.spatialReady = bound && !fatal;
-        s.bytes = fsr ? fsr->bytes() : 0;
-        for (const auto& r : retired) if (r.images) s.bytes += r.images->bytes;
+        s.bytes = fsrBytes;
+        for (const auto& r : retired) s.bytes += r.bytes();
         if (images) { s.bytes += images->bytes; s.render = images->render; s.output = images->output; }
         s.reason = failure; s.detail = detail;
         s.state = failure != UpscaleReason::none ? Status::State::failed : images ? Status::State::ready : requestedOutput.width ? Status::State::preparing : Status::State::empty;
         return s;
     }
     std::uint64_t bytes() const noexcept override {
-        std::uint64_t total = fsr ? fsr->bytes() : 0;
+        std::uint64_t total = fsrBytes;
         if (images) total += images->bytes;
-        for (const auto& r : retired) if (r.images && !context->finished(r.serial)) total += r.images->bytes;
+        for (const auto& r : retired) if (!context->finished(r.serial)) total += r.bytes();
         return total;
     }
     UpscaleSteps& steps() override { return around; }
     Ticket encode(List& list, upscaling::fsr31::Constants constants, const EffectContext::Source& frame,
-                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, UINT flight,
-                  const EffectContext::Source& exposure) override {
+                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) override {
         if (!images || failure != UpscaleReason::none) throw std::logic_error("Upscale graph not prepared");
         constexpr auto both = pixel | compute; // From here on every stage only reads them.
         transition(list, *inputs.color.Get(), pixel, both);
         transition(list, *inputs.motion.Get(), pixel, both);
         around.compose(list, frame, both);
-        auto& result = *(*images)[UpscaleImages::Picture::result].Get();
-        transition(list, *inputs.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, compute);
-        transition(list, *(*images)[UpscaleImages::Picture::mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
-        transition(list, result, compute, writable);
-        const auto ticket = fsr->encode(list, constants, flight);
-        transition(list, *inputs.depth.Get(), compute, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        using enum UpscaleImages::Picture;
+        const auto& own = *images;
+        transition(list, *own[mask].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute); // It rests so until the next scene.
+        using Lent = EffectContext::Lent;
+        const Lent color{{own[composed]}, compute, compute}, depth{EffectContext::depth(*inputs.depth.Get()), D3D12_RESOURCE_STATE_DEPTH_WRITE, compute},
+            motion{{inputs.motion}, both, both}, masks{{own[mask]}, compute, compute}, sharp{{own[result]}, compute, writable};
+        const auto scene = inputs.depth->GetDesc();
+        EffectContext::Recorder recorder(list, shared->effects);
+        const Ticket ticket{fsr.record(shared->effects, recorder, shared->fsr,
+            {.color = color, .depth = depth, .motion = motion, .masks = masks, .result = sharp, .scene = {unsigned(scene.Width), scene.Height}}, constants)};
         around.finish(list, frame, target, linear, exposure, both);
         transition(list, *inputs.color.Get(), both, pixel);
         transition(list, *inputs.motion.Get(), both, pixel);
@@ -187,18 +229,20 @@ class Bridge final : public UpscalePart {
         if (!bound || fatal) throw std::logic_error("Upscale spatial finish not prepared");
         around.spatial(list, render, output, frame, target, linear, exposure);
     }
-    void submitted(Ticket ticket, UINT64 serial) override {
-        fsr->submitted(ticket, serial);
+    void submitted(Ticket ticket) override {
+        if (!fsr.submitted(ticket.value)) throw std::invalid_argument("FSR D3D12: stale submitted ticket");
         around.submitted();
     }
-    void discarded(Ticket ticket) override { fsr->discarded(ticket); around.discarded(); }
-    void reset() override { if (fsr) fsr->reset(); around.cut(); }
+    void discarded(Ticket ticket) override {
+        if (!fsr.discarded(ticket.value)) throw std::invalid_argument("FSR D3D12: stale discarded ticket");
+        around.discarded();
+    }
+    void reset() override { fsr.reset(); around.cut(); }
     void release() override {
         // The ordinary off/spatial frame is a handful of comparisons. Pending
         // retirements are collected by status(), not by this idle path.
         if (!images && !requestedRender.width && !requestedOutput.width &&
             (failure == UpscaleReason::none || fatal || portableUnavailable)) return;
-        if (fsr) fsr->release();
         retire();
         requestedRender = {}; requestedOutput = {};
         if (!fatal && !portableUnavailable) { failure = UpscaleReason::none; detail.clear(); }

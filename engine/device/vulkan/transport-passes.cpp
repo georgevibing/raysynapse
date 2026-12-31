@@ -250,7 +250,7 @@ struct TransportPasses::State {
         std::string vertex, pixel, host;
     };
     std::optional<UpscaleRecipe> upscaleRecipe;
-    UpscalePart::Programs upscaling; // Made for the first view that needs them.
+    UpscalePart::Programs upscaling;
     bool temporalFallback = false;
     std::unique_ptr<UpscaleCamera> scaled;
     ViewProfile profile;
@@ -1123,17 +1123,19 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
     }
     // Each group ends with the program that says whether all of them are there.
     namespace up = passes::upscale;
-    const auto load = [&](std::span<const up::Program> group) { p.upscaling.add(p.shared(), group); };
+    const auto load = [&](std::span<const up::Program> group) { p.upscaling.around.add(p.shared(), group); };
     const auto finishes = std::span(up::finishes).first(p.mapping ? 2 : 1);
-    if (!p.upscaling.has(finishes.back()))
+    if (!p.upscaling.around.has(finishes.back()))
         load(finishes);
-    if (fsr && !p.upscaling.has(up::masks.back())) {
+    if (fsr && !p.upscaling.around.has(up::masks.back())) {
         if (p.scaled->openSky)
             load(up::clouds);
         load(up::masks);
     }
+    if (fsr && p.upscaling.fsr.tier() != tier) // A device has one.
+        p.upscaling.fsr.create(p.shared(), tier);
     camera.upscale = std::make_unique<UpscalePart>(
-        p.context, p.shared(), p.upscaling, p.directory,
+        p.context, p.shared(), p.upscaling,
         UpscalePart::Scene{camera.scene.a, camera.scene.b, camera.scene.depth, camera.color,
                            slot ? sampled : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
         p.scaled.get(), render, displaySize, tier, snapshot);

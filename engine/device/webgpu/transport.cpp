@@ -444,7 +444,8 @@ struct Pipeline::Impl final : MapScene {
         return effectContext ? *effectContext
                              : effectContext.emplace(gpu, [this](const char* file) {
                                    // The programs for an upscaled camera load as a group of their own.
-                                   return shader(std::string_view(file).starts_with("upscale-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
+                                   const std::string_view name = file;
+                                   return shader(name.starts_with("upscale-") || name.starts_with("fsr31-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
                                }, [this](const Program& program, bool over, bool later) {
                                    return pipeline(program, over, false, later && !program.behind, nullptr, later);
                                });
@@ -1500,8 +1501,7 @@ struct Pipeline::Impl final : MapScene {
                 ? UpscaleFormatTier::narrow : UpscaleFormatTier::wide;
         if (!view.part && webgpu::makeUpscale && !view.policy.refuses(2)) {
             view.part = webgpu::makeUpscale();
-            view.part->create(gpu, shared(), [this](const char* name) { return shader(shaderDirectory / "upscaling", name); },
-                              upscaleTier, photometric, shaderDirectory / "upscaling", upscalePrograms);
+            view.part->create(gpu, shared(), upscaleTier, photometric, shaderDirectory / "upscaling", upscalePrograms);
             upscalePrograms = view.part->sharedPrograms();
         }
     }

@@ -3996,7 +3996,7 @@ struct Pipeline::Impl {
                                                               packet.view.eyeTime.w, frame.reserved[1].x);
                 const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
                     packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-                unsent.upscaleTicket = upPart->encode(list, c, resolveFrame, resolved[0], linear, flightIndex, exposure);
+                unsent.upscaleTicket = upPart->encode(list, c, resolveFrame, resolved[0], linear, exposure);
                 // The bridge keeps its result in compute-read state between frames. Existing
                 // depth consumers below enter and leave pixel-read state.
                 transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
@@ -4142,13 +4142,13 @@ struct Pipeline::Impl {
                 occlusion.submitted(outputSlot, occluder);
             passes::submitted(slot.serial, mapping, effectContext, pictures, terrainLayers, overlays.hud ? &hudPass : nullptr, field);
             if (unsent.upscaleTicket.value) {
-                upPart->submitted(unsent.upscaleTicket, slot.serial);
+                upPart->submitted(unsent.upscaleTicket);
                 unsent.upscaleTicket = {};
                 upscale->sample = currentSample;
                 submittedBytes = upPart->status().bytes;
             }
             if (vendor) {
-                upPart->submitted({}, slot.serial);
+                upPart->submitted({});
                 upscale->sample = currentSample;
                 upscale->clipPlanes = packet.clipPlanes;
                 submittedBytes = upPart->bytes();

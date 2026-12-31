@@ -314,7 +314,7 @@ function webFinishOrder(shared, web, bridge) {
   assert.doesNotMatch(bridge, /CopyTextureToTexture|CopySrc/);
   const encode = body(bridge, 'Ticket encode');
   assert.match(encode, /if \(linear && !exposure\.buffer\)/);
-  assert.ok(encode.indexOf('fsr->encode(') > 0 && encode.indexOf('finish(encoder, frame, target, linear, exposure, area());') > encode.indexOf('fsr->encode('),
+  assert.ok(encode.indexOf('fsr.record(') > 0 && encode.indexOf('finish(encoder, frame, target, linear, exposure, area());') > encode.indexOf('fsr.record('),
     'WebGPU encode must finish immediately after FSR');
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Exercise both portable FSR layouts without a camera, window or scene.
 #include "effects.hpp"
-#include "upscaling.hpp"
+#include "upscale-part.hpp"
 #include "../passes/fsr31.hpp"
 #include <algorithm>
 #include <array>
@@ -201,8 +201,8 @@ int main(int argc, char** argv) try {
     }
     vk::Context context(config);
     std::printf("Vulkan FSR 3.1 on %s\n", context.properties.deviceName);
-    const auto tier = vk::Fsr31::supported(context);
-    const auto limits = vk::Fsr31::limits(context);
+    const auto tier = vk::upscaleTier(context);
+    const auto limits = vk::upscaleLimits(context);
     if (const auto failed = up::portableLimit({129, 87}, {193, 131}, tier, limits)) {
         const auto why = up::limitDetail(*failed, {129, 87}, {193, 131});
         std::printf("Skipped FSR compute. %s\n", why.c_str());

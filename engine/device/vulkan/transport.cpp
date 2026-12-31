@@ -136,8 +136,8 @@ struct Pipeline::Impl {
           quality(options), thin(context, scene, quality) {
         config.vulkanSurface = nullptr;
         if (quality.upscale) {
-            tier = vk::Fsr31::supported(context);
-            compute = vk::Fsr31::limits(context);
+            tier = vk::upscaleTier(context);
+            compute = vk::upscaleLimits(context);
         }
         if (const auto* reason = detail::cullingObstacle(quality, scene, config.shaderDirectory))
             cullingFallback = reason;

@@ -1,8 +1,9 @@
 #pragma once
 
 #include "effects.hpp"
-#include "upscaling.hpp"
 #include "../upscaling/cloud-inputs.hpp"
+#include "../upscaling/fsr31.hpp"
+#include "../upscaling/plan.hpp"
 #include <filesystem>
 
 namespace engine::webgpu {
@@ -20,8 +21,7 @@ class UpscalePart {
     };
     using SharedPrograms = std::shared_ptr<Programs>;
     using Extent = gpu::upscaling::Extent;
-    using Load = gpu::upscaling::Fsr31::Load;
-    using Ticket = gpu::upscaling::Fsr31::Ticket;
+    struct Ticket { std::uint64_t value = 0; };
     using Source = EffectContext::Source;
     using CloudInputs = gpu::upscaling::CloudInputs<Source, Source>;
     struct Inputs {
@@ -38,7 +38,8 @@ class UpscalePart {
         std::uint64_t bytes = 0; // Live plus retired bridge/graph payload, including small state.
     };
     virtual ~UpscalePart() = default;
-    virtual void create(const Device&, EffectContext&, const Load&, gpu::UpscaleFormatTier, bool photometric,
+    // The shaders come from `shaderDirectory` once their group is there. The context has to load them from it too.
+    virtual void create(const Device&, EffectContext&, gpu::UpscaleFormatTier, bool photometric,
                         const std::filesystem::path& shaderDirectory, SharedPrograms = {}) = 0;
     [[nodiscard]] virtual SharedPrograms sharedPrograms() const = 0;
     // Setup/edit boundary. Prepares the allocation-independent spatial filter even

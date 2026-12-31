@@ -161,37 +161,8 @@ void publication() {
 }
 
 void bindings() {
-  const Images scene{1, 2, 3, 4, 5, 6};
-  std::array<Object, allocations.size()> objects{};
-  for (unsigned i = 0; i != objects.size(); ++i) {
-    const auto &a = allocations[i];
-    objects[i] = {a.slot, a.levels ? 10u + i : 0u, a.levels ? 0u : 10u + i};
-    check(index(a.slot.base, a.slot.copy) == i, "Wrong allocation order");
-  }
-  const auto bind = [](const auto &set, Images inputs) {
-    checkBindings(inputs, set.size(), [&](unsigned i) { return set[i]; });
-  };
-  bind(objects, scene);
-  refuse([&] { bind(std::span(objects).first(18), scene); });
-  for (auto id : {scene.color, scene.depth, scene.motion, scene.exposure, scene.masks}) {
-    auto invalid = scene;
-    invalid.result = id;
-    refuse([&] { bind(objects, invalid); });
-  }
-  auto wrong = [&](auto change) {
-    auto set = objects;
-    change(set);
-    refuse([&] { bind(set, scene); });
-  };
-  wrong([](auto &set) { set[0].image = 0; });
-  wrong([](auto &set) { std::swap(set[0], set[1]); });
-  wrong([](auto &set) { set[0].image = set[1].image; });
-  wrong([](auto &set) { set[0].buffer = 17; });
-  wrong([&](auto &set) { set[0].image = scene.result; });
-  wrong([&](auto &set) { set[0].image = scene.color; });
-  wrong([](auto &set) {
-    set[index(R::locks, 0)].buffer = set[index(R::frameInfo, 0)].buffer;
-  });
+  for (unsigned i = 0; i != allocations.size(); ++i)
+    check(index(allocations[i].slot.base, allocations[i].slot.copy) == i, "Wrong allocation order");
   for (unsigned parity : {0u, 1u}) {
     check(index(R::newColorHistory, parity) == index(R::previousColorHistory, 1 - parity),
           "Wrong history descriptor");
@@ -262,51 +233,6 @@ void recording() {
   check(!track.submitted(retry) && track.submitted(replacement) && callbacks == 6,
         "A retired ticket survived replacement");
 }
-
-void uploads() {
-  const Schedule schedule(render, output);
-  const fsr::Constants input{.deviceToViewDepth = {0, 1, 1, 1}, .tanHalfFov = 1};
-  Recording track;
-  Uploads<2> slots;
-  std::uint64_t completed = 7, latest = 8;
-  unsigned writes = 0;
-  const auto encode = [&](unsigned flight, unsigned previous) {
-    slots.begin(track, flight, latest, [&](auto serial) { return completed >= serial; });
-    return track.encode(schedule, output, input, [&](const Frame &frame) {
-      check(frame.history.previous == previous, "Rejected submission advanced history");
-      ++writes;
-    }, [](const auto &, unsigned) {}, [] {});
-  };
-  const auto accept = [&](auto ticket, auto serial) {
-    return slots.submitted(track, ticket, serial, latest);
-  };
-  refuse([&] { (void)encode(2, 0); });
-  const auto first = encode(0, 0);
-  refuse([&] { (void)encode(1, 0); });
-  // Transfer 9 precedes the camera list at 10. Another list at 11
-  // is already queued by the time the camera owner reports its ticket.
-  latest = 11;
-  Uploads<2> replacement;
-  check(!replacement.submitted(track, first, 9, latest), "Unrelated upload allocation accepted a ticket");
-  check(!accept(first, 0u) && !accept(first, completed) && !accept(first, 8u) &&
-            !accept(first, 12u) && !accept(first + 1, 10u) && track.pending() == first,
-        "A stale or unissued fence consumed a recording");
-  check(accept(first, 10u) && !accept(first, 11u), "Delayed notification or duplicate");
-  completed = 9;
-  refuse([&] { (void)encode(0, 1); });
-  check(writes == 1, "Overwrote upload data before its reader finished");
-  const auto skipped = encode(1, 1);
-  check(track.discard(skipped), "Failed to abandon an upload");
-  const auto retry = encode(1, 1);
-  latest = 12;
-  check(!accept(skipped, latest) && accept(retry, latest), "Discard affected retry");
-  completed = 10;
-  track.reset();
-  refuse([&] { (void)encode(1, 0); });
-  check(track.discard(encode(0, 0)) && writes == 4, "Finished flight stayed blocked");
-  track.retire();
-  replacement.begin(track, 1, latest, [](auto) { return false; });
-}
 } // namespace
 
 int main() {
@@ -315,6 +241,5 @@ int main() {
   publication();
   bindings();
   recording();
-  uploads();
   std::puts("FSR reconstruction schedule passed");
 }
