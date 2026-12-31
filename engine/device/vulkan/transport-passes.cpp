@@ -170,7 +170,7 @@ struct TransportPasses::State {
     VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     VkSampleCountFlagBits samples;
     bool lit, reversed, split;
-    std::array<Buffer, flights> constants, local, pendingStage;
+    std::array<Buffer, flights> constants, pendingStage;
     Buffer extraInstances;
     InstanceUploads uploads;
     Buffer numbers;
@@ -228,7 +228,8 @@ struct TransportPasses::State {
     std::unique_ptr<DebugPass> debug;
     po::OutlinePass<EffectContext> outlines;
     std::unique_ptr<PageMarks> outlineMarks, shelterMarks;
-    passes::lighting::LightBuffer<EffectContext> lightBuffer; // Instead of `local` when there is bounce light.
+    passes::lighting::LightBuffer<EffectContext> lightBuffer;
+    std::array<std::uint64_t, flights> boundLights{}; // The number of that buffer in each set of the scene.
     passes::lighting::BouncePass<EffectContext> bounce;
     Buffer clearSky; // What the solve reads without clouds.
     std::unique_ptr<OpenSkyPass> openSky;
@@ -798,8 +799,6 @@ struct TransportPasses::State {
         uint64_t sum = extraInstances.size;
         for (const auto& s : pendingStage)
             sum += s.size;
-        for (unsigned k = 1; k < flights; ++k)
-            sum += local[k].size;
         sum += effectContext->extraBytes();
         sum += (flights - 1) * hiding.written();
         if (geometry.pictures)
@@ -816,27 +815,6 @@ struct TransportPasses::State {
         }
         bounce.create(shared(), airPrefix, clouds);
         bounce.add(shared(), false), bounce.add(shared(), true);
-    }
-    void reserveLights(VkDeviceSize required, unsigned flight) {
-        if (!lit)
-            return;
-        const auto maxBytes = context.properties.limits.maxStorageBufferRange;
-        detail::requireBuffer(required, maxBytes, "Vulkan light lists");
-        auto& buffer = local[flight];
-        if (required > buffer.size) {
-            const auto bytes = (std::min)(std::bit_ceil(required), VkDeviceSize(maxBytes));
-            buffer = Buffer(context, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            bindBuffer(context.device, sceneSets[flight], 5, storage, buffer);
-        }
-    }
-    void writeLights(std::span<const uint32_t> words, VkDeviceSize required, unsigned flight) {
-        if (!lit)
-            return;
-        constexpr std::array<uint32_t, 4> none{};
-        if (words.empty())
-            words = none;
-        reserveLights((std::max)(VkDeviceSize(words.size_bytes()), required), flight);
-        local[flight].write(words.data(), words.size_bytes());
     }
 
     HudPass* prepareHud(const Hud& overlay, const Geometry& geometry) {
@@ -885,7 +863,7 @@ void TransportPasses::replacePages(Pages& pages) {
 void TransportPasses::retainLights(TransportPasses& previous) {
     if (state->mapping && previous.state->mapping)
         state->mapping->retainWindow(*previous.state->mapping);
-    if (state->bounce.ready())
+    if (state->lit)
         state->lightBuffer = std::move(previous.state->lightBuffer); // The scene and its probes are the same.
     // Transfer ownership only after all fallible work on the candidate.
     if (state->openSky && previous.state->openSky) {
@@ -1558,12 +1536,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                    {packet.casters, packet.rayLevels, packet.choices}, effects, frame,
                                                    viewport, p.reversed, packet.lightWords, packet.shadowWords,
                                                    unsigned(contactBegin),
-                                                   [&](VkDeviceSize end) {
-                                                       if (bounced)
-                                                           p.lightBuffer.reserve(p.shared(), end);
-                                                       else
-                                                           p.reserveLights(end, flight);
-                                                   })
+                                                   [&](VkDeviceSize end) { p.lightBuffer.reserve(p.shared(), end); })
                                  : 0;
     const bool contact = passes::rays::contact(touching.any(), rayShadows());
     const auto contactPlan = contact ? lightPlan.contact(frame, packet, effects, p.reversed) : detail::ContactPlan{};
@@ -1572,13 +1545,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide,
                                               p.context.properties.limits.maxComputeWorkGroupCount[0]);
     const auto required = std::max<VkDeviceSize>(lightPlan.bytes(packet, contact, bounceWork), rayBytes);
-    const Buffer* lights = &p.local[flight];
-    if (bounced) {
-        p.lightBuffer.reserve(p.shared(), std::max(required, passes::lighting::Upload(packet).prefixBytes()));
-        lights = &p.lightBuffer.buffer();
-        bindBuffer(p.context.device, sceneSet, 5, storage, *lights);
-    } else
-        p.writeLights(packet.lightWords, required, flight);
+    if (p.lit) {
+        // Lamps that come one by one must not take another buffer each time.
+        p.lightBuffer.reserve(p.shared(), std::max(required, std::bit_ceil(passes::lighting::Upload(packet).prefixBytes())));
+        if (const auto serial = p.lightBuffer.buffer().serial; std::exchange(p.boundLights[flight], serial) != serial)
+            bindBuffer(p.context.device, sceneSet, 5, storage, p.lightBuffer.buffer());
+    }
+    const auto* const lights = &p.lightBuffer.buffer();
     if (pointBytes && pointsBegin + pointBytes > lights->size)
         throw std::logic_error("Vulkan light points require a reserved light buffer tail");
     detail::OcclusionFrame lens;
@@ -2380,7 +2353,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
         return true;
     };
-    const fo::Has has{.sky = opened != nullptr, .lights = bounced, .bounce = indirect, .pages = p.pages && p.pages->changed(),
+    const fo::Has has{.sky = opened != nullptr, .lights = p.lit, .bounce = indirect, .pages = p.pages && p.pages->changed(),
                       .sun = !p.trace, .clusters = picks != nullptr, .reflections = reflecting, .skin = blur, .clouds = cloudy};
     if (recovery.clusters) // Neither ends early.
         (void)fo::record<fo::vulkanAgain>(has, mixed, recordStep);
