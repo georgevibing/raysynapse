@@ -22,6 +22,7 @@ struct ReflectionImages {
     struct Binding {
         unsigned generation{};
         wgpu::Buffer field;
+        wgpu::TextureView reflected; // None while the view draws no reflections.
         wgpu::BindGroup group;
     };
     std::array<std::array<Binding, 3>, 2> samples;

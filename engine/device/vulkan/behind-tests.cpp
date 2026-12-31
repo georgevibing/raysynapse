@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A host surface looks through to two half-walls 60 cm behind it. The
 // camera shader samples both the colour copy and the distance texture.
-#include "test-scene.hpp"
+#include "../tests/vulkan/reflection-scene.hpp"
 #include <cstdio>
 #include <string>
 
@@ -67,12 +67,52 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     scene.nodes[1].local[3].z = -.0012f;
     draw("fine", 4);
 }
+
+// A metal floor whose shader looks behind itself shows the marker above it. So it does when a player turns the
+// reflections on during play, and when the view gave up their images in between.
+void reflects(const gpu::Config& config, const fs::path& output, unsigned samples) {
+    using Technique = gpu::ReflectionTechnique;
+    auto scene = gpu::test::markerOverFloor();
+    scene.materials[0].shader = 0;
+    scene.materials[0].parameters = {6, 0, 0, 0};
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    for (const bool always : {true, false}) {
+        gpu::Pipeline pipeline(scene, config,
+                               {.shadowResolution = 128,
+                                .sceneSamples = samples,
+                                .photometric = true,
+                                .occlusionCulling = false,
+                                .shaders = {"window_view"},
+                                .screenReflections = true,
+                                .reflectionTechnique = Technique::screen});
+        gpu::Effects effects{.indirect = 0, .shadows = false};
+        const auto draw = [&](const char* name, bool on) {
+            effects.reflections = on ? 1.f : 0.f;
+            for (unsigned i = 0; i < 3; ++i)
+                pipeline.draw(view, light, effects);
+            if (pipeline.reflectionState().technique != (on ? Technique::screen : Technique::off))
+                throw std::runtime_error(std::string("Unexpected reflections in ") + name);
+            pipeline.capture(output / ("behind-" + std::to_string(samples) + "-" + name + ".png"));
+        };
+        draw(always ? "mirror" : "mirror-off", always);
+        draw(always ? "mirror-always" : "mirror-later", true);
+        if (always)
+            continue;
+        pipeline.selectViews({});
+        draw("mirror-without", false);
+        pipeline.selectViews({.screenReflections = true});
+        draw("mirror-again", true);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
-    check(config, argv[2], 1);
-    check(config, argv[2], 4);
+    for (const auto samples : {1u, 4u}) {
+        check(config, argv[2], samples);
+        reflects(config, argv[2], samples);
+    }
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Scene lookup test failed. %s\n", error.what());

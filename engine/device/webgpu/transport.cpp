@@ -236,12 +236,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
     // binds an empty buffer. sceneGeneration counts remakes of the stock group.
     webgpu::SubmissionCheck occlusionMemory;
-    struct FieldGroup {
-        unsigned generation = 0;
-        wgpu::Buffer field;
-        wgpu::BindGroup group;
-    };
-    std::array<std::array<FieldGroup, 2>, po::viewSlots> fieldGroups; // For both fields of each view.
+    std::array<std::array<ReflectionImages::Binding, 2>, po::viewSlots> fieldGroups; // For both fields of each view.
     wgpu::Buffer noOcclusion;
     unsigned sceneGeneration = 0;
     wgpu::Sampler clamp, pageCompare, pageNearest;
@@ -1735,14 +1730,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             // occlusion field or an instance-buffer replacement invalidates the cache.
             const auto& result = r.trace.result.view;
             const auto velocity = view.samples == 1 ? r.motion.view : wgpu::TextureView{};
-            r.samples[0][2] = {sceneGeneration, noOcclusion,
-                                        shadingGroup(sun, noOcclusion, {}, result, {}, velocity)};
+            r.samples[0][2] = {sceneGeneration, noOcclusion, result, shadingGroup(sun, noOcclusion, {}, result, {}, velocity)};
             if (v.colour) {
-                r.samples[1][2] = {sceneGeneration, noOcclusion,
-                                           shadingGroup(sun, noOcclusion, v.colour->picture.colour.view, result)};
+                r.samples[1][2] = {sceneGeneration, noOcclusion, result,
+                                   shadingGroup(sun, noOcclusion, v.colour->picture.colour.view, result)};
                 if (v.history[0].texture)
                     for (unsigned i = 0; i < 2; ++i)
-                        v.colour->travel[i][2] = {sceneGeneration, noOcclusion,
+                        v.colour->travel[i][2] = {sceneGeneration, noOcclusion, v.history[i].view,
                                                   shadingGroup(sun, noOcclusion, v.colour->picture.colour.view, v.history[i].view)};
             }
         }
@@ -2319,14 +2313,16 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 sky.draw(behind, reverse);
             }
         };
-        // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
+        // Recreate groups only when a fog buffer, a scene buffer, an AO field or the image of the reflections changes. A game
+        // turns those on and off in play.
         const auto* const shown = occlusion.ready() ? occlusion.field(outputSlot) : nullptr;
         const unsigned readIndex = shown ? occlusion.pending().step.cameraField() : 2;
         const auto& readField = shown ? shown->buffer : noOcclusion;
         const auto cachedGroup = [&](auto& cache, const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
                                      const wgpu::TextureView& velocity = {}) {
-            if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != readField.Get())
-                cache = {sceneGeneration, readField, shadingGroup(sun, readField, copy, reflected, {}, velocity)};
+            if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != readField.Get() ||
+                cache.reflected.Get() != reflected.Get())
+                cache = {sceneGeneration, readField, reflected, shadingGroup(sun, readField, copy, reflected, {}, velocity)};
             return cache.group;
         };
         // Most frames use few of the camera program's parts. Their pipelines leave the others out.
@@ -2686,7 +2682,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         beginUpscaleCamera(false); // The unjittered foreground uses its ordinary camera program.
                         auto& cached = upscale->foregroundShading[1 - images.write][readIndex];
                         if (!cached.group || cached.generation != sceneGeneration || cached.field.Get() != readField.Get())
-                            cached = {sceneGeneration, readField, shadingGroup(sun, readField, {}, {}, images.frames[1 - images.write])};
+                            cached = {sceneGeneration, readField, {}, shadingGroup(sun, readField, {}, {}, images.frames[1 - images.write])};
                         bindings = cached.group;
                     }
                     passes::scene::foreground(sceneView, thin, opaqueStats, strips);

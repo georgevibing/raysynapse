@@ -544,6 +544,13 @@ function behind(load) {
         checkPixel(image, 160, y, expected(160, y), 'distance and drop to the wall');
       checkPixel(image, 160, 40, blue, 'sky distance sentinel');
     }
+    // A floor that looks behind itself, with reflections from the first frame on, turned on in play, and with new images.
+    const always = get('mirror-always');
+    checkMirror(get('mirror'), -1, -1);
+    checkMirror(always, -1, -1);
+    for (const name of ['mirror-off', 'mirror-without']) checkMirror(get(name), -1, 0);
+    for (const name of ['mirror-later', 'mirror-again']) checkMirror(get(name), -1, -1);
+    compare(get('mirror-later'), always, 2);
   }
 }
 

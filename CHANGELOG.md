@@ -58,6 +58,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - A game can start with an empty scene and add its [first mesh](docs/meshes.md) with `Pipeline::edit`. Direct3D 12 stopped with `Invalid material bindings` and a browser with `Invalid instance buffer extent` when the pipeline was made. Vulkan already drew it. `Tracing::required` still needs geometry at the start and says so.
 - On Direct3D 12 a HUD that finds no memory no longer costs the forward `Device`. The recorded views stay, and the next `present()` shows them.
 - On Direct3D 12 the software adapter could crash when a game destroyed its pipeline after a [lost device](docs/graphics-failures.md#go-on-after-a-failure).
+- In a browser, water and other surfaces whose [shader looks behind them](docs/shaders.md) stayed without [traced reflections](docs/reflections.md) when a player turned those on during play.
 - On Vulkan a scene edit with two kinds of [baked light](docs/baked-light.md) at once is refused before it uploads a picture. The last scene stayed before too, but the pictures were uploaded for nothing.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
 

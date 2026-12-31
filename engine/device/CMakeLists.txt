@@ -1172,6 +1172,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_upscaling(engine-vulkan-upscale-materials)
     _engine_compare_pipeline(behind behind)
     engine_stage_material(engine-vulkan-behind NAME window_view SOURCE vulkan/behind-test.slang VERTEX)
+    engine_stage_reflections(engine-vulkan-behind)
     _engine_compare_pipeline(scatter scatter)
     engine_stage_lobes(engine-vulkan-scatter)
     engine_stage_scatter(engine-vulkan-scatter)
