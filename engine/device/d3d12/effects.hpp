@@ -1161,7 +1161,9 @@ class EffectContext {
     std::filesystem::path directory;
     rhi::Worker compiler; // The device serves every thread, and Windows keeps what the driver compiles.
     std::shared_ptr<Heap> heap;
-    Descriptors colour, marks; // Two views and one, for the draws that a recorder begins.
+    // Two views and one, for the draws that a recorder begins. Each writes them again, for a list copies such a view when it
+    // records it. It does not copy what programs read: a place in that heap stays as it is until the work is over.
+    Descriptors colour, marks;
     ComPtr<ID3D12CommandSignature> counted; // One dispatch.
     std::vector<Shape> shapes;
     unsigned current = 0;
