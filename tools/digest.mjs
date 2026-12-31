@@ -50,7 +50,7 @@ export const MODULES = Object.freeze([
     target: 'engine::device',
     include: '#include <engine/device/pipeline.hpp>',
     summary: 'Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets.',
-    headers: ['engine/device/pipeline.hpp', 'engine/device/field.hpp', 'engine/device/output.hpp', 'engine/device/ray-shadows.hpp'],
+    headers: ['engine/device/pipeline.hpp', 'engine/device/resolve.hpp', 'engine/device/field.hpp', 'engine/device/output.hpp', 'engine/device/ray-shadows.hpp'],
     skipSymbols: new Set(['lightView', 'InferredFlag']), // InferredFlag reads and writes like a bool.
   },
   {

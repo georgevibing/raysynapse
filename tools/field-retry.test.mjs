@@ -125,7 +125,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
     }
     // The effects of the view in one list, each once.
-    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlays.hud ? &p.hud : nullptr', 'fogWork', 'gasWork', 'custom ? extension : nullptr',
+    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlays.hud ? &p.hud : nullptr', 'fogWork', 'gasWork', 'field',
       'opened', 'geometry.pictures', 'geometry.terrain', 'camera.reflection']);
     assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.

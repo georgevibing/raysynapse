@@ -17,6 +17,7 @@
 #include "../../passes/fog-volume.hpp"
 #include "../../passes/fsr31.hpp"
 #include "../../passes/hidden-objects.hpp"
+#include "../../passes/host-resolve.hpp"
 #include "../../passes/hud.hpp"
 #include "../../passes/light-points.hpp"
 #include "../../passes/open-sky.hpp"
@@ -178,6 +179,13 @@ int main() {
         count("Debug shapes", [](auto& gpu) {
             passes::output::DebugPass<Recorded> pass;
             pass.create(gpu, cameras);
+        });
+        count("Host resolve", [](auto& gpu) { // One of the two, in the window alone.
+            const std::vector<std::uint8_t> texel(4);
+            const std::vector<ResolveTexture> textures(ResolveProgram::maxTextures, {.width = 1, .height = 1, .rgba8 = texel});
+            const std::array<ResolveSampler, ResolveProgram::maxSamplers> samplers{};
+            const ResolveProgram program{textures, samplers};
+            passes::resolve::HostResolve<Recorded> pass(gpu, &program, 4);
         });
         count("HUD", [](auto& gpu) { // With 200 different pictures at once.
             passes::output::HudPass<Recorded> pass;

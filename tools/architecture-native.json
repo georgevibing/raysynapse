@@ -243,10 +243,9 @@
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*7 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*7 SetGraphicsRootDescriptorTable*12 SetGraphicsRootShaderResourceView*12 SetGraphicsRootSignature*2",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
-    "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
     "Pipeline::Impl::restoreStock": "CreateRenderTargetView",
     "Pipeline::Impl::scene": "CreateShaderResourceView*2 GetGPUVirtualAddress*2",
     "Pipeline::Impl::stockPicture": "GetResourceAllocationInfo",
@@ -392,10 +391,6 @@
     "EffectContext::image": "ref.vkCreateImageView*2",
     "EffectContext::marking": "ref.vkCreateRenderPass",
     "EffectContext::sampler": "ref.vkCreateSampler"
-  },
-  "engine/device/vulkan/field.cpp": {
-    "HostResolve::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "resolveSampler": "ref.vkCreateSampler"
   },
   "engine/device/vulkan/geometry.cpp": {
     "Geometry::bind": "vkAllocateDescriptorSets vkUpdateDescriptorSets",
@@ -584,7 +579,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*8 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*7 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -774,10 +769,8 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*4 GetWidth SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
-    "Pipeline::Impl::resize": "CreateBindGroup",
+    "Pipeline::Impl::record": "CreateCommandEncoder CreateView End*6 Finish GetHeight GetSampleCount GetSize*4 GetWidth SetBindGroup*9 SetVertexBuffer SetViewport*4 Submit WriteBuffer*5",
     "Pipeline::Impl::resizePages": "Destroy*2",
-    "Pipeline::Impl::resolveSampler": "CreateSampler",
     "Pipeline::Impl::restoreStock": "PopErrorScope PushErrorScope",
     "Pipeline::Impl::retireUpscaleBytes": "OnSubmittedWorkDone",
     "Pipeline::Impl::stockBytes": "GetHeight GetWidth",

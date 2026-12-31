@@ -93,7 +93,7 @@ ${step}
   win(resolved, observed('                ' + resolved, 'inputCopy', '0'));
   if (foreground) {
     const layered = `states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
-                                    lends(fsr ? 2 * sizeof(frame) : resolveBase - base, &feedback), {.view = resolved[0]},
+                                    lends(fsr ? sizeof(frame) : 0, &feedback), {.view = resolved[0]},
                                     {viewWidth, viewHeight});`;
     win(layered, observed('                ' + layered, 'layerCopy', stride + 'u'));
   }

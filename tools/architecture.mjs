@@ -73,6 +73,7 @@ const owners = new Map([
   ['engine/device/passes/fsr31.hpp', 'Reconstruction'],
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
   ['engine/device/passes/resolve.hpp', 'Camera resolve'],
+  ['engine/device/passes/host-resolve.hpp', 'Camera resolve'],
   ['engine/device/passes/upscale.hpp', 'Upscaling'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],

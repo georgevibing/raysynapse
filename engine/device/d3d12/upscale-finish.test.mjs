@@ -68,16 +68,16 @@ function foreground(text) {
     assert.match(shared, /frame\.reserved\[2\]\.w = float\(height\)/);
     assert.match(shared, /frame\.reserved\[3\]\.w = split \? -1\.f : -2\.f/);
     assert.match(shared, /frame\.spare\[0\]\.x = 0/);
-    assert.match(text, /upscaleForeground \? slot.begin\(context, std::array\{frame, post\(\), foreground\(\)\}, streams\.instances\)/);
-    assert.match(text, /const auto instances = upscaleForeground \? base \+ 3 \* sizeof\(frame\) : resolveBase \+ sizeof\(frame\)/);
-    assert.match(text, /SetGraphicsRootConstantBufferView\(FRAME, base \+ 2 \* sizeof\(frame\)\)/);
+    assert.match(text, /upscaleForeground \? slot.begin\(context, std::array\{frame, foreground\(\)\}, streams\.instances\)/);
+    assert.match(text, /const auto instances = base \+ \(upscaleForeground \? 2 : 1\) \* sizeof\(frame\);/);
+    assert.match(text, /SetGraphicsRootConstantBufferView\(FRAME, base \+ sizeof\(frame\)\)/);
     // Its picture is the sharp result, or the history that the resolve has written.
-    assert.match(text, /states\.post->foreground\([^;]+lends\(fsr \? 2 \* sizeof\(frame\) : resolveBase - base, &feedback\), \{\.view = resolved\[0\]\}/);
+    assert.match(text, /states\.post->foreground\([^;]+lends\(fsr \? sizeof\(frame\) : 0, &feedback\), \{\.view = resolved\[0\]\}/);
     const start = text.indexOf('"Thin foreground"'), end = text.indexOf('const auto drawDrops', start);
     assert.ok(start >= 0 && end > start, 'the foreground pass must be present before drops');
     const composite = text.slice(start, end);
     assert.match(composite, /drawThin\(true\);\s*finish\(HDR\);\s*pass\.end\(\);[\s\S]*states\.post->foreground\(/, 'the scene must finish the foreground before it is laid over the picture');
-    assert.ok(!text.includes('SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame))'), 'all rebinding must respect the private foreground block');
+    assert.ok(!text.includes('SetGraphicsRootShaderResourceView(INSTANCES, base + sizeof(frame))'), 'all rebinding must respect the private foreground block');
 }
 
 test('native marked foreground is drawn once at output size with private coverage and sharp bindings', () => {
@@ -87,7 +87,7 @@ test('native marked foreground is drawn once at output size with private coverag
     assert.throws(() => foreground(record.replace(
         'mr::solids(thin, thinOverlay,', 'mr::solids(thin, false,')));
     assert.throws(() => foreground(record.replace(
-        'upscaleForeground ? base + 3 * sizeof(frame)', 'upscaleForeground ? base + 2 * sizeof(frame)')));
+        '(upscaleForeground ? 2 : 1) * sizeof(frame)', 'sizeof(frame)')));
 });
 
 test('native foreground bindings prepare before recording and keep depth-dependent fallbacks on stock', () => {

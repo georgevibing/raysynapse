@@ -34,7 +34,7 @@ if(ENGINE_VULKAN)
         vulkan/depth-pass.cpp vulkan/page-marks.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp
         vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
-        vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/field.cpp vulkan/particles.cpp
+        vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/particles.cpp
         vulkan/open-sky.cpp
         vulkan/ray-device.cpp vulkan/ray-scene.cpp vulkan/ray-shadow-pass.cpp vulkan/ray-transport.cpp)
     target_sources(engine-device PRIVATE vulkan/diagnostics.cpp vulkan/capture-tool.cpp)

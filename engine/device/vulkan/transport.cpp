@@ -85,7 +85,7 @@ struct Pipeline::Impl {
     std::unique_ptr<vk::Geometry> geometry;
     std::unique_ptr<vk::RayTransport> trace;
     std::unique_ptr<vk::Pages> pages;
-    std::unique_ptr<vk::HostResolve> extension;
+    std::unique_ptr<vk::HostProgram> host; // Quality::resolve or Quality::field.
     std::unique_ptr<vk::TransportPasses> passes;
     Hud hud;
     std::uint64_t lastPicture = 0;
@@ -195,7 +195,7 @@ struct Pipeline::Impl {
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
             geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get(), config.forceUncompressedTextures);
         if (quality.resolve || quality.field.enabled()) {
-            extension = std::make_unique<vk::HostResolve>(context, effects, config, quality);
+            host = std::make_unique<vk::HostProgram>(most, effects, quality);
             quality.resolve = nullptr;
         }
         if (quality.shadowPages)
@@ -473,8 +473,9 @@ std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
 passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& light, const Effects& effects,
                                         unsigned slot, FrameStats::Totals* stats) try {
     impl_->watch.require();
-    if (impl_->extension)
-        impl_->extension->preflight(packet.field);
+    auto* const host = impl_->host.get();
+    if (host && host->field)
+        host->field->prepare(impl_->effects, packet.field);
     auto& g = *impl_->geometry;
     const bool directView = packet.target == UINT32_MAX;
     const auto pose = impl_->passes->beginPose(packet.windowFrame, !directView, packet.view.reset, impl_->geometry->skin);
@@ -498,7 +499,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     const vk::UpscaleFrame scale{route == passes::mixed::Resolve::upscale, packet.upscalePhaseCount, packet.clipPlanes};
     const bool enlarged = route != passes::mixed::Resolve::stock;
     const bool hasExtension =
-        impl_->extension && (!packet.field.inputs.empty() || packet.field.copy.tag || effects.resolve.enabled);
+        host && (!packet.field.inputs.empty() || packet.field.copy.tag || effects.resolve.enabled);
     const auto flightPlan = impl_->passes->beginFlight(
         g, {.view = slot,
             .directView = directView,
@@ -562,7 +563,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     impl_->passes->render(
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES,
-        impl_->extension.get(), picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
+        host, picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();
     auto rays = impl_->passes->rayShadows();
@@ -692,9 +693,9 @@ bool Pipeline::resizePages(unsigned count, unsigned size, bool optional) try {
 }
 bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
     return impl_->watch.run([&] {
-        if (!impl_->extension)
-            throw std::invalid_argument("No field was reserved on the Vulkan pipeline");
-        return impl_->extension->poll(tag, destination);
+        if (!impl_->host || !impl_->host->field)
+            throw std::invalid_argument("Unknown field copy tag");
+        return impl_->host->field->poll(impl_->effects, tag, destination);
     });
 }
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {

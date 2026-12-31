@@ -1430,7 +1430,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 
 void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const Lighting& light,
                              const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
-                             std::uint64_t mostLights, HostResolve* extension, ClusterPass* pool,
+                             std::uint64_t mostLights, HostProgram* host, ClusterPass* pool,
                              const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
     auto* const picks = packet.picked.active() ? pool : nullptr; // Otherwise it only brings pages in.
@@ -1731,9 +1731,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto& ranges = packet.ranges.empty() ? geometry.draws : packet.ranges;
     auto* const plan = &packet.hidden;
     const bool test = plan->active();
-    const bool custom =
-        extension && extension->prepare(frame, light.ambient, effects.resolve, packet.field, camera.scene.a.view,
-                                        camera.scene.b.view, camera.history[1 - camera.write].view);
+    auto* const field = host ? host->field.get() : nullptr;
+    const bool custom = host && po::resolve(field, effects.resolve.enabled) != po::Resolve::stock;
     auto cmd = flightPlan.waitedAll ? p.timing.begin() : p.timing.beginSlot(flight);
     p.shared().open();
     Pages::Recording pageRecording(p.context, picks || last ? nullptr : p.pages, constants, geometry, lobes);
@@ -1750,9 +1749,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         EffectContext::Recorder recorder(cmd);
         pool->record(p.shared(), recorder, pool->store, p.shared().source(activeInstances));
     }
-    if (custom) {
+    if (field) {
         p.timing.pass("Field and resolve inputs");
-        extension->encode(cmd);
+        EffectContext::Recorder recorder(cmd);
+        field->record(p.shared(), recorder);
     }
     if (!camera.last.color()) {
         p.timing.pass("Clear history");
@@ -2454,9 +2454,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.post.record(*p.effectContext, recorder, view, camera.write, into, in, p.reconstructs() ? &next : nullptr, resolving,
                           {extent.width, extent.height});
         } else {
-            beginPass(cmd, resolving.pass, resolving.frame, extent, {}, true, -1.f);
-            extension->draw(cmd);
-            vkCmdEndRenderPass(cmd);
+            const auto& effect = p.shared();
+            EffectContext::Recorder recorder(cmd);
+            host->resolve.record(p.shared(), recorder, camera.write,
+                                 po::resolveFrame(frame, light.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{}),
+                                 {effect.source(camera.scene.a), effect.source(camera.scene.b), effect.source(camera.history[1 - camera.write])},
+                                 field, resolving, {extent.width, extent.height});
         }
     };
     const auto drawForeground = [&] {
@@ -2544,7 +2547,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
-        passes::submitted(serial, upscale, p.trace, p.rays, overlays.hud ? &p.hud : nullptr, fogWork, gasWork, custom ? extension : nullptr,
+        passes::submitted(serial, upscale, p.trace, p.rays, overlays.hud ? &p.hud : nullptr, fogWork, gasWork, field,
                           opened, geometry.pictures, geometry.terrain, camera.reflection);
         if (pool)
             pool->submitted(p.shared(), pool->store);

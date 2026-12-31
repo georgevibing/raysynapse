@@ -16,7 +16,7 @@ struct ViewState;
 
 namespace engine::gpu::vk {
 class Pages;
-class HostResolve;
+struct HostProgram;
 class OpenSkyPass;
 struct ThinGeometry;
 class EffectContext;
@@ -97,7 +97,7 @@ class TransportPasses {
                                                          const detail::SkinUpload&) noexcept;
     [[nodiscard]] FlightPlan beginFlight(const Geometry&, const FlightRequest&);
     void render(const detail::ViewPacket&, const detail::Constants&, const Lighting&, const Effects&, Geometry&,
-                unsigned view, const Hud*, std::uint64_t mostLights, HostResolve*, ClusterPass* pool,
+                unsigned view, const Hud*, std::uint64_t mostLights, HostProgram*, ClusterPass* pool,
                 const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
     void present(const Hud&, glm::vec4 clear, const Geometry&);
     [[nodiscard]] const Image& display() const;

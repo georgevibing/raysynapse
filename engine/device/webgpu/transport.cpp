@@ -5,7 +5,7 @@
 #include "../transport.hpp"
 #include "../passes/weather.hpp"
 #include "../passes/rays.hpp"
-#include "../passes/field-simulation.hpp"
+#include "../passes/host-resolve.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
 #include "../passes/bend.hpp"
@@ -479,20 +479,8 @@ struct Pipeline::Impl final : MapScene {
     bool hdrActive = false;
     unsigned checks = 0;
 
-    struct CustomStage {
-        wgpu::Buffer uniforms;
-        wgpu::BindGroupLayout layout;
-        Prepared post;
-        std::vector<wgpu::BindGroupEntry> resources;
-        std::array<wgpu::BindGroup, 2> groups;
-    } extension;
-
-    // Quality::field, with the groups of its resolve: by the history that it writes and the state that it shows.
     std::unique_ptr<passes::field::Simulation<webgpu::EffectContext>> field;
-    wgpu::Buffer fieldUniforms;
-    wgpu::BindGroupLayout fieldLayout;
-    Prepared fieldPost;
-    std::array<std::array<wgpu::BindGroup, 2>, 2> fieldResolves;
+    std::unique_ptr<passes::resolve::HostResolve<webgpu::EffectContext>> hosted; // Shows it, or is that of Quality::resolve.
     SubmissionCheck fieldSubmission;
 
     void makeField(FieldProgram program) {
@@ -502,75 +490,21 @@ struct Pipeline::Impl final : MapScene {
             (program.states + 63) / 64 > limits.maxComputeWorkgroupsPerDimension)
             throw std::invalid_argument("WebGPU field exceeds compute or binding limits");
         field = std::make_unique<passes::field::Simulation<webgpu::EffectContext>>(shared(), program);
-        fieldUniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
     }
 
     // The textures outlive the caller's CPU bake.
-    template <class T> Image uploadAtlas(unsigned width, unsigned height, std::span<const T> pixels) {
+    Image uploadAtlas(unsigned width, unsigned height, std::span<const std::uint16_t> pixels) {
         const wgpu::Extent3D extent{width, height, 1};
-        const auto format = sizeof(T) == 1 ? wgpu::TextureFormat::RGBA8Unorm : HDR;
-        auto texture =
-            image(extent, format, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst, "Sky tables");
+        auto texture = image(extent, HDR, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst, "Sky tables");
         if (!pixels.empty()) {
             const wgpu::TexelCopyTextureInfo out{.texture = texture.texture};
-            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = extent.width * 4 * unsigned(sizeof(T)),
-                                                   .rowsPerImage = extent.height};
+            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = width * 8, .rowsPerImage = height};
             queue.WriteTexture(&out, pixels.data(), pixels.size_bytes(), &rows, &extent);
         }
         return texture;
     }
     template <class Atlas> Image uploadAtlas(const Atlas* data) {
-        return data ? uploadAtlas<uint16_t>(data->width, data->height, data->rgba16f)
-                    : uploadAtlas<uint16_t>(1, 1, {});
-    }
-
-    wgpu::TextureView resolveTexture(const ResolveTexture& src) {
-        if (!src.layers.empty())
-            return uploadLayers(src.layers);
-        return src.rgba16f.empty() ? uploadAtlas(src.width, src.height, src.rgba8).view
-                                   : uploadAtlas(src.width, src.height, src.rgba16f).view;
-    }
-
-    wgpu::Sampler resolveSampler(ResolveSampler mode) const {
-        if (mode == ResolveSampler::anisotropicRepeat)
-            return wrap;
-        wgpu::SamplerDescriptor desc{};
-        if (mode != ResolveSampler::nearestClamp) {
-            desc.minFilter = desc.magFilter = wgpu::FilterMode::Linear;
-            desc.mipmapFilter = wgpu::MipmapFilterMode::Linear;
-        }
-        if (mode == ResolveSampler::linearRepeat)
-            desc.addressModeU = desc.addressModeV = desc.addressModeW = wgpu::AddressMode::Repeat;
-        return gpu.CreateSampler(&desc);
-    }
-
-    void makeCustom(const ResolveProgram& program, std::vector<wgpu::BindGroupLayoutEntry> entries) {
-        constexpr unsigned firstTexture = 5, firstSampler = 20;
-        static_assert(firstTexture + ResolveProgram::maxTextures <= firstSampler);
-        if (3 + program.textures.size() > limits.maxSampledTexturesPerShaderStage ||
-            1 + program.samplers.size() > limits.maxSamplersPerShaderStage)
-            throw std::invalid_argument("Resolve textures or samplers exceed WebGPU device limits");
-        extension.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
-        // Only the three frame textures change on resize. Keep the application
-        // resources alive through their views, without retaining its spans.
-        auto& resources = extension.resources;
-        resources.resize(firstTexture);
-        resources[0] = bind(0, extension.uniforms);
-        resources[4] = bind(4, clamp);
-        for (unsigned i = 0; i < program.textures.size(); ++i) {
-            const auto& src = program.textures[i];
-            entries.push_back(sampled(firstTexture + i, false, src.layers.size() > 1));
-            resources.push_back(bind(firstTexture + i, resolveTexture(src)));
-        }
-        for (unsigned i = 0; i < program.samplers.size(); ++i) {
-            const auto mode = program.samplers[i];
-            auto entry = sampler(firstSampler + i);
-            if (mode == ResolveSampler::nearestClamp)
-                entry.sampler.type = wgpu::SamplerBindingType::NonFiltering;
-            entries.push_back(entry);
-            resources.push_back(bind(firstSampler + i, resolveSampler(mode)));
-        }
-        extension.layout = layout(entries);
+        return data ? uploadAtlas(data->width, data->height, data->rgba16f) : uploadAtlas(1, 1, {});
     }
 
     // Only the sky profiles declare the extra binding. Keep the existing
@@ -1115,42 +1049,20 @@ struct Pipeline::Impl final : MapScene {
             mapping.create(shared(), po::viewSlots, quality.openSky ? "open-sky-output-ps" : "output-ps", quality.bloomPyramid);
         if (quality.focusBlur)
             focus.create(shared(), po::viewSlots);
-        constexpr std::array targets{OUTPUT, HDR};
-        const auto resolve = load("resolve-vs");
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
         reconstruction = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value());
         if (reconstruction)
             for (auto& field : noDetail)
                 field = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "Temporal history");
         prepare([&](Camera& view) {
-            const auto colorInput = [&](unsigned binding) {
-                auto entry = sampled(binding);
-                if (view.samples > 1) {
-                    entry.texture.multisampled = true;
-                    entry.texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
-                }
-                return entry;
-            };
             // Both programmable paths use the direct window and the primary raster profile.
-            // Register their render pipelines with the normal background compiler.
-            if (quality.field.enabled()) {
+            if (quality.field.enabled())
                 makeField(quality.field);
-                fieldLayout = layout({uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
-                                      sampler(4), storage(5, FRAGMENT), storage(6, FRAGMENT)});
-                const auto pixel =
-                    shader(shaderDirectory, view.samples == 4 ? "field-resolve4-ps" : "field-resolve-ps");
-                fieldPost = pipeline({pipelineLayout({fieldLayout}), resolve, pixel, targets, "vsResolve",
-                                     "psResolve", true});
+            if (quality.field.enabled() || quality.resolve)
+                hosted = std::make_unique<passes::resolve::HostResolve<webgpu::EffectContext>>(shared(), quality.resolve, view.samples,
+                    passes::resolve::Room{limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage});
+            if (quality.field.enabled())
                 return;
-            }
-            if (quality.resolve) {
-                makeCustom(*quality.resolve,
-                           {uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3), sampler(4)});
-                const auto pixel =
-                    shader(shaderDirectory, view.samples == 4 ? "custom-resolve4-ps" : "custom-resolve-ps");
-                extension.post = pipeline({pipelineLayout({extension.layout}), resolve, pixel, targets,
-                                           "vsResolve", "psResolve", true});
-            }
             const bool aired = atmosphere.view != nullptr;
             view.post.create(shared(), po::viewSlots,
                              {.light = !quality.photometric ? "" : aired ? "atmosphere-" : "physical-", .samples = view.samples,
@@ -1671,26 +1583,6 @@ struct Pipeline::Impl final : MapScene {
         const auto old = std::exchange(camera.window, {});
         camera.window = viewImages(camera, size, depth, {});
         old.retire(gpu);
-        const auto& images = camera.window;
-        for (unsigned i = 0; i < 2; ++i) {
-            if (field) {
-                // Frame history and simulation steps have independent parity. Resize never resets state.
-                for (unsigned j = 0; j < field->buffers(); ++j) {
-                    const auto shown = field->shown(shared(), j);
-                    fieldResolves[i][j] = group(fieldLayout, {bind(0, fieldUniforms), bind(1, images.hdr.view),
-                                                bind(2, images.motion.view), bind(3, images.history[1 - i].view),
-                                                bind(4, clamp), bind(5, shown[0].buffer), bind(6, shown[1].buffer)});
-                }
-            } else if (extension.uniforms) {
-                auto& entries = extension.resources;
-                entries[1] = bind(1, images.hdr.view);
-                entries[2] = bind(2, images.motion.view);
-                entries[3] = bind(3, images.history[1 - i].view);
-                const wgpu::BindGroupDescriptor desc{
-                    .layout = extension.layout, .entryCount = entries.size(), .entries = entries.data()};
-                extension.groups[i] = gpu.CreateBindGroup(&desc);
-            }
-        }
         if (spareCamera && !lazyRaster) {
             // Only one profile records at a time. Switching profiles always cuts history.
             const auto spare = std::exchange(spareCamera->window, {});
@@ -2637,12 +2529,6 @@ struct Pipeline::Impl final : MapScene {
         }
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(collected.now, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
-        if (resolvePlan != po::Resolve::stock) {
-            const auto postFrame = po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field,
-                                                    field ? field->program : FieldProgram{});
-            queue.WriteBuffer(resolvePlan == po::Resolve::field ? fieldUniforms : extension.uniforms,
-                              0, &postFrame, sizeof(postFrame));
-        }
         const webgpu::EffectContext::Lent tail{{.buffer = vertices, .offset = skin.offset(), .bytes = skinning.count * sizeof(render::Vertex)}};
         const bool posed = poseOwner && skins.prepare(shared(), outputSlot, {skinning, packet.pose, poseView.reset, target != nullptr,
                                                                              vertices.GetSize() - skin.offset()}, tail,
@@ -3422,14 +3308,11 @@ struct Pipeline::Impl final : MapScene {
                                    {.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},
                                    {viewWidth, viewHeight});
             } else {
-                const bool persistent = resolvePlan == po::Resolve::field;
-                pass("Temporal resolve", persistent ? fieldResolves[images.write][field->result()] : extension.groups[images.write], output,
-                     images.history[images.write].view, {},
-                     [&](auto& cmds) {
-                         cmds.SetPipeline(persistent ? fieldPost : extension.post);
-                         cmds.Draw(3);
-                     },
-                     {0, 0, 0, 0});
+                webgpu::EffectContext::Recorder recorder(encoder);
+                hosted->record(*effectContext, recorder, images.write,
+                               po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{}),
+                               {{images.hdr.view}, {images.motion.view}, {images.history[1 - images.write].view}}, field.get(),
+                               {.view = output, .keeps = false, .second = images.history[images.write].view}, {viewWidth, viewHeight});
             }
         };
         const auto drawForeground = [&] {

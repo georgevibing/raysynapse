@@ -27,14 +27,11 @@ struct Layout {
     bool writableVertices = false; // Fixed GPU poses write directly into the scene tail.
 };
 
-// Synchronous one-level RGBA16F or RGBA8 upload. The caller retains the CPU data.
+// Synchronous one-level RGBA16F upload. The caller retains the CPU data.
 Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint16_t> rgba);
-Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint8_t> rgba);
 // Synchronous upload of tightly packed levels, largest first. The last piece counts for the layers that have none.
 Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigned levels, unsigned layers, DXGI_FORMAT format,
                       std::span<const std::span<const std::byte>> texels, const char* name);
-// Synchronous array upload. All slices must have matching extents, mip counts and formats.
-Resource uploadArray(Context& context, std::span<const render::Texture> layers);
 
 struct UploadBatch {
     ComPtr<ID3D12CommandAllocator> allocator;

@@ -232,13 +232,14 @@ if(BUILD_TESTING)
     target_link_libraries(engine-marker-tests PRIVATE engine::render)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction fsr31 output display resolve upscale focus view-plan scene-draws skinning bend particle-batch)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction fsr31 output display resolve host-resolve upscale focus view-plan scene-draws skinning bend particle-batch)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
     target_sources(engine-output-schedule-tests PRIVATE device/output.cpp)
     target_sources(engine-display-schedule-tests PRIVATE device/output.cpp)
     target_sources(engine-tables-schedule-tests PRIVATE device/passes/field.cpp device/graph/plan.cpp device/upscaling/plan.cpp)
+    target_sources(engine-host-resolve-schedule-tests PRIVATE device/passes/field.cpp device/graph/plan.cpp)
     target_sources(engine-temporal-schedule-tests PRIVATE device/temporal.cpp)
     target_sources(engine-reconstruction-schedule-tests PRIVATE device/upscaling/plan.cpp)
     target_sources(engine-fsr31-schedule-tests PRIVATE device/upscaling/plan.cpp)
@@ -277,7 +278,7 @@ if(BUILD_TESTING)
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
-                          engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-upscale-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
+                          engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-host-resolve-schedule-tests engine-upscale-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
                           engine-skinning-schedule-tests engine-bend-schedule-tests
                           engine-terrain-layers-tests engine-upscale-policy-tests
                           engine-frame-order-tests)

@@ -155,31 +155,6 @@ class Upload {
         return target;
     }
 
-    Resource array(std::span<const Texture> layers) {
-        if (layers.empty() || layers.size() > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)
-            throw std::invalid_argument("Invalid texture array size");
-        const auto& src = layers.front();
-        if (!src.width || !src.height || !src.levels || src.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-            src.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-            src.levels > unsigned(std::bit_width(std::max(src.width, src.height))))
-            throw std::invalid_argument("Invalid texture array extent or mip count");
-        auto desc = imageDesc(src.width, src.height, mapFormat(src.format), D3D12_RESOURCE_FLAG_NONE,
-                              static_cast<UINT16>(src.levels));
-        desc.DepthOrArraySize = static_cast<UINT16>(layers.size());
-        auto target =
-            context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT, L"Texture array");
-        for (UINT i = 0; i < layers.size(); ++i) {
-            const auto& layer = layers[i];
-            if (src.width != layer.width || src.height != layer.height || src.levels != layer.levels ||
-                src.format != layer.format)
-                throw std::invalid_argument("Incompatible texture array layer");
-            copyImage(target, desc, layer, std::as_bytes(std::span(layer.bytes)), i * src.levels);
-        }
-        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-        return target;
-    }
-
     // The last of `pixels` counts for the layers that have none.
     Resource levels(unsigned width, unsigned height, unsigned count, unsigned layers, DXGI_FORMAT format,
                     std::span<const std::span<const std::byte>> pixels, const char* name) {
@@ -345,25 +320,10 @@ Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::spa
     return image;
 }
 
-Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint8_t> rgba) {
-    Upload upload(context);
-    const Texture description{"RGBA8 atlas", width, height, 1, Format::rgba8, {}};
-    auto image = upload.image(description, 0, {}, std::as_bytes(rgba));
-    upload.flush();
-    return image;
-}
-
 Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigned levels, unsigned layers, DXGI_FORMAT format,
                       std::span<const std::span<const std::byte>> texels, const char* name) {
     Upload upload(context);
     auto image = upload.levels(width, height, levels, layers, format, texels, name);
-    upload.flush();
-    return image;
-}
-
-Resource uploadArray(Context& context, std::span<const Texture> layers) {
-    Upload upload(context);
-    auto image = upload.array(layers);
     upload.flush();
     return image;
 }

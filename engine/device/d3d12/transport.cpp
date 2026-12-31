@@ -30,7 +30,7 @@
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
 #include "../passes/hud.hpp"
-#include "../passes/field-simulation.hpp"
+#include "../passes/host-resolve.hpp"
 #include "../passes/frame-order.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -279,29 +279,15 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
 }
 
-D3D12_STATIC_SAMPLER_DESC resolveSampler(UINT slot, ResolveSampler mode) {
-    switch (mode) {
-    case ResolveSampler::nearestClamp:
-        return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-    case ResolveSampler::linearClamp:
-        return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-    case ResolveSampler::linearRepeat:
-        return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
-    case ResolveSampler::anisotropicRepeat:
-        return sampler(slot, D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
-    }
-    throw std::invalid_argument("Invalid resolve sampler");
-}
-
 // The cameras, fog, fire and smoke that know the air of the open sky, or that and weather. Named as stage.cmake stages them.
 const char* airPrefix(const Quality& quality) { return quality.weather ? "weather-" : quality.openSky ? "sky-" : ""; }
 
 struct TransportStates {
     std::shared_ptr<UpscaleCameras> upscaleCameras;
     using Sides = std::array<Pipeline, 2>;
-    ComPtr<ID3D12RootSignature> mesh, screen; // The second one of a host's resolve or that of a field.
-    UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
-    UINT pictures = 0;                        // And of Quality::hostPictures.
+    ComPtr<ID3D12RootSignature> mesh;
+    UINT occlusionField = 0; // Root parameter of the ambient occlusion field, if reserved.
+    UINT pictures = 0;       // And of Quality::hostPictures.
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
     std::optional<Sides> scattering; // Quality::scatterBlur: lobed surfaces that keep their light apart.
@@ -319,8 +305,7 @@ struct TransportStates {
     std::optional<Sides> frontPoints; // Stock, uncoated, lit by the sun and the grid alone.
 #endif
     std::optional<Camera> records;     // The reflection pass: ends with the surface, before the light.
-    Pipeline resolve;
-    // Otherwise, and shared with a raster that has as many samples.
+    // None where a host brings its own. Shared with a raster that has as many samples.
     std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;
     bool detailed = false; // It keeps finer detail beside the history.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
@@ -944,9 +929,7 @@ struct TransportStates {
             }
         }
         twins.reset();
-        const auto* program = quality.resolve;
-        const bool field = quality.field.enabled();
-        if (!program && !field) {
+        if (!quality.resolve && !quality.field.enabled()) {
             detailed = quality.temporalScale != TemporalScale::off || (physical && quality.upscale);
             post = std::make_shared<passes::resolve::ResolvePass<EffectContext>>();
             post->create(shared, po::viewSlots,
@@ -955,31 +938,7 @@ struct TransportStates {
                                               : "",
                           .samples = samples, .openSky = quality.openSky, .atmosphere = sky, .temporal = detailed},
                          quality.outputPass, hasThin && detailed);
-            return;
         }
-        const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
-        const UINT textures = program ? static_cast<UINT>(program->textures.size()) : 0;
-        const D3D12_DESCRIPTOR_RANGE extra{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 3, 0, 0};
-        const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs),
-                                field ? descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3) : table(extra),
-                                descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4)};
-        std::array<D3D12_STATIC_SAMPLER_DESC, 1 + ResolveProgram::maxSamplers> samplers{
-            resolveSampler(0, ResolveSampler::linearClamp)};
-        UINT samplerCount = 1;
-        if (program) {
-            for (const auto mode : program->samplers) {
-                samplers[samplerCount] = resolveSampler(samplerCount, mode);
-                ++samplerCount;
-            }
-        }
-        screen = signature(*ctx.gpu.Get(), std::span(params).first(field ? 4 : textures ? 3 : 2), std::span(samplers).first(samplerCount));
-        const Shader screenVs(dir / "resolve-vs.dxil"),
-            screenPs(dir / (std::string(field ? "field-" : "custom-") + (samples == 4 ? "resolve4-ps.dxil" : "resolve-ps.dxil")));
-        auto desc = graphics(screen.Get(), screenVs, screenPs.code(), true, true);
-        desc.NumRenderTargets = 2;
-        desc.RTVFormats[0] = OUTPUT_FORMAT;
-        desc.RTVFormats[1] = HDR_FORMAT;
-        resolve = build(ctx, desc);
     }
 };
 } // namespace
@@ -1127,8 +1086,8 @@ struct Pipeline::Impl {
             return program && !(holes && states.masked) ? Status::ready : Status::missing;
         });
     }
-    std::vector<d3d12::Resource> resolveTextures;
     std::unique_ptr<passes::field::Simulation<d3d12::EffectContext>> field; // Quality::field. Only the window has one.
+    std::unique_ptr<passes::resolve::HostResolve<d3d12::EffectContext>> hosted; // Shows it, or is that of Quality::resolve.
     bool submissionFailed = false;
     // The solid scene behind transmissive surfaces (Quality::lobes) and those of `seeing`, and the lobe program.
     std::unique_ptr<d3d12::SceneColour> colour;
@@ -1361,8 +1320,6 @@ struct Pipeline::Impl {
         }
         if (quality.atmosphere)
             ++firstMaterial;
-        if (quality.resolve)
-            firstMaterial += static_cast<UINT>(quality.resolve->textures.size());
         if (quality.alternateRaster) {
             alternate = std::make_unique<Raster>();
             alternate->profile = *quality.alternateRaster;
@@ -1436,20 +1393,8 @@ struct Pipeline::Impl {
                 openSky.views(*context.gpu.Get(), heap);
                 readableDepth = true; // The clouds end at the surfaces.
             }
-            if (const auto* program = quality.resolve) {
-                resolveTextures.reserve(program->textures.size());
-                for (const auto& texture : program->textures) {
-                    if (!texture.layers.empty())
-                        resolveTextures.push_back(uploadArray(context, texture.layers));
-                    else if (!texture.rgba16f.empty())
-                        resolveTextures.push_back(
-                            uploadAtlas(context, texture.width, texture.height, texture.rgba16f));
-                    else
-                        resolveTextures.push_back(
-                            uploadAtlas(context, texture.width, texture.height, texture.rgba8));
-                }
-                resolveViews(heap);
-            }
+            if (quality.resolve || quality.field.enabled())
+                hosted = std::make_unique<passes::resolve::HostResolve<EffectContext>>(shared(), quality.resolve, quality.sceneSamples);
             const auto lightBytes = quality.diffuseGrid
                                         ? triangleBegin + detail::DiffuseReservation{}.bytes()
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
@@ -1770,12 +1715,6 @@ struct Pipeline::Impl {
                 context.gpu->CreateShaderResourceView(nullptr, &none, table.cpu(reflectBase + i));
         }
     }
-    UINT firstResolve() const { return firstMaterial - static_cast<UINT>(resolveTextures.size()); }
-    void resolveViews(const d3d12::Descriptors& table) {
-        UINT slot = firstResolve();
-        for (const auto& texture : resolveTextures)
-            context.gpu->CreateShaderResourceView(texture.Get(), nullptr, table.cpu(slot++));
-    }
     // Recreate SRVs from resources. Shader-visible heaps cannot be copy sources.
     void reservedViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
         using namespace d3d12;
@@ -1792,7 +1731,6 @@ struct Pipeline::Impl {
         openSky.views(*context.gpu.Get(), table);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
-        resolveViews(table);
         if (colour)
             colour->views(context, table);
         if (terrainLayers)
@@ -2106,6 +2044,8 @@ struct Pipeline::Impl {
         for (const auto* set : {&primary, alternate.get()})
             if (set && set->states.post)
                 set->states.post->release(slot);
+        if (hosted)
+            hosted->release(slot);
     }
     // The resolved pictures of a view go away. A table of an effect that holds on to one would keep its memory.
     void unbindPictures(unsigned slot) {
@@ -2697,8 +2637,7 @@ struct Pipeline::Impl {
             views->failed = false; // Nothing of it was sent.
     }
 
-    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats,
-                bool separateResolve) {
+    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         using namespace d3d12;
         requireUsable();
         if (sets && sets->budget.failed())
@@ -2948,12 +2887,6 @@ struct Pipeline::Impl {
                 occlusion.addQuery(shared());
             occlusionQueried = true;
         }
-        // The extra resolve constants and the borrowed frame inputs share
-        // this slot's fence. Only the programmed paths need a second block.
-        const auto post = [&] {
-            return po::resolveFrame(frame, lights.ambient, effects.resolve, packet.field,
-                                    field ? field->program : FieldProgram{});
-        };
         // What the frame can do without asks for its memory before the list opens. Later a refusal costs the frame.
         const UINT flightIndex = unsent.flight = UINT(offscreen ? offscreen->cursor : cursor);
         if (effectContext)
@@ -3007,9 +2940,8 @@ struct Pipeline::Impl {
             return passes::temporal::Feedback::foreground(frame, viewWidth, viewHeight,
                                                           !thin.radialCoverage && !effects.continuousLighting);
         };
-        auto& list = upscaleForeground ? slot.begin(context, std::array{frame, post(), foreground()}, streams.instances)
-                     : separateResolve ? slot.begin(context, std::array{frame, post()}, streams.instances)
-                                     : slot.begin(context, frame, streams.instances);
+        auto& list = upscaleForeground ? slot.begin(context, std::array{frame, foreground()}, streams.instances)
+                                       : slot.begin(context, frame, streams.instances);
         unsent.list = &list;
         if (effectContext)
             effectContext->open();
@@ -3046,9 +2978,8 @@ struct Pipeline::Impl {
         const bool mirrorActive = packet.mirror.index != UINT32_MAX;
         EffectContext::Source reflectedCamera{};
         const auto base = slot.upload->GetGPUVirtualAddress();
-        const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
-        const EffectContext::Source resolveFrame{.resource = slot.upload, .offset = resolveBase - base};
-        const auto instances = upscaleForeground ? base + 3 * sizeof(frame) : resolveBase + sizeof(frame);
+        const EffectContext::Source resolveFrame{.resource = slot.upload};
+        const auto instances = base + (upscaleForeground ? 2 : 1) * sizeof(frame);
         if (picking) {
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
             farthest.keep(recorder, outputSlot);
@@ -4073,7 +4004,7 @@ struct Pipeline::Impl {
                 upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveFrame, resolved[0], linear, exposure);
             } else if (states.post) {
                 transition(list, feedback, READ, DRAWING);
-                auto in = lends(resolveBase - base, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
+                auto in = lends(0, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
                 EffectContext::Lent next{{}, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
                 if (states.detailed) {
                     // The buffer that is read promotes implicitly. The other one returns to common before it can become that of
@@ -4086,21 +4017,12 @@ struct Pipeline::Impl {
                                     {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});
                 transition(list, feedback, DRAWING, READ);
             } else {
-                TimedPass resolving(list, "Temporal resolve");
                 transition(list, feedback, READ, DRAWING);
-                list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
-                list.SetGraphicsRootSignature(states.screen.Get());
-                list.SetPipelineState(states.resolve.Get());
-                list.SetGraphicsRootConstantBufferView(0, resolveBase);
-                list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
-                if (field) {
-                    const auto shown = field->shown(shared(), field->result());
-                    for (UINT i = 0; i < shown.size(); ++i)
-                        list.SetGraphicsRootShaderResourceView(2 + i, shown[i].resource->GetGPUVirtualAddress());
-                } else if (!resolveTextures.empty())
-                    list.SetGraphicsRootDescriptorTable(2, active.gpu(firstResolve()));
-                list.DrawInstanced(3, 1, 0, 0);
-                resolving.end();
+                EffectContext::Recorder recorder(list, *effectContext);
+                hosted->record(*effectContext, recorder, historyWrite,
+                               po::resolveFrame(frame, lights.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{}),
+                               {{surface(primary, HDR, nullptr)}, {surface(primary, MOTION, nullptr)}, {surface(primary, HISTORY0 + 1 - historyWrite, nullptr)}},
+                               field.get(), {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});
                 transition(list, feedback, DRAWING, READ);
             }
             if (fsr || spatial)
@@ -4115,7 +4037,7 @@ struct Pipeline::Impl {
             bindScene();
             if (fsr) {
                 if (states.upscaleCameras) states.upscaleCameras->begin(false);
-                list.SetGraphicsRootConstantBufferView(FRAME, base + 2 * sizeof(frame));
+                list.SetGraphicsRootConstantBufferView(FRAME, base + sizeof(frame));
             }
             start(HDR, 0, glm::vec4(0));
             drawThin(true);
@@ -4123,7 +4045,7 @@ struct Pipeline::Impl {
             pass.end();
             EffectContext::Recorder recorder(list, *effectContext);
             states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
-                                    lends(fsr ? 2 * sizeof(frame) : resolveBase - base, &feedback), {.view = resolved[0]},
+                                    lends(fsr ? sizeof(frame) : 0, &feedback), {.view = resolved[0]},
                                     {viewWidth, viewHeight});
         };
         const auto drawDrops = [&] {
@@ -4786,7 +4708,7 @@ void Pipeline::resize(unsigned w, unsigned h) {
 passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& light, const Effects& effects,
                                         unsigned slot, FrameStats::Totals* stats) {
     using Pending = passes::Submission::Pending;
-    if (!impl_->record(packet, light, effects, stats, customResolve || fieldProgram.enabled())) {
+    if (!impl_->record(packet, light, effects, stats)) {
         const auto* failed = packet.upscalePrepared && slot < impl_->upscales.size() ? &impl_->upscales[slot] : nullptr;
         if (failed && failed->lastVendorError != UpscaleReason::none)
             return Pending{failed->lastVendorProvider == 0 ? Pending::Source::dlss : Pending::Source::fsrRuntime,

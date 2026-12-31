@@ -2,10 +2,9 @@
 # Pipeline, Exposure and HDR Output
 
 Target: `engine::device` · `#include <engine/device/pipeline.hpp>`
-Headers: `engine/device/pipeline.hpp`, `engine/device/field.hpp`, `engine/device/output.hpp`, `engine/device/ray-shadows.hpp`
+Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/device/field.hpp`, `engine/device/output.hpp`, `engine/device/ray-shadows.hpp`
 
 ## Free Functions, Enums and Constants
-- `enum class engine::gpu::ResolveSampler { nearestClamp, linearClamp, linearRepeat, anisotropicRepeat }`
 - `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
 - `enum class engine::gpu::ScatterMode { none, edge, blur }` — Surfaces with MaterialLobes::scatter: none in view, a softer edge of the shadow, or their light blurred in the picture.
@@ -19,26 +18,11 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/field.hpp`, `engine/device
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::GeometryTechnique { off, levels, clusters }` — What draws the models that have clusters.
 - `enum class engine::gpu::CullingTechnique { view, occlusion }` — How the camera leaves out objects.
+- `enum class engine::gpu::ResolveSampler { nearestClamp, linearClamp, linearRepeat, anisotropicRepeat }`
 - `enum class engine::gpu::FieldAccess : uint32_t { read = 1, write, atomic }` — Logical resources are slices of one persistent arena of float4 records. Ordering between conflicting accesses must be explicit, including across aliases.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
 - `enum class engine::gpu::Hdr { off, available, always }`
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
-
-### `engine::gpu::ResolveTexture` — Application-authored photometric resolve. Borrowed only during construction.
-- `std::span<const render::Texture> layers{}` — One is 2D. Two or more form a 2D array.
-- `unsigned width{}`; `unsigned height{}`
-- `std::span<const uint16_t> rgba16f{}`
-- `std::span<const uint8_t> rgba8{}`
-
-### `engine::gpu::ResolveProgram`
-- `static constexpr unsigned maxTextures = 12`
-- `static constexpr unsigned maxSamplers = 4`
-- `std::span<const ResolveTexture> textures{}`
-- `std::span<const ResolveSampler> samplers{}`
-
-### `engine::gpu::ResolveFrame`
-- `bool enabled = false`
-- `std::array<glm::vec4, 9> parameters{}`
 
 ### `engine::gpu::RasterProfile` — Multisample coverage and directional shadow-map edge in pixels.
 - `unsigned sceneSamples = 1`; `unsigned shadowResolution = 1024`
@@ -336,6 +320,22 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/field.hpp`, `engine/device
 - `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr, FieldFrame field = {})` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission. When the HUD shows a target without a picture (std::logic_error) or one that is no longer declared (std::invalid_argument) nothing is drawn, the window keeps its last picture and the frame stays open. While the first picture of a target that renderTo asked for is still being prepared, the window keeps its last picture and nothing is thrown.
 - `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view of this frame, before the draw or present that shows it.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)* — Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
+
+### `engine::gpu::ResolveTexture` — Application-authored photometric resolve. Borrowed only during construction.
+- `std::span<const render::Texture> layers{}` — One is 2D. Two or more form a 2D array.
+- `unsigned width{}`; `unsigned height{}`
+- `std::span<const uint16_t> rgba16f{}`
+- `std::span<const uint8_t> rgba8{}`
+
+### `engine::gpu::ResolveProgram`
+- `static constexpr unsigned maxTextures = 12`
+- `static constexpr unsigned maxSamplers = 4`
+- `std::span<const ResolveTexture> textures{}`
+- `std::span<const ResolveSampler> samplers{}`
+
+### `engine::gpu::ResolveFrame`
+- `bool enabled = false`
+- `std::array<glm::vec4, 9> parameters{}`
 
 ### `engine::gpu::FieldProgram` — A host-defined Slang program staged with engine_stage_field.
 - `static constexpr unsigned maxRecords = 65535 * 64`

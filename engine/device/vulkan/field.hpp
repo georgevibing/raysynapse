@@ -1,39 +1,33 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../passes/host-resolve.hpp"
 #include "effects.hpp"
-#include "../passes/field-simulation.hpp"
-#include "../transport.hpp"
 
 namespace engine::gpu::vk {
-// Either a custom display resolve or a field with its own resolve. The host
-// supplies the program's resources once, then only per-frame input data.
-class HostResolve {
-  public:
-    HostResolve(Context&, EffectContext&, const Config&, const Quality&);
-    // Validate graph ordering and reserve an unused slot before any uploads.
-    void preflight(const FieldFrame&);
-    // Called after the previous submission fence. False selects stock output.
-    bool prepare(const detail::Constants&, glm::vec3 ambient, const ResolveFrame&, const FieldFrame&,
-                 VkImageView color, VkImageView motion, VkImageView history);
-    void encode(VkCommandBuffer); // The steps of a field.
-    void draw(VkCommandBuffer) const;
-    void submitted() noexcept;
-    bool poll(uint64_t tag, std::span<glm::vec4> destination);
+// The program that a host put in the place of the stock resolve, and the field that it shows.
+struct HostProgram {
+    using Field = passes::field::Simulation<EffectContext>;
+    HostProgram(const VkPhysicalDeviceLimits& limits, EffectContext& effects, const Quality& quality)
+        : field(simulation(limits, effects, quality.field)),
+          resolve(effects, quality.resolve, quality.sceneSamples,
+                  {(std::min)(limits.maxPerStageDescriptorSampledImages, limits.maxDescriptorSetSampledImages),
+                   (std::min)(limits.maxPerStageDescriptorSamplers, limits.maxDescriptorSetSamplers)}) {}
+
+    std::unique_ptr<Field> field;
+    passes::resolve::HostResolve<EffectContext> resolve;
 
   private:
-    using Simulation = passes::field::Simulation<EffectContext>;
-    Context& context;
-    EffectContext& effects;
-    std::unique_ptr<Simulation> field;
-    std::vector<Image> textures;
-    std::vector<Sampler> samplers;
-    Buffer constants;
-    SetLayout bindings;
-    Layout layout;
-    Pool pool;
-    VkDescriptorSet set{};
-    Program program;
-    uint64_t lastUse{};
+    // Its steps have up to three buffers and any number of records.
+    [[nodiscard]] static std::unique_ptr<Field> simulation(const VkPhysicalDeviceLimits& limits, EffectContext& effects, FieldProgram program) {
+        if (!program.enabled())
+            return {};
+        if ((std::max)(program.inputs, program.states) > limits.maxStorageBufferRange / sizeof(glm::vec4) ||
+            limits.maxPerStageDescriptorStorageBuffers < (program.graph ? 2u : 3u) ||
+            limits.maxComputeWorkGroupInvocations < 64 || limits.maxComputeWorkGroupSize[0] < 64 ||
+            (FieldProgram::maxRecords + 63) / 64 > limits.maxComputeWorkGroupCount[0])
+            throw std::invalid_argument("Field exceeds Vulkan compute or buffer limits");
+        return std::make_unique<Field>(effects, program);
+    }
 };
 } // namespace engine::gpu::vk
