@@ -85,7 +85,7 @@ template<SceneView View, class Holes, class Live, class Packet, class Sky>
             list(to, parts.whole, has.front, with);
             list(to, parts.behind, plan.first ? Ahead::all : has.front, traced);
         }
-        // Glass writes depth here, so the trace starts at the front surface.
+        // Blended panes write depth here, so the trace starts at the front surface.
         list(to, packet.panes, has.front, with);
     };
     if (has.joined && mirrored) {
@@ -98,7 +98,7 @@ template<SceneView View, class Holes, class Live, class Packet, class Sky>
             throw std::logic_error("The mirrored view has no place beside it");
     }
     // The camera pass starts with the same depth, unless a blended surface or a thin one adds to it. Where nothing draws,
-    // the depth that was there stays.
+    // the depth that was there stays. Glass is no exception: its program leaves no pixel in this step, so it is in no depth.
     const bool keeps = !has.apart && (some ? solids.surfaces.covers(has.covers, packet.opaque, ordinary, packet.panes) : camera.hasDepth());
     auto& to = view.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {!has.apart && camera.hasDepth(), keeps}});
     if (some)

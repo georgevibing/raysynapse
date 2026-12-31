@@ -252,6 +252,46 @@ void appears(const gpu::Config& config, const fs::path& output, bool mirror) {
     draw(mirror ? "stay" : "open", 8, 1);
     gpu::clusters::Second::rest = usual;
 }
+
+// A pane of glass in front of the marker, the floor and the background. The surfaces that a trace starts from are drawn
+// first, and their depth stays for the camera. The glass must not be in it, or nothing behind the pane draws. The marker
+// hides a blended card, which shows nowhere. But the camera draws a depth of its own then, so both pictures are the same.
+void behindGlass(const gpu::Config& config, const fs::path& output, unsigned samples) {
+    auto scene = gpu::test::markerOverFloor();
+    scene.materials.push_back({.name = "pane", .roughness = .05f});
+    scene.materials.back().lobes.transmission = 1;
+    scene.materials.push_back({.name = "card", .base = {0, 1, 0, .5f}, .roughness = .05f, .blend = true});
+    const auto place = [](float x, float y, glm::vec3 at) {
+        return glm::mat4(glm::vec4(x, 0, 0, 0), glm::vec4(0, y, 0, 0), glm::vec4(0, 0, 1, 0), glm::vec4(at, 1));
+    };
+    scene.nodes.push_back({"pane", -1, place(1.2f, .8f, {0, 0, 1})});
+    scene.nodes.push_back({"card", -1, place(.1f, .1f, {-.52f, -.1f, -.4f})});
+    for (unsigned i : {2u, 3u})
+        scene.draws.push_back({i, i, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.clear = {.1f, .3f, .6f, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    const gpu::Effects effects{.indirect = 0, .reflections = 1, .shadows = false};
+    for (const bool card : {false, true}) {
+        scene.nodes[3].visible = card;
+        scene.updateWorld();
+        gpu::Pipeline pipeline(scene, config,
+                               {.shadowResolution = 128,
+                                .sceneSamples = samples,
+                                .photometric = true,
+                                .shadowPages = 1,
+                                .pageSize = 256,
+                                .lobes = true,
+                                .screenReflections = true,
+                                .sunCache = false});
+        pipeline.setSunCascades(1, 5);
+        for (unsigned i = 0; i < 2; ++i)
+            pipeline.draw(view, light, effects);
+        const auto state = pipeline.reflectionState();
+        if (state.technique != Technique::screen || state.draws != (card ? 3u : 2u) || !pipeline.hasLobes() || pipeline.plainLobes())
+            throw std::runtime_error("The glass is not among the surfaces that reflect");
+        pipeline.capture(output / ("reflection-" + std::to_string(samples) + (card ? "-glass-card.png" : "-glass.png")));
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -259,6 +299,7 @@ int main(int argc, char** argv) try {
     for (const auto samples : {1u, 4u}) {
         check(config, argv[2], samples);
         retry(config, argv[2], samples);
+        behindGlass(config, argv[2], samples);
     }
     wetHistory(config, argv[2]);
     appears(config, argv[2], false);

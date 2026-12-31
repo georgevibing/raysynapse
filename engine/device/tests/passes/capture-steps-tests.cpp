@@ -141,11 +141,11 @@ void looks() {
     c.is(ahead, "{depth 0 6 4 cutDepth 7 cutSamples 5 recordBehind 4 7}", "Samples that test the alpha write their depth");
 }
 
-// Glass has no depth of its own, and lobes can lack the program that needs none.
+// Nothing goes ahead of glass, whose program leaves no pixel here. Lobes can lack the program that needs no depth of its own.
 void lobes() {
     Capture c;
     c.packet.opaque = c.packet.receivers = {0, 8, 9};
-    c.is(ahead, "{depth 0 9 recordBehind 0 record 8 recordBehind 9}", "Glass writes its depth where it is recorded");
+    c.is(ahead, "{depth 0 9 recordBehind 0 record 8 recordBehind 9}", "Nothing goes ahead of glass");
     c.absent = {{Look::record, 1}};
     c.is(ahead, "{depth 0 9 recordBehind 0 8 9}", "Lobes without `record` stand behind their depth");
     c.is(parts, "{record 0 depth 9 recordBehind 8 9}", "It goes first for them alone");

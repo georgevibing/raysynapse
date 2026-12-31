@@ -1043,6 +1043,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_virtual_geometry(engine-vulkan-reflections)
     engine_stage_output(engine-vulkan-reflections)
     engine_stage_weather(engine-vulkan-reflections)
+    engine_stage_lobes(engine-vulkan-reflections)
     _engine_compare_pipeline(upscale-effects upscale-effects)
     engine_stage_ambient_occlusion(engine-vulkan-upscale-effects)
     engine_stage_reflections(engine-vulkan-upscale-effects)

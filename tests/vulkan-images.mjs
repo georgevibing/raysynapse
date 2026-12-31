@@ -1493,6 +1493,18 @@ function reflections(load) {
     checkMirror(resize, 1, 0);
     checkMirror(small('resized'), 1, 1);
     checkMirror(small('ready'), 1, 1);
+    // A pane of clear glass over the marker, the floor and the background. The second picture is without the depth of the
+    // capture. A pane reflects 4% of the light and passes the rest, so no channel may fall by more than that below what the
+    // same place shows without a pane, and none may rise. One code is for rounding.
+    const glass = get('glass');
+    compare(glass, get('glass-card'), 0);
+    for (const [name, x, y, open, u, v] of [['marker', 147, 136, off, 147, 136], ['floor', 200, 200, off, 200, 200],
+      ['background', 300, 60, glass, 10, 10]]) {
+      const at = (image, x, y) => [...image.data.subarray(4 * (y * image.width + x)).subarray(0, 3)];
+      const seen = at(glass, x, y), bare = at(open, u, v);
+      if (seen.some((value, i) => value < .96 * bare[i] - 1 || value > bare[i] + 1))
+        throw new Error(`${glass.path} hides the ${name} behind the pane at (${x},${y}), got ${seen}, without a pane ${bare}`);
+    }
   }
   // Wet ground, four samples and a mirror of one sample, all in one trace.
   checkMirror(load('reflection-wet-history-off'), -1, 0);
