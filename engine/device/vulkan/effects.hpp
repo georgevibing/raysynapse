@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../rhi/effects.hpp"
+#include "../transport.hpp"
 #include "graphics.hpp"
 #include <algorithm>
 #include <array>
@@ -380,6 +381,7 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
+        gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
         return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                       Buffer::Placement::local);
     }
