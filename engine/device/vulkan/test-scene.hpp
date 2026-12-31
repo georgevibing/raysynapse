@@ -90,11 +90,16 @@ inline void nextFrame() {
 }
 
 // Calls `draw` for the first frame of a volume. A browser says some time after it whether it has memory for the cells, and
-// the volume takes its first step with that answer. So draw the frame again until then, or a picture depends on when it comes.
+// the volume takes its first step with that answer. The image for its heat haze has an answer of its own. So draw the frame
+// again until nothing waits, or a picture depends on when that is.
 template <class Draw>
 void drawVolumes(const Pipeline& pipeline, Draw&& draw) {
     const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(45);
-    for (draw(); pipeline.volumeState().waiting; draw()) {
+    const auto waits = [&] {
+        const auto state = pipeline.volumeState();
+        return state.waiting || state.hazeWaiting;
+    };
+    for (draw(); waits(); draw()) {
         if (std::chrono::steady_clock::now() >= limit)
             throw std::runtime_error("Nobody said whether there is memory for the volumes");
         std::this_thread::sleep_for(std::chrono::milliseconds(2));

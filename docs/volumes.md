@@ -88,7 +88,7 @@ On Direct3D 12 the distance to the solids takes two half-float channels, four by
 The [volume schedule](../engine/device/passes/volume.hpp) separates simulation from lighting and the final transparent layers. Each active simulation step includes nine pressure sweeps. A change to the distance order of two fires must keep each simulation in its own slot. Run `ctest -R "engine-(volume|smoke)-schedule-tests" --output-on-failure` in a test build for the dispatch checks.
 
 - **On a weaker device** the renderer draws the reduced version: the same gas in an eighth of the cells, at most 65,536, with fewer steps along a ray. It is softer and costs a quarter. Ask for it with `Quality::volumeTechnique`, for example at a low level. It also takes over when graphics memory runs out. With no room for that either nothing draws, and the lamps keep their own intensity. `Pipeline::volumeState()` gives the `technique` and the `reason`.
-- **In a browser a new fire starts a few frames late.** The browser first says whether it has memory. `volumeState().waiting` counts such fires, and their lamps keep your intensity. The first heat haze can follow a little later.
+- **In a browser a new fire starts a few frames late.** The browser first says whether it has memory. `volumeState().waiting` counts such fires, and their lamps keep your intensity. `hazeWaiting` counts those that burn before their heat haze.
 - **Boxes follow the axes of the world.** Turn the sources and the solids inside.
 - **Smoke does not shade the ground.** It shades itself.
 - **Nothing thinner than a cell stops gas.** A cell is 1.25 cm in the default box.

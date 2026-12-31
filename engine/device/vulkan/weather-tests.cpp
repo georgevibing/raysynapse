@@ -278,7 +278,7 @@ void underSky(const gpu::Config& config, const fs::path& output) {
     for (unsigned i = 0; i < 12; ++i) {
         pipeline.setVolumes(list, i ? 1. / 60 : 0);
         pipeline.draw(view, light, effects);
-        if (pipeline.volumeState().waiting)
+        if (const auto state = pipeline.volumeState(); state.waiting || state.hazeWaiting)
             throw std::runtime_error("The smoke waits for memory that it has");
     }
     const auto draw = [&](const char* name, const gpu::Effects& now, std::span<const gpu::Volume> gas) {

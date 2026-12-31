@@ -95,6 +95,7 @@ Headers: `engine/device/volume.hpp`
 - `unsigned volumes = 0` — In the last view, whether they were in sight or not.
 - `unsigned drawn = 0` — In sight.
 - `unsigned waiting = 0` — Not lit yet. A browser takes some frames to say whether it has memory for them.
+- `unsigned hazeWaiting = 0` — Drawn, but without their heat haze yet. A browser says later whether it has memory for that, too.
 - `unsigned slowed = 0` — Far away or out of sight, with fewer steps a second.
 - `unsigned steps = 0` — Taken for the last frame, all volumes together.
 - `glm::uvec3 cells{0}` — Of the largest one.

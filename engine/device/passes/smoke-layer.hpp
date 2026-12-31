@@ -83,7 +83,7 @@ class SmokeLayer {
     // Images for a view of this size. They only grow, and wait for the graphics card then. A browser answers later. Smoke waits
     // for the first ones and heat for its own. Larger ones take part before the answer, as all images of a view do there, or a
     // fire would go out while a window grows.
-    [[nodiscard]] rhi::Fit reserve(Gpu& gpu, detail::VolumeFrame& frame, glm::uvec2 size) {
+    [[nodiscard]] rhi::Fit reserve(Gpu& gpu, detail::VolumeFrame& frame, detail::VolumePlan& plan, glm::uvec2 size) {
         const auto image = [](glm::uvec2 n, rhi::Format format, const char* label, float alpha = 0) {
             return rhi::ImageDesc{.size = {n.x, n.y}, .format = format, .label = label, .drawn = true, .alpha = alpha};
         };
@@ -96,8 +96,7 @@ class SmokeLayer {
             grow(gpu, behind, size, [&](glm::uvec2 n) { return std::array{image(n, rhi::Format::rgba16f, "Scene behind the heat")}; });
         const auto here = answer(layer), there = answer(behind);
         if (there == rhi::Fit::later)
-            for (auto& job : frame.jobs)
-                job.view.up.w = 0;
+            plan.waitForHaze(frame);
         return there == rhi::Fit::no ? there : frame.any() || here == rhi::Fit::no ? here : rhi::Fit::yes;
     }
     // Gives the images back. No submitted work can read them any more.

@@ -135,7 +135,7 @@ class SmokePass {
                 late |= 1u << job.slot;
         }
         if (fit != rhi::Fit::no) {
-            fit = layer.reserve(gpu, frame, size);
+            fit = layer.reserve(gpu, frame, plan, size);
             for (const auto& job : frame.jobs)
                 late |= unsigned(fit == rhi::Fit::later && job.visible) << job.slot;
         }

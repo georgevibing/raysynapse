@@ -137,6 +137,7 @@ struct VolumeState {
     unsigned volumes = 0;    // In the last view, whether they were in sight or not.
     unsigned drawn = 0;      // In sight.
     unsigned waiting = 0;    // Not lit yet. A browser takes some frames to say whether it has memory for them.
+    unsigned hazeWaiting = 0; // Drawn, but without their heat haze yet. A browser says later whether it has memory for that, too.
     unsigned slowed = 0;     // Far away or out of sight, with fewer steps a second.
     unsigned steps = 0;      // Taken for the last frame, all volumes together.
     glm::uvec3 cells{0};     // Of the largest one.
@@ -364,6 +365,7 @@ class VolumePlan {
         for (const auto slot : order) {
             if (late >> slot & 1)
                 ++out.waiting, out.steps -= unsigned(slots[slot].steps.size());
+            out.hazeWaiting += (cool & ~late) >> slot & 1;
             if (const auto n = slots[slot].count; std::uint64_t(n.x) * n.y * n.z > std::uint64_t(out.cells.x) * out.cells.y * out.cells.z)
                 out.cells = n;
         }
@@ -403,7 +405,7 @@ class VolumePlan {
                     slots[k].fresh = true;
                     chosen[i] = k;
                 }
-        taken = slow = seen = late = 0;
+        taken = slow = seen = late = cool = 0;
         if (technique == VolumeTechnique::off) // The device had no room.
             return;
         for (std::size_t i = 0; i < list.size(); ++i) {
@@ -433,7 +435,7 @@ class VolumePlan {
         out.jobs.clear();
         out.layerScale = scene.layerScale;
         out.follows = false;
-        seen = late = 0;
+        seen = late = cool = 0;
         const Rays rays(scene);
         for (const auto slot : order) {
             auto& s = slots[slot];
@@ -466,6 +468,11 @@ class VolumePlan {
         });
         out.follows = std::ranges::any_of(out.jobs, [](const VolumeJob& job) { return job.view.follow.x > 0; });
     }
+    // A browser may still refuse the image that heat bends. What is hot draws without its haze in this frame.
+    void waitForHaze(VolumeFrame& out) {
+        for (auto& job : out.jobs)
+            cool |= unsigned(job.bends()) << job.slot, job.view.up.w = 0;
+    }
     // The passes of a frame reached the graphics card, for the slots that took part. `earlier`: those among them whose solids
     // still have their earlier pattern.
     void recorded(std::uint32_t done = ~0u, std::uint32_t earlier = 0) noexcept {
@@ -482,7 +489,7 @@ class VolumePlan {
     // The device discarded its cells. A view can retry the same list before
     // the next setVolumes, including at the reduced allocation limit.
     void lost() {
-        taken = slow = seen = late = 0;
+        taken = slow = seen = late = cool = 0;
         for (auto index : order) {
             auto& s = slots[index];
             auto v = s.recipe;
@@ -796,7 +803,7 @@ class VolumePlan {
     VolumeTechnique technique = VolumeTechnique::off;
     std::string_view reason = "Set Quality::volumes above zero";
     unsigned most = 0, taken = 0, slow = 0, seen = 0;
-    std::uint32_t late = 0; // See wait().
+    std::uint32_t late = 0, cool = 0; // See wait() and waitForHaze().
     unsigned limit = 0; // Cells of a volume.
     std::vector<Slot> slots;
     std::vector<unsigned> order; // Slots in the order of the caller's list.

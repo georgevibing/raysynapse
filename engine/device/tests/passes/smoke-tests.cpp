@@ -249,6 +249,27 @@ void later() {
     require(state().technique == VolumeTechnique::reduced && state().reason == "no memory", "The state after a refusal");
 }
 
+// Heat has an image of its own. A fire whose heat comes on draws without it until the browser has answered, and is counted.
+void hazeLater() {
+    Fires fires;
+    auto& gpu = fires.gpu;
+    gpu.world->slow = true;
+    fires.add(1, -1).flame.haze = 0, fires.add(2, 1).flame.haze = 0;
+    fires.glass = {0, 2};
+    const auto state = [&] { return fires.plan.state(1, 0); };
+    fires.pass_time(0);
+    require(fires.view() && state().waiting == 2 && !state().hazeWaiting, "Smoke that waits does not wait for heat too");
+    require(fires.view() && fires.count("volume-join") && !fires.count("volume-scene") && !state().waiting && !state().hazeWaiting, "Fires without heat");
+
+    fires.list[1].flame.haze = 1;
+    fires.pass_time();
+    require(fires.view() && fires.count("volume-join") && !fires.count("volume-scene"), "A use of an image that may still be refused");
+    require(state().hazeWaiting == 1 && !state().waiting && state().drawn == 2 && state().steps == 2, "The state of heat that waits");
+    require(fires.view() && fires.count("volume-scene") && !fires.count("volume-advect") && !state().hazeWaiting, "Heat comes with the answer");
+    fires.pass_time();
+    require(fires.view() && fires.count("volume-scene") && !state().hazeWaiting, "Heat stays");
+}
+
 void abandoned() {
     Fires fires;
     const std::array<std::uint8_t, 6> vents{0, 255, 0, 255, 0, 255};
@@ -500,6 +521,7 @@ int main() {
         life();
         refusal();
         later();
+    hazeLater();
         abandoned();
         views();
         for (const unsigned samples : {1u, 4u})
