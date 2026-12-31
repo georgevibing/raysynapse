@@ -12,13 +12,12 @@ const list = (code, name) => {
   return (found.match(/\breads\(|\bpacked\(|\.access = sample,/g) ?? []).length;
 };
 
-// The textures that the scene binds in group 0, at most.
+// The textures that the scene binds in group 0, at most. An atmosphere has one in place of the reflections and the scene behind.
 function ofScene() {
-  const code = read('transport.cpp'), schema = code.match(/BindGroupLayout sceneSchema\([\s\S]*?\n {4}\}/)?.[0] ?? '';
-  const own = [...code.matchAll(/sceneLayout = sceneSchema\(([\s\S]*?)\);\n/g)].map(([, entries]) => count(entries));
-  const more = schema.split('\n').map((line) => (/\blayout\(|\bschema\(/.test(line) ? count(line) : 0)); // A line for each.
-  assert.equal(own.length, 2, 'It finds the layouts of the scene');
-  const scene = Math.max(...own) + Math.max(...more) + 1; // One more without a colour image.
+  const needs = [...read('scene-table.hpp', 'passes').matchAll(/\bRow\{Reads::\w+, "\w+", ([^{]*?),\s*\{[^}]*BindingAccess::sample\b/g)].map(([, given]) => given);
+  const hazy = needs.filter((given) => given.includes('atmosphere')).length, clear = needs.filter((given) => given.includes('air')).length;
+  assert.ok(hazy && clear > hazy, 'It finds both kinds');
+  const scene = needs.length - hazy;
   assert.ok(scene >= 7, `It sees the textures of the scene: ${scene}`);
   return scene;
 }

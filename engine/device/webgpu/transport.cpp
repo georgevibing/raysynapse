@@ -36,6 +36,7 @@
 #include "upscale-part.hpp"
 #include "targets.hpp"
 #include "reflections.hpp"
+#include "scene-table.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include "timing.hpp"
@@ -226,6 +227,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool hasEnvironment = false, reverse = false;
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
+    SceneTable lightTable, sceneTable; // What their first group holds.
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
     // binds an empty buffer. sceneGeneration counts remakes of the stock group.
@@ -237,7 +239,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     };
     std::array<std::array<FieldGroup, 2>, po::viewSlots> fieldGroups; // For both fields of each view.
     wgpu::Buffer noOcclusion;
-    bool occlusionLayout = false; // The scene layout declares the field.
     unsigned sceneGeneration = 0;
     wgpu::Sampler clamp, pageCompare, pageNearest;
     bool lit = false;
@@ -463,46 +464,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return data ? uploadAtlas(data->width, data->height, data->rgba16f) : uploadAtlas(1, 1, {});
     }
 
-    // Only the sky profiles declare the extra binding. Keep the existing
-    // layouts and resource counts for every other shader family.
-    template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
-        return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
-    }
-    // The second reflection input reuses the mirror's velocity attachment.
-    // Use independent placeholders during both captures, including the packed pass.
-    template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
-        if (atmosphere.view)
-            return occlusionLayout ? layout({entries..., sampled(11), storage(13, FRAGMENT)})
-                                   : layout({entries..., sampled(11)});
-        const auto schema = [&](const auto&... extra) {
-            return occlusionLayout
-                       ? layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(14), sampled(19), extra...})
-                       : layout({entries..., storage(12, FRAGMENT), sampled(14), sampled(19), extra...});
-        };
-        return noColourImage.view ? schema(sampled(18)) : schema();
-    }
-    template <class... E>
-    wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const wgpu::Buffer& field,
-                               const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
-                               const wgpu::TextureView& velocity, const E&... entries) const {
-        if (atmosphere.view)
-            return field ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
-                         : group(schema, {entries..., bind(11, atmosphere.view)});
-        const auto& volume = air.buffer().buffer;
-        const auto result = bind(14, reflected ? reflected : noReflection.view);
-        const auto motion = bind(19, velocity ? velocity : noReflection.view);
-        const auto make = [&](const auto&... extra) {
-            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), result, motion, extra...})
-                         : group(schema, {entries..., bind(12, volume), result, motion, extra...});
-        };
-        return noColourImage.view ? make(bind(18, copy ? copy : noColourImage.view)) : make();
-    }
-    template <class... E>
-    wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
-        return atmosphere.view ? group(schema, {entries..., bind(slot, atmosphere.view)})
-                               : group(schema, {entries...});
-    }
-
     Sun makeSun(unsigned resolution) const {
         const wgpu::Extent3D extent{resolution, resolution, 1};
         return {resolution, image(extent, DEPTH, ATTACH, "Sun map depth"), image(extent, HDR, ATTACH, "Sun map"),
@@ -618,7 +579,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         if (quality.atmosphere)
             atmosphere = uploadAtlas(quality.atmosphere);
-        lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
+        lightTable = passes::scene::sunTable(quality), sceneTable = passes::scene::cameraTable(quality, false, !seeing.empty());
+        lightLayout = layout(layoutEntries(lightTable)), sceneLayout = layout(layoutEntries(sceneTable));
         lit = quality.photometric;
         wholeAir = detail::wholeAir(quality.openSky, quality.weather);
         if (quality.photometric && !atmosphere.view)
@@ -658,7 +620,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         contacts.add(shared(), po::viewSlots, samples);
             if (quality.ambientOcclusion || quality.lobes) { // The lobed programs always declare the field.
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No occlusion");
-                occlusionLayout = true;
             }
             if (quality.ambientOcclusion)
                 occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, "", false);
@@ -680,14 +641,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 pageCompare = gpu.CreateSampler(&depthFilter);
                 const wgpu::SamplerDescriptor point{};
                 pageNearest = gpu.CreateSampler(&point);
-                auto gather = sampler(10);
-                gather.sampler.type = wgpu::SamplerBindingType::NonFiltering;
-                sceneLayout = sceneSchema(uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
-                                          sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
-                                          sampled(8, true, true), sampler(9, true), gather);
-            } else {
-                sceneLayout = sceneSchema(uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
-                                          sampled(4), storage(5, FRAGMENT), sampled(6));
             }
             if (!atmosphere.view)
                 air.create(shared());
@@ -719,8 +672,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             if (quality.sky)
                 sky.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, *quality.sky);
-        } else {
-            sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
         }
         bindScene();
         const wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear,
@@ -1045,49 +996,45 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         state = std::move(next);
     }
 
-    // Every group that reads the frame and instance buffers. Made again when an edit
-    // replaces the instance buffer.
-    // A photometric scene group. With ambient occlusion it also reads one field.
+    // The groups that read the frame and instance buffers. An edit that replaces the instance buffer makes them again.
+    // One for lit surfaces, with a field where the table has one.
     wgpu::BindGroup shadingGroup(const Sun& map, const wgpu::Buffer& field,
                                   const wgpu::TextureView& copy = {}, const wgpu::TextureView& reflected = {},
                                   const wgpu::Buffer& constants = {}, const wgpu::TextureView& velocity = {}) const {
-        const auto& cameraFrame = constants ? constants : frame;
-        if (pageTable) {
-            return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
-                              bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData()),
-                              bind(6, skyLit ? openSky->atlas() : environment.view), bind(7, pageTable),
-                              bind(8, pageArray), bind(9, pageCompare),
-                              bind(10, pageNearest));
-        }
-        return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
-                          bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData()),
-                          bind(6, skyLit ? openSky->atlas() : environment.view));
+        return sceneGroup(
+            gpu, sceneLayout, sceneTable,
+            {bindTo<Reads::frame>(constants ? constants : frame), bindTo<Reads::instances>(instances), bindTo<Reads::wrap>(wrap),
+             bindTo<Reads::normalDepth>(map.normals.view), bindTo<Reads::radianceMap>(map.flux.view), bindTo<Reads::lightSet>(localData()),
+             bindTo<Reads::irradianceAtlas>(skyLit ? openSky->atlas() : environment.view), bindTo<Reads::shadowTable>(pageTable),
+             bindTo<Reads::shadowAtlas>(pageArray), bindTo<Reads::shadowCompare>(pageCompare), bindTo<Reads::shadowNearest>(pageNearest),
+             bindTo<Reads::atmosphereAtlas>(atmosphere.view), bindTo<Reads::fogVolume>(air.buffer().buffer), bindTo<Reads::occlusionField>(field),
+             bindTo<Reads::reflectionImage>(reflected ? reflected : noReflection.view), bindTo<Reads::sceneColour>(copy ? copy : noColourImage.view),
+             bindTo<Reads::reflectedMotion>(velocity ? velocity : noReflection.view)});
+    }
+    // For the programs that write depth alone, with the matrix of one page.
+    wgpu::BindGroup depthGroup(const wgpu::Buffer& matrices, std::uint64_t offset = 0, std::uint64_t size = wgpu::kWholeSize) const {
+        auto page = bindTo<Reads::frame>(matrices);
+        page.offset = offset, page.size = size;
+        return sceneGroup(gpu, pageBindings, passes::scene::depthTable, {page, bindTo<Reads::instances>(instances), bindTo<Reads::wrap>(wrap)});
     }
     void bindScene() {
         ++sceneGeneration;
-        light = skyGroup(lightLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap));
-        if (!lit) {
-            sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
-                                              bind(3, sun.normals.view), bind(4, sun.flux.view)});
-        } else {
-            const auto prepare = [&](Sun& map) {
-                map.shading = shadingGroup(map, noOcclusion);
-                if (reflect.ready())
-                    map.surface = shadingGroup(map, noOcclusion, {}, {}, surfaceFrame);
-                if (mirrorFrame)
-                    map.mirror = shadingGroup(map, noOcclusion, {}, {}, mirrorFrame);
-            };
-            prepare(sun);
-            if (spareSun)
-                prepare(*spareSun);
-        }
+        light = sceneGroup(gpu, lightLayout, lightTable,
+                                   {bindTo<Reads::frame>(frame), bindTo<Reads::instances>(instances), bindTo<Reads::wrap>(wrap),
+                                    bindTo<Reads::atmosphereAtlas>(atmosphere.view)});
+        const auto prepare = [&](Sun& map) {
+            map.shading = shadingGroup(map, noOcclusion);
+            if (reflect.ready())
+                map.surface = shadingGroup(map, noOcclusion, {}, {}, surfaceFrame);
+            if (mirrorFrame)
+                map.mirror = shadingGroup(map, noOcclusion, {}, {}, mirrorFrame);
+        };
+        prepare(sun);
+        if (spareSun)
+            prepare(*spareSun);
         pageGroups.clear();
-        for (unsigned i = 0; i < pageLayers.size(); ++i) {
-            auto range = bind(0, pageMatrices);
-            range.offset = sizeof(detail::PageFrame) * i;
-            range.size = sizeof(detail::PageFrame);
-            pageGroups.push_back(group(pageBindings, {range, bind(1, instances), bind(2, wrap)}));
-        }
+        for (unsigned i = 0; i < pageLayers.size(); ++i)
+            pageGroups.push_back(depthGroup(pageMatrices, sizeof(detail::PageFrame) * i, sizeof(detail::PageFrame)));
     }
 
     // Scene materials with the feeds of `items` shown on theirs. Empty without feeds.
@@ -1189,7 +1136,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     void bindPages() {
         if (pageLayout)
             return;
-        pageBindings = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
+        pageBindings = layout(layoutEntries(passes::scene::depthTable));
         pageLayout = pipelineLayout({pageBindings, materialLayout});
     }
     // The programs that draw a shape as a shadow page sees it, into the image of the outlines.
@@ -2944,7 +2891,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     webgpu::WeatherPart::Shared::Mapped roof;
                     if (const auto* const above = airPlan.work.shelter) {
                         const auto draws = [&](const webgpu::EffectContext::Marks& marks, const webgpu::EffectContext::Source& page) {
-                            marks.pass.SetBindGroup(0, group(pageBindings, {bind(0, page.buffer), bind(1, instances), bind(2, wrap)}));
+                            marks.pass.SetBindGroup(0, depthGroup(page.buffer));
                             rounds.leave();
                             const auto from = sources();
                             SceneRecorder to(marks.pass, from);
@@ -3487,7 +3434,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     shared(), recorder, outputSlot, packet.outline, {uniforms.temporal.z, uniforms.eyeTime.w},
                     {.view = feedback}, {.view = output}, finishing.hdr ? 1.f : 0.f,
                     [&](const auto& marks, const webgpu::EffectContext::Source& page) {
-                        marks.pass.SetBindGroup(0, group(pageBindings, {bind(0, page.buffer), bind(1, instances), bind(2, wrap)}));
+                        marks.pass.SetBindGroup(0, depthGroup(page.buffer));
                     },
                     [&](const auto& marks, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.

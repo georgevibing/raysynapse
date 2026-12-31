@@ -75,9 +75,17 @@ const given = {
     sceneColour: /^(emptyReflection\.view|picture\.colour\.view)$/,
     reflectedMotion: /^((p\.)?emptyReflection\.view|blank|carry \? motion\.view : pass\.blank|picture\.distance\.view)$/,
   },
+  webgpu: {
+    frame: /^(constants \? constants : frame|frame|matrices)$/, instances: /^instances$/, wrap: /^wrap$/, normalDepth: /^map\.normals\.view$/,
+    radianceMap: /^map\.flux\.view$/, lightSet: /^localData\(\)$/, irradianceAtlas: /^skyLit \? openSky->atlas\(\) : environment\.view$/,
+    shadowTable: /^pageTable$/, shadowAtlas: /^pageArray$/, shadowCompare: /^pageCompare$/, shadowNearest: /^pageNearest$/,
+    atmosphereAtlas: /^atmosphere\.view$/, fogVolume: /^air\.buffer\(\)\.buffer$/, occlusionField: /^field$/,
+    reflectionImage: /^reflected \? reflected : noReflection\.view$/, sceneColour: /^copy \? copy : noColourImage\.view$/,
+    reflectedMotion: /^velocity \? velocity : noReflection\.view$/,
+  },
 };
 const files = {
-  vulkan: ['transport-passes', 'pages', 'page-marks', 'lobes', 'reflection', 'thin'].map(name => `vulkan/${name}.cpp`),
+  vulkan: ['transport-passes', 'pages', 'page-marks', 'lobes', 'reflection', 'thin'].map(name => `vulkan/${name}.cpp`), webgpu: ['webgpu/transport.cpp'],
 };
 // Every bindTo<Reads::name>(…) with its last argument.
 function bound(text) {

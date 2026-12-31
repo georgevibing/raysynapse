@@ -45,6 +45,16 @@
     ]
   },
   {
+    "name": "Scene table",
+    "native": "How a layout names a resource and how it is bound. Direct3D 12 also has the order of its root arguments.",
+    "owner": ["engine/device/passes/scene-table.hpp"],
+    "tests": ["engine/device/tests/passes/scene-table-tests.cpp"],
+    "review": "Another resource for the programs of the scene, or a number beside the list.",
+    "files": [
+      "webgpu/scene-table.hpp"
+    ]
+  },
+  {
     "name": "Forward display",
     "native": "Swapchains, surfaces and presentation are native. Target identity, view order and statistics are shared.",
     "owner": ["engine/device/passes/forward.hpp", "engine/device/passes/forward-draw.hpp", "engine/device/forward.cpp"],

@@ -702,6 +702,32 @@ class EffectContext {
     }
     void idle() {}
 
+    // What a layout says about a slot. `filter` is that of the program.
+    [[nodiscard]] static wgpu::BindGroupLayoutEntry entry(const gpu::rhi::Slot& slot, wgpu::ShaderStage stage,
+                                                          gpu::rhi::Filter filter = gpu::rhi::Filter::linear) {
+        using namespace wgpu;
+        using enum gpu::rhi::BindingAccess;
+        BindGroupLayoutEntry entry{.binding = slot.number, .visibility = stage};
+        if (slot.access == uniform)
+            entry.buffer = {.type = BufferBindingType::Uniform};
+        else if (slot.access == sample)
+            entry.texture = {.sampleType = slot.texel == gpu::rhi::Texel::exact     ? TextureSampleType::UnfilterableFloat
+                                           : slot.texel == gpu::rhi::Texel::depth   ? TextureSampleType::Depth
+                                           : slot.texel == gpu::rhi::Texel::integer ? TextureSampleType::Uint
+                                                                                    : TextureSampleType::Float,
+                             .viewDimension = dimension(slot.shape),
+                             .multisampled = slot.multisampled};
+        else if (slot.access == store)
+            entry.storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = native(slot.format), .viewDimension = dimension(slot.shape)};
+        else if (slot.access == gpu::rhi::BindingAccess::sampler)
+            entry.sampler = {.type = slot.compare ? SamplerBindingType::Comparison
+                                     : slot.filter.value_or(filter) == gpu::rhi::Filter::nearest ? SamplerBindingType::NonFiltering
+                                                                                                 : SamplerBindingType::Filtering};
+        else
+            entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
+        return entry;
+    }
+
   private:
     // What a function writes goes through 1 MB of memory at a time.
     static void portions(const gpu::rhi::Piece<EffectContext>& piece, auto&& each) {
@@ -743,32 +769,14 @@ class EffectContext {
         made.constantBytes = desc.constantBytes;
         std::vector<BindGroupLayoutEntry> entries;
         for (const auto& slot : desc.slots) {
-            BindGroupLayoutEntry entry{.binding = slot.number, .visibility = stage};
-            if (slot.access == uniform)
-                entry.buffer = {.type = BufferBindingType::Uniform};
-            else if (slot.access == sample)
-                entry.texture = {.sampleType = slot.texel == gpu::rhi::Texel::exact     ? TextureSampleType::UnfilterableFloat
-                                               : slot.texel == gpu::rhi::Texel::depth   ? TextureSampleType::Depth
-                                               : slot.texel == gpu::rhi::Texel::integer ? TextureSampleType::Uint
-                                                                                        : TextureSampleType::Float,
-                                 .viewDimension = dimension(slot.shape),
-                                 .multisampled = slot.multisampled};
-            else if (slot.access == store)
-                entry.storageTexture = {.access = StorageTextureAccess::WriteOnly,
-                                        .format = native(slot.format),
-                                        .viewDimension = dimension(slot.shape)};
-            else if (slot.compare) {
-                entry.sampler = {.type = SamplerBindingType::Comparison};
+            const auto filter = slot.filter.value_or(desc.filter);
+            if (slot.compare) {
                 const SamplerDescriptor depth{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
                                               .compare = CompareFunction::GreaterEqual};
                 made.samplers.push_back(device.CreateSampler(&depth));
-            } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
-                const auto filter = slot.filter.value_or(desc.filter);
-                entry.sampler = {.type = filter == gpu::rhi::Filter::nearest ? SamplerBindingType::NonFiltering : SamplerBindingType::Filtering};
+            } else if (slot.access == gpu::rhi::BindingAccess::sampler)
                 made.samplers.push_back(webgpu::sampler(device, desc.edge, filter, slot.repeats, slot.across));
-            } else
-                entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
-            entries.push_back(entry);
+            entries.push_back(entry(slot, stage, filter));
         }
         const BindGroupLayoutDescriptor shape{.label = desc.label, .entryCount = entries.size(), .entries = entries.data()};
         made.bindings = device.CreateBindGroupLayout(&shape);
