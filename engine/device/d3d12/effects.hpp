@@ -482,25 +482,29 @@ class EffectContext {
         made.program = build(context, drawn);
         return made;
     }
-    [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
-        if (desc.format == rhi::Format::depthStencil) {
-            auto shape = imageDesc(desc.size.width, desc.size.height, DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-            shape.SampleDesc.Count = desc.samples;
-            D3D12_CLEAR_VALUE clear{};
-            clear.Format = MARKS;
-            return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), &clear)};
-        }
-        if (desc.drawn)
-            return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-                                             UINT16(desc.levels)),
-                                   READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label)), desc.levels};
-        auto shape = imageDesc(desc.size.width, desc.size.height, native(desc.format),
-                               desc.stored ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
+    // What an image or a buffer will be, for an adapter that asks for its size before it makes it.
+    [[nodiscard]] static D3D12_RESOURCE_DESC described(const rhi::ImageDesc& desc) {
+        const bool marks = desc.format == rhi::Format::depthStencil;
+        auto shape = imageDesc(desc.size.width, desc.size.height, marks ? DXGI_FORMAT_R24G8_TYPELESS : native(desc.format),
+                               marks         ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+                               : desc.drawn  ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                               : desc.stored ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                             : D3D12_RESOURCE_FLAG_NONE,
                                UINT16(desc.levels), UINT16(desc.depth));
+        shape.SampleDesc.Count = desc.samples;
         if (desc.shape == rhi::Shape::volume)
             shape.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label)), desc.levels,
-                desc.shape == rhi::Shape::volume ? 1 : desc.depth};
+        return shape;
+    }
+    [[nodiscard]] static D3D12_RESOURCE_DESC described(const rhi::BufferDesc& desc) {
+        return bufferDesc(desc.bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    }
+    [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = MARKS;
+        return {context.create(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
+                               desc.format == rhi::Format::depthStencil ? &clear : nullptr),
+                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth};
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
         return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, native(desc.format), texels, desc.label)};
