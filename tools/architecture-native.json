@@ -557,11 +557,6 @@
   "engine/device/webgpu/brief.hpp": {
     "engine_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
   },
-  "engine/device/webgpu/compute.hpp": {
-    "ComputePrograms::add": "CreateComputePipeline CreateComputePipelineAsync CreateRenderPipeline CreateRenderPipelineAsync",
-    "ComputePrograms::group": "CreateBindGroup",
-    "ComputePrograms::kind": "CreateBindGroupLayout CreatePipelineLayout"
-  },
   "engine/device/webgpu/cull.cpp": {
     "CullPass::enable": "GetLimits"
   },

@@ -3,7 +3,6 @@
 // linker takes them only for a player that names them: engine_stage_open_sky and engine_stage_weather do. So a game without
 // a sky does not download their code. See open-sky.cpp and weather.cpp.
 
-#include "compute.hpp"
 #include "effects.hpp"
 #include "../open-sky-bolt.hpp"
 #include "../passes/falling.hpp"

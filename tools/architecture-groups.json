@@ -19,8 +19,7 @@
     "review": "A new way to compile, cache or replace a program while the game runs.",
     "files": [
       "d3d12/pipeline.cpp", "d3d12/cache-proof.cpp",
-      "vulkan/graphics.cpp", "vulkan/graphics.hpp", "vulkan/pipeline-cache.cpp", "vulkan/pipeline-cache.hpp",
-      "webgpu/compute.hpp"
+      "vulkan/graphics.cpp", "vulkan/graphics.hpp", "vulkan/pipeline-cache.cpp", "vulkan/pipeline-cache.hpp"
     ]
   },
   {
