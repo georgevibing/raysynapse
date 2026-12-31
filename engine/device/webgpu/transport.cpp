@@ -2339,39 +2339,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 drawn[scene.materials[scene.draws[id].material].doubleSided] = true;
             return drawn;
         };
-        const auto* const cutouts = sides(inspect ? Look::cutLayers : Look::cutSamples);
-        const auto* const joint = effects.jointFiltering ? sides(Look::joint) : nullptr;
-        // The programs of a cut-out that writes its depth first, and is shaded after that.
-        const auto* const holes = cutouts ? nullptr : sides(Look::cutDepth);
-        const bool canDepth = mr::separateDepth(look(Look::depth) != nullptr, inspect, effects.jointFiltering);
-        // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
-        bool depthFirst = canDepth && (tiled || mixed.prepass || recovery.active() ||
-                                       (measured && detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width,
-                                                                      packet.temporal.height, 2)));
         // Only the surfaces in front have points. All others look for probes themselves.
         const auto frontParts = atPoints.probes ? parts & ~detail::PART_PROBES : parts;
-        // Whether the depth of these host surfaces can go first. False while the browser compiles it. Those with
-        // lobes have the depth program of their shader.
-        const auto hostDepth = [&](std::span<const unsigned> run, int shader) {
-            const auto* const depth = sides(Look::depth, route.host(shader));
-            return depth && available(*depth, sidesOf(run));
-        };
         // A program without `parts` that this frame does not use. Null while the browser compiles it.
         const auto brief = [&](webgpu::LookPrograms& of, unsigned held, std::span<const unsigned> ids) {
             return packet.upscalePrepared
                 ? of.brief->ready(held, sidesOf(ids), soon, [this](const Prepared& p) { return versionReady(p, repeatable); })
                 : of.brief->ready(held, sidesOf(ids), soon);
-        };
-        // The program that shades them after that. Null while the browser compiles it. The surfaces
-        // then draw with their whole program, with the same picture.
-        const auto hostFirst = [&](std::span<const unsigned> run, int shader) -> const Sides* {
-            auto* const after = look(Look::behind, shader);
-            if (!depthFirst || !after)
-                return nullptr;
-            const bool depth = hostDepth(run, shader); // Starts both compilers at once.
-            const auto* const shade = brief(*after, frontParts, run);
-            return depth ? shade : nullptr;
         };
         const detail::Holes cutOut(packet.instances, uniforms);
         const auto meshBinding = [&] {
@@ -2379,27 +2354,19 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return mr::Binding{cameraInputs(), {buffer(vertices), buffer(indices), buffer(instances)}};
         };
         const mr::Surfaces materialPass(cameraWork, meshBinding().mesh, scene, routes, route, seeing);
-        // A host surface only writes depth once both programs are ready,
-        // unless a depth-only consumer requested every available host.
-        const auto depthDraws = [&](auto& cmds, std::span<const unsigned> list, bool everyHost,
-                                    std::vector<std::uint8_t>* marks = nullptr) {
-            const mr::DepthPrograms<Sides> stock{sides(Look::depth), holes};
-            materialPass.depth(meshBinding(), list, cutOut, marks, [&](auto part, mr::Program program) {
-                if (program.host < 0)
-                    return stock;
-                const auto* const depth = sides(Look::depth, program.host);
-                const bool ready = depth && (everyHost ? hostDepth(part, program.shader) : hostFirst(part, program.shader) != nullptr);
-                return mr::DepthPrograms<Sides>{ready ? depth : nullptr};
-            }, [&](auto ids, const auto& sides, mr::Program) { draw(cmds, ids, sides); });
-        };
+        passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, look(Look::cutSamples) != nullptr};
+        // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
+        using passes::scene::Ahead;
+        const bool depths = look(Look::depth) != nullptr;
+        const passes::scene::Early early{depths && (tiled || recovery.active()) ? Ahead::all : Ahead::none, depths && measured ? 2.f : 0, true};
         const auto& reflection = images.reflect;
         const bool mirrored = reflections && packet.mirror.index != UINT32_MAX, joined = mirrored && reflection->frontRow;
         wgpu::BindGroup shading = shown && !reflections ? cachedGroup(fieldGroups[outputSlot][readIndex], {}, {}) : sun.shading;
         wgpu::BindGroup bindings; // Instead of `shading`, for what draws in front of the solid scene.
         // The program of a whole surface. Asked for only where it draws, so that nothing compiles in vain.
-        const auto solid = [&](std::span<const unsigned> ids, int shader = -1, bool shorter = true) -> const Sides& {
+        const auto solid = [&](std::span<const unsigned> ids, int shader = -1) -> const Sides& {
             auto& of = *look(inspect ? Look::layers : Look::whole, shader);
-            const auto* const version = of.brief && shorter ? brief(of, parts, ids) : nullptr;
+            const auto* const version = of.brief ? brief(of, parts, ids) : nullptr;
             return version ? *version : of.whole;
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
@@ -2422,8 +2389,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (const auto* const other = sides(Look::coverage))
                 draw(cmds, some, *other, transparentStats);
         };
-        // The program that reads light points may still compile. The whole one draws meanwhile and looks for probes at every pixel.
-        const auto standsIn = [&](bool whole) { lastPoints.probes &= !whole; };
         const auto drawOcclusion = [&] {
             const auto lens = occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
                                                         occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0);
@@ -2463,8 +2428,34 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 }
                                 return made;
                             },
-                            [&](Look wanted, const mr::Program& program, std::span<const unsigned>) -> Chosen {
-                                return {sides(wanted, program.shader), beside(program.shader)};
+                            [&](Look wanted, const mr::Program& program, std::span<const unsigned> run) -> Chosen {
+                                auto* const of = look(wanted, program.shader);
+                                if (!of)
+                                    return {};
+                                const auto with = beside(program.shader, program.lobed);
+                                switch (wanted) {
+                                case Look::depth:
+                                case Look::cutDepth: // Those of a host shader wait for the first frame that wants them.
+                                    return {program.host < 0 || available(of->whole, sidesOf(run)) ? &of->whole : nullptr};
+                                case Look::whole: {
+                                    // While the depth of a run and what shades behind it are on their way, a shorter version of this
+                                    // one would compile in vain.
+                                    const bool soonBehind = program.shader >= 0 && solids.ahead == Ahead::all && look(Look::behind, program.shader) &&
+                                                            std::ranges::none_of(run, cutOut);
+                                    const auto* const shorter = of->brief && !soonBehind ? brief(*of, parts, run) : nullptr;
+                                    return {shorter ? shorter : &of->whole, with};
+                                }
+                                case Look::behind:
+                                case Look::skin: {
+                                    // The program that reads light points may still compile. A longer one draws meanwhile and looks for
+                                    // probes at every pixel. Host shaders and lobes have it as Look::whole.
+                                    const bool stock = wanted == Look::skin || program.shader < 0;
+                                    const auto* const front = wanted == Look::behind || points ? brief(*of, frontParts, run) : nullptr;
+                                    lastPoints.probes &= front != nullptr;
+                                    return {front ? front : stock ? &of->whole : nullptr, with};
+                                }
+                                default: return {&of->whole, with};
+                                }
                             });
         static_assert(passes::scene::SceneView<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
@@ -2484,11 +2475,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         static_assert(passes::scene::DrawsPages<decltype(pageView)> && passes::scene::KnowsHoles<decltype(pageView)>);
         constexpr rhi::Keep stays{.before = true};
         // The programs are those of the camera pass, so this one has the colour targets too. It keeps none of them.
-        const auto firstDepth = [&](bool before, bool everyHost) {
-            sceneView.open({.label = "Depth", .place = rhi::Place::depth, .colour = {.after = false}, .depth = {.before = before}});
-            depthDraws(sceneView.pass(), opaqueDraws, everyHost);
-            sceneView.close();
-        };
+        const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaqueDraws}, before); };
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -2601,7 +2588,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 break;
             }
             case fo::visibility:
-                rounds.recover([&] { firstDepth(false, true); }, [&] {
+                rounds.recover([&] { firstDepth(false); }, [&] {
                     webgpu::EffectContext::Recorder recorder(encoder);
                     farthest.record(*effectContext, recorder, outputSlot, camera.samples, {{.view = images.depth.view}});
                 }, [&] {
@@ -2612,11 +2599,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
                 }, [&](bool missing) {
                     if (missing)
-                        firstDepth(true, true);
+                        firstDepth(true);
                     cameraWork.stored(cameraInputs(), mx::Producer::visibility);
                 });
                 break;
             case fo::surfaces: {
+                const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
+                const auto depthDraws = [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* marks = nullptr) {
+                    const auto from = sources();
+                    SceneRecorder to(cmds, from);
+                    passes::scene::depth(sceneView, to, solids, ids, Ahead::all, true, marks);
+                };
                 const auto capture = [&](auto& cmds, std::span<const unsigned> ids, mr::Capture how) {
                     const bool behind = how == mr::Capture::behind, lean = behind || how == mr::Capture::lean;
                     const auto wanted = detail::surfaceParts(parts);
@@ -2626,10 +2619,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                             if (lean)
                                 return draw(cmds, run, (behind ? *look(Look::behind) : whole).brief->pick(wanted, sidesOf(run)));
                             return drawSolid(run, cutOut, whole.whole, sides(Look::cutSamples),
-                                             [&](auto part, const Sides& states) { draw(cmds, part, states); }, joint);
+                                             [&](auto part, const Sides& states) { draw(cmds, part, states); }, effects.jointFiltering ? sides(Look::joint) : nullptr);
                         }
                         if (lean && !behind && !whole.brief) // Lobes. Their short program shades after a depth alone.
-                            depthDraws(cmds, run, true);
+                            depthDraws(cmds, run);
                         const auto* const shorter = lean ? (behind || !whole.brief ? *look(Look::behind, shader) : whole).brief->ready(wanted, sidesOf(run)) : nullptr;
                         draw(cmds, run, shorter ? *shorter : whole.whole, nullptr, beside(shader, route.lobed(shader)));
                     });
@@ -2650,15 +2643,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         cmds.SetBindGroup(0, sun.surface); // Below the mirrored view.
                         cmds.SetViewport(0, float(reflection->frontRow), float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                     },
-                    [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthDraws(cmds, ids, true, ahead); }, capture,
+                    [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthDraws(cmds, ids, ahead); }, capture,
                     [&](auto& cmds) {
                         if (pictured)
                             drawSky(cmds, true);
                     });
-                if (made != mx::Producer::none) {
+                if (made != mx::Producer::none)
                     cameraWork.stored(cameraInputs(), made);
-                    depthFirst |= cameraWork.hasDepth();
-                }
                 break;
             }
             case fo::reflections: {
@@ -2682,12 +2673,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 break;
             }
             case fo::depth:
-                // Occlusion and contact shadows need the depth of every surface, also of one that cannot shade after
-                // it yet.
-                if (cameraWork.needsDepth()) {
-                    firstDepth(false, atPoints.occlusion || mixed.contacts.count);
-                    cameraWork.stored(cameraInputs(), mx::Producer::fill);
-                }
+                passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaqueDraws}, early, {packet.temporal.width, packet.temporal.height});
                 break;
             case fo::contacts:
                 cameraWork.shade(contactBinding(), [&](const auto& work) {
@@ -2712,59 +2698,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 split = needColour || blurs || smoke.any() || cloudy || (fsr && !packet.transparent.empty());
                 lastPoints = atPoints;
                 lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
-                const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(), split);
-                sceneView.open({.label = split ? "Opaque" : "Opaque and transparent", .place = rhi::Place::camera,
-                                .depth = {opaqueDepth.load == graph::Load::load, opaqueDepth.store == graph::Store::store}});
+                lastPoints.probes &= solids.ahead == Ahead::all && !inspect;
+                const auto work = cameraWork.opaque(cameraInputs(), contactBinding(), split);
+                auto& to = passes::scene::camera(sceneView, split ? "Opaque" : "Opaque and transparent", work, solids, opaqueDraws);
                 const auto& cmds = sceneView.pass();
-                if (depthFirst && opaqueDepth.load == graph::Load::clear)
-                    depthDraws(cmds, opaqueDraws, false);
-                const auto opaqueRun = [&](auto run, mr::Program program) {
-                    const auto shader = program.shader;
-                    if (shader >= 0) {
-                        const auto& whole = *sides(Look::whole, shader);
-                        auto* const behind = look(Look::behind, shader);
-                        const bool lobed = program.lobed, own = program.host >= 0;
-                        if (lobed && !inspect) {
-                            const auto emit = [&](std::span<const unsigned> ids, bool glass) {
-                                const auto* const after = !depthFirst || glass ? nullptr
-                                    : own ? hostFirst(ids, shader) : brief(*behind, frontParts, ids);
-                                standsIn(!after && !glass && behind);
-                                drawSolid(ids, cutOut, after ? *after : whole, after && holes && !own ? after : &whole,
-                                          [&](auto some, const Sides& states) { draw(cmds, some, states, opaqueStats, {.lobes = true}); });
-                            };
-                            detail::splitGlass(run, scene, emit);
-                            return;
-                        }
-                        // Where the pair above draws or is on its way, a version of this one would compile in vain.
-                        const bool once = !depthFirst || !behind || std::ranges::any_of(run, cutOut);
-                        const auto& chosen = solid(run, shader, once);
-                        const auto* const after = hostFirst(run, shader);
-                        standsIn(!after && behind);
-                        if (lobed && split)
-                            draw(cmds, run, chosen, opaqueStats, {.lobes = true});
-                        else if (after) {
-                            const auto from = sources();
-                            SceneRecorder both(cmds, from);
-                            drawSolid(
-                                run, cutOut, chosen, nullptr,
-                                [&](auto ids, const Sides& states) { draw(both, ids, states, opaqueStats, painted(shader)); },
-                                nullptr, after);
-                        } else
-                            draw(cmds, run, chosen, opaqueStats, beside(shader, lobed));
-                        return;
-                    }
-                    auto* const behind = depthFirst ? look(Look::behind) : nullptr;
-                    const auto* front = behind ? brief(*behind, frontParts, run) : nullptr;
-                    if (lastPoints.probes)
-                        standsIn(!front);
-                    if (behind && !front)
-                        front = &behind->whole;
-                    drawSolid(
-                        run, cutOut, front && holes ? *front : solid(run), cutouts,
-                        [&](auto ids, const Sides& states) { draw(cmds, ids, states, opaqueStats); }, joint, front);
-                };
                 mr::solids(thin, thinOverlay, fogged, misty,
-                    [&] { materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun); },
+                    [&] { passes::scene::solid(sceneView, to, solids, opaqueDraws, {late, needColour, blurs}, opaqueStats); },
                     [&](bool marked) { drawThin(cmds, marked); },
                     [&] {
                         if (pictured)
@@ -2780,13 +2719,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             case fo::skin: {
                 scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
-                sceneView.open({.label = "Scattering surfaces", .place = rhi::Place::skin, .colour = stays, .depth = stays});
                 // With light points every one of these has written its depth first.
-                auto& skins = *look(Look::skin, lobeProgram);
-                const auto* const front = points ? skins.brief->ready(frontParts, sidesOf(late.skin)) : nullptr;
-                standsIn(!front);
-                draw(sceneView.pass(), late.skin, front ? *front : skins.whole, opaqueStats, {.lobes = true});
-                sceneView.close();
+                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats);
                 late.skin.clear();
                 webgpu::EffectContext::Recorder recorder(encoder);
                 scatter.record(shared(), recorder, outputSlot, packet.scatter, uniforms.vp, {packet.temporal.width, packet.temporal.height},

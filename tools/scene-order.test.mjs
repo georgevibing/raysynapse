@@ -10,7 +10,7 @@ const read = name => readFileSync(new URL(`../engine/device/${name}`, import.met
 // the upscaler read that picture, and clouds lie over all of it.
 const steps = {
   'd3d12/transport.cpp': ['passes::scene::skin(', 'maskPlan->begin(', 'openSky.over('],
-  'webgpu/transport.cpp': ['draw(sceneView.pass(), late.skin,', 'maskPlan->begin(', 'openSky->over('],
+  'webgpu/transport.cpp': ['passes::scene::skin(', 'maskPlan->begin(', 'openSky->over('],
   'vulkan/transport-passes.cpp': ['draw(p.late.skin,', 'maskPlan.begin(', 'opened->over('],
 };
 
