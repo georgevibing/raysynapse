@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // A red marker stands over a black metallic floor. Its reflected image
 // at y = -1 m comes from the previous resolved view, including in motion.
+#include "cluster-panel.hpp"
 #include "reflection-scene.hpp"
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace {
 namespace gpu = engine::gpu;
@@ -181,6 +183,68 @@ void wetHistory(const gpu::Config& config, const fs::path& output) {
     effects.groundWater.wetness = 0;
     draw("dry", Technique::screen, Level::low);
 }
+
+// A mirror in the floor, drawn from clusters, behind a low wall. The eye rises over the wall between two frames. The first
+// one that shows the mirror has to show the marker in it.
+void appears(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::markerOverFloor();
+    const glm::vec3 middle{-.52f, -.55f, .35f};
+    constexpr float half = .3f;
+    scene.nodes[0].local = glm::mat4(glm::vec4(half, 0, 0, 0), glm::vec4(0, 0, -half, 0), glm::vec4(0, half, 0, 0), glm::vec4(middle, 1));
+    scene.materials.push_back({.name = "wall", .base = {0, 0, 1, 1}, .roughness = 1, .unlit = true});
+    glm::mat4 wall(1);
+    wall[0][0] = .3f;
+    wall[1][1] = .28f;
+    wall[3] = {-.2f, -.22f, 2, 1};
+    scene.nodes.push_back({"wall", -1, wall});
+    scene.draws.push_back({2, 2, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+    scene.clusters.meshes = {gpu::test::clusterPanel(false)};
+    scene.clusters.draws = {0, engine::render::clusters::NONE, engine::render::clusters::NONE};
+    scene.updateWorld();
+    // So few hidden clusters are looked for in some frames only. Here every frame does.
+    const auto usual = std::exchange(gpu::clusters::Second::rest, 1u);
+    const gpu::ReflectionPlane floor{.center = middle, .halfExtent = {half, half}};
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .shadowPages = 1,
+                            .pageSize = 256,
+                            .virtualGeometry = 8,
+                            .occlusionCulling = false,
+                            .screenReflections = true,
+                            .sunCache = false,
+                            .reflectionPlanes = {&floor, 1}});
+    pipeline.setSunCascades(1, 5);
+    auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = 1, .shadows = false};
+    effects.screenReflections.quality = gpu::ReflectionQuality::high;
+    struct Tile : engine::render::ScenePolicy {
+        void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
+            style.clusters = id ? engine::render::clusters::NONE : 0u;
+            style.clusterError = 1;
+        }
+    };
+    const auto draw = [&](const char* name, unsigned frames, unsigned shown) {
+        for (unsigned i = 0; i < 600 && (i < frames || gpu::test::clustersComing(pipeline)); ++i) {
+            gpu::test::nextFrame();
+            pipeline.draw(view, light, effects, Tile{});
+        }
+        const auto state = pipeline.reflectionState();
+        const auto g = pipeline.virtualGeometry();
+        std::printf("Mirror of clusters %s: %s, %u draws, %u clusters\n", name, gpu::reflectionName(state.technique), g.draws, g.clusters);
+        if (state.technique != Technique::planar || g.technique != gpu::GeometryTechnique::clusters || g.draws != 1 ||
+            (frames > 1 && g.clusters != shown))
+            throw std::runtime_error(std::string("Unexpected mirror of clusters ") + name + " " + g.reason + g.error);
+        pipeline.capture(output / ("reflection-clusters-" + std::string(name) + ".png"));
+    };
+    draw("behind", 8, 0);
+    view.camera.eye = {0, 1, 3};
+    view.camera.forward = glm::normalize(middle - view.camera.eye);
+    draw("appear", 1, 1);
+    draw("stay", 8, 1);
+    gpu::clusters::Second::rest = usual;
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -190,6 +254,7 @@ int main(int argc, char** argv) try {
         retry(config, argv[2], samples);
     }
     wetHistory(config, argv[2]);
+    appears(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Screen reflections: %s\n", e.what());
