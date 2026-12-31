@@ -131,7 +131,7 @@ test('both transports run cloud masks after opaque+sky and before snapshot/over/
   for (const text of [nativeTransport, webTransport])
     assert.match(text, /maskPlan\.begin\(reflectionHistoryValid, opened && pictured,/);
   assert.match(nativeTransport, /if \(upPart->clouds\(list, flightIndex, packet\.view\.reset\)\) resumeCamera\(\);/);
-  assert.match(nativeTransport, /const auto resumeCamera = \[&\] \{\s*rebind\(\);/);
+  assert.match(nativeTransport, /const auto resumeCamera = \[&\] \{\s*bindScene\(\);/);
 
   const wPrep = webTransport.indexOf('upPart->prepareClouds(openSky->cloudInputs())');
   const wClouds = webTransport.indexOf('upPart->clouds(encoder, packet.view.reset)');
