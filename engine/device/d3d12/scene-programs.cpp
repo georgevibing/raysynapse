@@ -2,6 +2,7 @@
 #include "../transport.hpp"
 #include "geometry.hpp"
 #include <stdexcept>
+#include <unordered_map>
 
 namespace engine::gpu::d3d12 {
 namespace pr = passes::programs;
@@ -172,53 +173,6 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
                 }
             }
     programs = table;
-    name(quality);
-}
-
-void ScenePrograms::name(const Quality& quality) {
-    const auto some = [&](Look look, pr::Surface s = {}, pr::Version v = {}) -> std::optional<Sides> {
-        const auto* const set = programs->find(look, s, v);
-        if (!set)
-            return {};
-        for (size_t side = 0; side < 2; ++side) {
-            places.emplace(set->list[side].Get(), std::pair(set, side));
-            if (set->clusters[side])
-                clustered.emplace(set->list[side].Get(), set->clusters[side]);
-        }
-        return set->list;
-    };
-    const auto one = [&](Look look, pr::Surface s = {}, pr::Version v = {}) { return some(look, s, v).value_or(Sides{}); };
-    const auto recorded = [&](pr::Surface s) -> std::optional<Camera> {
-        if (const auto whole = some(Look::record, s))
-            return Camera{*whole, one(Look::recordBehind, s)};
-        return {};
-    };
-    constexpr pr::Version brief{.bare = true}, points{.points = true, .bare = true}, plain{.plain = true};
-    light = one(Look::sun), opaque = one(Look::whole), blended = one(Look::blended), caster = one(Look::page);
-    masked = some(Look::cutSamples), integrated = some(Look::joint), alternate = some(Look::coverage), layers = some(Look::layers);
-    maskedLayers = some(Look::cutLayers), thin = some(Look::thin), emitters = some(Look::emitter);
-    scattering = some(Look::skin, {-1, pr::Lobes::separate});
-    cutDepth = some(Look::cutDepth), solidDepth = some(Look::depth);
-    if (const auto shaded = some(Look::behind))
-        paged = Camera{opaque, *shaded};
-    if (const auto whole = some(Look::whole, {}, brief))
-        bare = Camera{*whole, one(Look::behind, {}, brief)};
-    solidCaster = some(Look::solidPage), frontPoints = some(Look::behind, {}, points);
-    records = recorded({});
-    const auto add = [&](pr::Surface s) {
-        auto& host = hosts.emplace_back();
-        host.light = one(Look::sun, s), host.opaque = one(Look::whole, s), host.blended = one(Look::blended, s), host.caster = one(Look::page, s);
-        host.layers = some(Look::layers, s), host.cutDepth = some(Look::cutDepth, s), host.solidDepth = some(Look::depth, s);
-        host.shaded = one(Look::behind, s);
-        host.records = recorded(s);
-        if (const auto without = some(Look::whole, s, plain))
-            host.plain = Host::Plain{*without, one(Look::blended, s, plain), one(Look::behind, s, plain)};
-    };
-    const int count = int(quality.shaders.size());
-    for (int i = 0; i < count; ++i)
-        add({i});
-    if (quality.lobes)
-        for (int i = -1; i < count; ++i)
-            add({i, pr::Lobes::separate});
+    routes = quality.shaders.size() * (quality.lobes ? 2 : 1) + (quality.lobes ? 1 : 0);
 }
 } // namespace engine::gpu::d3d12

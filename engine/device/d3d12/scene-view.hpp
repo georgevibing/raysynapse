@@ -6,6 +6,7 @@
 #include "draws.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
+#include "scene-programs.hpp"
 #include "timing.hpp"
 #include <optional>
 
@@ -35,7 +36,7 @@ template<class Places, class Looks, class Surfaces>
 class SceneView {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = const std::array<Pipeline, 2>; // One-sided and two-sided.
+    using Programs = ScenePrograms::Chosen;
     struct Frame {
         List& list;
         const DrawSources& sources;
@@ -67,7 +68,9 @@ class SceneView {
         turn(true);
         pass.reset();
     }
-    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) { return looks(look, shader, run); }
+    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) {
+        return (chosen = looks(look, shader, run)).set ? &chosen : nullptr;
+    }
     void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         surfaces(programs, material, gathered, bound);
     }
@@ -102,6 +105,7 @@ class SceneView {
     const Looks looks;
     const Surfaces surfaces;
     ScenePlace place;
+    Programs chosen;
     std::optional<rhi::Opening> now;
     std::optional<TimedPass> pass;
     std::optional<Recorder> recorder;
