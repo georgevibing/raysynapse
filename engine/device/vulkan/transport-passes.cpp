@@ -2075,16 +2075,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         beginDepth(cmd, load ? p.depthLoadPass : p.depthPass, camera.prepass, viewport, p.reversed, load);
         // Thin draws and per-sample cutouts write depth in the full camera pass.
         // They still cast shadows. A fragment without a matching ray depth uses maps.
-        const auto select = [&](auto ids, mr::Program, auto emit) {
-            const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
-            emit(ids, &p.depth.value(), holes);
-        };
+        const mr::DepthPrograms<State::Sides> alone{&p.depth.value(), p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr};
         Recorder to(p.context, cmd, drawSources);
         // Skin shades in a pass of its own, but its surface belongs to this
         // depth. Shadow masks, light points and occlusion all read it.
         for (const std::span<const unsigned> surfaces : {opaque, std::span<const unsigned>(p.late.skin)})
-            materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, select,
-                               [&](auto ids, const auto& pair) { drawWith(to, ids, p.sceneLayout, pair, nullptr); });
+            materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, [&](auto, mr::Program) { return alone; },
+                               [&](auto ids, const auto& pair, mr::Program) { drawWith(to, ids, p.sceneLayout, pair, nullptr); });
         vkCmdEndRenderPass(cmd);
     };
     rounds.recover([&] {

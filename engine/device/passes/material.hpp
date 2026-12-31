@@ -21,6 +21,13 @@ struct Program {
     bool lobed;
 };
 
+// The programs of one material that write its depth alone. Null where the pass that shades it has to write the depth.
+template<class Sides>
+struct DepthPrograms {
+    const Sides* whole = nullptr;
+    const Sides* cut = nullptr; // For a draw that tests its coverage.
+};
+
 // Whether depth can go ahead of colour. `program` says that the API has the programs for it.
 [[nodiscard]] constexpr bool separateDepth(bool program, bool inspect, bool jointFiltering) {
     return program && !inspect && !jointFiltering;
@@ -70,10 +77,10 @@ class Surfaces {
              std::size_t splitPrograms, detail::LobeRoute route, std::span<const std::uint8_t> behind)
         : camera(attempt), mesh(buffers), scene(source), programs(splitPrograms), lobes(route), seeing(behind) {}
 
-    // Select can split a run into texture layers or decline an unavailable
-    // host depth program. Receiver discovery uses the same decisions as drawing.
-    template<class Select, class Draw>
-    void depth(Binding live, Draws ids, const auto& masked, std::vector<std::uint8_t>* ahead, Select&& select, Draw&& draw) const {
+    // The depth of the draws that have a program for it, or only their marks in `ahead`. `programs(ids, program)` returns
+    // the DepthPrograms of a run, and `draw(ids, sides, program)` draws a part of it. Marks and draws follow one decision.
+    template<class Programs, class Draw>
+    void depth(Binding live, Draws ids, const auto& masked, std::vector<std::uint8_t>* ahead, Programs&& programsOf, Draw&& draw) const {
         if (ahead && ahead->size() != scene.draws.size())
             throw std::invalid_argument("Invalid depth receiver table");
         const auto mark = [&](Draws part) {
@@ -82,14 +89,14 @@ class Surfaces {
         };
         runs(live, ids, false, [&](Draws run, Program program) {
             const auto selectRange = [&](Draws part) {
-                select(part, program, [&](Draws range, const auto* solid, auto cut) {
-                    detail::splitCoverage(range, masked, solid, std::optional<decltype(solid)>(cut),
-                        [&](Draws batch, auto pipeline) {
-                            if (pipeline && ahead)
-                                mark(batch);
-                            else if (pipeline)
-                                draw(batch, *pipeline);
-                        });
+                const auto [whole, cut] = programsOf(part, program);
+                if (!whole && !cut)
+                    return;
+                detail::splitCoverage(part, masked, whole, std::optional(cut), [&](Draws batch, auto sides) {
+                    if (sides && ahead)
+                        mark(batch);
+                    else if (sides)
+                        draw(batch, *sides, program);
                 });
             };
             if (!program.lobed)

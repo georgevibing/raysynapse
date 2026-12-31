@@ -3181,18 +3181,14 @@ struct Pipeline::Impl final : MapScene {
         // unless a depth-only consumer requested every available host.
         const auto depthDraws = [&](auto& cmds, std::span<const unsigned> list, bool everyHost,
                                     std::vector<std::uint8_t>* marks = nullptr) {
-            const auto select = [&](auto part, mr::Program program, auto emit) {
-                if (program.host >= 0) {
-                    const auto& host = camera.surfaces[size_t(program.host)];
-                    if (host.depth && (everyHost ? hostDepth(part, program.shader) : hostFirst(part, program.shader) != nullptr))
-                        emit(part, &*host.depth, nullptr);
-                } else {
-                    const auto* cut = camera.holes && !cutouts ? &*camera.holes : nullptr;
-                    emit(part, &*camera.depth, cut);
-                }
-            };
-            materialPass.depth(meshBinding(), list, cutOut, marks, select,
-                               [&](auto ids, const auto& pipeline) { draw(cmds, ids, pipeline); });
+            const mr::DepthPrograms<Sides> stock{camera.depth ? &*camera.depth : nullptr, camera.holes && !cutouts ? &*camera.holes : nullptr};
+            materialPass.depth(meshBinding(), list, cutOut, marks, [&](auto part, mr::Program program) {
+                if (program.host < 0)
+                    return stock;
+                const auto& depth = camera.surfaces[size_t(program.host)].depth;
+                const bool ready = depth && (everyHost ? hostDepth(part, program.shader) : hostFirst(part, program.shader) != nullptr);
+                return mr::DepthPrograms<Sides>{ready ? &*depth : nullptr};
+            }, [&](auto ids, const auto& sides, mr::Program) { draw(cmds, ids, sides); });
         };
         auto& reflection = images.reflect;
         wgpu::BindGroup shading = sun.shading;

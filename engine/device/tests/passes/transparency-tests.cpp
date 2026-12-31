@@ -218,11 +218,10 @@ void materialPasses() {
     std::vector<unsigned> draws;
     const auto masked = [](unsigned id) { return id == 5; };
     const unsigned solid = 10, cut = 20;
-    const auto choose = [&](auto part, mr::Program program, auto emit) {
-        if (program.host < 0)
-            emit(part, &solid, &cut);
+    const auto choose = [&](auto, mr::Program program) {
+        return program.host < 0 ? mr::DepthPrograms<unsigned>{&solid, &cut} : mr::DepthPrograms<unsigned>{};
     };
-    const auto depth = [&](auto batch, unsigned choice) {
+    const auto depth = [&](auto batch, unsigned choice, mr::Program) {
         for (auto id : batch)
             draws.push_back(choice + id);
     };
@@ -253,6 +252,19 @@ void materialPasses() {
             "Receiver discovery drew geometry or lost glass");
     pass.depth(live, ids, masked, nullptr, choose, depth);
     require(draws == std::vector<unsigned>{10, 25}, "Host refusal, cutoff or transmissive depth changed");
+    // One kind of program alone leaves the other draws to the pass that shades them, and says so.
+    for (const auto& [some, drawn, marked] : {std::tuple{mr::DepthPrograms<unsigned>{&solid, nullptr}, 10u, 0u},
+                                              std::tuple{mr::DepthPrograms<unsigned>{nullptr, &cut}, 25u, 5u}}) {
+        static constexpr unsigned pair[]{0, 5};
+        const auto only = [&](auto, mr::Program) { return some; };
+        draws.clear();
+        marks.assign(marks.size(), 0);
+        pass.depth(live, pair, masked, &marks, only, depth);
+        require(draws.empty() && marks[marked] && !marks[5 - marked], "A mark promises depth that no program writes");
+        pass.depth(live, pair, masked, nullptr, only, depth);
+        require(draws == std::vector<unsigned>{drawn}, "A draw used the depth program of another kind");
+    }
+    draws = {10, 25};
     static constexpr unsigned clear[]{0, 5};
     require(pass.covers(true, clear, clear, {}).store && !pass.covers(true, ids, ids, {}).store &&
                 !pass.covers(true, clear, {}, {}).store && !pass.covers(true, clear, clear, clear).store,
