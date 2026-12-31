@@ -1793,11 +1793,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (p.studio)
         p.studio->begin(cmd);
 #endif
-    if (opened) {
-        p.timing.pass("Sky light");
-        steps(fo::sky);
-        opened->encode(cmd);
-    }
+    // What the host changed, before the first step.
+    if (geometry.pictures)
+        geometry.pictures->upload(p.context, cmd, flight);
+    if (geometry.terrain)
+        geometry.terrain->upload(cmd);
+    if (overlay)
+        overlay->upload(cmd);
     if (custom) {
         p.timing.pass("Field and resolve inputs");
         extension->encode(cmd);
@@ -1805,6 +1807,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (!camera.last.color()) {
         p.timing.pass("Clear history");
         clearSampled(cmd, camera.history[1 - camera.write], 0);
+    }
+    if (opened) {
+        p.timing.pass("Sky light");
+        steps(fo::sky);
+        opened->encode(cmd);
     }
     const bool advance = p.volumes && p.volumes->advancing();
     passes::volume::Pending gasWork; // An abandoned list drops it.
@@ -1892,12 +1899,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.studio->mark(cmd, StudioTimer::built);
 #endif
     }
-    if (geometry.pictures)
-        geometry.pictures->upload(p.context, cmd, flight);
-    if (geometry.terrain)
-        geometry.terrain->upload(cmd);
-    if (overlay)
-        overlay->upload(cmd);
     const bool early = mixed.prepass;
     const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
     const bool reuseOpaqueDepth = mr::separateDepth(
