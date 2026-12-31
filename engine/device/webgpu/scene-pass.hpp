@@ -273,7 +273,7 @@ wgpu::RenderPassColorAttachment attachment(const wgpu::TextureView& view, bool l
 
 struct DrawSources; // draws.hpp
 class SceneRecorder;
-template<class Places, class Looks> class SceneView; // scene-view.hpp
+template<class Places, class Looks, class Lends> class SceneView; // scene-view.hpp
 class TerrainLayerSet;
 // What the programs of one run of draws read beside the maps of a material. At most one of these.
 struct Beside {
@@ -479,7 +479,7 @@ class ScenePass {
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               gpu::FrameStats::Pass* stats = nullptr, const Beside& beside = {},
               std::span<const render::Draw> ranges = {}, const wgpu::Buffer* split = nullptr) const;
-    template<class Places, class Looks> friend class SceneView;
+    template<class Places, class Looks, class Lends> friend class SceneView;
     // What the graphics card collected, borrowed until the next view.
     [[nodiscard]] gpu::passes::GatheredDraws gathering() const;
     // One recorder can take several lists that follow each other in a pass. It binds nothing twice.

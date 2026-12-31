@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/material.hpp"
-#include "draw-lists.hpp"
 #include "../../passes/scatter.hpp"
 #include "../../passes/scene-copy.hpp"
 #include "../../transport.hpp"
@@ -138,16 +137,12 @@ void materialPasses() {
     mx::Sequence queue;
     mx::Recording first(queue, view, {});
     mr::Surfaces pass(first, live.mesh, data.scene, 4, data.route, data.seeing);
-    std::vector<std::uint8_t> marks(7);
     std::vector<unsigned> draws;
-    const auto masked = [](unsigned id) { return id == 5; };
-    const unsigned solid = 10, cut = 20;
-    const auto choose = [&](auto, mr::Program program) {
-        return program.host < 0 ? mr::DepthPrograms<unsigned>{&solid, &cut} : mr::DepthPrograms<unsigned>{};
-    };
-    const auto depth = [&](auto batch, unsigned choice, mr::Program) {
-        for (auto id : batch)
-            draws.push_back(choice + id);
+    const auto parts = [&](const mr::Surfaces& of, const mr::Binding& with, std::span<const unsigned> list) {
+        of.parts(with, list, [&](auto batch, const mr::Program&, bool glass) {
+            for (auto id : batch)
+                draws.push_back(id + (glass ? 100 : 0));
+        });
     };
     const auto shade = [&](auto batch, mr::Program) { draws.insert(draws.end(), batch.begin(), batch.end()); };
     tx::Lists late;
@@ -158,37 +153,21 @@ void materialPasses() {
     auto bad = live;
     bad.images.depth = 19;
     reject("Geometry uses stale camera attachments", [&] {
-        pass.depth(bad, ids, masked, nullptr, choose, depth);
+        parts(pass, bad, ids);
     });
     bad = live;
     bad.mesh.indices = 17;
     reject("Missing, overlapping or stale material streams", [&] {
-        pass.depth(bad, ids, masked, nullptr, choose, depth);
+        parts(pass, bad, ids);
     });
     auto overlapping = live;
     overlapping.mesh.instances = overlapping.mesh.vertices;
     reject("Missing, overlapping or stale material streams", [&] {
-        mr::Surfaces(first, overlapping.mesh, data.scene, 4, data.route, data.seeing)
-            .depth(overlapping, ids, masked, nullptr, choose, depth);
+        parts(mr::Surfaces(first, overlapping.mesh, data.scene, 4, data.route, data.seeing), overlapping, ids);
     });
-    pass.depth(live, ids, masked, &marks, choose, depth);
-    require(draws.empty() && marks == std::vector<std::uint8_t>{1, 0, 1, 1, 0, 1, 0},
-            "Receiver discovery drew geometry or lost glass");
-    pass.depth(live, ids, masked, nullptr, choose, depth);
-    require(draws == std::vector<unsigned>{10, 25}, "Host refusal, cutoff or transmissive depth changed");
-    // One kind of program alone leaves the other draws to the pass that shades them, and says so.
-    for (const auto& [some, drawn, marked] : {std::tuple{mr::DepthPrograms<unsigned>{&solid, nullptr}, 10u, 0u},
-                                              std::tuple{mr::DepthPrograms<unsigned>{nullptr, &cut}, 25u, 5u}}) {
-        static constexpr unsigned pair[]{0, 5};
-        const auto only = [&](auto, mr::Program) { return some; };
-        draws.clear();
-        marks.assign(marks.size(), 0);
-        pass.depth(live, pair, masked, &marks, only, depth);
-        require(draws.empty() && marks[marked] && !marks[5 - marked], "A mark promises depth that no program writes");
-        pass.depth(live, pair, masked, nullptr, only, depth);
-        require(draws == std::vector<unsigned>{drawn}, "A draw used the depth program of another kind");
-    }
-    draws = {10, 25};
+    parts(pass, live, ids);
+    require(draws == std::vector<unsigned>{0, 103, 1, 4, 5, 6, 102}, "Glass must stay apart, because it has no depth that goes ahead");
+    draws.clear();
     static constexpr unsigned clear[]{0, 5};
     require(pass.covers(true, clear, clear, {}) && !pass.covers(true, ids, ids, {}) &&
                 !pass.covers(true, clear, {}, {}) && !pass.covers(true, clear, clear, clear) && !pass.covers(false, clear, clear, {}),
@@ -202,17 +181,17 @@ void materialPasses() {
     reject<std::logic_error>("Stale or out-of-order camera recording", [&] { (void)first.output(live.images, 99); });
     mx::Recording second(queue, view, {});
     reject<std::logic_error>("Stale or out-of-order camera recording", [&] {
-        pass.depth(live, ids, masked, nullptr, choose, depth);
+        parts(pass, live, ids);
     });
     mr::Surfaces retry(second, live.mesh, data.scene, 4, data.route, data.seeing);
     late.begin();
     draws.clear();
     (void)second.opaque(live.images, {}, true);
     // A tile renderer can write depth in the same pass as the color.
-    retry.depth(live, ids, masked, nullptr, choose, depth);
+    parts(retry, live, clear);
     reject("Missing, overlapping or stale material streams", [&] { retry.opaque(bad, ids, late, true, true, shade); });
     retry.opaque(live, ids, late, true, true, shade);
-    require(draws == std::vector<unsigned>{10, 25, 0, 4, 6} && late.glass == std::vector<unsigned>{3, 2} &&
+    require(draws == std::vector<unsigned>{0, 5, 0, 4, 6} && late.glass == std::vector<unsigned>{3, 2} &&
                 late.readers == std::vector<unsigned>{1} && late.skin == std::vector<unsigned>{5},
             "Repeated camera changed shader order or held a surface twice");
     reject<std::logic_error>("Opaque materials already recorded", [&] {
@@ -286,101 +265,6 @@ void blending() {
     const auto all = drawn(4, true);
     require(all.find("e12 ") != std::string::npos && all.find("5") < all.find("3") && all.find("3") < all.find("e12") && all.find("e12") < all.find(":4"),
             "Programs changed the order of blended surfaces");
-}
-
-// The capture for reflections, with the draws of `Scene`: 0 and 5 are solid, 1 sees what is behind it, 3 is glass.
-void captures() {
-    Scene data;
-    struct Packet {
-        struct { unsigned index = UINT32_MAX; } mirror;
-        struct { unsigned width = 257, height = 129; } temporal;
-        std::vector<unsigned> mirrorDraws{6}, opaque, receivers, panes;
-        bool captureFront() const { return !receivers.empty() || !panes.empty(); }
-    } packet;
-    const mr::Binding live{{1, 2, 3, {4, 5}}, {11, 12, 13}};
-    const mx::Camera pointless = camera(), pointed({.slot = 1, .samples = 1, .raster = {257, 129}, .output = {257, 129}, .points = true},
-                                                   {1, 2, 3, {4, 5}}, nullptr, 0);
-    mx::Sequence queue;
-    engine::gpu::test::DrawLists lists;
-    const auto picked = lists.picked();
-    detail::ReceiverDraws parts;
-    std::string order;
-    bool kept = false;
-    // `ahead` has a depth program. `seen` says that the view has drawn a first depth.
-    const auto run = [&](const mr::CaptureOptions& has, std::vector<unsigned> ahead, bool seen = false, bool small = true) {
-        mx::Recording work(queue, has.points ? pointed : pointless, {});
-        if (seen)
-            work.stored(live.images, mx::Producer::visibility);
-        const mr::Surfaces pass(work, live.mesh, data.scene, 4, data.route, data.seeing);
-        lists.test(hidden::BOTH, 1);
-        engine::gpu::passes::visibility::Rounds rounds(lists.now, &picked, lists.plan, lists.scene.draws.size(), {true, true});
-        rounds.camera();
-        order.clear();
-        const auto name = [&](mr::Draws ids) {
-            for (const auto id : ids)
-                order += char('0' + id);
-            order += lists.now.any() ? " " : "~ "; // Without the lists of the camera.
-        };
-        std::vector<engine::render::Draw> triangles(7, {.indexCount = small ? 3u : 300000u});
-        const auto made = pass.capture(packet, packet.opaque, triangles, parts, rounds, has,
-            [&](mr::Target target, const auto& emit, const auto& keeps) {
-                kept = keeps();
-                order += target == mr::Target::mirror ? "[" : "{";
-                emit(order);
-                order += target == mr::Target::mirror ? "]" : "}";
-            },
-            [&](auto&, mr::Target target) { order += target == mr::Target::mirror ? "m:" : "f:"; },
-            [&](auto&, mr::Draws ids, std::vector<std::uint8_t>* marks) {
-                if (!marks)
-                    return order += 'd', name(ids);
-                for (const auto id : ahead)
-                    marks->at(id) = 1;
-            },
-            [&](auto&, mr::Draws ids, mr::Capture how) { order += "mwlb"[unsigned(how)], name(ids); }, [&](auto&) { order += 's'; });
-        if (made != mx::Producer::none)
-            work.stored(live.images, made);
-        return made;
-    };
-    const auto is = [&](std::string_view wanted, const char* message) {
-        if (order != wanted)
-            throw std::runtime_error(std::string(message) + ": " + order);
-    };
-    using enum mx::Producer;
-    packet.opaque = {0, 1, 3, 5};
-    require(run({}, {}) == none && !kept, "An empty capture promises depth");
-    is("{}", "An empty capture draws");
-    require(run({}, {}, true) == none && kept, "An empty capture drops the first depth of its view");
-
-    // Without programs for depth alone everything draws whole.
-    packet.receivers = {1, 5};
-    require(run({}, {0, 5}) == partial, "Whole draws promise depth");
-    is("{f:w0135 w }", "Without split programs");
-    // 0 reflects nothing and 5 stands behind its own depth, which comes before any colour.
-    require(run({.split = true, .covers = true}, {0, 5}) == partial, "A surface that looks behind itself fits the camera");
-    is("{f:d0 d5 w13 b5 w }", "Depth before the colour");
-    run({.split = true}, {0, 5}, false, false);
-    is("{f:d0 w13 l5 w }", "Depth once where triangles are small");
-    run({.split = true, .always = true}, {0, 5}, false, false);
-    is("{f:d0 d5 w13 b5 w }", "Depth first on a tiled renderer");
-    run({.split = true}, {0, 5}, true, false);
-    is("{f:w13 b5 w }", "The first depth is there");
-
-    // What the camera can go on with.
-    packet.opaque = {0, 5}, packet.receivers = {5};
-    require(run({.split = true, .covers = true}, {0, 5}) == reflection && kept, "The camera repeats a whole depth");
-    require(run({.split = true}, {0, 5}) == partial && !kept, "A view that cannot start from depth keeps it");
-    require(run({.points = true, .split = true, .covers = true}, {0}) == partial && kept, "A light point stands on a whole draw");
-    require(run({.points = true, .split = true, .covers = true}, {0, 5}) == reflection, "Light points repeat a depth of their own");
-    packet.panes = {3};
-    require(run({.split = true, .covers = true}, {0, 5}) == partial && !kept, "The camera starts behind a pane");
-    is("{f:d0 d5 w b5 w3 }", "Panes come last");
-
-    // The mirror has a list of its own and its sky, in a pass of its own or beside the surfaces.
-    packet.mirror.index = 0, packet.panes = {};
-    require(run({.split = true, .covers = true}, {0, 5}) == reflection, "The mirror took the depth of the camera");
-    is("[m:m6~ s]{f:d0 d5 w b5 w }", "A mirror first");
-    require(run({.split = true, .covers = true, .joined = true}, {0, 5}, true) == none, "Another depth went to the camera");
-    is("[m:m6~ sf:d0 d5 w b5 w ]", "One pass with a depth of its own");
 }
 
 // The layers view reports the soft edge on every API, because its picture has no light to blur.
@@ -826,7 +710,6 @@ int main() try {
     materialPasses();
     solids();
     blending();
-    captures();
     sceneCopy();
     layersView();
     capture();

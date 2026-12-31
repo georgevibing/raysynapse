@@ -68,7 +68,7 @@ class RecordedScene {
         require(recorder.has_value(), "A surface without an open place");
         require(!surface.program.id && !surface.table.id, "A surface that is not empty");
         const auto& material = split.scene.materials.at(number);
-        const int shader = split.lobes.program(material);
+        const int own = split.lobes.program(material), shader = programs.look <= rhi::Look::cutDepth ? split.lobes.host(own) : own;
         require(!split.apart || programs.shader == shader, "The program of another shader");
         surface = {{program(programs.look, shader, material.doubleSided), shader + 2, gathered}, {int(number) + 1, shader + 2}};
     }
@@ -76,6 +76,10 @@ class RecordedScene {
     void done() const { require(!recorder, "A place stays open"); }
 
   protected:
+    Recorder& current() {
+        require(recorder.has_value(), "Nothing is open");
+        return *recorder;
+    }
     static void require(bool ok, const char* message) {
         if (!ok)
             throw std::logic_error(message);

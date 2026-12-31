@@ -119,34 +119,23 @@ void splitGlass(std::span<const unsigned> ids, const render::Scene& scene, Emit&
         emit(ids.subspan(first, i - first), clear);
     }
 }
-// Choose from the resolved instances each frame. Preserve sorted draw IDs and
-// split before the backend can batch consecutive draws by material alone.
-template <class States, class Emit>
-void splitCoverage(std::span<const unsigned> ids, const auto& masked,
-                   const States& ordinary, const std::optional<States>& cutouts, Emit&& emit,
-                   const std::type_identity_t<States>* integrated = nullptr,
-                   const std::type_identity_t<States>* uncut = nullptr) {
+// Splits a list, in its order, into the draws that test their coverage, which get `cut`, and the others. It asks the
+// instances of this frame, and before consecutive draws of one material go into one call.
+template <class Of, class Emit>
+void splitCoverage(std::span<const unsigned> ids, const auto& masked, const Of& solid, const std::type_identity_t<Of>& cut, Emit&& emit) {
     if (ids.empty())
         return;
-    if (!cutouts && !integrated && !uncut) {
-        emit(ids, ordinary);
-        return;
-    }
-    // Alpha testing always retains its own pipeline, including legacy pixel-frequency masks.
-    // uncut holds the states for draws without a cutoff, where the backend has its own for them.
-    const auto& solid = integrated ? *integrated : uncut ? *uncut : ordinary;
-    const auto& coverage = cutouts ? *cutouts : ordinary;
     size_t first = 0;
     bool active = masked(ids.front());
     for (size_t i = 1; i < ids.size(); ++i) {
         const bool next = masked(ids[i]);
         if (next != active) {
-            emit(ids.subspan(first, i - first), active ? coverage : solid);
+            emit(ids.subspan(first, i - first), active ? cut : solid);
             first = i;
             active = next;
         }
     }
-    emit(ids.subspan(first), active ? coverage : solid);
+    emit(ids.subspan(first), active ? cut : solid);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

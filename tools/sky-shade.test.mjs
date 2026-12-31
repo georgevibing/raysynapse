@@ -182,7 +182,10 @@ test('directional contact reuse needs a filled receiver, valid histories and no 
   const host = read('d3d12/transport.cpp');
   assert.match(host, /queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0/);
   assert.match(host, /frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\)/);
-  assert.ok(host.indexOf('lightPoints.record(') < host.indexOf('mx::Reader::ambient, drawOcclusion'));
+  // The step of the points comes first, and no step hands the changed lens to another one.
+  assert.match(read('passes/frame-order.hpp'), /Rule\{points, ambient, every, /);
+  const reuse = host.slice(host.indexOf('case fo::nextAmbient: {'), host.indexOf('passes::scene::ambientOcclusion(sceneView, cameraWork, occlusion, lens,'));
+  assert.match(reuse, /auto lens = occlusion\.pending\(\)\.lens\([^]+lens\.control\.x = -1\.f;/);
   const query = read('shaders/ambient-occlusion.slang');
   assert.match(query, /occlusion.control.x<0. && lightSet\[base\+3u\]==0u/);
   assert.match(query, /field=fromPoint\(pointStart\(\)\+pointStride\*index,n\)/);
@@ -198,8 +201,8 @@ test('light-point reuse requires a nearby backing surface and the stock D3D12 bl
   assert.match(host, /bool fitView = passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\);/);
   assert.match(host, /allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;/);
   // The word belongs to this draw alone. Every other one brings its own, and they are zero unless it says so.
-  assert.match(host, /d3d12::DrawWords words;\s+#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS/);
-  assert.match(host, /if \(allowFit\)\s+words\.cutDone = 4;\s+#endif\s+draw\(run, inspect \? solid : states.blended, transparentStats, words\);/);
+  assert.match(host, /if \(program\.shader >= 0\)\s+return draw\(run, set, transparentStats\);\s+d3d12::DrawWords words;\s+#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS/);
+  assert.match(host, /if \(allowFit\)\s+words\.cutDone = 4;\s+#endif\s+draw\(run, set, transparentStats, words\);/);
   assert.equal(host.match(/cutDone = 4/g).length, 1);
   assert.match(host, /const auto draw = \[&\]\([^)]*d3d12::DrawWords words = \{\}\)/);
   assert.match(read('shaders/transport-lighting.slang'), /command.cutDone==4u && a.surface.w<0. && a.detail.w==0. && lightSet\[base\+3u\]==0u/);
@@ -306,8 +309,8 @@ test('The optional front shader needs live points, uncoated stock draws and no l
   assert.match(read('compile.cmake'), /name STREQUAL "grid-physical-occlusion-center-pages-ps"\)\s+engine_shader\(front [^)]*-DBARE_CAMERA=1 -DRAYSYNAPSE_GRID_FRONT=1\)/);
   const host = read('d3d12/transport.cpp');
   assert.match(read('scene-programs.cpp'), /Version only\{\.points = true, \.bare = true\};\s+if \(of\.traits\.points == Points::file && !q\.upscale && q\.sceneSamples == 1 && staged\(names\.pixel\(Look::behind, stock, only\)\)\)/);
-  assert.match(host, /if \(front && states.frontPoints && states.bare && stock == &\*states.bare &&\s+!reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(ids,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);/);
-  assert.match(host, /draw\(ids, \*states.frontPoints, opaqueStats, \{\.points = 1\}\);\s+return;\s+\}\s+#endif\s+draw\(ids, statesForPart, opaqueStats, \{\.points = front\}\);/);
+  assert.match(host, /const auto\* const points = states\.programs->find\(Look::behind, \{\}, \{\.points = true, \.bare = true\}\);\s+if \(front && behind && program\.shader < 0 && points && sunOnly && !reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(run,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);\s+\}\)\)\s+return \{points, \{\.points = 1\}\};\s+#endif/);
+  assert.match(host, /const bool behind = look == Look::behind \|\| look == Look::recordBehind, front = pointsDrawn && \(behind \|\| look == Look::skin\);/);
 });
 
 test('Scheduled points fetch visibility first and retain blocked support', () => {
@@ -329,12 +332,10 @@ test('Depth-only pages use the same transform and keep the original coverage pat
   assert.match(host, /solidPageInputs = quality.shadowPages && !quality.materialMaps && !quality.skinning && !quality.computeBend &&\s+std::ranges::none_of\(scene.textures,[^;]*rgba16f; \}\) &&\s+std::ranges::all_of\(scene.vertices,[^;]*vertex.color.a >= 0;/);
   assert.match(host, /if \(!change.vertices.empty\(\) \|\| !change.textures.empty\(\)\)\s+solidPageInputs = false;/);
   // A run in which each object is known to be whole or cut names its holes. The step uses the program without coverage for no other run.
-  assert.match(host, /if \(program\.shader < 0 && states\.solidCaster && solidPageInputs && !standing\.any\(\) &&\s+std::ranges::all_of\(run,[^;]*packet\.instances\[id\]\.base\.a >= 0; \}\)\)\s+return &casterHoles;\s+#endif\s+return nullptr;/);
+  assert.match(host, /if \(program\.shader < 0 && states\.has\(Look::solidPage\) && solidPageInputs && !standing\.any\(\) &&\s+std::ranges::all_of\(run,[^;]*packet\.instances\[id\]\.base\.a >= 0; \}\)\)\s+return &casterHoles;\s+#endif\s+return nullptr;/);
   assert.match(host, /const detail::Holes casterHoles\(packet\.instances\);/);
-  assert.match(host, /if \(look == rhi::Look::solidPage\)\s+return &\*states\.solidCaster;/);
   assert.equal(host.split('casterHoles;').length, 2);
-  assert.equal(host.split('*states.solidCaster').length, 2);
   const step = read('passes/page-steps.hpp');
-  assert.match(step, /if \(const auto\* const holes = view\.holes\(shader, run\)\) \{\s+static constexpr auto solid = rhi::Look::solidPage;\s+return detail::splitCoverage\(run, \*holes, rhi::Look::page, \{\}, [^;]*;\s+\}, nullptr, &solid\);\s+\}\s+draw\(view, to, rhi::Look::page, shader, run, list\);/);
-  assert.equal(step.split('= rhi::Look::solidPage').length, 2);
+  assert.match(step, /if \(const auto\* const holes = view\.holes\(shader, run\)\)\s+return detail::splitCoverage\(run, \*holes, rhi::Look::solidPage, rhi::Look::page, [^;]*;\s+\}\);\s+draw\(view, to, rhi::Look::page, shader, run, list\);/);
+  assert.equal(step.split(', rhi::Look::solidPage').length, 2);
 });

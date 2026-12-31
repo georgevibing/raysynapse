@@ -2277,12 +2277,11 @@ void opaqueRuns() {
     instances[1].surface.w = .2f;
     instances[3].surface.w = 1.f;
     instances[2].surface.w = .5f;
-    const std::optional<unsigned> masked{1u};
-    const auto check = [&](std::optional<unsigned> enabled, std::array<unsigned, 5> expected, size_t runCount,
-                           const unsigned* joint = nullptr, const unsigned* uncut = nullptr) {
+    const gpu::detail::Holes masked(instances);
+    const auto check = [&](std::array<unsigned, 5> expected, size_t runCount) {
         size_t cursor = 0, runs = 0;
-        gpu::detail::drawOpaque(
-            ids, instances, 0u, enabled,
+        gpu::detail::splitCoverage(
+            ids, masked, 0u, 1u,
             [&](auto run, unsigned state) {
                 require(!run.empty() && run.data() == ids.data() + cursor &&
                             run.size() <= ids.size() - cursor,
@@ -2290,32 +2289,20 @@ void opaqueRuns() {
                 for (size_t i = 0; i < run.size(); ++i)
                     require(expected[cursor++] == state, "Wrong scene pipeline for resolved cutoff");
                 ++runs;
-            },
-            joint, uncut);
+            });
         require(cursor == ids.size() && runs == runCount, "Unexpected opaque run count");
     };
-    check(std::nullopt, {0, 0, 0, 0, 0}, 1);
-    check(masked, {0, 1, 1, 0, 1}, 4);
-    constexpr unsigned joint = 2;
-    check(masked, {2, 1, 1, 2, 1}, 4, &joint);
-    check(std::nullopt, {2, 0, 0, 2, 0}, 4, &joint);
-    // States for draws without a cutoff never draw one with it. Joint filtering goes first.
-    constexpr unsigned whole = 3;
-    check(masked, {3, 1, 1, 3, 1}, 4, nullptr, &whole);
-    check(std::nullopt, {3, 0, 0, 3, 0}, 4, nullptr, &whole);
-    check(masked, {2, 1, 1, 2, 1}, 4, &joint, &whole);
+    check({0, 1, 1, 0, 1}, 4);
     // A live policy edit can remove and add masks without changing topology.
     instances[1].surface.w = 0;
     instances[0].surface.w = .01f;
-    check(masked, {0, 0, 1, 1, 1}, 2);
-    check(masked, {2, 2, 1, 1, 1}, 2, &joint);
-    check(std::nullopt, {2, 2, 0, 0, 0}, 2, &joint);
+    check({0, 0, 1, 1, 1}, 2);
     for (auto& instance : instances)
         instance.surface.w = .5f;
-    check(masked, {1, 1, 1, 1, 1}, 1);
+    check({1, 1, 1, 1, 1}, 1);
     for (auto id : ids)
         instances[id].surface.w = 0;
-    check(masked, {0, 0, 0, 0, 0}, 1);
+    check({0, 0, 0, 0, 0}, 1);
     // A material run split at two mask boundaries emits three real calls.
     std::array<render::Draw, 3> mesh{};
     for (auto& draw : mesh)
@@ -2331,7 +2318,7 @@ void opaqueRuns() {
                                     copies += n;
                                 });
     };
-    gpu::detail::drawOpaque(adjacent, instances, 0u, masked, [&](auto run, unsigned) { emit(run, &pass); });
+    gpu::detail::splitCoverage(adjacent, masked, 0u, 1u, [&](auto run, unsigned) { emit(run, &pass); });
     require(pass.calls == 3 && pass.binds == 3 && pass.instances == 3 && pass.triangles == 6 &&
                 pass.calls == calls && pass.binds == bindings && pass.instances == copies,
             "Mask state changes separate camera batches");
@@ -2346,8 +2333,8 @@ void opaqueRuns() {
     pass.triangles = gpu::FrameStats::limit;
     emit(adjacent, &pass);
     require(pass.saturated && pass.triangles == gpu::FrameStats::limit, "Refuse overflowing camera counts");
-    gpu::detail::drawOpaque({}, instances, 0u, masked,
-                            [](auto, unsigned) { require(false, "An empty pass must issue no draws"); });
+    gpu::detail::splitCoverage({}, masked, 0u, 1u,
+                               [](auto, unsigned) { require(false, "An empty pass must issue no draws"); });
 }
 
 void options() {

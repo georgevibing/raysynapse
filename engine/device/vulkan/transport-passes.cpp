@@ -44,8 +44,10 @@
 #include "../passes/upscale.hpp"
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
+#include "../passes/depth-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/capture-steps.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 
@@ -1628,8 +1630,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 bound.table.scene = camera.copy->set(glass(m), behind(m));
         });
     };
-    constexpr auto joint = Look::joint;
-    const auto cutSamples = p.programs.has(Look::cutSamples) ? std::optional(Look::cutSamples) : std::nullopt;
     // A list with a recorder of its own, for a pass that has no other.
     const auto draw = [&](std::span<const unsigned> ids, Look look, FrameStats::Pass* counts, std::span<const render::Draw> split = {}) {
         Recorder to(p.context, cmd, drawSources);
@@ -1645,13 +1645,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             EffectContext::Scene behind{cmd};
             p.sky.draw(behind, p.reversed);
         }
-    };
-    const auto drawOcclusion = [&] {
-        auto& effect = *p.effectContext;
-        EffectContext::Recorder recorder(cmd);
-        p.occlusion.record(effect, recorder, view, {.depth = {effect.source(camera.scene.depth)}, .motion = {effect.source(camera.scene.b)},
-                                                    .light = {effect.source(*lights)},
-                                                    .clouds = effect.source(media.shadow ? *media.shadow : p.noOcclusion)}, lens);
     };
     const auto drawThin = [&](bool marked) {
         p.thin.draw(cmd, geometry, marked, [&](auto ids, auto splitRanges) {
@@ -1674,10 +1667,24 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool apart = p.apartPass && (fogged || airPlan.work.misty || (!inspect && !packet.transparent.empty()));
     bool masked = false;     // The masks of an upscaler have begun.
     bool depthStays = false; // Something reads the camera depth after the solid surfaces.
-    // The steps of passes/scene-steps.hpp draw through this.
+    using Loan = passes::scene::Image;
+    const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
+        const auto& effect = *p.effectContext;
+        switch (image) {
+        case Loan::depth: return {effect.source(camera.scene.depth)};
+        case Loan::colour: return {effect.source(camera.scene.a)};
+        case Loan::motion: return {effect.source(camera.scene.b)};
+        case Loan::light: return {effect.source(*lights), written};
+        case Loan::history: break;
+        }
+        // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
+        return {effect.source(previous ? upscale->feedback() : camera.history[1 - camera.write])};
+    };
+    const auto cameraConstants = p.shared().source(p.constants[flight]);
+    // The steps of passes/*-steps.hpp record through this.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
-                        {ranges, geometry.runs, test ? plan : nullptr},
+                        {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr},
                         [&](const rhi::Opening& opening) -> ScenePlace {
                             using At = rhi::Place;
                             if (opening.place == At::sun)
@@ -1701,34 +1708,26 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                     made.set = shadeThin->scene;
                                 break;
                             default:
-                                if (!opening.colour.before)
+                                if (!opening.colour.before) {
+                                    if (opening.depth.before)
+                                        restoreDepth(cmd, camera.scene.depth);
                                     made.pass = opening.depth.before ? (keeps && p.afterKept ? p.afterKept : p.afterDepth)
                                                                      : (keeps && p.sceneKept ? p.sceneKept : p.scenePass);
-                                else if (p.apartPass)
+                                } else if (p.apartPass)
                                     made.pass = keeps && p.apartKept ? p.apartKept : p.apartPass, made.frame = camera.blending, made.colours = 1;
                                 else
                                     made.pass = p.resumeScene;
                             }
                             return made;
                         },
-                        as);
-    static_assert(passes::scene::SceneView<decltype(sceneView)>);
+                        [&](Look look) { return look == Look::behind ? as(Look::whole, points.probes, true) : as(look); },
+                        passes::scene::Lends{p.shared(), mixed.view, cameraConstants, cameraInputs, contactBinding, lend});
+    static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
     const passes::scene::Shaders shaders{source, false, {}}; // ScenePrograms holds those of all shaders.
     constexpr rhi::Keep stays{.before = true};
-    const auto firstDepth = [&](const char* label, bool load) {
-        sceneView.open({.label = label, .place = rhi::Place::depth, .colour = {.after = false}, .depth = {.before = load}});
-        // Thin draws and per-sample cutouts write depth in the full camera pass.
-        // They still cast shadows. A fragment without a matching ray depth uses maps.
-        constexpr auto whole = Look::depth, cut = Look::cutDepth;
-        const mr::DepthPrograms<Look> alone{&whole, p.programs.has(cut) ? &cut : nullptr};
-        Recorder to(p.context, cmd, drawSources);
-        // Skin shades in a pass of its own, but its surface belongs to this
-        // depth. Shadow masks, light points and occlusion all read it.
-        for (const std::span<const unsigned> surfaces : {opaque, std::span<const unsigned>(p.late.skin)})
-            materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, [&](auto, mr::Program) { return alone; },
-                               [&](auto ids, Look look, mr::Program) { drawWith(to, ids, as(look), nullptr); });
-        sceneView.close();
-    };
+    passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, p.programs.has(Look::cutSamples)};
+    // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
+    const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaque, p.late.skin}, before); };
     const bool posing = p.skins.posing(), deforms = posing || packet.bend.count;
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
@@ -1907,81 +1906,30 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             picks->pick(p.shared(), recorder, gpu::clusters::PICTURE);
             break;
         }
-        case fo::surfaces: {
-            const auto capture = [&](VkCommandBuffer, std::span<const unsigned> ids, mr::Capture) {
-                Recorder to(p.context, cmd, drawSources);
-                detail::drawOpaque(
-                    ids, cutOut, Look::whole, cutSamples, [&](auto part, Look look) { drawWith(to, part, as(look), nullptr); },
-                    effects.jointFiltering ? &joint : nullptr);
-            };
-            // Later steps never read this depth. A whole one replaces it, or the solid surfaces start with none.
-            (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
-                [&](mr::Target target, const auto& emit, const auto&) {
-                    if (target == mr::Target::mirror)
-                        sceneView.open({.label = "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}});
-                    else
-                        sceneView.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {.after = false}});
-                    emit(cmd);
-                    sceneView.close();
-                },
-                [&](VkCommandBuffer, mr::Target target) {
-                    if (target != mr::Target::mirror && !recovery.clusters) { // The object test of this view has not run yet. See fo::captureLeads.
-                        rounds.camera(gpu::clusters::Current::Rounds::first);
-                        rounds.untested();
-                    }
-                },
-                [](VkCommandBuffer, auto, auto) {}, capture, [&](VkCommandBuffer) { drawSky(true); });
+        case fo::surfaces:
+            // Where clusters look again, the first depth has gone before this. See fo::vulkanAgain.
+            (void)passes::scene::surfaces(sceneView, shaders, solids, cameraWork, packet, opaque, ranges, p.receivers, rounds,
+                                          {.apart = true, .early = !recovery.clusters}, [&](auto&) { drawSky(true); });
             break;
-        }
         case fo::reflections: {
             p.timing.pass("Trace reflections");
-            auto& effect = *p.effectContext;
-            // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
-            const auto& before = previous ? upscale->feedback() : camera.history[1 - camera.write];
-            camera.reflection->encode(effect, *p.reflections, cmd,
-                                      {{effect.source(camera.scene.a)}, {effect.source(camera.scene.b)}, {effect.source(before)}}, camera.write);
+            camera.reflection->encode(sceneView.gpu(), *p.reflections, cmd,
+                                      {sceneView.lent(Loan::colour), sceneView.lent(Loan::motion), sceneView.lent(Loan::history)}, camera.write);
             break;
         }
         case fo::visibility:
-            rounds.recover([&] {
-                if (test)
+            passes::scene::visibleParts(sceneView, cameraWork, rounds, p.farthest, picks, p.hiding, [&](bool before) {
+                if (test && !before)
                     drawSources.numbers = p.numbers.buffer;
-                firstDepth("Visibility depth", false);
-            }, [&] {
-                p.timing.pass("Depth pyramid");
-                auto& effect = *p.effectContext;
-                EffectContext::Recorder recorder(cmd);
-                p.farthest.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)});
-            }, [&] {
-                p.timing.pass("Recover clusters");
-                EffectContext::Recorder recorder(cmd);
-                picks->pickAgain(p.shared(), recorder);
-            }, [&] {
-                p.timing.pass("Occlusion culling");
-                EffectContext::Recorder recorder(cmd);
-                p.hiding.record(*p.effectContext, recorder, p.farthest.texels(view));
-            }, [&](bool missing) {
-                if (missing)
-                    firstDepth("Depth", true);
-                if (recovery.reload)
-                    cameraWork.stored(cameraInputs(), mx::Producer::visibility);
+                firstDepth(before);
             });
             break;
         case fo::depth:
-            if (cameraWork.needsDepth()) {
-                firstDepth("Depth", false);
-                cameraWork.stored(cameraInputs(), mx::Producer::fill);
-            }
+            passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaque, p.late.skin}, {}, {viewport.width, viewport.height});
             break;
         case fo::contacts:
             shading(false);
-            cameraWork.shade(contactBinding(), [&](const auto& work) {
-                p.timing.pass("Contact shadows");
-                auto& effect = *p.effectContext;
-                EffectContext::Recorder recorder(cmd);
-                p.contacts.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)},
-                                  {effect.source(*lights), true}, work);
-            });
+            passes::scene::contactShadows(sceneView, cameraWork, p.contacts);
             shading(true);
             break;
         case fo::rays:
@@ -1991,40 +1939,19 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             shading(true);
             break;
         case fo::points:
-            p.timing.pass("Light points");
-            cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
-                auto& effect = *p.effectContext;
-                const auto& z = camera.scene.depth;
-                EffectContext::Recorder recorder(cmd);
-                p.lightPoints.record(effect, recorder, view, unsigned(p.samples), {effect.source(z)}, {effect.source(*lights), true},
-                                pointFrame, passes::lighting::draws(pointPlan));
-            });
+            passes::scene::lightPoints(sceneView, cameraWork, p.lightPoints, pointFrame, pointPlan);
             break;
         case fo::ambient:
-            p.timing.pass("Ambient occlusion");
-            cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
+        case fo::nextAmbient:
+            passes::scene::ambientOcclusion(sceneView, cameraWork, p.occlusion, lens, sceneView.gpu().source(media.shadow ? *media.shadow : p.noOcclusion));
             break;
         case fo::opaque: {
-            const bool matchingCoverage = mr::separateDepth(
-                p.context.setDepthWrite && p.programs.has(Look::cutDepth) && !test && !picks, inspect, effects.jointFiltering);
-            const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(),
-                                                       copy || smoke || blur || cloudy, matchingCoverage);
-            if (opaqueDepth.load == graph::Load::load)
-                restoreDepth(cmd, camera.scene.depth);
-            depthStays = apart || opaqueDepth.store == graph::Store::store;
-            sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .depth = {opaqueDepth.load == graph::Load::load, depthStays}});
+            const auto kept = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
+            depthStays = kept.store == graph::Store::store;
+            auto& to = passes::scene::camera(sceneView, "Opaque", kept, solids, opaque);
             mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
                 [&] {
-                    // Only a complete, unfiltered depth pass covers both solid and alpha-tested
-                    // draws. Keep the same depth comparison and preserve all partial paths.
-                    const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
-                    Recorder to(p.context, cmd, drawSources);
-                    materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
-                        detail::drawOpaque(
-                            run, cutOut, inspect ? Look::layers : Look::whole, inspect && cutSamples ? std::optional(Look::cutLayers) : cutSamples,
-                            [&](auto ids, Look look) { drawWith(to, ids, as(look, points.probes, prepassed), stats ? &stats->opaque : nullptr); },
-                            effects.jointFiltering && !inspect ? &joint : nullptr);
-                    });
+                    passes::scene::solid(sceneView, to, solids, opaque, {p.late, copy, blur}, stats ? &stats->opaque : nullptr);
                     if (test) {
                         drawSources.numbers = VK_NULL_HANDLE;
                         rounds.untested();
@@ -2048,9 +1975,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::skin: {
-            sceneView.open({.label = "Subsurface scattering", .place = rhi::Place::skin, .colour = stays, .depth = stays});
-            draw(p.late.skin, Look::skin, stats ? &stats->opaque : nullptr);
-            sceneView.close();
+            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr);
             auto& effect = *p.effectContext;
             EffectContext::Recorder recorder(cmd);
             p.scatter.record(effect, recorder, view, packet.scatter, frame.vp, {viewport.width, viewport.height},
@@ -2163,10 +2088,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
         case fo::masks:
             maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->remember(cmd); }, [] {});
-            break;
-        case fo::nextAmbient:
-            p.timing.pass("Ambient occlusion");
-            drawOcclusion();
             break;
         }
         return true;

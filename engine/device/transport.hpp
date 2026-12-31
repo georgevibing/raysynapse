@@ -764,15 +764,6 @@ class Holes {
     }
 };
 
-// Keep implicit conversion from a frame's instance list to its cutoff test.
-template <class States, class Emit>
-void drawOpaque(std::span<const unsigned> ids, const Holes& masked,
-                const States& ordinary, const std::optional<States>& cutouts, Emit&& emit,
-                const std::type_identity_t<States>* integrated = nullptr,
-                const std::type_identity_t<States>* uncut = nullptr) {
-    splitCoverage(ids, masked, ordinary, cutouts, std::forward<Emit>(emit), integrated, uncut);
-}
-
 // The topology stays fixed. Each backend uploads only changed vertices in the declared tail.
 class SkinUpload {
     const render::Scene& scene;

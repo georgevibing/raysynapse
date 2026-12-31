@@ -49,14 +49,16 @@ test('sharp reflection descriptors are rebound once per generation after the las
 });
 
 function historyLifetime(text) {
-    const compute = text.indexOf('constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;');
-    // Lent as it rests, for every stage. The ordinary pair rests for pixel programs, and give() returns it to them.
-    const previous = text.search(/fsr \? EffectContext::Lent\{\{upPart->result\(\)\}, READ \| compute, READ \| compute\} : lent\(surface\(\*raster, HISTORY0 \+ 1 - historyWrite, offscreen\)\)/);
-    assert.match(text, /lent = \[\]\(const Resource& image\) \{ return EffectContext::Lent\{\{image\}, READ, READ \| compute\}; \}/);
+    // Lent as it rests. The ordinary pair rests for pixel programs, and give() returns it to them.
+    const lend = body(text, 'const auto lend = [&](Loan image, bool written)');
+    assert.match(lend, /constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
+    assert.match(lend, /return EffectContext::Lent\{\{surface\(\*raster, attachment, offscreen\)\}, rests, READABLE\};/);
+    assert.match(lend, /return fsr \? EffectContext::Lent\{\{upPart->result\(\)\}, READABLE, READABLE\} : picture\(HISTORY0 \+ 1 - historyWrite, READ\);/);
+    const previous = text.indexOf('sceneView.lent(Loan::history)');
     const trace = text.indexOf('reflect.record(');
     const scratch = text.indexOf('const auto copyScene =');
     const encode = text.indexOf('unsent.upscaleTicket = upPart->encode(');
-    assert.ok(compute >= 0 && compute < previous && previous < trace && trace < scratch && scratch < encode,
+    assert.ok(previous >= 0 && previous < trace && trace < scratch && scratch < encode,
               'previous sharp history is consumed before glass scratch and current FSR output');
     const transmission = body(text, 'const auto copyScene =');
     assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->result\(\) : surface/);
@@ -80,7 +82,7 @@ test('reflection trace and temporary opaque motion close the sharp image state b
     assert.match(body(effects, 'void borrow('), /move\(\*lent->source.resource.Get\(\), lent->rest, lent->use\)/);
     assert.match(body(effects, 'void give(std::span'), /move\(\*lent->source.resource.Get\(\), lent->use, lent->rest\)/);
     assert.throws(() => historyLifetime(record.replace('fsr ? READABLE : READ, DRAWN}', 'READ, DRAWN}')));
-    assert.throws(() => historyLifetime(record.replace('{{upPart->result()}, READ | compute, READ | compute}', '{{upPart->result()}, compute, compute}')));
+    assert.throws(() => historyLifetime(record.replace('{{upPart->result()}, READABLE, READABLE}', '{{upPart->result()}, compute, compute}')));
     assert.throws(() => historyLifetime(record.replace('sceneView.close();', 'sceneView.close(); transition(list, *upPart->result(), READ, DRAWN);')));
     assert.throws(() => historyLifetime(record.replace('fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite)', 'rtv(HISTORY0 + historyWrite)')));
 });

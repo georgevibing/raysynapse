@@ -12,6 +12,7 @@ namespace steps = passes::scene;
 using Call = test::RecordedDraws::Call;
 using Kind = test::RecordedDraws::Kind;
 using rhi::Look;
+namespace transparency = passes::transparency;
 using Asked = std::vector<std::pair<rhi::Look, int>>;
 
 template<class Test>
@@ -135,6 +136,184 @@ void refusals() {
     refuse("The program of another shader", [&] { steps::draw(view, to, Look::whole, {-1, -1, false}, std::span(lists.all).subspan(1, 1)); });
     refuse("A program for nothing", [&] { steps::draw(view, to, Look::whole, {-1, -1, false}, {}); });
 }
+
+// The solid surfaces of a camera. 0 is stock and 1 a stock cut-out. 2 and 3 are the same of host shader 0. Host shader 1
+// has 4 and no program for its depth. 5 is stock with lobes and 6 is glass. 7 is stock again.
+struct Surfaces {
+    engine::render::Scene scene;
+    std::vector<unsigned> all{0, 1, 2, 3, 4, 5, 6, 7};
+    detail::LobeRoute route{2};
+    struct Holes {
+        bool operator()(unsigned id) const { return id == 1 || id == 3; }
+    } holes;
+    const steps::Shaders shaders{scene, true, route};
+    const passes::mixed::Inputs images{1, 2, 3, {4, 5}};
+    passes::mixed::Sequence queue;
+    std::optional<passes::mixed::Camera> plan;
+    std::optional<passes::mixed::Recording> work;
+    std::optional<passes::material::Surfaces> surfaces;
+    std::optional<RecordedScene> view;
+
+    // `reads`: something needs the depth before the light.
+    explicit Surfaces(bool reads = false, std::vector<std::pair<Look, int>> absent = {}) {
+        scene.materials.resize(6);
+        scene.materials[1].shader = 0, scene.materials[2].shader = 1;
+        scene.materials[3].lobes.anisotropy = .5f, scene.materials[4].lobes.transmission = 1;
+        for (const unsigned material : {0u, 0u, 1u, 1u, 2u, 3u, 4u, 5u})
+            scene.draws.push_back({.material = material, .firstIndex = 0, .indexCount = 30});
+        plan.emplace(passes::mixed::View{.slot = 0, .samples = 1, .raster = {8, 8}, .output = {8, 8}, .points = reads}, images, nullptr, 0);
+        work.emplace(queue, *plan, passes::mixed::Binding{});
+        surfaces.emplace(*work, passes::material::Mesh{11, 12, 13}, scene, 5, route, std::span<const std::uint8_t>());
+        view.emplace(shaders, passes::SceneDraws{.draws = scene.draws});
+        view->absent = std::move(absent);
+        for (const auto look : {Look::depth, Look::cutDepth, Look::behind})
+            view->absent.emplace_back(look, 1);
+    }
+    [[nodiscard]] auto solids(bool inspect = false, bool joint = false, bool sampled = false) {
+        return steps::Solids{*surfaces, [this] { return passes::material::Binding{images, {11, 12, 13}}; }, holes, inspect, joint, sampled};
+    }
+    // Which look each object of a pass drew with, in the order of the draws.
+    [[nodiscard]] static std::vector<std::pair<Look, unsigned>> drawn(const RecordedScene::Pass& pass) {
+        std::vector<std::pair<Look, unsigned>> all;
+        Look look{};
+        for (const auto& call : pass.calls)
+            if (call.kind == Kind::program)
+                look = Look((call.what - 1) / 1000);
+            else if (call.kind == Kind::scene)
+                for (unsigned i = 0; i < call.copies; ++i)
+                    all.emplace_back(look, unsigned(call.what) + i);
+        return all;
+    }
+};
+using Drawn = std::vector<std::pair<Look, unsigned>>;
+using steps::Ahead;
+
+// Whatever a view decides and whatever a browser still compiles: each surface gets its light once, and it draws behind a
+// depth exactly where that depth is there. Otherwise it would show what hides it, or nothing.
+void lightFollowsDepth() {
+    const std::vector<std::vector<std::pair<Look, int>>> missing{
+        {}, {{Look::behind, 0}}, {{Look::depth, 0}, {Look::cutDepth, 0}}, {{Look::cutDepth, 0}}, {{Look::cutDepth, -1}},
+        {{Look::behind, 2}}, {{Look::depth, -1}, {Look::cutDepth, -1}, {Look::behind, -1}, {Look::behind, 2}}};
+    for (const auto& absent : missing)
+        for (const auto ahead : {Ahead::none, Ahead::cuts, Ahead::all, Ahead::plane})
+            for (unsigned flags = 0; flags < 16; ++flags) {
+                const bool everyone = flags & 1, joint = flags & 2, sampled = flags & 4, inspect = flags & 8;
+                if (inspect && !everyone)
+                    continue; // Nothing goes ahead for a view that counts.
+                Surfaces lists(false, absent);
+                auto& view = *lists.view;
+                const auto of = lists.solids(inspect, joint, sampled);
+                auto& to = view.open({.label = "Test", .place = rhi::Place::camera});
+                std::vector<std::uint8_t> marks(8);
+                steps::depth(view, to, of, lists.all, ahead, everyone, &marks);
+                steps::depth(view, to, of, lists.all, ahead, everyone);
+                view.open({.label = "Light", .place = rhi::Place::camera, .colour = {.before = true}, .depth = {.before = true}});
+                (void)lists.work->opaque(lists.images, {}, true);
+                transparency::Lists late;
+                late.begin();
+                auto light = lists.solids(inspect, joint, sampled);
+                light.ahead = ahead;
+                steps::solid(view, to, light, lists.all, {late, false, false}, nullptr);
+                view.close();
+                std::array<bool, 8> there{};
+                for (const auto& [look, id] : Surfaces::drawn(view.passes.at(0))) {
+                    require(!there[id], "A surface writes its depth twice");
+                    there[id] = true;
+                    require(look == (lists.holes(id) || ahead == Ahead::plane ? Look::cutDepth : Look::depth), "A depth without its holes");
+                }
+                for (unsigned id = 0; id < 8; ++id)
+                    require(marks[id] == (there[id] || id == 6), "The marks promise another depth than the one that draws");
+                const auto drawn = Surfaces::drawn(view.passes.at(1));
+                require(drawn.size() == 8, "A surface is lost or draws twice");
+                for (unsigned id = 0; id < 8; ++id) {
+                    const auto [look, object] = drawn[id];
+                    const int shader = lists.shaders.lobes.program(lists.scene.materials[lists.scene.draws[id].material]);
+                    const bool stock = shader < 0, shades = !std::ranges::contains(view.absent, std::pair(Look::behind, shader));
+                    require(object == id, "The light keeps the order of the list");
+                    require(look == (inspect                                ? stock && sampled && lists.holes(id) ? Look::cutLayers : Look::layers
+                                     : stock && joint && !lists.holes(id)   ? Look::joint
+                                     : there[id] && shades                  ? Look::behind
+                                     : stock && sampled && lists.holes(id) ? Look::cutSamples
+                                                                            : Look::whole),
+                            "The light does not fit the depth that is there");
+                }
+            }
+}
+
+// Runs whose solid and cut parts look alike stay one list.
+void wholeRuns() {
+    Surfaces lists;
+    auto& view = *lists.view;
+    const auto of = lists.solids();
+    auto& to = view.open({.label = "Test", .place = rhi::Place::camera});
+    const auto count = [&](Ahead ahead) {
+        view.open({.label = "Test", .place = rhi::Place::camera});
+        steps::shade(view, to, of, {-1, -1, false}, std::span(lists.all).first(2), ahead);
+        view.close();
+        return std::ranges::count(view.passes.back().calls, Kind::end, &Call::kind);
+    };
+    require(count(Ahead::none) == 1 && count(Ahead::all) == 1 && count(Ahead::cuts) == 2, "A run is cut without need");
+}
+
+void cameraDepths() {
+    constexpr steps::Early apart{Ahead::cuts, 1}, inside{Ahead::none, 2, true};
+    const auto run = [](Surfaces& lists, const steps::Early& early, glm::uvec2 size, bool inspect = false) {
+        auto of = lists.solids(inspect);
+        steps::cameraDepth(*lists.view, *lists.work, of, {lists.all}, early, size);
+        if (lists.plan->view.points)
+            lists.work->sample(lists.images, passes::mixed::Reader::points, [] {});
+        const auto work = lists.work->opaque(lists.images, {}, true);
+        (void)steps::camera(*lists.view, "Opaque", work, of, lists.all);
+        lists.view->close();
+        lists.view->done();
+        return std::pair(of.ahead, of.there);
+    };
+    const Drawn solid{{Look::depth, 0}, {Look::cutDepth, 1}, {Look::depth, 2}, {Look::cutDepth, 3}, {Look::depth, 5}, {Look::depth, 7}};
+    const Drawn cuts{{Look::cutDepth, 1}, {Look::cutDepth, 3}};
+    { // A reader needs all of it, whatever the card gains.
+        Surfaces lists(true);
+        require(run(lists, {}, {1, 1}) == std::pair(Ahead::all, true) && lists.work->hasDepth(), "The depth for a reader is missing");
+        const auto& passes = lists.view->passes;
+        require(passes.size() == 2 && passes[0].opening.place == rhi::Place::depth && Surfaces::drawn(passes[0]) == solid &&
+                    passes[1].opening.depth.before && passes[1].calls.empty(),
+                "The light starts from the depth that a reader needed");
+    }
+    { // 80 triangles stand on these pixels.
+        Surfaces few, many;
+        require(run(few, apart, {10, 10}) == std::pair(Ahead::all, true) && run(many, apart, {8, 8}) == std::pair(Ahead::cuts, true),
+                "Many triangles do not draw twice");
+        require(Surfaces::drawn(few.view->passes.at(0)) == solid && Surfaces::drawn(many.view->passes.at(0)) == cuts && !few.work->hasDepth() &&
+                    many.view->passes.at(1).opening.depth.before,
+                "The depth for the light alone has the wrong surfaces");
+    }
+    { // In the pass of the camera.
+        Surfaces few, many;
+        require(run(few, inside, {8, 8}) == std::pair(Ahead::all, false) && run(many, inside, {6, 6}) == std::pair(Ahead::none, false),
+                "Another count of triangles");
+        require(few.view->passes.size() == 1 && many.view->passes.size() == 1 && Surfaces::drawn(few.view->passes[0]) == solid &&
+                    many.view->passes[0].calls.empty() && !few.view->passes[0].opening.depth.before,
+                "The pass of the camera begins with that depth");
+    }
+    Surfaces counted;
+    require(run(counted, {Ahead::all}, {8, 8}, true) == std::pair(Ahead::none, false) && counted.view->passes.size() == 1,
+            "A view that counts surfaces hides none");
+    Surfaces nothing;
+    require(run(nothing, {}, {8, 8}) == std::pair(Ahead::none, false) && nothing.view->passes.size() == 1, "A depth that nobody asked for");
+}
+
+void skinPass() {
+    Surfaces lists;
+    FrameStats::Pass counts;
+    const std::array<unsigned, 1> ids{5};
+    auto& view = *lists.view;
+    (void)view.open({.label = "Opaque", .place = rhi::Place::camera});
+    steps::skin(view, lists.shaders, ids, &counts);
+    view.done();
+    const auto& pass = view.passes.at(1);
+    require(pass.opening.place == rhi::Place::skin && pass.opening.colour.before && pass.opening.depth.before && !pass.on &&
+                Surfaces::drawn(pass) == Drawn{{Look::skin, 5}} && counts.triangles == 10,
+            "Skin draws over the solid surfaces, in a pass of its own");
+}
 } // namespace
 
 int main() try {
@@ -144,6 +323,10 @@ int main() try {
     absentProgram();
     oneCamera();
     refusals();
+    lightFollowsDepth();
+    wholeRuns();
+    cameraDepths();
+    skinPass();
     std::cout << "Scene step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {

@@ -4,8 +4,10 @@
 #include "../passes/scene-view.hpp"
 #include "display.hpp"
 #include "draws.hpp"
+#include "effects.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
+#include "scene-programs.hpp"
 #include "timing.hpp"
 #include <optional>
 
@@ -30,12 +32,12 @@ struct ScenePlace {
 
 // passes::scene::SceneView. The frame lends the rest as functions, each asked once for a pass, a list or a material:
 // `Places` gives the ScenePlace of an opening, `Looks` the programs of a run of draws or null, and `Surfaces` fills the
-// surface of a material.
-template<class Places, class Looks, class Surfaces>
-class SceneView {
+// surface of a material. `Lends` is passes::scene::Lends.
+template<class Places, class Looks, class Surfaces, class Lends>
+class SceneView : public Lends {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = const std::array<Pipeline, 2>; // One-sided and two-sided.
+    using Programs = ScenePrograms::Chosen;
     struct Frame {
         List& list;
         const DrawSources& sources;
@@ -43,8 +45,8 @@ class SceneView {
         const Geometry& geometry;
     };
 
-    SceneView(const Frame& frame, const passes::SceneDraws& draws, Places at, Looks of, Surfaces fill)
-        : from(frame), list(draws), places(std::move(at)), looks(std::move(of)), surfaces(std::move(fill)) {}
+    SceneView(const Frame& frame, const passes::SceneDraws& draws, Places at, Looks of, Surfaces fill, const Lends& lends)
+        : Lends(lends), from(frame), list(draws), places(std::move(at)), looks(std::move(of)), surfaces(std::move(fill)) {}
 
     Recorder& open(const rhi::Opening& opening) {
         const bool on = now && rhi::goesOn(*now, opening);
@@ -58,20 +60,26 @@ class SceneView {
         if (!on)
             start(places(opening));
         from.bindings.bind(place.constants, from.geometry);
-        return recorder.emplace(from.list, from.sources, from.bindings.carried);
+        return drawing.emplace(from.list, from.sources, from.bindings.carried);
     }
     void close() {
         if (!std::exchange(now, {}))
             return;
-        recorder.reset();
+        drawing.reset();
         turn(true);
         pass.reset();
     }
-    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) { return looks(look, shader, run); }
+    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned> run) {
+        return (chosen = looks(look, shader, run)).set ? &chosen : nullptr;
+    }
     void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         surfaces(programs, material, gathered, bound);
     }
     [[nodiscard]] passes::SceneDraws draws() const { return list; }
+    [[nodiscard]] auto recorder() {
+        close();
+        return typename Lends::Gpu::Recorder(from.list, this->gpu());
+    }
 
   private:
     void start(const ScenePlace& next) {
@@ -102,9 +110,10 @@ class SceneView {
     const Looks looks;
     const Surfaces surfaces;
     ScenePlace place;
+    Programs chosen;
     std::optional<rhi::Opening> now;
     std::optional<TimedPass> pass;
-    std::optional<Recorder> recorder;
+    std::optional<Recorder> drawing;
 };
 
 } // namespace engine::gpu::d3d12

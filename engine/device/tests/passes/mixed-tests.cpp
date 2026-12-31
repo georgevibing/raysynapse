@@ -136,9 +136,6 @@ void views() {
     require(fresh.ambient == mx::Occlusion::current && fresh.drawDepth(false) && !fresh.drawDepth(true) &&
                 fresh.opaque(false, false).load == graph::Load::load,
             "Fresh occlusion requires exactly one complete prepass");
-    require(fresh.opaque(false, true, true).solid == graph::Access::depthRead &&
-                fresh.opaque(false, true, false).solid == graph::Access::depthWrite,
-            "Incomplete cutout coverage must still write depth");
     // A wait can abandon this prefix. Binding a missing or overlapping
     // surface cannot produce a presentation or mutate a subsequent view.
     for (auto target : {0, 1, 2, 3, 4, 5})
@@ -452,9 +449,8 @@ void handoff() {
     other = binding;
     ++other.lights;
     refuse([&] { (void)retry.opaque(images, other, false); });
-    const auto depth = retry.opaque(images, binding, true, true);
-    require(depth.load == graph::Load::load && depth.store == graph::Store::store &&
-                depth.solid == graph::Access::depthRead, "Lost loaded depth at the contact handoff");
+    const auto depth = retry.opaque(images, binding, true);
+    require(depth.load == graph::Load::load && depth.store == graph::Store::store, "Lost loaded depth at the contact handoff");
     retry.seal(false);
     refuse([&] { (void)retry.output(images, 6); });
     mx::Recording stale(queue, camera, binding);

@@ -6,6 +6,7 @@
 #include "draws.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
+#include "scene-programs.hpp"
 #include "timing.hpp"
 #include <optional>
 #include <vector>
@@ -19,7 +20,7 @@ template<class Looks, class Surfaces, class Holes, class Pick>
 class PageView {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = const std::array<Pipeline, 2>; // One-sided and two-sided.
+    using Programs = ScenePrograms::Chosen;
     struct Frame {
         List& list;
         const DrawSources& sources;
@@ -48,7 +49,9 @@ class PageView {
         recorder.reset();
         pass.reset();
     }
-    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned>) { return looks(look, shader); }
+    Programs* programs(rhi::Look look, const passes::material::Program& shader, std::span<const unsigned>) {
+        return (chosen = looks(look, shader)).set ? &chosen : nullptr;
+    }
     void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         surfaces(programs, material, gathered, bound);
     }
@@ -98,6 +101,7 @@ class PageView {
     Surfaces surfaces;
     Holes cutouts;
     Pick collect;
+    Programs chosen;
     std::optional<TimedPass> pass;
     std::optional<Recorder> recorder;
 };
