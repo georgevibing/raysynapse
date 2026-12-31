@@ -239,6 +239,60 @@ test('ARC-05: every Vulkan pass that draws only colour has the same dependencies
   assert.deepEqual(faults([['engine/device/vulkan/glow.cpp', 'Pass::make(d, "Glow", vkCreateRenderPass, &info);']]), ['engine/device/vulkan/glow.cpp']);
 });
 
+// Arrays of what a pass binds that get only some of their elements, or whose number of elements this cannot count.
+function partlyFilled(text) {
+  const code = text.replace(/\/\/[^\n]*/g, ''), found = [];
+  // From an opening bracket: the parts between the commas of its own level, and where it ends.
+  const parts = (at, angles) => {
+    const list = [''];
+    let depth = 0;
+    for (let i = at; i < code.length; ++i) {
+      const c = code[i], open = angles ? '<({[' : '({[', close = angles ? '>)}]' : ')}]';
+      if (close.includes(c) && --depth === 0) return [list.map(part => part.trim()).filter(Boolean), i + 1];
+      if (c === ',' && depth === 1) list.push('');
+      else if (depth) list[list.length - 1] += c;
+      if (open.includes(c)) ++depth;
+    }
+    return [[], code.length];
+  };
+  const check = (count, at, name) => {
+    let [given] = parts(at);
+    if (given.length === 1 && /^\{[^]*\}$/.test(given[0])) given = parts(code.indexOf('{', at + 1))[0]; // Two pairs of braces.
+    if (given.length && given.length !== Number(count)) found.push(name);
+  };
+  for (const match of code.matchAll(/std::array</g)) {
+    const [type, end] = parts(match.index + match[0].length - 1, true);
+    if (type.length !== 2 || !/(^|::|\s)(Source|Bound|Lent)$/.test(type[0])) continue;
+    const after = /^\s*(\w*)\s*(=\s*)?([{(])/.exec(code.slice(end));
+    if (!after) continue;
+    const at = end + after[0].length - 1;
+    if (after[3] === '{') check(type[1], at, after[1]);
+    else { // A function that returns one.
+      const body = /^[\s\w]*\{/.exec(code.slice(parts(at)[1]));
+      if (!body) continue;
+      const from = parts(at)[1] + body[0].length - 1, to = parts(from)[1];
+      for (const back of code.slice(from, to).matchAll(/\breturn\s*\{/g)) check(type[1], from + back.index + back[0].length - 1, after[1]);
+    }
+  }
+  return found;
+}
+
+test('ARC-06: an array of what a pass binds gets all of its elements or starts empty', () => {
+  // GCC 15.2 leaves the others without their defaults. Where a source holds memory, as in the tests, freeing one ends the program.
+  const bad = [...files].filter(([file]) => file.startsWith('engine/device/')).flatMap(([file, text]) => partlyFilled(text).map(name => file + ': ' + name));
+  assert.deepEqual(bad, [], 'start with {} and fill it then, or let std::array count its elements');
+  assert.ok(files.has('engine/device/passes/ambient-occlusion.hpp') && files.has('engine/device/tests/passes/recorded.hpp'));
+  for (const code of ['std::array<Bound, 6> some{in.frame, in.light.source, in.clouds};', 'std::array<Source, 1 + unsigned(Resource::count)> some{constants};',
+    'std::array<Source, std::tuple_size_v<decltype(detail::Slots::all)>> some{constants};',
+    'std::array<Source, 4 + Most::pictures> some{gpu.write(constants, std::as_bytes(std::span(&frame, 1)), false),\n  in.scene};',
+    'std::array<typename Gpu::Lent, 3> some = {{{a, true}, {b}}};', 'const std::array<Recorded::Source, 2> some{{{trees}}};',
+    'std::array<Source, 2> some(Gpu& gpu) const { return {gpu.source(one)}; }'])
+    assert.deepEqual(partlyFilled(code), ['some'], code);
+  for (const code of ['std::array<Bound, 9> some{};', 'std::array<Source, 3> some{{{a}, {b}, {c}}};', 'std::array<const Lent*, 5> some{&in.surface};',
+    'std::array<Source, 2> some(const Gpu& gpu) { return {gpu.source(one), gpu.part(two, 0, 4)}; }', 'std::array some{a, b};', 'std::array<Source, most> some;'])
+    assert.deepEqual(partlyFilled(code), [], code);
+});
+
 test('ARC-02/05: only shared submission can publish a view and only the adapter can log a browser warning', () => {
   for (const api of ['webgpu', 'd3d12', 'vulkan']) {
     const path = 'engine/device/' + api + '/transport.cpp';

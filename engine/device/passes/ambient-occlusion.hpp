@@ -131,7 +131,8 @@ class FieldPass {
         // may not have drawn yet.
         const auto old = step.history ? gpu.source(view.fields[step.read]) : light;
         const auto& motion = step.history ? in.motion : in.depth;
-        std::array<Bound, 9> seen{constants, in.depth.source, raw, old, light, in.clouds};
+        std::array<Bound, 9> seen{};
+        seen[0] = constants, seen[1] = in.depth.source, seen[2] = raw, seen[3] = old, seen[4] = light, seen[5] = in.clouds;
         if (hardware)
             std::ranges::copy(in.scene, seen.begin() + 6);
         const std::array filtered{constants, in.depth.source, motion.source, raw, old, gpu.source(*field), light};
