@@ -601,9 +601,9 @@ void bakedLamps() {
 }
 
 // A game may start with nothing to draw and add its first mesh later.
-void emptyScene() {
+void emptyScene(bool validate) {
     using Range = render::SceneEdit::Range;
-    Context context({.software = true, .follow = true});
+    Context context({.validate = validate, .software = true, .follow = true});
     for (const bool more : {false, true}) { // With Quality::lobes and Quality::bakedLight, or without.
         Descriptors heap;
         Geometry geometry;
@@ -613,7 +613,17 @@ void emptyScene() {
         geometry.upload(context, heap, scene, maps, {.bakedLight = more, .lobed = more, .lobes = lobes});
         require(!geometry.vbv.SizeInBytes && !geometry.ibv.SizeInBytes && geometry.draws.empty() && geometry.materialOffset.empty(),
                 "an empty scene shows nothing");
+        const auto bind = [&] { // As every pass does, also one that only clears.
+            const auto allocator = context.allocator();
+            const auto list = context.commandList(*allocator.Get());
+            geometry.bind(*list.Get());
+            context.wait(context.submit(*list.Get()));
+            context.diagnostics();
+        };
+        bind();
+        require(!geometry.bakedView.SizeInBytes && !geometry.skyView.SizeInBytes && !geometry.lampsView.SizeInBytes, "and has no baked light");
         (void)geometry.edit(context, heap, scene, {});
+        bind();
         scene.nodes.emplace_back();
         scene.vertices.resize(3);
         scene.vertices[1].position = {1, 2, 3};
@@ -626,6 +636,9 @@ void emptyScene() {
         require(geometry.vbv.SizeInBytes == bytes.size() && geometry.ibv.SizeInBytes == 12 && geometry.draws.size() == 1 &&
                     geometry.materialOffset.size() == 1 && geometry.lobeMaps.size() == (more ? 1 : 0),
                 "the first mesh arrives with its material");
+        require(!more || (geometry.bakedView.SizeInBytes == 36 && geometry.skyView.SizeInBytes == 28 && geometry.lampsView.SizeInBytes == 32),
+                "and with its baked light");
+        bind();
         const auto result = context.buffer(bytes.size(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"First mesh");
         const auto allocator = context.allocator();
         const auto list = context.commandList(*allocator.Get());
@@ -1268,7 +1281,14 @@ int main(int argc, char** argv) {
         sceneColourResizeRetry();
         sceneUpload();
         bakedLamps();
-        emptyScene();
+        emptyScene(false);
+        try {
+            emptyScene(true);
+        } catch (const std::runtime_error& problem) {
+            if (!std::string_view(problem.what()).contains("Graphics Tools"))
+                throw;
+            std::printf("Without the debug layer of Graphics Tools: %s\n", problem.what());
+        }
         deferredImage();
         textureSharing();
         longLoad();

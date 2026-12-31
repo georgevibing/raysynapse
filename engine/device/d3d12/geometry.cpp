@@ -351,14 +351,16 @@ void Geometry::lightViews(UINT count, bool varying) {
     const UINT sky = lamps ? offsetof(baked_light::BounceSky, sky) : offsetof(render::BakedLight, sky);
     constexpr UINT mask = offsetof(render::BakedLight, lamps);
     bakedCapacity = baked->GetDesc().Width;
-    bakedView = {address, count * step, step};
-    skyView = {address + sky, count * step - sky, step};
+    // From a value of the first row to the end of the last one. Without vertices there is no first row.
+    const auto from = [&](UINT value) -> D3D12_VERTEX_BUFFER_VIEW { return {address + value, count ? count * step - value : 0, step}; };
+    bakedView = from(0);
+    skyView = from(sky);
     if (lamps) {
         bakedCapacity += lamps->GetDesc().Width;
         // A zero IA stride selects this same four-byte value for every vertex.
         lampsView = {lamps->GetGPUVirtualAddress(), (varying ? count : 1u) * 4u, varying ? 4u : 0u};
     } else {
-        lampsView = {address + mask, count * step - mask, step};
+        lampsView = from(mask);
     }
 }
 
