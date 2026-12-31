@@ -236,7 +236,8 @@ class VolumePass {
     void around(const wgpu::CommandEncoder& encoder, const engine::gpu::detail::VolumeFrame& frame, const wgpu::Buffer& light,
                 std::uint64_t at) const {
         for (std::size_t j = 0; j < frame.jobs.size(); ++j)
-            encoder.CopyBufferToBuffer(light, at, constants, offsets[j] + offsetof(engine::gpu::detail::VolumeView, ambient), 12);
+            if (frame.jobs[j].visible) // Only the light on the smoke and its sparks read it.
+                encoder.CopyBufferToBuffer(light, at, constants, offsets[j] + offsetof(engine::gpu::detail::VolumeView, ambient), 12);
     }
     // Light on the smoke that is in sight. After the shadows and before the scene pass.
     void shine(const wgpu::CommandEncoder& encoder, const engine::gpu::detail::VolumeFrame& frame, const Inputs& in) {
