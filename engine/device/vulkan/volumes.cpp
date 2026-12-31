@@ -169,22 +169,25 @@ void VolumePass::State::resize(VkExtent2D extent, const Image& color, unsigned f
     size = extent;
     const auto n = passes::volume::layerSize({extent.width, extent.height}, frame.layerScale);
     scaled = {n.x, n.y};
+    const auto behind = frame.needsSceneCopy() ? extent : VkExtent2D{};
     const auto d = context.device;
     if (scaled.width > layers.layer.width || scaled.height > layers.layer.height ||
-        size.width > layers.view.width || size.height > layers.view.height) {
+        behind.width > layers.view.width || behind.height > layers.view.height) {
         context.wait(serial);
         Layers next;
         next.layer = {(std::max)(scaled.width, layers.layer.width),
                       (std::max)(scaled.height, layers.layer.height)};
-        next.view = {(std::max)(size.width, layers.view.width), (std::max)(size.height, layers.view.height)};
+        next.view = {(std::max)(behind.width, layers.view.width), (std::max)(behind.height, layers.view.height)};
         constexpr auto use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         next.depth = Image(context, next.layer, depthFormatLayer, use);
         next.radiance = Image(context, next.layer, hdr, use);
         next.bend = Image(context, next.layer, bendFormat, use);
-        next.behind = Image(context, next.view, hdr, use);
         next.first = framebuffer(d, layerPass, next.layer, std::array{next.depth.view});
         next.smoke = framebuffer(d, marchPass, next.layer, std::array{next.radiance.view, next.bend.view});
-        next.haze = framebuffer(d, scenePass, next.view, std::array{next.behind.view});
+        if (next.view.width) {
+            next.behind = Image(context, next.view, hdr, use);
+            next.haze = framebuffer(d, scenePass, next.view, std::array{next.behind.view});
+        }
         std::swap(layers, next);
     }
     layers.over[flight] = framebuffer(d, joinPass, size, std::array{color.view});

@@ -99,17 +99,15 @@ class VolumePass {
     };
     gpu::passes::volume::Targets attachments(const Scene& scene) const {
         const auto id = [](const Image& image) { return image.view ? reinterpret_cast<std::uintptr_t>(image.texture.Get()) : 0; };
-        // WebGPU always binds a texture for the snapshot, even without heat.
-        if (!id(images[3]))
-            throw std::invalid_argument("Missing WebGPU smoke snapshot");
         return {scene.colour ? id(*scene.colour) : 0, scene.depth ? id(*scene.depth) : 0, id(images[0]), id(images[1]),
                 id(images[2]), id(images[3]), scene.size, layerSize, copySize};
     }
     // Before the first draw() of a view.
     void open(const engine::gpu::detail::VolumeFrame& frame, const Scene& scene) {
         const auto layer = gpu::passes::volume::layerSize(scene.size, frame.layerScale);
-        if (layer.x > layerSize.x || layer.y > layerSize.y || scene.size.x > copySize.x || scene.size.y > copySize.y)
-            resize(glm::max(layer, layerSize), glm::max(scene.size, copySize));
+        const auto copy = frame.needsSceneCopy() ? scene.size : glm::uvec2(0);
+        if (layer.x > layerSize.x || layer.y > layerSize.y || copy.x > copySize.x || copy.y > copySize.y)
+            resize(glm::max(layer, layerSize), glm::max(copy, copySize));
         composition.open(frame, attachments(scene), [&](unsigned slot) { return gas.now(slot); });
     }
     // Opaque background readers can write depth between two groups of smoke.
@@ -171,7 +169,8 @@ class VolumePass {
             pass.SetPipeline(joinState);
             pass.SetBindGroup(0, group(joinLayout, {view(run.plumes[run.speaker].slot), {.binding = 14, .textureView = scene.depth->view}, {.binding = 15, .sampler = linear},
                                                     {.binding = 16, .textureView = images[0].view}, {.binding = 17, .textureView = images[1].view},
-                                                    {.binding = 18, .textureView = images[2].view}, {.binding = 19, .textureView = images[3].view}}));
+                                                    {.binding = 18, .textureView = images[2].view},
+                                                    {.binding = 19, .textureView = images[run.haze ? 3 : 1].view}})); // Without heat nothing reads it.
             for (const auto& r : run.here)
                 fill(pass, r);
             run.sparks([&](unsigned, unsigned slot, unsigned count) {
@@ -209,6 +208,8 @@ class VolumePass {
             if (images[i].texture)
                 images[i].texture.Destroy();
             const auto size = i == 3 ? scene : layer;
+            if (!size.x) // No heat.
+                continue;
             images[i] = image(size, formats[i]);
             layerBytes += std::uint64_t(size.x) * size.y * width[i];
         }
