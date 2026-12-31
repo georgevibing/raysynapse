@@ -170,6 +170,14 @@ struct Recorded {
             return world->slow && world->frame == asked ? rhi::Fit::later : buffer.id ? rhi::Fit::yes : rhi::Fit::no;
         }
     };
+    struct Set {
+        std::vector<Image> images;
+        std::vector<Buffer> buffers;
+        std::shared_ptr<World> world;
+        long asked = never;
+        bool fits = false;
+        rhi::Fit state() const { return world->slow && world->frame == asked ? rhi::Fit::later : fits ? rhi::Fit::yes : rhi::Fit::no; }
+    };
     // One buffer for each frame in flight.
     struct Block {
         std::array<Buffer, flights> parts;
@@ -817,15 +825,18 @@ struct Recorded {
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
                            (desc.levels == 1 || !marks), "An image cannot have that many levels");
-        std::uint64_t texels = 0;
-        for (unsigned level = 0; level < desc.levels; ++level)
-            texels += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) *
-                      (volume ? std::max(1u, desc.depth >> level) : desc.depth);
-        Image made(make(texels * texelBytes(desc.format, desc.samples) * desc.samples), desc.size, world);
+        Image made(make(bytesOf(desc)), desc.size, world);
         auto& item = world->items.at(made.id);
         item.parts.resize(desc.levels);
         item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.stored = !item.drawn && desc.stored, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
         return made;
+    }
+    static std::uint64_t bytesOf(const rhi::ImageDesc& desc) {
+        std::uint64_t texels = 0;
+        for (unsigned level = 0; level < desc.levels; ++level)
+            texels += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) *
+                      (desc.shape == rhi::Shape::volume ? std::max(1u, desc.depth >> level) : desc.depth);
+        return texels * texelBytes(desc.format, desc.samples) * desc.samples;
     }
     // As an adapter without the smaller formats.
     static unsigned texelBytes(rhi::Format format, unsigned) {
@@ -897,6 +908,25 @@ struct Recorded {
         if (!fits() && retired.size()) // As the native ones do.
             idle(), collect();
         return {desc.bytes <= world->room && fits() ? buffer(desc) : Buffer(), world, world->frame};
+    }
+    Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
+        ++requests;
+        std::uint64_t all = 0;
+        for (const auto& desc : images)
+            all += bytesOf(desc);
+        for (const auto& desc : buffers)
+            all += desc.bytes;
+        const auto fits = [&] { return all <= world->room && bytes() + all <= world->memory; };
+        if (!fits() && retired.size())
+            idle(), collect();
+        Set made{.world = world, .asked = world->frame, .fits = fits()};
+        if (!made.fits && !world->slow) // A slow one does not know that yet.
+            return made;
+        for (const auto& desc : images)
+            made.images.push_back(image(desc));
+        for (const auto& desc : buffers)
+            made.buffers.push_back(buffer(desc));
+        return made;
     }
     void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
         auto& item = world->items.at(buffer.id);

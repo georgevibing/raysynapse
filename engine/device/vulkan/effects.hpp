@@ -66,6 +66,11 @@ class EffectContext {
         Buffer buffer;
         [[nodiscard]] rhi::Fit state() const { return buffer.buffer ? rhi::Fit::yes : rhi::Fit::no; }
     };
+    struct Set {
+        std::vector<Image> images;
+        std::vector<Buffer> buffers;
+        [[nodiscard]] rhi::Fit state() const { return images.empty() && buffers.empty() ? rhi::Fit::no : rhi::Fit::yes; }
+    };
     struct Block {
         Buffer buffer;
         VkDeviceSize stride = 0, place = 0; // Of the frame that was written last.
@@ -716,6 +721,27 @@ class EffectContext {
         } catch (const OutOfMemory&) {
             return {};
         }
+    }
+    [[nodiscard]] Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
+        const auto all = [&]() -> Set {
+            Set made;
+            try {
+                for (const auto& desc : images)
+                    made.images.push_back(image(desc));
+                for (const auto& desc : buffers)
+                    made.buffers.push_back(buffer(desc));
+            } catch (const OutOfMemory&) {
+                return {};
+            }
+            return made;
+        };
+        auto made = all();
+        if (made.state() == rhi::Fit::no && retired.size()) { // As above.
+            idle();
+            collect();
+            made = all();
+        }
+        return made;
     }
     void retire(Buffer&& old) { retired.retire({.buffer = std::move(old)}, context.submittedSerial()); }
     void retire(Image&& old) { retired.retire({.image = std::move(old)}, context.submittedSerial()); }

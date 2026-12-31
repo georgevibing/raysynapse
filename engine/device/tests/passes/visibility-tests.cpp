@@ -629,6 +629,32 @@ void asked() {
     require(pair(2000) == Fit::no && full.requests == asks, "A full card was asked in every frame");
     require(pair(900) == Fit::yes && small && large, "Much less is worth a question");
 }
+// Images and buffers with one answer for all of them.
+void together() {
+    using test::Recorded;
+    using rhi::Fit;
+    constexpr std::array images{rhi::ImageDesc{.size = {8, 8}, .format = rhi::Format::rgba16f, .label = "Cells", .shape = rhi::Shape::volume, .depth = 4, .stored = true},
+                                rhi::ImageDesc{.size = {8, 8}, .format = rhi::Format::rg32f, .label = "More", .stored = true}};
+    constexpr std::array buffers{rhi::BufferDesc{.bytes = 160, .label = "Sums"}};
+    constexpr std::uint64_t all = 8 * 8 * 4 * 8 + 8 * 8 * 8 + 160;
+    Recorded gpu;
+    gpu.world->memory = all;
+    {
+        const auto made = gpu.request(images, buffers);
+        require(made.state() == Fit::yes && made.images.size() == 2 && made.buffers.size() == 1 && gpu.bytes() == all, "What fits comes whole");
+        require(gpu.request(images, {}).state() == Fit::no && gpu.bytes() == all, "A refusal kept a part");
+    }
+    // Memory that waits is freed first.
+    gpu.next();
+    auto old = gpu.buffer({.bytes = 100, .label = "Old"});
+    gpu.retire(std::move(old));
+    require(gpu.request(images, buffers).state() == Fit::yes, "Memory that nothing uses stood in the way");
+    gpu.world->memory = all - 1, gpu.world->slow = true;
+    const auto made = gpu.request(images, buffers);
+    require(made.state() == Fit::later, "A browser has to answer first");
+    gpu.next();
+    require(made.state() == Fit::no, "A browser says no in the end");
+}
 // What a frame reads of an earlier one before it writes there again.
 void kept() {
     using test::Recorded;
@@ -992,6 +1018,7 @@ void pyramids() {
 int main() try {
     levels();
     asked();
+    together();
     kept();
     written();
     returned();

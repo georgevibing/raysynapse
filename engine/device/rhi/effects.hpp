@@ -415,7 +415,7 @@ template<class Gpu>
 concept EffectDevice =
     std::default_initializable<typename Gpu::Kernel> && std::movable<typename Gpu::Kernel> &&
     std::movable<typename Gpu::Image> && std::movable<typename Gpu::Buffer> &&
-    std::default_initializable<typename Gpu::Buffer> && std::movable<typename Gpu::Request> &&
+    std::default_initializable<typename Gpu::Buffer> && std::movable<typename Gpu::Request> && std::movable<typename Gpu::Set> &&
     std::regular<typename Gpu::Source> && std::default_initializable<typename Gpu::Tables> &&
     std::movable<typename Gpu::Tables> && std::default_initializable<typename Gpu::Block> &&
     std::movable<typename Gpu::Block> &&
@@ -426,7 +426,7 @@ concept EffectDevice =
              std::span<const std::byte> bytes, std::span<const std::span<const std::byte>> texels, std::span<const Stroke> strokes,
              std::span<std::byte> room, const char* label, const typename Gpu::SceneLayout& layout,
              typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
-             const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request,
+             const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request, const typename Gpu::Set& set,
              std::span<const Piece<Gpu>> pieces, std::span<const CopyRegion> regions) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
         // Whether it can run, and why it never will. Both take programs that draw as well.
@@ -443,6 +443,11 @@ concept EffectDevice =
         // have used it and still can. No later one can.
         { gpu.request(BufferDesc{}) } -> std::same_as<typename Gpu::Request>;
         { request.state() } -> std::same_as<Fit>;
+        // Images and buffers that are of use only together, in the order of what was asked. There is one answer for all of
+        // them, and after a no nothing of them is left on a native API. A browser answers later. What uses them before that
+        // comes to nothing when it says no.
+        { gpu.request(std::span<const ImageDesc>{}, std::span<const BufferDesc>{}) } -> std::same_as<typename Gpu::Set>;
+        { set.state() } -> std::same_as<Fit>;
         gpu.retire(std::move(request.buffer));
         gpu.retire(gpu.image(ImageDesc{}));
         gpu.retire(gpu.block(BufferDesc{}));

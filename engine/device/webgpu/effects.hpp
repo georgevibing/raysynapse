@@ -118,6 +118,12 @@ class EffectContext {
         std::shared_ptr<gpu::rhi::Fit> answer; // It may come after this is gone.
         [[nodiscard]] gpu::rhi::Fit state() const { return *answer; }
     };
+    struct Set {
+        std::vector<Image> images;
+        std::vector<Buffer> buffers;
+        std::shared_ptr<gpu::rhi::Fit> answer; // Likewise.
+        [[nodiscard]] gpu::rhi::Fit state() const { return *answer; }
+    };
     struct Block {
         struct Turn {
             Buffer buffer;
@@ -538,15 +544,18 @@ class EffectContext {
         return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | more, desc.bytes);
     }
     [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {
-        Request made{.answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later)};
-        device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
-        made.buffer = buffer(desc);
-        // A lost device answers as well, so nobody waits for ever.
-        device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
-                             [to = made.answer](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
-                                 const bool fits = status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError;
-                                 *to = fits ? gpu::rhi::Fit::yes : gpu::rhi::Fit::no;
-                             });
+        Request made;
+        made.answer = asks([&] { made.buffer = buffer(desc); });
+        return made;
+    }
+    [[nodiscard]] Set request(std::span<const gpu::rhi::ImageDesc> images, std::span<const gpu::rhi::BufferDesc> buffers) {
+        Set made;
+        made.answer = asks([&] {
+            for (const auto& desc : images)
+                made.images.push_back(image(desc));
+            for (const auto& desc : buffers)
+                made.buffers.push_back(buffer(desc));
+        });
         return made;
     }
     // The queue writes ahead of the next submission, so frames in flight can share the bytes.
@@ -738,6 +747,17 @@ class EffectContext {
         const PipelineLayoutDescriptor whole{.bindGroupLayoutCount = scene ? 2u : 1u, .bindGroupLayouts = scene ? groups.data() : &groups[1]};
         auto pipeline = device.CreatePipelineLayout(&whole);
         return {std::move(made), std::move(pipeline)};
+    }
+    // Whether there is memory for what this makes. The answer comes later, also from a lost device, so nobody waits for ever.
+    [[nodiscard]] std::shared_ptr<gpu::rhi::Fit> asks(auto make) const {
+        auto answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later);
+        device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
+        make();
+        device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous, [answer](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
+            const bool fits = status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError;
+            *answer = fits ? gpu::rhi::Fit::yes : gpu::rhi::Fit::no;
+        });
+        return answer;
     }
     [[nodiscard]] Buffer make(const char* label, wgpu::BufferUsage usage, std::uint64_t bytes) const {
         const wgpu::BufferDescriptor desc{.label = label, .usage = usage, .size = bytes};

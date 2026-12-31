@@ -98,6 +98,11 @@ class EffectContext {
         Buffer buffer;
         [[nodiscard]] rhi::Fit state() const { return buffer.resource ? rhi::Fit::yes : rhi::Fit::no; }
     };
+    struct Set {
+        std::vector<Image> images;
+        std::vector<Buffer> buffers;
+        [[nodiscard]] rhi::Fit state() const { return images.empty() && buffers.empty() ? rhi::Fit::no : rhi::Fit::yes; }
+    };
     // The graphics card cannot write where the processor does, so a patched block gets a copy.
     struct Block {
         Resource upload, copy;
@@ -608,13 +613,7 @@ class EffectContext {
     [[nodiscard]] static D3D12_RESOURCE_DESC described(const rhi::BufferDesc& desc) {
         return bufferDesc(desc.bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     }
-    [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
-        const bool alone = desc.format == rhi::Format::depth;
-        const D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
-        return {context.create(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
-                               rhi::deep(desc.format) || desc.drawn ? &clear : nullptr),
-                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN};
-    }
+    [[nodiscard]] Image image(const rhi::ImageDesc& desc) { return image(desc, &Context::create); }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
         return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, desc.depth, native(desc.format), texels, desc.label),
                 desc.levels, desc.depth};
@@ -708,6 +707,15 @@ class EffectContext {
             made = make();
         }
         return {{std::move(made), of.stride, back(desc), of.rest, of.gives}};
+    }
+    [[nodiscard]] Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
+        auto made = all(images, buffers);
+        if (made.state() == rhi::Fit::no && retired.size()) { // As above.
+            idle();
+            collect();
+            made = all(images, buffers);
+        }
+        return made;
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     // Not before the frame comes round again, so that every run is the same.
@@ -840,6 +848,37 @@ class EffectContext {
     void idle() { context.drain(); }
 
   private:
+    [[nodiscard]] Image image(const rhi::ImageDesc& desc, decltype(&Context::create) make) {
+        const bool alone = desc.format == rhi::Format::depth;
+        const D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
+        return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn ? &clear : nullptr),
+                desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN};
+    }
+    // Or nothing.
+    [[nodiscard]] Set all(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
+        // They leave the rest of the frame its memory. Past its budget a card moves textures over the bus each frame.
+        std::vector<D3D12_RESOURCE_DESC> needed;
+        for (const auto& desc : images)
+            needed.push_back(described(desc));
+        for (const auto& desc : buffers)
+            if (const auto of = kind(desc); of.heap == D3D12_HEAP_TYPE_DEFAULT)
+                needed.push_back(bufferDesc(of.bytes, of.flags));
+        DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+        if (!needed.empty() && SUCCEEDED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)) && memory.Budget &&
+            memory.CurrentUsage + context.gpu->GetResourceAllocationInfo(0, UINT(needed.size()), needed.data()).SizeInBytes > memory.Budget)
+            return {};
+        Set made;
+        for (const auto& desc : images)
+            if (made.images.push_back(image(desc, &Context::tryCreate)); !made.images.back().resource)
+                return {};
+        for (const auto& desc : buffers) {
+            const auto of = kind(desc);
+            made.buffers.push_back({context.tryBuffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest, of.gives});
+            if (!made.buffers.back().resource)
+                return {};
+        }
+        return made;
+    }
     void retire(Resource&& old) {
         if (old)
             retired.retire(std::move(old), context.latest());
