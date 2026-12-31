@@ -441,7 +441,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     const auto route = passes::temporal::route(
         packet.upscale.active, packet.upscalePrepared, stockOnly, [] { return false; },
         [&] { return packet.upscale.render != packet.upscale.output; });
-    const vk::UpscaleFrame scale{route == passes::mixed::Resolve::upscale, packet.upscalePhaseCount, packet.clipPlanes};
+    const vk::UpscaleFrame scale{route == passes::mixed::Resolve::upscale, packet.upscale.render, packet.upscalePhaseCount, packet.clipPlanes};
     const bool enlarged = route != passes::mixed::Resolve::stock;
     const bool hasExtension =
         impl_->hosted && (!packet.field.inputs.empty() || packet.field.copy.tag || effects.resolve.enabled);
@@ -620,8 +620,7 @@ namespace {
 template <class Change> passes::temporal::UpscaleHost::Answer answer(Change&& change) {
     using Answer = passes::temporal::UpscaleHost::Answer;
     try {
-        change();
-        return {};
+        return change();
     } catch (const DeviceLost&) {
         throw;
     } catch (const vk::OutOfMemory& e) {
@@ -679,9 +678,9 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             return *free - std::min(pending, *free);
         }
         Answer attempt(upscaling::Choice& choice, const upscaling::PlanInput& input) override {
-            return answer([&] {
-                passes.prepareUpscale(slot, choice.render, choice.output, choice.formatTier, input.availableBytes,
-                                      input.compositeSnapshot);
+            return answer([&]() -> Answer {
+                const auto now = passes.prepareUpscale(slot, choice.render, choice.output, choice.formatTier, input.availableBytes, input.compositeSnapshot);
+                return now.state == passes::upscale::Status::State::ready ? Answer{} : Answer{Answer::State::refused, now.reason, now.detail};
             });
         }
         Live live() override {
@@ -694,11 +693,12 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         }
         std::uint64_t pictureBytes() override { return 0; }
         Answer restore(const Wanted& wanted) override {
-            return answer([&] { passes.makeDetail(slot, wanted.field); });
+            return answer([&]() -> Answer { return passes.makeDetail(slot, wanted.field), Answer{}; });
         }
         Answer filter(const upscaling::Choice& choice) override {
-            return choice.render == choice.output ? Answer{} : answer([&] {
-                passes.prepareUpscale(slot, choice.render, choice.output, UpscaleFormatTier::none, 0);
+            return choice.render == choice.output ? Answer{} : answer([&]() -> Answer {
+                const auto now = passes.prepareUpscale(slot, choice.render, choice.output, UpscaleFormatTier::none, 0);
+                return now.spatialReady ? Answer{} : Answer{Answer::State::refused, now.reason, now.detail};
             });
         }
         void release() override { passes.releaseUpscale(slot, true); }

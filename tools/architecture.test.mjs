@@ -592,23 +592,20 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
   for (const [file, holder, legacy] of [
     ['d3d12/upscale/steps.hpp', /using UpscaleSteps = passes::upscale::Around<EffectContext, UpscaleLoans>;/, 'const Shader cs(directory / "upscale-compose.dxil");'],
     ['webgpu/upscale-part.cpp', /up::Upscaler<EffectContext, Browser>> view;/, 'const auto snapshot = load("upscale-snapshot");'],
-    ['vulkan/upscale-part.cpp', /passes::upscale::View<EffectContext> view;/, 'const auto shown = load("upscale-finish-linear-ps");'],
+    ['vulkan/upscale-part.hpp', /using UpscalePart = passes::upscale::Upscaler<EffectContext, UpscaleLoans>;/, 'const auto shown = load("upscale-finish-linear-ps");'],
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
     assert.match(source, holder, 'Missing shared steps in ' + file);
     // The upscaler takes what one step fills, and another one reads its result.
-    if (file.startsWith('webgpu')) {
+    if (file.startsWith('webgpu'))
       assert.match(source, /view->encode\(encoder, frame, camera, /, 'The shared steps record nothing in ' + file);
-    } else if (!file.startsWith('d3d12')) {
-      const fills = source.search(/\.compose\(|->compose\(/), draws = source.search(/\bfsr\.record\(/), shows = source.search(/(?:\.|->)finish\(/);
-      assert.ok(fills > 0 && draws > fills && shows > 0, 'The shared steps record nothing in ' + file);
-    }
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
   assert.match(files.get('engine/device/d3d12/upscale-part.cpp'), /view\.encode\(list, frame, constants, /);
   assert.match(files.get('engine/device/d3d12/upscale/vendor-part.cpp'), /around->compose\([^]*around->finish\(/);
+  assert.match(files.get('engine/device/vulkan/transport-passes.cpp'), /upscale->encode\(cmd, cameraConstants, [^]*upscale->around\.finish\(cmd, cameraConstants, /);
   const refusal = 'fill the pictures around an upscaler with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
@@ -626,17 +623,12 @@ test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the share
   for (const [file, legacy] of [
     ['d3d12/upscale-part.cpp', 'const Shader cs(directory / "fsr31-accumulate-narrow.dxil");'],
     ['webgpu/upscale-part.cpp', 'const auto module = load("fsr31-clear-wide");'],
-    ['vulkan/upscale-part.cpp', 'const bool reads = b.kind == fsr31::BindingKind::sampled;'],
+    ['vulkan/upscale-part.hpp', 'const bool reads = b.kind == fsr31::BindingKind::sampled;'],
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    if (!file.startsWith('vulkan')) {
-      assert.match(source, /up::Upscaler<EffectContext, (?:Browser>|UpscaleLoans)>+ view;/, 'Missing shared FSR 3.1 in ' + file);
-      assert.match(source, /view(?:\.|->)encode\(/, 'The shared pass records nothing in ' + file);
-    } else {
-      assert.match(source, /\b(?:fsr31|passes::reconstruction)::View<EffectContext> fsr;/, 'Missing shared FSR 3.1 in ' + file);
-      assert.match(source, /\bfsr\.record\(/, 'The shared pass records nothing in ' + file);
-    }
+    assert.match(source, /up(?:scale)?::Upscaler<EffectContext, (?:Browser>|UpscaleLoans)>+(?: view)?;/, 'Missing shared FSR 3.1 in ' + file);
+    assert.match(file.startsWith('vulkan') ? files.get('engine/device/vulkan/transport-passes.cpp') : source, /(?:view|upscale)(?:\.|->)encode\(/, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }

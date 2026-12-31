@@ -48,8 +48,9 @@ class TransportPasses {
     void makeDetail(unsigned slot, uint64_t perField);
     [[nodiscard]] uint64_t stockBytes(unsigned slot) const noexcept; // Both stock pictures and the pair, also a reserved one.
     [[nodiscard]] bool supportsUpscale() const noexcept;
-    uint64_t prepareUpscale(unsigned slot, upscaling::Extent render, upscaling::Extent displaySize,
-                            UpscaleFormatTier tier, uint64_t budgetBytes, bool snapshot = false);
+    // Waits for the queue when something changes. Without a tier the view gets the spatial filter alone.
+    passes::upscale::Status prepareUpscale(unsigned slot, upscaling::Extent render, upscaling::Extent displaySize,
+                                           UpscaleFormatTier tier, uint64_t budgetBytes, bool snapshot = false);
     void releaseUpscale(unsigned slot, bool keepSpatial = false);
     [[nodiscard]] uint64_t upscaleBytes(unsigned slot) const noexcept;
     // The facts of a camera and its scene pass. `enlarged`: this frame ends with an upscaler.

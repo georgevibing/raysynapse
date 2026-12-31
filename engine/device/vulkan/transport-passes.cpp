@@ -213,9 +213,9 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     detail::VolumeFrame smoke;                        // What it does for the view being recorded.
     std::unique_ptr<ReflectionPass> reflections;
     std::vector<ScenePrograms::Entry> scaledPrograms; // Those for FSR, until a view asks for it.
-    UpscalePart::Programs upscaling;
+    passes::upscale::Shared<EffectContext> upscaling;
     bool temporalFallback = false;
-    std::unique_ptr<MaskPasses> masks;
+    Pass masks;
     ViewProfile profile;
     DetailPair fallbackLocks;
     VkDeviceSize lastDetail = 0;
@@ -240,6 +240,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         std::array<Framebuffer, 2> frames;
         Framebuffer overlayFrame;
         std::unique_ptr<UpscalePart> upscale;
+        std::optional<passes::temporal::Sample> upscaled; // The last frame of the upscaler. The next one goes on from there.
         uint64_t lastSerial = 0;
         bool enlarged = false;
         unsigned write = 0;
@@ -946,9 +947,12 @@ bool TransportPasses::supportsUpscale() const noexcept {
     return !state->apartPass && state->depthType == VK_FORMAT_D32_SFLOAT;
 }
 
-uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render,
-                                         upscaling::Extent displaySize, UpscaleFormatTier tier,
-                                         uint64_t budgetBytes, bool snapshot) {
+// Whether FSR draws. Otherwise a view has the spatial filter alone.
+static bool sharpens(const UpscalePart& part) noexcept { return part.around.picture(passes::upscale::Picture::result); }
+
+passes::upscale::Status TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render,
+                                                        upscaling::Extent displaySize, UpscaleFormatTier tier,
+                                                        uint64_t budgetBytes, bool snapshot) {
     auto& p = *state;
     auto& camera = slot ? *p.feeds.cameras.at(slot - 1) : *p.window;
     const bool fsr = tier != UpscaleFormatTier::none;
@@ -959,20 +963,23 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
     if (fsr && (p.apartPass || p.depthType != VK_FORMAT_D32_SFLOAT || !upscaling::fsrSize(render, displaySize)))
         throw std::invalid_argument("Vulkan FSR requires independentBlend, D32 depth and a supported render size");
     snapshot &= fsr;
-    const auto required = fsr ? upscaling::memory(render, displaySize, tier, snapshot).totalBytes : 0;
-    if (required > budgetBytes)
-        throw OutOfMemory("Vulkan upscaling exceeds this view's budget");
-    if (camera.upscale && camera.upscale->matches(render, displaySize, tier, snapshot))
-        return camera.upscale->bytes();
+    auto& effect = p.shared();
+    const passes::upscale::Scene<EffectContext> scene{effect.source(camera.scene.a), effect.source(camera.scene.b), effect.source(camera.scene.depth),
+                                                      camera.reflection ? camera.reflection->reflected(effect) : EffectContext::Source{}, displaySize};
+    if (const auto* const part = camera.upscale.get(); part && part->around.lights() == scene) {
+        const auto now = camera.upscale->status();
+        if (fsr ? now.state == passes::upscale::Status::State::ready && now.render == render && part->around.compares() == snapshot : !sharpens(*part))
+            return now;
+    }
     p.context.wait();
     // The single submission has retired. Release the old history before
     // charging the replacement, including when falling back to spatial.
-    camera.upscale.reset();
+    camera.upscale.reset(), camera.upscaled.reset();
     if (fsr && p.atmosphere.view)
         p.sky.createAtmosphere(p.shared(), {p.scenePass, p.sceneLayout, p.sceneBindings});
     if (fsr && !p.masks) {
-        auto masks = std::make_unique<MaskPasses>(p.context);
-        p.programs.add(p.scaledPrograms, [&](const auto& entry) { return p.place(entry, false, masks->clear); });
+        auto masks = maskPass(p.context);
+        p.programs.add(p.scaledPrograms, [&](const auto& entry) { return p.place(entry, false, masks); });
         p.masks = std::move(masks);
         p.scaledPrograms = {};
     }
@@ -989,20 +996,21 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
     }
     if (fsr && p.upscaling.fsr.tier() != tier) // A device has one.
         p.upscaling.fsr.create(p.shared(), tier);
-    camera.upscale = std::make_unique<UpscalePart>(
-        p.context, p.shared(), p.upscaling,
-        UpscalePart::Scene{camera.scene.a, camera.scene.b, camera.scene.depth, camera.color,
-                           slot ? sampled : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
-        p.masks.get(), render, displaySize, tier, snapshot);
-    return camera.upscale->bytes();
+    p.upscaling.ready = true, p.upscaling.sharpens |= fsr;
+    const UpscaleLoans::Camera images{camera.scene.a, camera.scene.b, camera.scene.depth, camera.color, slot ? sampled : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
+    camera.upscale = std::make_unique<UpscalePart>(effect, p.upscaling, UpscaleLoans(p.context, effect, images, p.masks), true);
+    camera.upscale->use(scene);
+    if (fsr)
+        camera.upscale->prepare(render, displaySize, snapshot), camera.upscale->progress(budgetBytes);
+    return camera.upscale->status();
 }
 
 void TransportPasses::releaseUpscale(unsigned slot, bool keepSpatial) {
     auto& p = *state;
     auto& camera = slot ? *p.feeds.cameras.at(slot - 1) : *p.window;
-    if (camera.upscale && !(keepSpatial && !camera.upscale->active())) {
+    if (camera.upscale && !(keepSpatial && !sharpens(*camera.upscale))) {
         p.context.wait();
-        camera.upscale.reset();
+        camera.upscale.reset(), camera.upscaled.reset();
     }
 }
 
@@ -1299,10 +1307,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
     } sharpened{upscale};
     const bool fsr = scale && scale->fsr;
-    if (scale && (!upscale || upscale->active() != fsr))
+    if (scale && (!upscale || sharpens(*upscale) != fsr))
         throw std::logic_error("Prepare the Vulkan upscaling bridge before drawing");
     const bool temporal = !upscale && constants.finishBloom.w >= 4;
-    const auto viewport = upscale ? upscale->viewport()
+    const auto viewport = fsr ? upscale->around.own(passes::upscale::Picture::composed).extent
+                        : upscale ? VkExtent2D{scale->render.width, scale->render.height}
                         : temporal ? VkExtent2D{packet.temporal.width, packet.temporal.height}
                                    : extent;
     if (!viewport.width || !viewport.height || viewport.width > extent.width || viewport.height > extent.height)
@@ -1323,7 +1332,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const float white = high ? high->white : 0.f;
     const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide,
                                               p.context.properties.limits.maxComputeWorkGroupCount[0]);
-    const bool previous = fsr && upscale->hasHistory();
+    const bool previous = fsr && camera.upscaled;
     VkDeviceSize rayBytes = 0;
     using PreparedView = passes::view::Prepared<detail::Constants>;
     const auto prepared = passes::view::prepare(
@@ -1445,7 +1454,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         mx::resolve(fsr, upscale && !fsr),
         [&]() -> const Image* { return &camera.history[camera.write]; },
         [&]() -> const Image* { return &camera.scene.a; },
-        [&] { return &upscale->feedback(); });
+        [&]() -> const Image* { return upscale->around.picture(passes::upscale::Picture::result); });
     const auto& airView = prepared.air;
     const auto& airPlan = airView.camera;
     if (std::exchange(p.airUnsent, true))
@@ -1471,7 +1480,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto cameraInputs = [&] {
         return mx::Inputs{imageId(camera.scene.depth), imageId(camera.scene.a), imageId(camera.scene.b),
                           {imageId(camera.history[1 - camera.write]), imageId(camera.history[camera.write])},
-                          fsr ? imageId(upscale->feedback()) : 0};
+                          fsr ? imageId(upscale->around.own(passes::upscale::Picture::result)) : 0};
     };
     const auto contactBinding = [&]() -> mx::Binding {
         if (!contact) return {};
@@ -1537,8 +1546,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                       high ? high->over : camera.overlayFrame},
         resolved = foreground && linear ? p.finishing->over(view) : shown; // For the foreground, which the meter and the lens read.
     p.constants[flight].write(&frame, sizeof(frame));
-    if (upscale)
-        upscale->begin(p.shared().source(p.constants[flight]), reflecting ? camera.reflection->reflected(p.shared()) : EffectContext::Source{});
     const auto shadeThin = foreground && fsr ? p.thinForeground.get() : nullptr;
     if (shadeThin)
         shadeThin->prepare(p.context.device, frame, extent,
@@ -1645,7 +1652,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool halves = p.programs.has(Look::coverage), lost = p.apartPass && p.programs.has(Look::emitter) && !inspect &&
                       std::ranges::any_of(packet.transparent, [&](unsigned id) { return halves || packet.instances[id].detail.w == 2; });
     const bool apart = p.apartPass && (fogged || airPlan.work.misty || (!inspect && !packet.transparent.empty()));
-    bool masked = false;     // The masks of an upscaler have begun.
     bool depthStays = false; // Something reads the camera depth after the solid surfaces.
     using Loan = passes::scene::Image;
     const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
@@ -1671,7 +1677,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         case Loan::history: break;
         }
         // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
-        return {effect.source(previous ? upscale->feedback() : camera.history[1 - camera.write])};
+        const Image* const before = previous ? upscale->around.picture(passes::upscale::Picture::result) : &camera.history[1 - camera.write];
+        return {effect.source(*before)};
     };
     const auto cameraConstants = p.shared().source(p.constants[flight]);
     // The steps of passes/*-steps.hpp record through this.
@@ -1694,7 +1701,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                             case At::capture: made.set = p.reflections->surfaceSets[flight]; break;
                             case At::depth: made.pass = opening.depth.before ? p.depthLoadPass : p.depthPass, made.frame = camera.prepass, made.colours = 0; break;
                             case At::skin: made.pass = p.skinPass, made.frame = camera.skin, made.layout = p.lobeLayout, made.colours = 4; break;
-                            case At::masks: std::tie(made.pass, made.frame) = upscale->masks(std::exchange(masked, true)), made.colours = 3; break;
+                            case At::masks: made.pass = p.masks, made.frame = upscale->around.at.blended, made.colours = 3; break;
                             case At::foreground: // In the size of the display.
                                 made.size = extent;
                                 if (shadeThin)
@@ -1894,12 +1901,17 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                 {viewport.width, viewport.height}, camera.picture(p));
             break;
         case fo::snapshot:
-            if (fsr)
+            if (fsr) { // The mask is cleared on cold frames as well.
                 sceneView.close();
-            // The masks are cleared on cold frames as well.
-            maskPlan.begin(true, opened && pictured, [&] { upscale->reflections(cmd, reflecting && camera.reflection->reusesHistory()); },
-                           [&] { upscale->clouds(cmd, opened->cloudInputs(), packet.view.reset || !camera.last.color()); },
-                           [&] { upscale->snapshot(cmd); });
+                upscale->around.begin(cmd, p.shared().target(upscale->around.own(passes::upscale::Picture::mask)));
+            }
+            maskPlan.begin(previous && reflecting && camera.reflection->reusesHistory(), opened && pictured, [&] { upscale->around.reflections(cmd, cameraConstants); },
+                           [&] {
+                               if (!upscale->around.take(opened->cloudInputs()))
+                                   throw std::logic_error("High clouds need the snapshot of the Vulkan upscaling");
+                               (void)upscale->around.clouds(cmd, cameraConstants, !previous || packet.view.reset || !camera.last.color());
+                           },
+                           [&] { upscale->around.snapshot(cmd, cameraConstants); });
             break;
         case fo::clouds:
             sceneView.close();
@@ -1970,7 +1982,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::masks:
-            maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->remember(cmd); }, [] {});
+            maskPlan.finish([&] { upscale->around.composite(cmd, cameraConstants); }, [&] { upscale->around.remember(cmd, cameraConstants); }, [] {});
             break;
         }
         return true;
@@ -1998,10 +2010,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             in.exposure = p.finishing->state(view);
         return in;
     };
+    passes::temporal::Sample sample; // Of this frame, for the next one.
     const auto drawResolve = [&] {
         if (fsr) {
             p.timing.pass("FSR 3.1");
-            sharpened.ticket = upscale->encode(cmd, *scale, frame, packet.camera, p.reversed, packet.view.reset || !camera.last.color());
+            sample = passes::temporal::Sample::from(glm::vec2(frame.jitter), viewport.width, viewport.height, frame.eyeTime.w, frame.reserved[1].x);
+            const bool cut = !previous || packet.view.reset || !camera.last.color() || sample.seconds < camera.upscaled->seconds;
+            sharpened.ticket = upscale->encode(cmd, cameraConstants, passes::temporal::camera(sample, cut ? sample : *camera.upscaled, scale->clipPlanes,
+                                                                                      packet.camera.halfExtent(), scale->phase, p.reversed, cut));
         }
         if (upscale)
             p.timing.pass(fsr ? render::ProfileName("Upscale finish") : render::ProfileName("Spatial upscale"));
@@ -2023,10 +2039,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (delivery.linear)
             p.finishing->open(cmd, view);
         if (upscale) {
-            if (delivery.linear)
-                upscale->finish(cmd, p.finishing->alone(view), p.finishing->state(view));
+            const auto ending = delivery.linear ? p.finishing->alone(view) : upscale->around.at.screen();
+            const auto exposure = delivery.linear ? p.finishing->state(view) : EffectContext::Source{};
+            if (fsr)
+                upscale->around.finish(cmd, cameraConstants, ending, delivery.linear, exposure);
             else
-                upscale->finish(cmd);
+                upscale->around.spatial(cmd, cameraConstants, scale->render, {extent.width, extent.height}, ending, delivery.linear, exposure);
             if (camera.filled[camera.write] || (copy && camera.copy->paired()))
                 clearSampled(cmd, camera.history[camera.write], 0);
             return;
@@ -2132,14 +2150,16 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
-        if (sharpened.ticket)
+        if (sharpened.ticket) {
             upscale->submitted(std::exchange(sharpened.ticket, 0));
+            camera.upscaled = sample;
+        }
         passes::submitted(serial, p.trace, p.rays, overlays.hud ? &p.hudPass : nullptr, fogWork, gasWork, field,
                           opened, geometry.pictures, geometry.terrain, camera.reflection);
         if (pool)
             pool->submitted(p.shared(), pool->store);
         if (!upscale && camera.upscale)
-            camera.upscale->reset();
+            camera.upscale->reset(), camera.upscaled.reset();
         camera.enlarged = upscale != nullptr;
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (p.studio)

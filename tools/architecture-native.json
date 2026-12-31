@@ -516,7 +516,7 @@
     "Pipeline::Impl::Impl": "vkGetPhysicalDeviceProperties2"
   },
   "engine/device/vulkan/upscale-part.cpp": {
-    "coveragePass": "ref.vkCreateRenderPass",
+    "maskPass": "ref.vkCreateRenderPass",
     "upscaleLimits": "vkGetPhysicalDeviceProperties2",
     "upscaleTier": "vkGetPhysicalDeviceFormatProperties"
   },

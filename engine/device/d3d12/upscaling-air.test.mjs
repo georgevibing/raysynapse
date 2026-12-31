@@ -12,7 +12,7 @@ const nativeBridge = read('d3d12/upscale-part.cpp');
 const steps = read('d3d12/upscale/steps.hpp');
 const vendorBridge = read('d3d12/upscale/vendor-part.cpp');
 const webBridge = read('webgpu/upscale-part.cpp');
-const vulkanBridge = read('vulkan/upscale-part.cpp');
+const vulkanBridge = read('vulkan/upscale-part.hpp') + read('vulkan/upscale-part.cpp');
 const shared = read('passes/upscale.hpp');
 const viewPart = read('passes/upscale-view.hpp');
 const nativeTransport = clean(read('d3d12/transport.cpp'));
@@ -80,25 +80,25 @@ test('all bridges treat inactive clouds as ready and commit previous state only 
     assert.throws(() => hands('webgpu', webBridge.replaceAll(`view->${call};`, '')), { message: /^webgpu / });
     assert.throws(() => hands('d3d12-fsr', nativeBridge.replaceAll(`view.${call};`, '')), { message: /^d3d12-fsr / });
   }
-  assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /view\.submitted\(\);/);
-  assert.match(body(vulkanBridge, 'void UpscalePart::reset('), /\.cut\(\);/);
+  // On Vulkan the shared part is what the transport calls.
+  assert.match(vulkanBridge, /using UpscalePart = passes::upscale::Upscaler<EffectContext, UpscaleLoans>;/);
   assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?around->discarded\(\);/);
   assert.match(nativeTransport, /if \(vendor\) \{\s*upPart->submitted\(\{\}\);/);
 });
 
 test('Vulkan names the frame of the upscaler that the queue took or that was given up', () => {
-  const named = (bridge, transport) => {
-    for (const [name, word] of [['submitted', 'submitted'], ['discarded', 'discarded']])
-      assert.match(body(bridge, `void UpscalePart::${name}(`), new RegExp(`if \\(!(?:p\\.|state->)fsr\\.${word}\\(ticket\\)\\)\\s*throw std::invalid_argument`), `stale ${name}`);
-    assert.doesNotMatch(bridge, /fsr\.pending\(\)/, 'whatever waits is not the answer');
+  const named = (part, transport) => {
+    for (const name of ['submitted', 'discarded'])
+      assert.match(body(part.slice(part.indexOf('class Upscaler {')), `void ${name}(`), new RegExp(`if \\(!histories\\.${name}\\(ticket\\)\\)\\s*throw std::invalid_argument`), `stale ${name}`);
+    assert.doesNotMatch(transport, /upscale->pending\(\)/, 'whatever waits is not the answer');
     const keep = transport.indexOf('~Sharpened()'), make = transport.indexOf('sharpened.ticket = upscale->encode('), sent = transport.indexOf('upscale->submitted(std::exchange(sharpened.ticket, 0));');
     assert.ok(keep > 0 && make > keep && sent > make, 'the ticket of the frame');
     assert.match(body(transport, '~Sharpened()'), /if \(ticket\)\s*try \{ part->discarded\(ticket\); \}/, 'given up');
   };
-  named(vulkanBridge, vulkanTransport);
-  assert.throws(() => named(vulkanBridge.replace('fsr.submitted(ticket)', 'fsr.submitted(p.fsr.pending())'), vulkanTransport), /stale submitted/);
-  assert.throws(() => named(vulkanBridge, vulkanTransport.replace('part->discarded(ticket);', '')), /given up/);
-  assert.throws(() => named(vulkanBridge, vulkanTransport.replace('sharpened.ticket = upscale->encode(', '(void)upscale->encode(')), /the ticket of the frame/);
+  named(viewPart, vulkanTransport);
+  assert.throws(() => named(viewPart.replace('histories.submitted(ticket)', 'histories.submitted(histories.pending())'), vulkanTransport), /stale submitted/);
+  assert.throws(() => named(viewPart, vulkanTransport.replace('part->discarded(ticket);', '')), /given up/);
+  assert.throws(() => named(viewPart, vulkanTransport.replace('sharpened.ticket = upscale->encode(', '(void)upscale->encode(')), /the ticket of the frame/);
 });
 
 test('clouds borrow the snapshot only after the preceding reflections were compared', () => {
@@ -108,7 +108,7 @@ test('clouds borrow the snapshot only after the preceding reflections were compa
   };
   const d = ['reflections(list,', 'clouds(list,', 'snapshot(list,', 'remember(list,'].map(call => 'upPart->steps().' + call);
   const w = ['upPart->reflections(encoder,', 'upPart->clouds(encoder,', 'upPart->snapshot(encoder,', 'upPart->remember(encoder)'];
-  const v = ['upscale->reflections(cmd,', 'upscale->clouds(cmd,', 'upscale->snapshot(cmd)', 'upscale->remember(cmd)'];
+  const v = ['reflections(cmd,', 'clouds(cmd,', 'snapshot(cmd,', 'remember(cmd,'].map(call => 'upscale->around.' + call);
   ordered(nativeTransport, ...d); ordered(webTransport, ...w); ordered(vulkanTransport, ...v);
   assert.throws(() => ordered(webTransport.replace(w[0], '').replace(w[1], w[1] + w[0]), ...w));
   assert.throws(() => ordered(vulkanTransport.replace(v[1], '').replace(v[2], v[2] + v[1]), ...v));
