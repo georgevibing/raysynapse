@@ -82,7 +82,7 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
     }
     indices = uploadMapped(scene.indices, indexUsage | RayDevice::input(context.rayQueries));
     if (quality && quality->bakedLight) {
-        // Match the native split threshold. The pipeline layout stays fixed
+        // Two streams where that saves memory. The pipeline layout stays fixed
         // when an edit later changes the lamp stride from zero to four.
         const auto count = scene.vertices.size();
         context.splitLamps = context.dynamicStride() && baked_light::splits(scene);
