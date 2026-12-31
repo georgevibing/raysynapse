@@ -60,11 +60,16 @@ class Pending {
     bool recording = true; // The first frame may have begun before this was made.
 };
 
-// Memory that the processor fills and one submission reads. The first frames find out how much that is.
+// Memory that the processor fills and one submission reads. The first frames find out how much that is. A crowd that arrives
+// needs far more than the frames after it, so what no frame took for a while goes back.
 template<class Memory>
 class Staging {
   public:
-    void begin(std::uint64_t latest) { parts.begin(latest); }
+    static constexpr std::uint64_t REST = 300; // Submissions.
+    void begin(std::uint64_t latest, auto&& finished) {
+        parts.begin(latest);
+        parts.free([&](std::uint64_t serial) { return serial + REST < latest && finished(serial); });
+    }
     void submitted(std::uint64_t serial) { parts.submitted(serial); }
     // At least this many bytes. `make` returns new memory of a size.
     [[nodiscard]] Memory& take(std::uint64_t bytes, auto&& finished, auto&& make) {

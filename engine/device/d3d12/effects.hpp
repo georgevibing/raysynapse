@@ -564,7 +564,7 @@ class EffectContext {
     // Before the first effect of a frame, with the frame whose submission has completed.
     void begin(unsigned flight) {
         current = flight;
-        staging.begin(context.latest()), retired.begin(context.latest());
+        staging.begin(context.latest(), finished()), retired.begin(context.latest());
         collect();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }

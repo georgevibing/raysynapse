@@ -1109,7 +1109,7 @@ void pending() {
     };
     enum class End { sent, partly, lost }; // Only the first is reported.
     const auto frame = [&](unsigned loads, unsigned bytes, unsigned gives, End end, bool early = false) {
-        staging.begin(latest), retired.begin(latest);
+        staging.begin(latest, finished), retired.begin(latest);
         retired.free(finished);
         if (early) // Before the list opens, so this frame must not use it.
             retired.retire(std::exchange(held, std::make_shared<int>()), latest), retired.free(finished);
@@ -1168,11 +1168,25 @@ void pending() {
             return std::make_shared<std::vector<unsigned>>(room);
         })->size();
     };
-    staging.begin(latest);
+    staging.begin(latest, finished);
     check(once(4096) == 4096 && once(16) >= 16, "Too little memory");
-    staging.begin(latest);
+    staging.begin(latest, finished);
     const auto kept = made;
     check(once(16) < 4096 && once(4096) == 4096 && made == kept, "A few bytes took the memory of a large load");
+    // The memory of a large load goes back when nothing needs it any more, but not before the graphics card has read it.
+    std::weak_ptr<std::vector<unsigned>> large;
+    const auto small = [&](unsigned frames) {
+        for (unsigned i = 0; i < frames; ++i)
+            staging.begin(latest, finished), once(16), staging.submitted(++latest);
+    };
+    staging.begin(latest, finished);
+    large = staging.take(8192, finished, [](std::uint64_t room) { return std::make_shared<std::vector<unsigned>>(room); });
+    staging.submitted(++latest);
+    small(1000);
+    check(!large.expired(), "The memory of a load went before the graphics card read it");
+    done = latest, small(1);
+    check(large.expired(), "The memory of a large load stays for good");
+    done = latest;
     const std::weak_ptr<int> last = held;
     frame(0, 0, 1, End::lost);
     check(!last.expired(), "A frame lost what it gave up while it was recorded");
