@@ -103,7 +103,7 @@ test('native foreground bindings prepare before recording and keep depth-depende
 
 function borrowedInputs(text, drawing, focusPass) {
     const publish = drawing.replace(/\/\/[^\n]*/g, '');
-    assert.match(publish, /flightImports\.submitting\(\);\s*slot\.serial = context\.submit\(list\);\s*flightImports\.submitted\(slot\.serial\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occluder\.retires\(\)\)\s*occlusion\.release\(outputSlot\);\s*else if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot\);\s*if \(foregroundDrawn\) upscale->foreground->lastUse = slot\.serial;/);
+    assert.match(publish, /flightImports\.submitting\(\);\s*slot\.serial = context\.submit\(list\);\s*flightImports\.submitted\(slot\.serial\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);\s*if \(foregroundDrawn\) upscale->foreground->lastUse = slot\.serial;/);
     assert.match(text, /view.foreground && !view.foreground->sharp && p.context.finished\(view.foreground->lastUse\)/);
     assert.ok(!/view.foreground[^;]+p.viewFence\(slot\)/.test(text), 'fallback submissions cannot advance the foreground retirement fence');
     assert.match(text, /view.foreground->color.Reset\(\); view.foreground->motion.Reset\(\); view.foreground->sharp.Reset\(\);/);
