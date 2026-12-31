@@ -6,6 +6,7 @@
 #include "../../passes/contact-shadows.hpp"
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/diffuse-light.hpp"
+#include "../../passes/display.hpp"
 #include "../../passes/focus.hpp"
 #include "../../passes/fog-volume.hpp"
 #include "../../passes/hidden-objects.hpp"
@@ -18,7 +19,7 @@
 #include <cstdio>
 
 // All shared effects at once, in the window and every render target. On Direct3D 12 their tables lie in one heap that cannot
-// grow while frames read it, so this adds up what they ask for.
+// grow while frames read it, so this adds up what they ask for. A source test fails when an effect with tables is not here.
 namespace {
 using namespace engine::gpu;
 using engine::gpu::test::Recorded;
@@ -39,7 +40,9 @@ void count(const char* name, auto make, bool images = true) {
     add(name, gpu.places);
 }
 
-// One view through every kind of weather, which is alone in it and so meets all passes of the clouds. The others may do the same.
+// One view through many kinds of weather, which is alone in it and so meets all passes of the clouds. The others may do the same.
+// Its tables grow with the passes that a frame runs. This is the most that this weather reaches and not a proven limit, which is
+// one reason for the fifth that stays free.
 void sky(bool many) {
     Recorded gpu;
     passes::sky::OpenSky<Recorded> pass;
@@ -110,6 +113,10 @@ int main() {
             for (const bool probes : {false, true})
                 pass.add(gpu, probes), pass.addTraced(gpu, probes);
         }, false);
+        count("Display", [](auto& gpu) {
+            passes::output::DisplayPass<Recorded> pass;
+            pass.create(gpu, cameras, "display-ps", true);
+        });
         count("Focus", [](auto& gpu) {
             passes::focus::FocusPass<Recorded> pass;
             pass.create(gpu, cameras);

@@ -317,6 +317,24 @@ test('ARC-08: reject broadened, unowned, expired and obsolete exceptions, allow 
 
 // The test of the pass covers every binding, dispatch count and repeated level. Refuse a second sequence in an adapter
 // even if its output still matches.
+test('ARC-02: the heap of Direct3D 12 is measured with every shared effect that makes tables', () => {
+  const effects = [...files].filter(([file, text]) => /^engine\/device\/passes\/.*\.hpp$/.test(file) &&
+    /\bLiveTables<Gpu>|\bgpu\.tables\(/.test(text));
+  assert.ok(effects.length >= 15, `Only ${effects.length} shared effects make tables`);
+  // The sum makes an effect itself or another one that holds it.
+  const missing = sum => {
+    const held = (text, device) => effects.filter(([, code]) =>
+      [...code.matchAll(/template<rhi::EffectDevice Gpu>\s+class (\w+)/g)].some(([, name]) => new RegExp(`\\b${name}<${device}>`).test(text)));
+    const counted = new Set(held(sum, 'Recorded'));
+    for (const [, code] of counted) held(code, 'Gpu').forEach(effect => counted.add(effect));
+    return effects.filter(effect => !counted.has(effect)).map(([file]) => file.split('/').at(-1));
+  };
+  const sum = read('engine/device/tests/passes/tables-tests.cpp');
+  assert.deepEqual(missing(sum), [], 'Add the tables of these effects to tables-tests.cpp');
+  assert.deepEqual(missing(sum.replaceAll('FocusPass<Recorded>', '')), ['focus.hpp']);
+  assert.deepEqual(missing(sum.replaceAll('OpenSky<Recorded>', '')), ['open-sky.hpp', 'sky-graph.hpp']);
+});
+
 test('ARC-02/03/07: all three devices record the layered blur with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/focus-tests.cpp'));
   const changed = new Map(files);
