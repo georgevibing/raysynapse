@@ -137,6 +137,25 @@ void objectTest() {
     }
 }
 
+// The marks of outlines. No lobes, no object test and no solid program.
+void marks() {
+    World world;
+    world.scene.materials[0].lobes.transmission = 1;
+    world.scene.materials[1].lobes.sheenColour = glm::vec3(1);
+    const std::array<std::uint8_t, 1> hosts{1};
+    const steps::Shaders lobed{world.scene, true, {1, hosts}}, plain = world.shaders();
+    test::DrawLists lists;
+    lists.test(hidden::SECOND, 0);
+    test::RecordedPages<false, true> view(plain, {.draws = world.scene.draws, .plan = &lists.plan}, 1);
+    view.cutouts.cut = {false, true, false, false};
+    const std::array<unsigned, 4> ids{0, 1, 2, 3};
+    auto& to = view.open({.label = "Outlined draws", .place = rhi::Place::layer});
+    steps::shapes(view, to, lobed, ids);
+    view.close();
+    require(view.asked == Asked{{Look::marks, -1}, {Look::marks, 0}, {Look::marks, -1}}, "A shape has the stock program or that of its host");
+    require(count(view, Kind::scene) == 4 && !count(view, Kind::counted), "What hides an object hides its outline too");
+}
+
 void collected() {
     test::DrawLists lists;
     auto picked = lists.picked();
@@ -180,6 +199,7 @@ int main() try {
     solidCasters();
     triangles();
     objectTest();
+    marks();
     collected();
     refusals();
     std::cout << "Shadow page step tests passed\n";

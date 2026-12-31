@@ -2311,15 +2311,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                      {bindings.at(geometry.materialOffset[material]), ground ? bindings.at(terrainLayers.first(material)) : beside}};
         };
         // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
-        const auto drawWith = [&](std::span<const unsigned> ids, const TransportStates::Sides& pipelines, FrameStats::Pass* counts,
-                                  d3d12::DrawWords words, bool plain) {
-            const auto beside = plain ? D3D12_GPU_DESCRIPTOR_HANDLE{} : bindings.beside();
+        const auto draw = [&](std::span<const unsigned> ids, const TransportStates::Sides& pipelines, FrameStats::Pass* counts = nullptr,
+                              d3d12::DrawWords words = {}) {
+            const auto beside = bindings.beside();
             Recorder to(list, drawSources, bindings.carried);
             passes::record(to, {triangles, geometry.instanceRuns, tested, counts, &gathered}, ids,
-                           [&](unsigned material, bool collected, auto& bound) { fill(pipelines, material, collected, bound, beside, words, plain); });
-        };
-        const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr, d3d12::DrawWords words = {}) {
-            drawWith(ids, pipelines, counts, words, false);
+                           [&](unsigned material, bool collected, auto& bound) { fill(pipelines, material, collected, bound, beside, words, false); });
         };
         const bool custom = !states.hosts.empty();
         const auto meshBinding = [&] {
@@ -2534,7 +2531,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             return d3d12::PageView(
                 {list, drawSources, bindings, geometry, shadowDepth.Get(), shadowStill.Get(), dsv, 2, shadowDepth ? pageStage->GetGPUVirtualAddress() : 0, pageBarriers},
                 {triangles, geometry.instanceRuns, nullptr, nullptr, &gathered},
-                [&]([[maybe_unused]] rhi::Look look, const mr::Program& program) -> const TransportStates::Sides* {
+                [&](rhi::Look look, const mr::Program& program) -> const TransportStates::Sides* {
+                    if (look == rhi::Look::marks)
+                        return &primary.states.programs->find(look, {program.shader})->list;
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
                     if (look == rhi::Look::solidPage)
                         return &*states.solidCaster;
@@ -3248,9 +3247,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                         rounds.leave(); // A shape shows through what hides its object.
                     },
                     [&](auto&, auto shapes) {
-                        // Lobes change nothing in a shape, so their draws keep the stock program.
-                        detail::splitShaders(shapes, scene, custom,
-                                             [&](auto ids, int shader) { drawWith(ids, primary.states.programs->find(rhi::Look::marks, {shader})->list, nullptr, {}, true); });
+                        auto marked = pageView();
+                        Recorder to(list, drawSources, bindings.carried);
+                        passes::scene::shapes(marked, to, shaders, shapes);
                     });
             },
             [&] {

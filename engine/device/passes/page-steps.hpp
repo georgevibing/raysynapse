@@ -4,7 +4,7 @@
 #include "pages.hpp"
 #include "scene-view.hpp"
 
-// The steps that draw what casts a shadow into the layers of the shadow pages.
+// The steps that draw what casts a shadow into the layers of the shadow pages, and the marks that are drawn alike.
 namespace engine::gpu::passes::scene {
 
 // A view of the layers. A thread that records them by itself has a view of its own.
@@ -53,6 +53,16 @@ void casters(View& view, typename View::Recorder& to, const Shaders& shaders, Dr
                 }, nullptr, &solid);
             }
         draw(view, to, rhi::Look::page, shader, run, list);
+    });
+}
+
+// The marks of objects for their outlines. They show through what hides the object, and glass marks a whole shape too.
+template<SceneView View>
+void shapes(View& view, typename View::Recorder& to, const Shaders& shaders, Draws ids) {
+    auto list = view.draws();
+    list.plan = nullptr;
+    Shaders{shaders.scene, shaders.apart, {}}.runs(ids, [&](Draws run, const material::Program& shader) {
+        draw(view, to, rhi::Look::marks, shader, run, list);
     });
 }
 

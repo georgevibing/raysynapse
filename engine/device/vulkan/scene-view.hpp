@@ -22,6 +22,16 @@ struct ScenePlace {
     glm::vec4 clear{0};
 };
 
+// What a view of the scene records with. `materials` are the tables of the maps.
+struct SceneFrame {
+    const Context& context;
+    const VkCommandBuffer& commands; // Those of the frame can go on in others.
+    PassTimer& timing;
+    const DrawSources& sources;
+    const Geometry& geometry;
+    std::span<const VkDescriptorSet> materials;
+};
+
 // passes::scene::SceneView. `Places` gives the ScenePlace of an opening and `Looks` the SceneLook of a look for this view.
 // Both are asked once for each pass and list.
 template<class Places, class Looks>
@@ -29,16 +39,8 @@ class SceneView {
   public:
     using Recorder = SceneRecorder<>;
     using Programs = const SceneLook; // Of every shader. The one of a material is found with its surface.
-    struct Frame {
-        const Context& context;
-        const VkCommandBuffer& commands; // Those of the frame can go on in others.
-        PassTimer& timing;
-        const DrawSources& sources;
-        const Geometry& geometry;
-        std::span<const VkDescriptorSet> materials;
-    };
 
-    SceneView(const Frame& frame, const passes::SceneDraws& draws, Places at, Looks of)
+    SceneView(const SceneFrame& frame, const passes::SceneDraws& draws, Places at, Looks of)
         : from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
 
     Recorder& open(const rhi::Opening& opening) {
@@ -75,7 +77,7 @@ class SceneView {
     [[nodiscard]] passes::SceneDraws draws() const { return list; }
 
   private:
-    const Frame from;
+    const SceneFrame from;
     const passes::SceneDraws list;
     const Places places;
     const Looks looks;

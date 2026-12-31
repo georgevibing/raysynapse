@@ -3050,11 +3050,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         marks.pass.SetBindGroup(0, depthGroup(page.buffer));
                     },
                     [&](const auto& marks, auto shapes) {
-                        // Lobes change nothing in a shape, so their draws keep the stock program.
-                        detail::splitShaders(shapes, scene, routes != 0,
-                                             [&](auto ids, int shader) {
-                                                 draw(marks.pass, ids, *sides(Look::marks, shader), nullptr, painted(shader));
-                                             });
+                        const auto from = sources();
+                        SceneRecorder to(marks.pass, from);
+                        passes::scene::shapes(pageView, to, shaders, shapes);
                     });
             },
             [&] {

@@ -44,6 +44,7 @@
 #include "../passes/upscale.hpp"
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
+#include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -1662,7 +1663,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     bool masked = false;     // The masks of an upscaler have begun.
     bool depthStays = false; // Something reads the camera depth after the solid surfaces.
     // The steps of passes/scene-steps.hpp draw through this.
-    SceneView sceneView({p.context, cmd, p.timing, drawSources, geometry, materials},
+    const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
+    SceneView sceneView(sceneFrame,
                         {ranges, geometry.runs, test ? plan : nullptr},
                         [&](const rhi::Opening& opening) -> ScenePlace {
                             using At = rhi::Place;
@@ -1855,11 +1857,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                           [&](auto&, const EffectContext::Source& page) {
                                               const auto& marks = *p.shelterMarks;
                                               marks.bind(p.context.device, cmd, flight, page, activeInstances);
-                                              const DrawSources sources{.triangles = geometry.indices.buffer};
-                                              SceneRecorder<> to(p.context, cmd, sources);
-                                              passes::record(to, {.draws = above->ranges, .runs = geometry.runs}, above->draws, [&](unsigned material, bool, auto& bound) {
-                                                  surface(bound, {&marks.programs, Look::page, {}, !effects.disableLobes}, geometry, geometry.current(), material, false);
-                                              });
+                                              auto casters = marks.view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()}, {.draws = ranges, .runs = geometry.runs}, !effects.disableLobes);
+                                              Recorder to(p.context, cmd, drawSources);
+                                              passes::scene::casters(casters, to, shaders, above->draws, above->ranges);
                                           });
                 if (airPlan.sharing()) {
                     const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
@@ -2271,10 +2271,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         EffectContext::Recorder recorder(cmd);
         Recorder to(p.context, cmd, drawSources);
         const auto& marks = *p.outlineMarks;
+        auto marked = marks.view(sceneFrame, {.draws = ranges, .runs = geometry.runs}, false);
         p.outlines.record(
             effect, recorder, view, packet.outline, {frame.temporal.z, frame.eyeTime.w}, effect.source(feedback), shown, white,
             [&](auto&, const EffectContext::Source& page) { marks.bind(p.context.device, cmd, flight, page, activeInstances); },
-            [&](auto&, auto ids) { drawWith(to, ids, {&marks.programs, Look::marks, {}, lobes}, nullptr); });
+            [&](auto&, auto shapes) { passes::scene::shapes(marked, to, shaders, shapes); });
     }
     overlays.record([] {},
         [&] {
