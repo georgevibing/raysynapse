@@ -154,6 +154,64 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     settle(2.5f, "rain-moved");
 }
 
+// Rain in the window beside a target with heavier rain or with mist. The two
+// share the drops and the air, and no graphics API has to finish one before the
+// other. The window must look as it does alone, whichever of them comes first.
+void pair(const gpu::Config& config, const fs::path& output) {
+    auto scene = shelteredFloor();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .weather = true,
+                            .outputPass = true,
+                            .sunCache = false});
+    const gpu::RenderTarget target{config.width, config.height};
+    pipeline.setTargets({&target, 1});
+    const auto window = gpu::test::camera(config);
+    auto other = window;
+    other.camera.eye = {1.5f, .4f, 2};
+    const gpu::Lighting light{.clear = {.003f, .01f, .026f, 1},
+                              .ambient = glm::vec3(.25f),
+                              .direction = {.45f, 1, .2f},
+                              .radiance = glm::vec3(2)};
+    gpu::Effects rain{.extent = 8, .indirect = 0, .reflections = 0, .shadows = false};
+    auto mist = rain;
+    mist.weather = {.fog = .16f, .fogTop = 8, .fogFalloff = 1};
+    rain.weather = {.precipitation = 18, .gustiness = 0, .seconds = 2};
+    rain.weatherLook = {.brightness = 2, .detail = .5f};
+    auto storm = rain;
+    storm.weather = {.precipitation = 40, .wind = {4, 0}, .seconds = 7};
+    storm.groundWater = {.wetness = 1};
+    auto dropless = rain;
+    dropless.weatherLook.detail = 0;
+    enum class Order { alone, last, first };
+    const auto draw = [&](const char* name, const gpu::Effects& shown, Order order) {
+        const auto check = [&](const gpu::Effects& now) {
+            const auto& state = pipeline.weatherState();
+            const bool falls = now.weather.precipitation > 0 && now.weatherLook.detail > 0;
+            if ((state.drops > 0) != falls || state.sheltered != (falls || now.groundWater.any()))
+                throw std::runtime_error(std::string("Incorrect weather state for weather-pair-") + name);
+        };
+        for (unsigned i = 0; i < 16; ++i) {
+            const auto& beside = i % 2 ? storm : mist;
+            const auto drawTarget = [&] { pipeline.renderTo(0, other, light, beside), check(beside); };
+            if (order == Order::last)
+                drawTarget();
+            pipeline.draw(window, light, shown), check(shown);
+            if (order == Order::first)
+                drawTarget();
+        }
+        pipeline.capture(output / (std::string("weather-pair-") + name + ".png"));
+    };
+    std::printf("Rain in two views on %s\n", pipeline.adapter().c_str());
+    draw("alone", rain, Order::alone);
+    draw("last", rain, Order::last);
+    draw("first", rain, Order::first);
+    draw("dropless", dropless, Order::last);
+}
+
 // Rain from a closed sky, fog and smoke in one view. All of them share the air
 // and take their light from the sky. Each one then goes away alone.
 void underSky(const gpu::Config& config, const fs::path& output) {
@@ -312,6 +370,7 @@ int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     for (const auto samples : {1u, 4u})
         check(config, argv[2], samples);
+    pair(config, argv[2]);
     underSky(config, argv[2]);
     stormyNight(config, argv[2]);
     return 0;

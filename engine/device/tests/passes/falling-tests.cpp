@@ -332,6 +332,94 @@ void clears() {
     check(player.gpu.waits == 0, "The air waited for the graphics card");
 }
 
+// The drops of a view, after record(). `lend` can change what the others lend for them.
+Recorded::Recorder pour(Player& player, unsigned index, unsigned turn, const DropPlan& plan, bool paged, bool sky, const auto& lend, rhi::Extent size = {64, 32}) {
+    auto& gpu = player.gpu;
+    Falling::Loans loans{.frame = {.id = frame}, .lights = {.id = lights}, .air = gpu.source(player.air.buffer()), .normals = {{.id = normals}}};
+    if (paged)
+        loans.pageTable = {.id = pageTable}, loans.pageDepth = {{.id = pages, .shape = rhi::Shape::layers, .texel = rhi::Texel::depth}};
+    if (sky)
+        loans.sky = Recorded::Lent{{.id = shares}};
+    Recorded::Recorder recorder(gpu);
+    Recorded::Lent scene{{.id = picture - int(turn)}};
+    lend(loans, scene);
+    player.pass.drops(gpu, recorder, index, turn, plan, loans, scene, {shown, rhi::Format::rgba16f}, size);
+    recorder.done();
+    return recorder;
+}
+
+// It rains in two views, and the card still works on the first one when the second one records.
+void together() {
+    Player player(2);
+    auto& gpu = player.gpu;
+    DropPlan plan;
+    plan.count = 192, plan.drops = 180;
+    std::array<unsigned, 2> turn{};
+    std::vector<Work> work;
+    // What the frame of a view used, and whether it wrote there.
+    const auto rain = [&](unsigned index) {
+        plan.frame.clock.x += 1;
+        auto& map = player.views[index].plan; // Each frame draws one.
+        ++map.generation, map.place.middle.y += 8;
+        work = player.record(index).work;
+        for (auto& each : pour(player, index, turn[index], plan, true, true, [](auto&, auto&) {}).work)
+            work.push_back(std::move(each));
+        turn[index] ^= 1;
+        std::map<int, bool> used;
+        for (const auto& one : work) {
+            for (const auto id : one.reads)
+                used[id];
+            for (const auto id : one.writes)
+                used[id] = true;
+        }
+        std::erase_if(used, [](const auto& entry) { return entry.first < 0; });
+        return used;
+    };
+    for (auto& view : player.views) {
+        view.falls = view.now.ground = view.now.misty = view.sky = true;
+        view.strike.base = {40, 300, 20, 1};
+    }
+    for (unsigned i = 0; i < 4 * Recorded::flights; ++i)
+        (void)rain(i % 2), player.sent();
+    const auto fills = gpu.fills;
+    for (unsigned round = 0; round < 8; ++round) {
+        const auto before = rain(0);
+        player.sent();
+        const auto after = rain(1);
+        std::vector<std::string> shared;
+        for (const auto& [id, wrote] : after) {
+            const auto same = before.find(id);
+            if (same == before.end() || !(wrote || same->second))
+                continue;
+            const auto by = std::ranges::find_if(work, [&](const Work& one) { return std::ranges::contains(one.writes, id); });
+            check(by != work.end(), "The second view reads what the first one wrote for itself");
+            shared.push_back(by->kernel);
+            // The pass of the marks waits for the programs before it. The rest needs an order in this list.
+            check(by->kernel == "mark" || gpu.world->items.at(id).opened == gpu.world->frame, "The second view goes on in " + by->kernel + " without an order");
+        }
+        std::ranges::sort(shared);
+        check(shared == Names{"load", "mark", "weather-behind", "weather-drops-pages", "weather-veil-pages"},
+              "The views share their air, the map before it is packed, the light behind drops, the drops and the light of distant ones");
+        player.sent();
+    }
+    check(gpu.waits == 0 && gpu.fills == fills, "A view waited for the other one, or bound its tables again");
+
+    // The control: a write that waits for nobody.
+    (void)rain(0);
+    const auto drops = std::ranges::find(work, "weather-drops-pages", &Work::kernel)->writes[0];
+    player.sent();
+    check(gpu.world->busy(gpu.world->items.at(drops).used), "The first view is not on its way");
+    const rhi::Slot slot{.access = rhi::BindingAccess::storageWrite};
+    const auto program = gpu.kernel({.file = "control", .entry = "control", .label = "Control", .slots = {&slot, 1}});
+    auto tables = gpu.tables({.tables = 1, .slots = {&slot, 1}});
+    gpu.fill(tables, 0, program, std::array{Recorded::Source{.id = drops}});
+    refused("wrong state", [&] {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Control");
+        recorder.dispatch(program, tables, 0, rhi::Groups{1, 1});
+    });
+}
+
 void drops() {
     for (const bool paged : {false, true}) {
         Player player(2, paged);
@@ -343,18 +431,11 @@ void drops() {
         const auto fall = [&](unsigned index, bool sky, rhi::Extent size = {64, 32}) {
             (void)player.record(index);
             plan.frame.clock.x += 1;
-            Falling::Loans loans{.frame = {.id = frame}, .lights = {.id = lights}, .air = gpu.source(player.air.buffer()), .normals = {{.id = normals}}};
-            if (paged)
-                loans.pageTable = {.id = pageTable}, loans.pageDepth = {{.id = pages, .shape = rhi::Shape::layers, .texel = rhi::Texel::depth}};
-            if (sky)
-                loans.sky = Recorded::Lent{{.id = shares}};
-            Recorded::Recorder recorder(gpu);
-            Recorded::Lent scene{{.id = picture - int(turn)}};
-            for (auto* each = keeps.data(); auto* const to : {&loans.lights, &loans.air, &loans.normals.source, &scene.source, &loans.pageTable, &loans.pageDepth.source})
-                if (*each++)
-                    to->memory = each[-1];
-            player.pass.drops(gpu, recorder, index, turn, plan, loans, scene, {shown, rhi::Format::rgba16f}, size);
-            recorder.done();
+            auto recorder = pour(player, index, turn, plan, paged, sky, [&](Falling::Loans& loans, Recorded::Lent& scene) {
+                for (auto* each = keeps.data(); auto* const to : {&loans.lights, &loans.air, &loans.normals.source, &scene.source, &loans.pageTable, &loans.pageDepth.source})
+                    if (*each++)
+                        to->memory = each[-1];
+            }, size);
             gpu.next();
             turn ^= 1;
             return recorder;
@@ -432,8 +513,9 @@ int main() {
         turns();
         clears();
         drops();
+        together();
         refusals();
-        std::puts("Air volume, shelter, lightning and drops passed");
+        std::puts("Air volume, shelter, lightning, drops and two views passed");
         return 0;
     } catch (const std::exception& issue) {
         std::printf("%s\n", issue.what());

@@ -764,6 +764,14 @@ function weather(load) {
   }
 }
 
+// Rain in the window, alone and beside a target whose rain and mist go through the same buffers.
+function weatherPair(load) {
+  const get = name => load('weather-pair-' + name), alone = get('alone');
+  compare(alone, get('last'), 0);
+  compare(alone, get('first'), 0);
+  leavesMark(alone, get('dropless'), [0, 0, 384, 256], 4, .001);
+}
+
 // Fog, rain, smoke and the sky each go away alone. The view with all of them has to miss each one.
 function underSky(load) {
   const get = name => load('weather-sky-' + name);
@@ -2502,6 +2510,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'field-1-bypass.png'))) field(load, false);
   if (existsSync(join(folder, 'graph-1-bypass.png'))) field(load, true);
   if (existsSync(join(folder, 'weather-1-dry.png'))) weather(load);
+  if (existsSync(join(folder, 'weather-pair-alone.png'))) weatherPair(load);
   if (existsSync(join(folder, 'weather-sky-all.png'))) underSky(load);
   if (existsSync(join(folder, 'weather-night-stars.png'))) stormyNight(load);
   if (existsSync(join(folder, 'reflection-1-off.png'))) reflections(load);
