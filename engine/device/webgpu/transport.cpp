@@ -2274,12 +2274,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         // new picture or field update. A later queue rejection invalidates
         // all dependent views. Do not retry using unconfirmed history.
         const bool media = opened || falling || fog.ready() || (packet.volumes && !packet.volumes->empty());
-        // With an upscaler the copy for glass leaves its motion in the image of the last picture. If no new one follows, the
-        // next frame has nothing to look for reflections in.
-        bool lostPicture = false;
         const auto sendUnseen = [&] {
-            if (lostPicture)
-                images.reflect->trace.past.source = {};
             cameraWork.seal(false);
             const auto prefix = [&] {
                 const auto begun = encoder.Finish();
@@ -2578,7 +2573,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(picture.colour.texture), imageId(picture.distance.texture)};
                 },
                 .copy = [&](bool distance) {
-                    lostPicture = fsr && travel.image;
                     const auto& picture = images.colour->picture;
                     passes::scene::copy(sceneView, sceneCopy, picture, picture.size, travel, distance);
                 },
