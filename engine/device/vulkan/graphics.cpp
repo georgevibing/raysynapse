@@ -256,7 +256,7 @@ Program graphics(const Context& context, const Graphics& g) {
         colors[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         if (!g.cloudMotion)
             colors[1].colorWriteMask = 0;
-    } else if (g.volumeMarch) {
+    } else if (g.through) {
         // The first alpha is transmittance. Add the projected heat
         // displacement of every layer in the second attachment.
         colors[0].dstColorBlendFactor = colors[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;

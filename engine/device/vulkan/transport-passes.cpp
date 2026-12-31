@@ -7,7 +7,6 @@
 #include "../passes/light-buffer.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/submission.hpp"
-#include "volumes.hpp"
 #include "../passes/weather.hpp"
 #include "open-sky.hpp"
 #include "../passes/hud.hpp"
@@ -52,6 +51,7 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
+#include "../passes/smoke.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 
@@ -242,7 +242,8 @@ struct TransportPasses::State {
     passes::fog::VolumePass<EffectContext> fog;
     std::array<std::uint64_t, flights> boundAir{}; // The number of the air in each set of the scene.
     bool airUnsent = false; // The device has not taken the last view that was prepared.
-    std::unique_ptr<VolumePass> volumes;
+    passes::volume::SmokePass<EffectContext> volumes; // Quality::volumes.
+    detail::VolumeFrame smoke;                        // What it does for the view being recorded.
     std::unique_ptr<ReflectionPass> reflections;
     struct UpscaleRecipe {
         Quality quality;
@@ -271,7 +272,7 @@ struct TransportPasses::State {
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
         std::unique_ptr<CopySets> copy;
-        std::array<Framebuffer, 2> skin; // For the surfaces of the skin light, and for that light over the picture.
+        Framebuffer skin, over; // For the surfaces of the skin light, and for what an effect blends into the picture.
         std::unique_ptr<ReflectionPass::Camera> reflection;
         std::array<Framebuffer, 2> frames;
         Framebuffer overlayFrame;
@@ -318,6 +319,13 @@ struct TransportPasses::State {
         std::unique_ptr<ReflectionPass::Camera> makeReflection(State& state, bool reserveMirror) const {
             return std::make_unique<ReflectionPass::Camera>(state.context, state.shared(), *state.reflections, scene.a.extent,
                                                             reserveMirror);
+        }
+
+        EffectContext::Target picture(State& state) {
+            const auto pass = state.shared().over(hdr, state.samples);
+            if (!over)
+                over = framebuffer(state.context.device, pass, scene.a.extent, std::array{scene.a.view});
+            return {.pass = pass, .frame = over};
         }
 
         bool supersampled() const noexcept {
@@ -587,8 +595,15 @@ struct TransportPasses::State {
             distant = detail::environmentMean(*quality.environment);
             around = detail::environmentLobes(*quality.environment);
         }
-        if (quality.volumes)
-            volumes = std::make_unique<VolumePass>(ctx, shared(), config, quality, constants);
+        if (quality.volumes) {
+            if (!ctx.features.shaderStorageImageExtendedFormats || !ctx.features.independentBlend || (samples != VK_SAMPLE_COUNT_1_BIT && !ctx.features.sampleRateShading))
+                throw std::invalid_argument("Vulkan volumes require shaderStorageImageExtendedFormats, independentBlend and sampleRateShading at 4x");
+            VkFormatProperties exact{};
+            vkGetPhysicalDeviceFormatProperties(ctx.physical, VK_FORMAT_R32G32_SFLOAT, &exact);
+            if (!(exact.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+                throw std::invalid_argument("Vulkan volumes require RG32F storage images");
+            volumes.create(shared(), po::viewSlots, quality.volumes, quality.weather ? "weather-" : airPrefix, pages != nullptr, unsigned(samples));
+        }
         if (quality.openSky)
             openSky = std::make_unique<OpenSkyPass>(ctx, shared(), quality, EffectContext::SceneLayout{scenePass, sceneLayout, sceneBindings, samples, reversed});
         if (quality.weather) {
@@ -923,7 +938,7 @@ void TransportPasses::resize(VkExtent2D extent) {
     p.context.resize(extent.width, extent.height);
     if (p.mapping && p.window)
         p.mapping->forget(0);
-    passes::released(0, p.falling, p.fog, p.occlusion, p.farthest, p.hiding, p.copy, p.scatter, p.post);
+    passes::released(0, p.falling, p.fog, p.occlusion, p.farthest, p.hiding, p.copy, p.scatter, p.post, p.volumes);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -1286,7 +1301,7 @@ ScatterMode TransportPasses::scatterMode() const noexcept {
 }
 
 unsigned TransportPasses::volumeLayer() const noexcept {
-    return state->volumes ? state->volumes->frame().layerScale : 1;
+    return state->smoke.layerScale;
 }
 
 const OpenSkyPass* TransportPasses::sky() const noexcept {
@@ -1298,7 +1313,7 @@ uint64_t TransportPasses::weatherBytes() const noexcept {
 }
 
 uint64_t TransportPasses::volumeBytes() const noexcept {
-    return state->volumes ? state->volumes->bytes() : 0;
+    return state->volumes.ready() ? state->volumes.bytes() : 0;
 }
 
 passes::deform::View TransportPasses::beginPose(std::uint64_t windowFrame, bool target, bool cut,
@@ -1507,14 +1522,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                  p.copy.picture(p.shared(), {w, h}, !p.seeing.empty()),
                                                  p.copy.pairs() ? &camera.history : nullptr);
     }
-    if (blur && !camera.skin[0]) {
+    if (blur && !camera.skin) {
         const auto size = camera.scene.a.extent;
         p.scatter.reserve(p.shared(), view, {size.width, size.height});
-        const auto over = p.shared().over(hdr, p.samples);
-        camera.skin = {framebuffer(p.context.device, p.skinPass, size,
-                                   std::array{camera.scene.a.view, camera.scene.b.view, p.scatter.lit(view).view,
-                                              p.scatter.pigment(view).view, camera.scene.depth.view}),
-                       framebuffer(p.context.device, over, size, std::array{camera.scene.a.view})};
+        camera.skin = framebuffer(p.context.device, p.skinPass, size,
+                                  std::array{camera.scene.a.view, camera.scene.b.view, p.scatter.lit(view).view,
+                                             p.scatter.pigment(view).view, camera.scene.depth.view});
     }
     p.late.begin();
     opaque = p.late.partition(opaque, p.solidDraws, source, route, p.seeing, lobes, copy, blur);
@@ -1659,12 +1672,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         fogSteps = p.fog.prepare(effect, view, passes::view::fogOf(packet, effects, frame, airView), fogLoans, fogWork);
     } else if (p.fog.ready())
         p.fog.disable(view, fogWork);
-    if (p.volumes)
-        p.volumes->prepare(packet, effects, frame, airView, camera.scene.a, camera.scene.depth, p.air.buffer(), flight);
+    passes::view::smoke(p.smoke, packet, effects, frame, airView, unsigned(p.samples), "Vulkan ran out of memory for the volume cells or smoke layer",
+                        [&] { return p.volumes.reserve(p.shared(), p.smoke, *packet.volumes, packet.lamps.size(),
+                                                       {packet.temporal.width, packet.temporal.height}); });
     const auto smokeLoans = [&] {
         auto& effect = p.shared();
-        decltype(p.volumes->gas)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)},
-                                              .normals = {effect.source(p.sun->a)}, .lamps = {effect.source(*lights), true}};
+        decltype(p.volumes)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)},
+                                         .normals = {effect.source(p.sun->a)}, .lamps = {effect.source(*lights), true}};
         if (p.pages) {
             const auto [layers, serial] = p.pages->layers();
             loans.pageTable = effect.source(p.pages->table(flight)), loans.pageDepth = {{.view = layers, .serial = serial}};
@@ -1675,7 +1689,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             loans.around = effect.part(effect.source(*media.shares), OpenSkyPass::EVERYWHERE, 12);
         return loans;
     };
-    const bool smoke = p.volumes && p.volumes->frame().any();
+    const bool smoke = p.smoke.any();
     const bool previous = fsr && upscale->hasHistory();
     const bool reflectionCut = passes::reflection::cut(
         packet.effectCut, fsr, packet.view.reset, {.valid = camera.last.color(), .previous = previous,
@@ -1900,11 +1914,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::smoke:
-            if (p.volumes && !p.volumes->frame().jobs.empty()) {
-                if (p.volumes->gas.advances())
+            if (!p.smoke.jobs.empty()) {
+                if (p.volumes.advances())
                     p.timing.pass("Fire and smoke");
                 EffectContext::Recorder recorder(cmd);
-                p.volumes->gas.step(p.shared(), recorder, view, p.volumes->frame(), *packet.volumes, smokeLoans(), gasWork);
+                p.volumes.step(p.shared(), recorder, view, p.smoke, *packet.volumes, smokeLoans(), gasWork);
             }
             break;
         case fo::edits:
@@ -2056,7 +2070,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             if (smoke) {
                 p.timing.pass("Light on smoke");
                 EffectContext::Recorder recorder(cmd);
-                p.volumes->gas.shine(p.shared(), recorder, view, p.volumes->frame(), smokeLoans());
+                p.volumes.shine(p.shared(), recorder, view, p.smoke, smokeLoans());
             }
 #ifdef ENGINE_STUDIO_BENCHMARK
             if (p.studio)
@@ -2239,7 +2253,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         case fo::skin: {
             leave();
             p.timing.pass("Subsurface scattering");
-            beginScatter(cmd, p.skinPass, camera.skin[0], viewport);
+            beginScatter(cmd, p.skinPass, camera.skin, viewport);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.lobeLayout, 0, 1, &sceneSet, 0,
                                     nullptr);
             draw(p.late.skin, p.lobeLayout, fsr ? p.scaled->scatter : p.scatterSurface,
@@ -2248,7 +2262,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             auto& effect = *p.effectContext;
             EffectContext::Recorder recorder(cmd);
             p.scatter.record(effect, recorder, view, packet.scatter, frame.vp, {viewport.width, viewport.height},
-                             {effect.source(camera.scene.b)}, {.pass = effect.over(hdr, p.samples), .frame = camera.skin[1]});
+                             {effect.source(camera.scene.b)}, camera.picture(p));
             break;
         }
         case fo::snapshot:
@@ -2272,7 +2286,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             };
             const auto drawGas = [&](size_t from, size_t to) {
                 p.timing.pass("Smoke over the scene");
-                p.volumes->draw(cmd, from, to);
+                auto& effect = p.shared();
+                const decltype(p.volumes)::Scene over{
+                    .frame = effect.source(p.constants[flight]),
+                    .air = p.air.lit() ? std::optional(effect.source(p.air.buffer())) : std::nullopt,
+                    .colour = {effect.source(camera.scene.a)}, .depth = {effect.source(camera.scene.depth)}, .target = camera.picture(p)};
+                EffectContext::Recorder recorder(cmd);
+                p.volumes.draw(effect, recorder, view, from, to, over);
             };
             const auto transparent = [&](std::span<const unsigned> ids) {
                 if (ids.empty())
@@ -2322,10 +2342,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             // Smoke must sample opaque depth. End the scene pass for each layer,
             // then reload the scene only when another blended surface follows.
             tx::Sequence(copies, p.late).layers(mixed, {source, packet.instances, frame.vp, {viewport.width, viewport.height}},
-                layered ? tx::Draws{} : tx::Draws(packet.transparent), smoke ? &p.volumes->frame() : nullptr, p.seeing, route, distance,
+                layered ? tx::Draws{} : tx::Draws(packet.transparent), smoke ? &p.smoke : nullptr, p.seeing, route, distance,
                 currentCopy, copyScene, transmit, transmit,
                 [&](auto ids) { enter(fsr), transparent(ids); },
-                [&](size_t from, size_t to) { leave(), drawGas(from, to); }, [&] { p.volumes->depthChanged(); },
+                [&](size_t from, size_t to) { leave(), drawGas(from, to); }, [&] { p.volumes.depthChanged(); },
                 [&] {
                     if (p.split) // Its other subpasses follow.
                         enter(false);
@@ -2334,7 +2354,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                     leave();
                     upscale->beginMasks(cmd);
                     if (maskPlan.volumes)
-                        reactiveGas(cmd, p.volumes->frame(), viewport);
+                        reactiveGas(cmd, p.smoke, viewport);
                     bindScene();
                     inside = true;
                 });
@@ -2527,7 +2547,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
-        passes::submitted(serial, upscale, p.trace, p.rays, overlays.hud ? &p.hud : nullptr, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
+        passes::submitted(serial, upscale, p.trace, p.rays, overlays.hud ? &p.hud : nullptr, fogWork, gasWork, custom ? extension : nullptr,
                           opened, geometry.pictures, geometry.terrain, camera.reflection);
         if (pool)
             pool->submitted(p.shared(), pool->store);

@@ -246,7 +246,7 @@
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -321,12 +321,6 @@
     "VisibilityPass::dispatch": "Dispatch GetGPUVirtualAddress*7 ResourceBarrier*2 SetComputeRootConstantBufferView SetComputeRootShaderResourceView*4 SetComputeRootSignature SetComputeRootUnorderedAccessView*3 SetPipelineState",
     "VisibilityPass::draw": "ExecuteIndirect",
     "VisibilityPass::upload": "CopyBufferRegion GetDesc*2"
-  },
-  "engine/device/d3d12/volumes.hpp": {
-    "VolumePass::draw": "ClearRenderTargetView*2 DrawInstanced*2 GetGPUVirtualAddress*3 IASetPrimitiveTopology OMSetRenderTargets*4 RSSetScissorRects*2 RSSetViewports SetDescriptorHeaps SetGraphicsRootConstantBufferView*2 SetGraphicsRootDescriptorTable*7 SetGraphicsRootShaderResourceView*2 SetGraphicsRootSignature SetPipelineState*5",
-    "VolumePass::flush": "ResourceBarrier",
-    "VolumePass::open": "CreateShaderResourceView*3",
-    "VolumePass::resize": "CreateRenderTargetView*2 CreateShaderResourceView*4 Reset*2"
   },
   "engine/device/vulkan/capture.cpp": {
     "capture": "vkCmdCopyImageToBuffer vkCmdPipelineBarrier*2"
@@ -594,6 +588,7 @@
   },
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
+    "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*8 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
@@ -614,10 +609,6 @@
     "Resources::makeMips": "ref.vkCreateImageView",
     "bindGeneral": "vkUpdateDescriptorSets",
     "publish": "vkCmdPipelineBarrier"
-  },
-  "engine/device/vulkan/volumes.cpp": {
-    "VolumePass::VolumePass": "vkGetPhysicalDeviceFormatProperties",
-    "VolumePass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline*5 vkCmdDraw*2 vkCmdEndRenderPass*4 vkCmdSetScissor*2"
   },
   "engine/device/webgpu/bend.cpp": {
     "BendPass::create": "GetLimits",
@@ -831,13 +822,6 @@
   },
   "engine/device/webgpu/visibility.mjs": {
     "createVisibility": "beginComputePass copyBufferToBuffer createBindGroup createBindGroupLayout createBuffer createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups drawIndexedIndirect end getCompilationInfo setBindGroup setPipeline setVertexBuffer writeBuffer*3"
-  },
-  "engine/device/webgpu/volumes.hpp": {
-    "VolumePass::create": "CreateBindGroupLayout CreateBuffer CreatePipelineLayout CreateRenderPipeline CreateSampler",
-    "VolumePass::draw": "Draw*2 End*4 SetBindGroup*5 SetPipeline*5 SetScissorRect*2 SetViewport",
-    "VolumePass::group": "CreateBindGroup",
-    "VolumePass::image": "CreateTexture CreateView",
-    "VolumePass::resize": "Destroy"
   },
   "engine/device/webgpu/watch.hpp": {
     "Watch::memory": "emscripten_get_heap_size",

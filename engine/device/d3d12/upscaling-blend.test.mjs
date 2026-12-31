@@ -91,9 +91,9 @@ test('only optional blended camera variants write a third attachment and keep op
 test('transmission and gas masks surround their existing draws with conservative gas coverage', () => {
   const snapshot = transport.indexOf('upPart->steps().snapshot(');
   const comparison = transport.indexOf('upPart->steps().composite(');
-  assert.ok(snapshot >= 0 && snapshot < transport.indexOf('VolumePass::Scene behind'));
+  assert.ok(snapshot >= 0 && snapshot < transport.indexOf('const auto drawGas ='));
   assert.ok(comparison > transport.indexOf('blendedSurfaces(packet.transparent)'));
-  assert.match(transport.slice(snapshot, transport.indexOf('VolumePass::Scene behind')), /^upPart->steps\(\)\.snapshot\(list, \{slot\.upload\}\); resumeCamera\(\);/);
+  assert.match(transport.slice(snapshot, transport.indexOf('const auto drawGas =')), /^upPart->steps\(\)\.snapshot\(list, \{slot\.upload\}\); resumeCamera\(\);/);
   assert.match(transport.slice(comparison), /^[^;]*; \},\s*\[&\] \{ upPart->steps\(\)\.remember\(list, \{slot\.upload\}\); \},\s*\[&\] \{ upPart->steps\(\)\.coverage\(list, \{slot\.upload\}, smoke\); \}\);/);
   assert.match(body(read('passes/upscale.hpp'), 'void coverage('), /bridge::reactive\(smoke, \{area\.render\.width, area\.render\.height\}, bridge::Coverage::draw,/);
   const shared = read('passes/upscale-bridge.hpp');

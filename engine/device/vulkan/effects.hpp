@@ -567,7 +567,7 @@ class EffectContext {
                                           .dual = two,
                                           .samples = samples,
                                           .preserveAlpha = layer || light,
-                                          .volumeMarch = through,
+                                          .through = through,
                                           .strip = desc.strip,
                                           .maskMaximum = desc.blend == rhi::Blend::most});
         return made;

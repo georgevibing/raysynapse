@@ -33,7 +33,7 @@ if(ENGINE_VULKAN)
         vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp
         vulkan/depth-pass.cpp vulkan/debug-draw.cpp vulkan/page-marks.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp
-        vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
+        vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/field.cpp vulkan/particles.cpp
         vulkan/open-sky.cpp
         vulkan/ray-device.cpp vulkan/ray-scene.cpp vulkan/ray-shadow-pass.cpp vulkan/ray-transport.cpp)

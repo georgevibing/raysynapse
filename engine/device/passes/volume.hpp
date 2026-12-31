@@ -195,16 +195,6 @@ class Schedule {
     Selection light;
 };
 
-// The view and scratch use distinct, dedicated images (level 0, layer 0).
-// Identify backing textures, never descriptors or alternate views of them.
-// A D3D12 view without heat can omit the full-resolution copy entirely.
-struct Targets {
-    std::uint64_t colour, depth, checker, light, bend, snapshot;
-    glm::uvec2 size, layerCapacity, copyCapacity;
-
-    bool operator==(const Targets&) const = default;
-};
-
 inline constexpr int heatMargin = 26;
 inline glm::uvec2 layerSize(glm::uvec2 size, unsigned scale) {
     constexpr auto limit = unsigned((std::numeric_limits<int>::max)() - heatMargin);
@@ -220,7 +210,7 @@ struct Plume {
     detail::VolumeRect rect;
 };
 
-// One distance-sorted run, borrowed by the native render passes below.
+// One distance-sorted run, borrowed by the draws below.
 // Smoke is clipped to its projected box. Sparks can leave it.
 struct Group {
     std::span<const Plume> plumes;
@@ -245,23 +235,15 @@ struct Group {
 // that version, even if the next group covers a disjoint region.
 class Composition {
   public:
+    // `size` is that of the view in pixels, and `initial` gives the image of a slot that has the gas before its steps.
     template <class Index>
-    void open(const detail::VolumeFrame& frame, Targets images, Index initial) {
-        bound = {};
+    void open(const detail::VolumeFrame& frame, glm::uvec2 size, Index initial) {
+        count = 0;
         cached = false;
-        layer = layerSize(images.size, frame.layerScale);
+        layer = layerSize(size, frame.layerScale);
         scale = int(frame.layerScale);
-        count = frame.jobs.size();
-        if (frame.jobs.size() > maxVolumes || glm::any(glm::greaterThan(layer, images.layerCapacity)))
-            throw std::invalid_argument("Invalid smoke layer capacity");
-        const std::array ids{images.colour, images.depth, images.checker, images.light, images.bend, images.snapshot};
-        for (std::size_t i = 0; i < ids.size(); ++i) {
-            if (!ids[i] && i + 1 < ids.size())
-                throw std::invalid_argument("Missing smoke attachment");
-            for (std::size_t j = 0; j < i; ++j)
-                if (ids[i] == ids[j])
-                    throw std::invalid_argument("Aliased smoke attachments");
-        }
+        if (frame.jobs.size() > maxVolumes)
+            throw std::invalid_argument("Too many volumes in a view");
         all.clear();
         all.reserve(frame.jobs.size());
         here.reserve(frame.jobs.size());
@@ -271,7 +253,7 @@ class Composition {
             if (!job.visible)
                 continue;
             if (job.rect.empty() || glm::any(glm::lessThan(job.rect.low, glm::ivec2(0))) ||
-                glm::any(glm::greaterThan(job.rect.high, glm::ivec2(images.size))))
+                glm::any(glm::greaterThan(job.rect.high, glm::ivec2(size))))
                 throw std::invalid_argument("Invalid smoke bounds");
             const auto gas = latest(job, initial(job.slot));
             if (gas > 1)
@@ -284,25 +266,20 @@ class Composition {
             if (plumes[j].sparks)
                 sparks |= 1u << j;
         }
-        if (heat && (!images.snapshot || glm::any(glm::greaterThan(images.size, images.copyCapacity))))
-            throw std::invalid_argument("Missing or short heat snapshot");
         // Even a plume skipped by the first group needs initialized depth.
         detail::joinRects(all);
         for (auto& rect : all)
             rect = rect.over(scale);
-        bound = images;
+        whole = size;
+        count = frame.jobs.size();
     }
 
     [[nodiscard]] glm::uvec2 extent() const noexcept { return layer; }
+    [[nodiscard]] glm::uvec2 view() const noexcept { return whole; }
     void depthChanged() noexcept { cached = false; }
 
-    template <class Depth, class March, class Copy, class Join, class Start = decltype([](bool) {})>
-    void record(std::size_t begin, std::size_t end, Targets current,
-                Depth depth, March march, Copy copy, Join join, Start start = {}) {
-        if (!bound.depth || current != bound) {
-            cached = false;
-            throw std::invalid_argument("Stale smoke attachments");
-        }
+    template <class Depth, class March, class Copy, class Join>
+    void record(std::size_t begin, std::size_t end, Depth depth, March march, Copy copy, Join join) {
         if (begin > end || end > count) {
             cached = false;
             throw std::invalid_argument("Invalid smoke layer interval");
@@ -325,7 +302,6 @@ class Composition {
         // can lend its depth to the next group on that list.
         const bool refresh = !cached;
         cached = false;
-        start(refresh);
         if (refresh)
             depth(group, std::span<const detail::VolumeRect>(all));
         march(group);
@@ -334,7 +310,7 @@ class Composition {
             std::size_t n = 0;
             for (const auto& r : here)
                 behind[n++] = {glm::max(r.low - heatMargin, glm::ivec2(0)),
-                               glm::min(r.high + heatMargin, glm::ivec2(bound.size))};
+                               glm::min(r.high + heatMargin, glm::ivec2(whole))};
             copy(std::span<const detail::VolumeRect>(behind).first(n));
         }
         join(group); // Load the scene, composite this run and draw its sparks.
@@ -342,8 +318,7 @@ class Composition {
     }
 
   private:
-    Targets bound{};
-    glm::uvec2 layer{};
+    glm::uvec2 whole{}, layer{};
     int scale = 0;
     std::size_t count = 0;
     std::array<Plume, maxVolumes> plumes{};

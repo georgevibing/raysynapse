@@ -118,12 +118,12 @@ test('native fog, smoke and drops let go of the shadow pages before a new pool r
     const resize = body(text, 'bool resizePages(UINT');
     const swap = resize.indexOf('shadowDepth = std::move(next);');
     assert.ok(swap > 0);
-    for (const effect of ['fog', 'falling', 'volumes.gas']) {
+    for (const effect of ['fog', 'falling', 'volumes']) {
       const at = resize.indexOf(`${effect}.unbind()`);
       assert.ok(resize.indexOf('context.drain();') < at && at < swap, `${effect} keeps the old pool`);
     }
   };
   check(nativeTransport);
-  for (const effect of ['fog', 'falling', 'volumes.gas'])
+  for (const effect of ['fog', 'falling', 'volumes'])
     assert.throws(() => check(nativeTransport.replaceAll(`${effect}.unbind()`, '')), { message: `${effect} keeps the old pool` });
 });

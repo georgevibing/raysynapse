@@ -86,7 +86,7 @@ struct Graphics {
     bool preserveAlpha = false;
     bool markStencil = false;
     bool bakedLight = false;
-    bool volumeMarch = false;
+    bool through = false; // What is drawn first lies in front, and the second target adds up.
     uint32_t cameraParts = 0; // Zero leaves the fragment shader's default mask unchanged.
     bool thin = false, splitCoverage = false;
     bool additive = false, cloud = false, cloudMotion = false;

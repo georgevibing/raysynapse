@@ -56,6 +56,7 @@ const owners = new Map([
   ['engine/device/passes/sky-picture.hpp', 'Sky and atmosphere'],
   ['engine/device/passes/volume.hpp', 'Volume simulation'],
   ['engine/device/passes/smoke.hpp', 'Volume simulation'],
+  ['engine/device/passes/smoke-layer.hpp', 'Volume simulation'],
   ['engine/device/passes/pages.hpp', 'Shadow pages'],
   ['engine/device/passes/lighting.hpp', 'Diffuse lighting'],
   ['engine/device/passes/diffuse-light.hpp', 'Diffuse lighting'],
@@ -375,8 +376,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'meter the picture with the shared display pass');
       if (/\bscatter-(?:gather|across|along|halve|vs)\b/.test(code))
         report('ARC-02', file, 'spread the skin light with the shared pass');
-      if (/\bvolume-(?:voxels|advect|diverge|pressure|project|sparks|measure|settle|follow|light)\b|"(?:voxels|settle)"/.test(code))
-        report('ARC-02', file, 'step and light the smoke with the shared pass');
+      if (/\bvolume-(?:voxels|advect|diverge|pressure|project|sparks|measure|settle|follow|light|vs|layer|scene|march|join|spark)(?:-|\d|\b)|"(?:voxels|settle)"/.test(code))
+        report('ARC-02', file, 'step, light and draw the smoke with the shared pass');
       if (/\bpsThin\b|"thin-|"(?:temporal-|linear-)*resolve4?(?:-ps)?"/.test(code))
         report('ARC-02', file, 'resolve the camera and lay its thin foreground with the shared pass');
       // The programs of each upscaler and the vertex program of a full screen stay with their adapter. The loader of a browser

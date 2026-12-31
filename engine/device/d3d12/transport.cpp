@@ -47,7 +47,6 @@
 #include "overlay.hpp"
 #include "outline.hpp"
 #include "debug-draw.hpp"
-#include "volumes.hpp"
 #include "open-sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
@@ -56,6 +55,7 @@
 #include "../passes/clusters.hpp"
 #include "../passes/visibility.hpp"
 #include "../passes/falling.hpp"
+#include "../passes/smoke.hpp"
 #include "ray-shadows.hpp"
 #include "lobes.hpp"
 #include "pictures.hpp"
@@ -1112,7 +1112,7 @@ struct Pipeline::Impl {
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
         if (lightBuffer.reserve(shared(), bytes)) // A table would hold on to the old one.
-            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), falling.unbind(), volumes.gas.unbind(), diffuse.unbind();
+            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), falling.unbind(), volumes.unbind(), diffuse.unbind();
     }
     detail::PointDepthCoverage depthCoverage;
     bool probeLight = false;
@@ -1195,7 +1195,7 @@ struct Pipeline::Impl {
     passes::weather::AirVolume<d3d12::EffectContext> air;
     d3d12::EffectContext::Buffer noClouds; // Zeros, for bounce light that knows clouds where there are none.
     passes::fog::VolumePass<d3d12::EffectContext> fog;
-    d3d12::VolumePass volumes; // Quality::volumes.
+    passes::volume::SmokePass<d3d12::EffectContext> volumes; // Quality::volumes.
     detail::VolumeFrame smoke; // What it does for the view being recorded.
     passes::sky::PicturePass<d3d12::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
     UINT skyMaps = 0; // First of its descriptors in the heap of each view.
@@ -1520,7 +1520,7 @@ struct Pipeline::Impl {
             readableDepth = true;
         }
         if (quality.volumes) {
-            volumes.create(context, shared(), config.shaderDirectory, d3d12::airPrefix(quality), quality.shadowPages != 0, quality.sceneSamples, quality.volumes);
+            volumes.create(shared(), po::viewSlots, quality.volumes, d3d12::airPrefix(quality), quality.shadowPages != 0, quality.sceneSamples);
             readableDepth = true;
         }
         clearHint = config.offscreenClear;
@@ -1629,7 +1629,7 @@ struct Pipeline::Impl {
                 return false;
         }
         context.drain();
-        fog.unbind(), falling.unbind(), volumes.gas.unbind(); // A table would hold on to the old pool.
+        fog.unbind(), falling.unbind(), volumes.unbind(); // A table would hold on to the old pool.
         shadowDepth = std::move(next);
         shadowStill = std::move(still);
         pageSlices(layers);
@@ -2119,7 +2119,7 @@ struct Pipeline::Impl {
     // All images of the window go away, and no submitted work reads them.
     void unbindWindow() {
         unbindPictures(0), occlusion.unbind(0);
-        passes::released(0, lightPoints, contacts, farthest);
+        passes::released(0, lightPoints, contacts, farthest, volumes);
         if (scatter.ready())
             scatter.unbind(0);
         if (openSky.ready())
@@ -2639,10 +2639,10 @@ struct Pipeline::Impl {
         using namespace d3d12;
         using Lent = EffectContext::Lent;
         constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, all = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        decltype(volumes.gas)::Loans loans{.frame = {frame},
-                                           .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS},
-                                           .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, all},
-                                           .lamps = {{localData()}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
+        decltype(volumes)::Loans loans{.frame = {frame},
+                                       .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS},
+                                       .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, all},
+                                       .lamps = {{localData()}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
         if (shadowDepth) {
             loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
             loans.pageDepth = {EffectContext::depth(*shadowDepth.Get()), pixel, all};
@@ -2689,7 +2689,7 @@ struct Pipeline::Impl {
             context.drain(); // Frames on their way may read what this one replaced.
         } catch (const std::exception&) { // It has stopped, and the next call says so. A mistake is in the log.
         }
-        passes::lost(rays, diffuse, rayShadows.scene, volumes, air, falling);
+        passes::lost(rays, diffuse, rayShadows.scene, air, falling);
         if (frame.opened)
             openSky.lost();
         if (frame.view)
@@ -3032,8 +3032,7 @@ struct Pipeline::Impl {
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
         ID3D12Resource* shade = nullptr; // Of clouds on everything.
-        VolumePass::Inputs gas;
-        decltype(volumes.gas)::Loans smokeLoans;
+        decltype(volumes)::Loans smokeLoans;
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
@@ -3387,12 +3386,12 @@ struct Pipeline::Impl {
             case fo::smoke:
                 // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
                 passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
-                                    [&] { return volumes.gas.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size()); });
+                                    [&] { return volumes.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size(),
+                                                                 {packet.temporal.width, packet.temporal.height}); });
                 if (!smoke.jobs.empty()) {
-                    gas = {.frame = slot.upload->GetGPUVirtualAddress(), .view = outputSlot, .flight = flightIndex};
                     smokeLoans = lendSmoke(slot.upload, offscreen, shade, opened);
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.gas.step(*effectContext, recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
+                    volumes.step(*effectContext, recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
                 }
                 break;
             case fo::edits: // Copied before the view.
@@ -3503,7 +3502,7 @@ struct Pipeline::Impl {
                     EffectContext::Recorder recorder(list, *effectContext);
                     const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
                     if (air.begin(*effectContext, airs, fogged)) // A table would hold on to the old volume.
-                        fog.unbind(), openSky.unbindAir(), falling.unbind();
+                        fog.unbind(), openSky.unbindAir(), falling.unbind(), volumes.unbind();
                     if (shade)
                         air.clouds(airs, {shade});
                     decltype(falling)::Mapped roof;
@@ -3546,7 +3545,7 @@ struct Pipeline::Impl {
             case fo::smokeLight:
                 if (smoke.any()) {
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.gas.shine(*effectContext, recorder, outputSlot, smoke, smokeLoans);
+                    volumes.shine(*effectContext, recorder, outputSlot, smoke, smokeLoans);
                     given = Given::nothing;
                 }
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -3809,10 +3808,15 @@ struct Pipeline::Impl {
                 resumeCamera();
                 break;
             case fo::front: {
-                VolumePass::Scene behind;
                 const auto drawGas = [&](std::size_t begin, std::size_t end) {
-                    const TimedPass pass(list, "Smoke over the scene");
-                    volumes.draw(list, begin, end, gas, behind);
+                    const decltype(volumes)::Scene over{
+                        .frame = {slot.upload},
+                        .air = air.lit() ? std::optional(EffectContext::Source{air.buffer().resource}) : std::nullopt,
+                        .colour = {{surface(*raster, HDR, offscreen)}, D3D12_RESOURCE_STATE_RENDER_TARGET, READ},
+                        .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ},
+                        .target = {.view = rtv(HDR)}};
+                    EffectContext::Recorder recorder(list, *effectContext);
+                    volumes.draw(*effectContext, recorder, outputSlot, begin, end, over);
                     resumeCamera();
                 };
                 const auto blendedRun = [&](std::span<const unsigned> run, mr::Program program) {
@@ -3856,12 +3860,6 @@ struct Pipeline::Impl {
                         draw(some, *states.alternate, transparentStats);
                 };
                 const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
-                if (smoke.any()) {
-                    behind = {surface(*raster, HDR, offscreen).Get(),
-                              offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), rtv(HDR),
-                              air.lit() ? airAddress() : 0, {packet.temporal.width, packet.temporal.height}};
-                    volumes.open(context, smoke, gas, behind);
-                }
                 // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
                 std::optional<TimedPass> transmissive; // Closed while the copy runs, which has a time of its own.
                 const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0;

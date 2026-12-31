@@ -124,18 +124,6 @@
     ]
   },
   {
-    "name": "Smoke volumes",
-    "native": "What draws the smoke over the scene is native: a layer of two targets that blend in their own ways, and a join for each sample.",
-    "owner": ["engine/device/passes/volume.hpp", "engine/device/passes/smoke.hpp"],
-    "tests": ["engine/device/tests/passes/volume-tests.cpp", "engine/device/tests/passes/smoke-tests.cpp", "engine/device/volume-tests.cpp", "engine/device/vulkan/volume-tests.cpp"],
-    "review": "A new simulation step or another light on smoke.",
-    "files": [
-      "d3d12/volumes.hpp",
-      "vulkan/volumes.cpp",
-      "webgpu/volumes.hpp"
-    ]
-  },
-  {
     "name": "Reflections",
     "native": "The images and constants of a mirrored camera, and what the scene binds of a trace, are native.",
     "owner": ["engine/device/passes/reflection.hpp", "engine/device/passes/reflection-trace.hpp"],

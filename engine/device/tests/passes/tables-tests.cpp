@@ -232,7 +232,7 @@ int main() {
         });
         count("Smoke", [](auto& gpu) {
             passes::volume::SmokePass<Recorded> pass;
-            pass.create(gpu, cameras, maxVolumes, "sky-", true);
+            pass.create(gpu, cameras, maxVolumes, "sky-", true, 4);
         });
         count("Upscaling", [](auto& gpu) {
             passes::upscale::Programs<Recorded> programs;

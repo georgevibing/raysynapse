@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <string_view>
 
-// The gas of fire and smoke from its first cells to the light on it, without a graphics card. volume-tests.cpp has its plan.
+// Fire and smoke from their first cells to the picture, without a graphics card. volume-tests.cpp has the plan of both.
 namespace {
 using namespace engine::gpu;
 using namespace engine::gpu::passes::volume;
@@ -22,6 +22,10 @@ void require(bool ok, const char* message) {
         throw std::runtime_error(message);
 }
 
+// The images through which a view draws, three of the layer and the scene behind the heat, and their bytes.
+constexpr long layers = 3 + 1;
+constexpr std::uint64_t layerBytes = 1280 * 720 * (4 + 8 + 4 + 8);
+
 // A pipeline with room for three volumes of 32768 cells. What it lends has numbers below zero.
 struct Fires {
     Recorded gpu;
@@ -34,9 +38,18 @@ struct Fires {
     Pass::Loans loans{.frame = {-1}, .lights = {{-2}}, .normals = {{.id = -3, .texel = rhi::Texel::exact}}, .lamps = {{-2}, true},
                       .pageTable = {-4}, .pageDepth = {{.id = -5, .shape = rhi::Shape::layers, .texel = rhi::Texel::depth}}};
 
-    explicit Fires(bool pages = true, unsigned cells = 1u << 15) {
-        pass.create(gpu, 3, 3, "sky-", pages);
-        plan.reserve(3, cells, false);
+    Pass::Scene over{.frame = {-1}, .air = Recorded::Source{-8}, .colour = {{-9}}, .depth = {{.id = -10, .texel = rhi::Texel::exact}},
+                     .target = {.id = -9, .format = rhi::Format::rgba16f}};
+    glm::uvec2 size{1280, 720};
+    unsigned layerScale = 1;
+    bool haze = true;
+    std::vector<std::size_t> glass; // The first job of each run and the end of the last one. Without any there are no draws.
+    bool deep = false;              // Something writes depth between two runs.
+
+    explicit Fires(bool pages = true, unsigned samples = 1) {
+        over.colour.source.samples = over.depth.source.samples = over.target.samples = samples;
+        pass.create(gpu, 3, 3, "sky-", pages, samples);
+        plan.reserve(3, 1u << 15, false);
         gpu.next();
     }
     Volume& add(std::uint64_t id, float x = 0) {
@@ -49,17 +62,23 @@ struct Fires {
     // Records a view. Returns whether there was room.
     bool view(unsigned camera = 0, bool sent = true, bool shown = true) {
         detail::VolumePlan::Scene scene;
-        scene.eye = {0, 1, 3}, scene.size = {1280, 720}, scene.shown = shown;
+        scene.eye = {0, 1, 3}, scene.size = size, scene.shown = shown;
+        scene.layerScale = layerScale, scene.haze = haze;
         scene.vp = glm::perspective(.9f, 16.f / 9, .1f, 100.f) * glm::lookAt(scene.eye, glm::vec3(0, .8f, 0), glm::vec3(0, 1, 0));
         recorder.emplace(gpu);
         Pending pending;
         frame.jobs.clear();
         if (!plan.empty())
             plan.frame(frame, scene, std::span<const engine::render::lights::Light>(lights));
-        const bool fits = pass.reserve(gpu, frame, plan, lights.size());
+        const bool fits = pass.reserve(gpu, frame, plan, lights.size(), size);
         if (fits) {
             pass.step(gpu, *recorder, camera, frame, plan, loans, pending);
             pass.shine(gpu, *recorder, camera, frame, loans);
+            for (std::size_t i = 0; frame.any() && i + 1 < glass.size(); ++i) {
+                if (i && deep)
+                    pass.depthChanged();
+                pass.draw(gpu, *recorder, camera, glass[i], glass[i + 1], over);
+            }
             recorder->done();
         } else
             plan.shrink("no memory");
@@ -79,10 +98,11 @@ struct Fires {
                 return each;
         throw std::runtime_error("Missing " + std::string(kernel));
     }
-    // The programs in their order, with a run of the same one as one.
-    [[nodiscard]] std::string story() const {
+    // The programs in their order, with a run of the same one as one. Those before the first draw can stay out.
+    [[nodiscard]] std::string story(bool drawn = false) const {
         std::string all;
-        for (std::string_view last; const auto& each : recorder->work)
+        const auto first = std::ranges::find(recorder->work, "open", &Recorded::Recorder::Work::kernel);
+        for (std::string_view last; const auto& each : std::ranges::subrange(drawn ? first : recorder->work.begin(), recorder->work.end()))
             if (each.kernel != std::exchange(last, each.kernel))
                 all += (all.empty() ? "" : " ") + each.kernel;
         return all;
@@ -102,13 +122,13 @@ void life() {
     require(fires.story() == "zero load volume-voxels volume-advect volume-diverge volume-pressure volume-project volume-sparks volume-measure "
                              "volume-settle volume-follow sky-volume-light-pages", "The order of a first step");
     require(fires.recorder->labels == std::vector<std::string>{"Fire and smoke", "Light on smoke"}, "The names in a profile");
-    require(fires.count("zero") == 5 && fires.count("volume-pressure") == 9 && gpu.requests == 1 && !gpu.waits, "The cost of a first step");
+    require(fires.count("zero") == 5 && fires.count("volume-pressure") == 9 && gpu.requests == 3 && !gpu.waits, "The cost of a first step");
     const auto n = fires.frame.jobs[0].cells;
     require(fires.at("volume-advect").groups.y == n.y / 4 && fires.at("volume-sparks").groups.x == 2 &&
                 fires.at("sky-volume-light-pages").groups.y == (n.y + 7) / 8, "Groups");
     const auto memory = fires.pass.bytes();
     // The stand-in keeps the solids in four channels, as Vulkan and a browser do.
-    require(memory == detail::volumeBytes(n) && gpu.alive() == 2 + 9 + 3, "The memory of a volume");
+    require(memory == detail::volumeBytes(n) + layerBytes && gpu.alive() == 2 + 9 + 3 + layers, "The memory of a volume");
     require(fires.at("volume-advect").block<VolumeStep>().control.w == 1, "The first step starts with clean air");
     require(fires.at("volume-settle").block<VolumeView>().grid.x == float(n.x), "The view of a volume");
 
@@ -125,7 +145,7 @@ void life() {
     const auto steady = gpu.fills;
     for (unsigned i = 0; i < 6; ++i)
         fires.pass_time(), fires.view();
-    require(gpu.fills == steady && gpu.requests == 1 && !gpu.waits, "A steady fire binds or waits again");
+    require(gpu.fills == steady && gpu.requests == 3 && !gpu.waits, "A steady fire binds or waits again");
 
     // Four steps at once, each with its own constants.
     fires.pass_time(4. / 60);
@@ -145,16 +165,16 @@ void life() {
 
     // It grows. The old cells go before the new ones come, so both never take memory at once.
     fires.list[0].upper.y = 3;
-    gpu.world->memory = gpu.bytes() + memory / 2;
+    gpu.world->memory = gpu.bytes() + (memory - layerBytes) / 2;
     fires.pass_time();
-    require(fires.view() && gpu.waits == 1 && gpu.alive() == 2 + 9 + 3 && fires.count("zero") == 5 && fires.frame.jobs[0].cells != n, "A larger box");
+    require(fires.view() && gpu.waits == 1 && gpu.alive() == 2 + 9 + 3 + layers && fires.count("zero") == 5 && fires.frame.jobs[0].cells != n, "A larger box");
     // It goes, and its cells wait for the next one.
     fires.list.clear();
     fires.pass_time();
     require(fires.view() && fires.work().empty(), "A fire that went still burns");
     fires.add(8).upper.y = 3;
     fires.pass_time();
-    require(fires.view() && gpu.requests == 2 && gpu.waits == 1 && fires.count("volume-voxels") == 1 &&
+    require(fires.view() && gpu.requests == 4 && gpu.waits == 1 && fires.count("volume-voxels") == 1 &&
                 fires.at("volume-advect").block<VolumeStep>().control.w == 1, "A new fire in the old place");
 }
 
@@ -167,7 +187,8 @@ void refusal() {
     gpu.world->memory = gpu.bytes() + one * 3 / 2; // For one of them.
     require(!fires.view() && fires.work().empty() && gpu.alive() == 2 && gpu.requests == 2, "A refusal keeps nothing");
     require(fires.plan.reduced() && !fires.plan.empty(), "Fewer cells come next");
-    require(fires.view() && fires.count("volume-advect") == 2 && gpu.requests == 4, "Fewer cells fit");
+    gpu.world->memory += layerBytes;
+    require(fires.view() && fires.count("volume-advect") == 2 && gpu.requests == 6, "Fewer cells fit");
     gpu.world->room = 1;
     fires.list[0].upper.y = 3;
     fires.pass_time();
@@ -280,7 +301,7 @@ void views() {
             require(fires.count("volume-advect") == (camera ? 0u : 3u) && fires.count("sky-volume-light") == 3, "The gas moves on once for all views");
         }
     }
-    require(gpu.requests == 3 && !gpu.waits, "Views share the cells");
+    require(gpu.requests == 3 + 2 && !gpu.waits, "Views share the cells");
     const auto alive = gpu.alive();
     gpu.idle();
     fires.pass.release(2);
@@ -290,6 +311,138 @@ void views() {
     // Three volumes wait together: before each program there is one order for all of them.
     const auto fly = std::ranges::find(fires.work(), "volume-sparks", &Recorded::Recorder::Work::kernel);
     require(fly[1].kernel == "volume-sparks" && fly[2].kernel == "volume-sparks" && fly[3].kernel == "volume-measure", "All volumes in one go");
+}
+
+// The way over the scene: how far it is, the gas in a layer, the scene behind the heat, and all of it at once with the sparks.
+void drawn(unsigned samples, unsigned scale) {
+    Fires fires(true, samples);
+    auto& gpu = fires.gpu;
+    const std::string four = samples == 4 ? "4" : "";
+    fires.layerScale = scale, fires.glass = {0, 1};
+    fires.add(1).sparks.count = 65;
+    fires.pass_time(0);
+    require(fires.view(), "There is room");
+    const auto passes = "open volume-layer" + four + " open sky-volume-march open volume-scene" + four + " open volume-join" + four + " sky-volume-spark-ps" + four;
+    require(fires.story(true) == passes && fires.recorder->labels.back() == "Smoke over the scene", "The order of the draws");
+    const rhi::Area whole{0, 0, 1280, 720}, layer{0, 0, 1280 / scale, 720 / scale};
+    const auto rect = fires.frame.jobs[0].rect, small = rect.over(int(scale));
+    const auto area = [](const detail::VolumeRect& of) {
+        return rhi::Area{unsigned(of.low.x), unsigned(of.low.y), unsigned(of.high.x - of.low.x), unsigned(of.high.y - of.low.y)};
+    };
+    require(fires.at("open", 0).area == layer && fires.at("open", 1).area == layer && fires.at("open", 2).area == whole && fires.at("open", 3).area == whole,
+            "The sizes of the targets");
+    require(fires.at("volume-layer" + four).area == area(small) && fires.at("sky-volume-march").area == area(small) &&
+                fires.at("volume-join" + four).area == area(rect), "The parts of the targets that the gas covers");
+    require(fires.at("open", 0).cleared && fires.at("open", 1).cleared && !fires.at("open", 0).alpha && fires.at("open", 1).alpha == 1 && !fires.at("open", 3).cleared,
+            "The layer starts empty and the scene stays");
+    const auto &march = fires.at("sky-volume-march"), &join = fires.at("volume-join" + four), &fly = fires.at("sky-volume-spark-ps" + four);
+    require(fires.at("volume-layer" + four).reads.back() == -10 && march.reads[3] == fires.at("open", 0).writes[0] && march.writes == fires.at("open", 1).writes, "The gas ends at the scene");
+    require(march.reads[4] == fires.at("volume-advect").writes[1] && march.reads[6] == fires.at("sky-volume-light-pages").writes[0], "The march sees the gas and the light of this frame");
+    require(join.reads[1] == -10 && join.reads[2] == march.reads[3] && join.reads[3] == march.writes[0] && join.reads[4] == march.writes[1] &&
+                join.reads[5] == fires.at("volume-scene" + four).writes[0] && join.writes[0] == -9, "All of the layer goes over the scene");
+    require(fly.vertices.each == 6 && fly.vertices.many == 65 && fly.area == whole && fly.reads.back() == fires.at("volume-sparks").writes[0] && fly.reads[1] == -8, "Sparks");
+    require(fires.at("volume-scene" + four).reads[0] == -9 && fires.pass.bytes() == detail::volumeBytes(fires.frame.jobs[0].cells) + 1280 * 720 / scale / scale * 16 + 1280 * 720 * 8,
+            "The images of a view");
+
+    // Without heat nobody needs the scene behind it, and the air can be missing.
+    for (unsigned i = 0; i < 8; ++i)
+        fires.pass_time(), fires.view();
+    const auto steady = gpu.fills;
+    for (unsigned i = 0; i < 6; ++i)
+        fires.pass_time(), fires.view();
+    require(gpu.fills == steady && gpu.requests == 3 && !gpu.waits, "A steady view binds or waits again");
+    fires.haze = false, fires.over.air.reset();
+    fires.pass_time();
+    fires.view();
+    const auto& calm = fires.at("volume-join" + four);
+    require(!fires.count("volume-scene" + four) && calm.reads[5] == calm.reads[3], "A copy of the scene without heat");
+    require(fires.at("sky-volume-march").reads[1] == fires.at("sky-volume-march").reads[2], "Air that is not there has no fog");
+
+    // The images grow with the view, and a smaller one keeps them.
+    const auto alive = gpu.alive();
+    fires.size = {640, 360};
+    fires.pass_time();
+    fires.view();
+    require(fires.at("open", 0).area.width == 640 / scale && !gpu.waits && gpu.requests == 3, "A smaller view");
+    fires.size = {1000, 900}, fires.haze = true;
+    fires.pass_time();
+    fires.view();
+    require(gpu.waits && gpu.requests == 5 && gpu.alive() == alive && fires.story(true) == passes &&
+                fires.pass.bytes() == detail::volumeBytes(fires.frame.jobs[0].cells) + 1280 / scale * (900 / scale) * 16 + 1280 * 900 * 8, "A higher view");
+}
+
+// Glass stands between two fires. All that comes before it and behind it shares one layer.
+void behindGlass() {
+    Fires fires;
+    fires.add(1, -1), fires.add(2), fires.add(3, 1);
+    fires.list[0].lower.z -= 3, fires.list[0].upper.z -= 3; // The farthest one.
+    fires.glass = {0, 1, 3};
+    fires.pass_time();
+    fires.view();
+    constexpr auto run = "open sky-volume-march open volume-scene open volume-join"sv;
+    require(fires.story(true) == "open volume-layer " + std::string(run) + " " + std::string(run), "Glass leaves the depth as it was");
+    require(fires.count("sky-volume-march") == 3 && std::ranges::count(fires.recorder->labels, "Smoke over the scene") == 2, "Each fire once");
+    require(fires.at("sky-volume-march", 1).writes == fires.at("sky-volume-march").writes, "Both runs share the layer");
+    fires.deep = true;
+    fires.pass_time();
+    fires.view();
+    require(fires.count("volume-layer") >= 2 && fires.count("open") == 8, "Something wrote depth between the two");
+
+    // Views of other sizes share the images, and each has tables of its own.
+    fires.deep = false;
+    const auto alive = fires.gpu.alive();
+    for (unsigned i = 0; i < 9; ++i) {
+        fires.size = i % 3 ? glm::uvec2(400, 300) : glm::uvec2(1280, 720);
+        fires.pass_time(i % 3 ? 0 : 1. / 60);
+        fires.view(i % 3, i != 4); // The graphics card never sees one of them.
+        require(fires.count("sky-volume-march") == 3 && fires.gpu.alive() == alive && !fires.gpu.waits, "Views share the layer");
+    }
+}
+
+// The images of a view are as optional as the cells.
+void withoutImages() {
+    Fires fires;
+    auto& gpu = fires.gpu;
+    fires.glass = {0, 1};
+    fires.add(1);
+    fires.pass_time();
+    fires.view(0, true, false);
+    require(!fires.count("open") && gpu.requests == 1 && gpu.alive() == 2 + 9 + 3, "A fire out of sight has a layer");
+    gpu.world->memory = gpu.bytes() + layerBytes / 2;
+    fires.pass_time();
+    require(!fires.view() && fires.work().empty() && gpu.alive() == 2 && fires.plan.reduced() && !fires.plan.empty(), "No room for the layer");
+    fires.pass_time();
+    require(!fires.view() && gpu.alive() == 2 && fires.plan.empty(), "Nor beside fewer cells");
+    const auto asked = gpu.requests;
+    fires.pass_time();
+    require(fires.view() && fires.work().empty() && gpu.requests == asked, "It asks again");
+
+    // A browser answers later. Smoke waits for its first images and heat for its own, but nothing goes out for larger ones.
+    Fires slow;
+    auto& page = slow.gpu;
+    page.world->slow = true;
+    slow.glass = {0, 1}, slow.haze = false;
+    slow.add(1);
+    slow.pass_time();
+    slow.view(0, true, false), slow.view(0, true, false);
+    require(slow.count("volume-advect") == 2 && page.requests == 1, "The gas flows out of sight");
+    slow.pass_time();
+    require(slow.view() && !slow.count("open") && slow.plan.state(1, 0).waiting == 1, "Images that may still be refused");
+    require(slow.view() && slow.count("volume-join") == 1 && slow.count("volume-advect") == 1, "Smoke comes with the answer and loses no step");
+    slow.haze = true;
+    slow.pass_time();
+    require(slow.view() && slow.count("volume-join") == 1 && !slow.count("volume-scene") && slow.at("volume-join").block<VolumeView>().up.w == 0,
+            "Heat waits, and smoke does not");
+    require(slow.view() && slow.count("volume-scene") == 1 && slow.at("volume-join").block<VolumeView>().up.w > 0, "Heat");
+    slow.size = {1920, 1080};
+    slow.pass_time();
+    require(slow.view() && slow.count("volume-scene") == 1 && page.waits, "Smoke goes out while a window grows");
+    slow.size = {2560, 1440};
+    page.world->memory = page.bytes();
+    slow.pass_time();
+    (void)slow.view();
+    slow.pass_time();
+    require(!slow.view() && page.alive() == 2 && slow.plan.reduced(), "A late refusal of the layer keeps nothing");
 }
 
 // The light from everywhere that only the graphics card knows goes into the view of what is in sight.
@@ -312,19 +465,23 @@ void lettingGo() {
     Fires fires;
     const std::array lamps{2u};
     fires.add(1).lamps = lamps;
-    const auto check = [&](Recorded::Lent& loan, const char* message) {
+    fires.glass = {0, 1};
+    const auto check = [&](Recorded::Source& loan, const char* message) {
         const auto lit = [&](const Recorded::Source& from) {
-            loan.source.memory = from.memory;
+            loan.memory = from.memory;
             fires.pass_time();
             fires.view();
-            loan.source.memory.reset();
+            loan.memory.reset();
         };
         require(!test::comesBack(fires.gpu, lit, [] {}), "The test does not see who holds on to a loan");
         require(test::comesBack(fires.gpu, lit, [&] { fires.pass.unbind(); }) && !fires.gpu.waits, message);
     };
-    check(fires.loans.lights, "Smoke keeps the old light buffer");
-    check(fires.loans.lamps, "The lamps of a fire keep the old light buffer");
-    check(fires.loans.pageDepth, "Smoke keeps the old shadow pages");
+    check(fires.loans.lights.source, "Smoke keeps the old light buffer");
+    check(fires.loans.lamps.source, "The lamps of a fire keep the old light buffer");
+    check(fires.loans.pageDepth.source, "Smoke keeps the old shadow pages");
+    check(fires.over.depth.source, "Smoke keeps the old depth of the scene");
+    check(fires.over.colour.source, "Heat keeps the old scene");
+    check(*fires.over.air, "Smoke keeps the old air");
 }
 
 // A pipeline without volumes makes nothing, and one without a fire records nothing.
@@ -345,10 +502,15 @@ int main() {
         later();
         abandoned();
         views();
+        for (const unsigned samples : {1u, 4u})
+            for (const unsigned scale : {1u, 2u})
+                drawn(samples, scale);
+        behindGlass();
+        withoutImages();
         sky();
         lettingGo();
         off();
-        std::puts("Cells, steps, light, refusals and lost frames of smoke passed");
+        std::puts("Cells, steps, light, layers, refusals and lost frames of smoke passed");
         return 0;
     } catch (const std::exception& issue) {
         std::fprintf(stderr, "%s\n", issue.what());

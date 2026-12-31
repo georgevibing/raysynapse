@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../rhi/effects.hpp"
+#include "smoke-layer.hpp"
 #include "volume.hpp"
 #include <cstddef>
 #include <cstring>
@@ -13,10 +14,6 @@ namespace engine::gpu::passes::volume {
 
 namespace slots {
 using enum rhi::BindingAccess;
-inline constexpr rhi::Slot domain{.number = 0, .access = uniform, .block = true}, view{.number = 13, .access = uniform, .place = 1, .block = true};
-[[nodiscard]] constexpr rhi::Slot cells(unsigned number, unsigned place, rhi::Texel texel = rhi::Texel::filtered) {
-    return {.number = number, .access = sample, .place = place, .texel = texel, .shape = rhi::Shape::volume};
-}
 [[nodiscard]] constexpr rhi::Slot out(unsigned number, unsigned place = 0, rhi::Format format = rhi::Format::rgba16f) {
     return {.number = number, .access = store, .place = place, .format = format, .shape = rhi::Shape::volume};
 }
@@ -62,8 +59,8 @@ inline constexpr std::array<Program, 9> programs{{
     {"volume-follow", "followMain", "Lamps of flames", slots::follow},
 }};
 
-// Live fire and smoke with Quality::volumes only: the cells of all volumes, their steps and the light on them. All views see
-// the same gas, and each lights it again. See docs/volumes.md.
+// Live fire and smoke with Quality::volumes only: the cells of all volumes, their steps, the light on them and their way over
+// the scene. All views see the same gas, and each lights it again. See docs/volumes.md.
 template<rhi::EffectDevice Gpu>
 class SmokePass {
     using Source = typename Gpu::Source;
@@ -75,6 +72,7 @@ class SmokePass {
     using State = rhi::State;
 
   public:
+    using Scene = typename SmokeLayer<Gpu>::Scene;
     // Lent by the view. The pages only when it has them.
     struct Loans {
         Source frame; // The constants of the camera.
@@ -87,7 +85,7 @@ class SmokePass {
     };
 
     // `prefix` names the programs that know the clouds of the open sky and weather, or is empty.
-    void create(Gpu& gpu, unsigned views, unsigned count, const std::string& prefix, bool pages) {
+    void create(Gpu& gpu, unsigned views, unsigned count, const std::string& prefix, bool pages, unsigned samples) {
         for (std::size_t i = 0; i < programs.size(); ++i)
             kernels[i] = gpu.kernel({programs[i].file, programs[i].entry, programs[i].label, programs[i].slots});
         const auto lit = std::span(slots::light).first(slots::light.size() - (pages ? 0 : 3));
@@ -105,20 +103,22 @@ class SmokePass {
         constexpr std::array white{std::byte(255)};
         const std::array<std::span<const std::byte>, 1> texels{white};
         plain = gpu.picture({.size = {1, 1}, .format = rhi::Format::r8, .label = "Vents of a solid", .stored = false}, texels);
+        layer.create(gpu, views, count, prefix, samples);
     }
     [[nodiscard]] bool ready() const { return !volumes.empty(); }
     [[nodiscard]] std::uint64_t bytes() const {
-        std::uint64_t sum = 0;
+        std::uint64_t sum = layer.bytes();
         for (const auto& s : volumes)
             if (s.held) // The distance to the solids and how strongly their skin burns take fewer bytes on some APIs.
                 sum += detail::volumeBytes(s.cells) - std::uint64_t(s.cells.x) * s.cells.y * s.cells.z * (8 - solidBytes);
         return sum;
     }
 
-    // Makes what the jobs need, before the frame records anything of them. False without memory for it: then nothing is kept,
-    // and the plan has to shrink. Waits for the graphics card when it replaces something. A browser answers some time after it
-    // was asked. Until then the frame goes on without that volume, for a use of what is refused would be an error.
-    [[nodiscard]] bool reserve(Gpu& gpu, detail::VolumeFrame& frame, detail::VolumePlan& plan, std::size_t lamps) {
+    // Makes what the jobs need in a view of this size, before the frame records anything of them. False without memory for it:
+    // then nothing is kept, and the plan has to shrink. Waits for the graphics card when it replaces something. A browser
+    // answers some time after it was asked. Until then the frame goes on without that volume, for a use of what is refused
+    // would be an error.
+    [[nodiscard]] bool reserve(Gpu& gpu, detail::VolumeFrame& frame, detail::VolumePlan& plan, std::size_t lamps, glm::uvec2 size) {
         schedule.prepare(frame, volumes.size(), lamps);
         const auto refused = [](const auto& asked) { return asked && asked->state() == rhi::Fit::no; };
         auto fit = std::ranges::any_of(volumes, [&](const Volume& s) { return refused(s.held) || refused(s.next); }) ? rhi::Fit::no : rhi::Fit::yes;
@@ -134,6 +134,11 @@ class SmokePass {
             if (fit == rhi::Fit::later)
                 late |= 1u << job.slot;
         }
+        if (fit != rhi::Fit::no) {
+            fit = layer.reserve(gpu, frame, size);
+            for (const auto& job : frame.jobs)
+                late |= unsigned(fit == rhi::Fit::later && job.visible) << job.slot;
+        }
         if (fit == rhi::Fit::no) {
             clear(gpu);
             return false;
@@ -142,11 +147,13 @@ class SmokePass {
             plan.wait(frame, late);
             schedule.prepare(frame, volumes.size(), lamps);
         }
+        layer.open(frame, size, [&](unsigned slot) { return volumes[slot].gas.now; });
         return true;
     }
-    // Gives all cells back.
+    // Gives all cells and images back.
     void clear(Gpu& gpu) {
         gpu.idle();
+        layer.clear();
         for (unsigned slot = 0; slot < volumes.size(); ++slot)
             drop(slot);
     }
@@ -218,7 +225,6 @@ class SmokePass {
             });
             order(recorder);
         };
-        const auto nothing = gpu.part(gpu.source(constants), volumes.size() * STRIDE, NOTHING);
         recorder.begin("Light on smoke");
         recorder.borrow(lends);
         lit(State::none, State::write);
@@ -227,7 +233,7 @@ class SmokePass {
             const auto now = latest(job, s.gas.now);
             const std::array sources{loans.frame, loans.normals.source, loans.lights.source, viewOf(gpu, job.slot), gpu.source(s.image(GAS + now)),
                                      gpu.source(s.buffer(FLAMES)), gpu.source(s.image(LIGHT)), gpu.source(s.image(LIGHT + 1)),
-                                     loans.clouds.value_or(nothing), loans.pageTable, loans.pageDepth.source};
+                                     loans.clouds.value_or(nothing(gpu)), loans.pageTable, loans.pageDepth.source};
             const auto index = lightTables.bind(gpu, own(view, job.slot), now, light, {}, std::span(sources).first(paged ? sources.size() : sources.size() - 2));
             const auto n = schedule.lighting().groups(job);
             recorder.dispatch(light, lightTables.tables, index, {n.x, n.y, n.z});
@@ -237,14 +243,23 @@ class SmokePass {
         recorder.end();
     }
 
+    // The jobs [begin, end) over the scene, between its surfaces. After shine().
+    void draw(Gpu& gpu, Recorder& recorder, unsigned view, std::size_t begin, std::size_t end, const Scene& scene) {
+        layer.draw(gpu, recorder, view, begin, end, scene, *this);
+    }
+    // Opaque readers of the background can write depth between two draws.
+    void depthChanged() noexcept { layer.depthChanged(); }
+
     void release(unsigned view) {
         for (unsigned slot = 0; slot < volumes.size(); ++slot)
             followTables.release(own(view, slot)), lightTables.release(own(view, slot));
+        layer.release(view);
     }
-    void unbind() { followTables.unbind(), lightTables.unbind(); } // The light buffer is another one now.
+    // The light buffer is another one now, or the scene.
+    void unbind() { followTables.unbind(), lightTables.unbind(), layer.unbind(); }
 
-    // For the draws of a volume, after shine() and once step() has the constants of its view.
-    [[nodiscard]] unsigned now(unsigned slot) const { return volumes.at(slot).gas.now; }
+    // For the layer.
+    [[nodiscard]] Source nothing(Gpu& gpu) const { return gpu.part(gpu.source(constants), volumes.size() * STRIDE, NOTHING); }
     [[nodiscard]] Source viewOf(Gpu& gpu, unsigned slot) const { return gpu.part(gpu.source(constants), slot * STRIDE, sizeof(detail::VolumeView)); }
     [[nodiscard]] const Image& gas(unsigned slot, unsigned i) const { return volumes.at(slot).image(GAS + i); }
     [[nodiscard]] const Image& flow(unsigned slot) const { return volumes.at(slot).image(FLOW); }
@@ -274,7 +289,7 @@ class SmokePass {
     // Nothing may read the volume any more.
     void drop(unsigned slot) {
         for (unsigned view = 0; view < viewSlots; ++view)
-            followTables.release(own(view, slot)), lightTables.release(own(view, slot));
+            followTables.release(own(view, slot)), lightTables.release(own(view, slot)), layer.drop(own(view, slot));
         volumes[slot] = {};
     }
     [[nodiscard]] rhi::Fit room(Gpu& gpu, const detail::VolumeJob& job) {
@@ -456,6 +471,7 @@ class SmokePass {
     std::vector<std::byte> scratch;
     std::vector<Change> changes;
     Schedule schedule;
+    SmokeLayer<Gpu> layer;
     unsigned viewSlots = 0, solidBytes = 0;
     bool paged = false;
 };

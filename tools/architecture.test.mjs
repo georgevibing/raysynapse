@@ -383,27 +383,29 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)));
 });
 
-test('ARC-02/07: all three devices step and light the smoke with the shared pass', () => {
+test('ARC-02/07: all three devices step, light and draw the smoke with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/smoke-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
-  for (const [file, holder, legacy] of [
-    ['d3d12/volumes.hpp', /passes::volume::SmokePass<EffectContext> gas;/, 'const Shader cs(directory / "volume-advect.dxil");'],
-    ['webgpu/volumes.hpp', /passes::volume::SmokePass<EffectContext> gas;/, 'light = compute(lightLayout, pages ? "volume-light-pages" : "volume-light", "lightMain");'],
-    ['vulkan/volumes.hpp', /passes::volume::SmokePass<EffectContext> gas;/, 'program(settle, "settle", {{13, uniform, cs}});'],
+  for (const [file, legacy] of [
+    ['d3d12/transport.cpp', 'const Shader cs(directory / "volume-advect.dxil");'],
+    ['d3d12/pipeline.cpp', 'const Shader vs(directory / "volume-vs.dxil");'],
+    ['webgpu/transport.cpp', 'light = compute(lightLayout, pages ? "volume-light-pages" : "volume-light", "lightMain");'],
+    ['webgpu/reflections.hpp', 'joinState = screen(joinLayout, "volume-join4", "psJoin");'],
+    ['vulkan/transport-passes.cpp', 'program(settle, "settle", {{13, uniform, cs}});'],
+    ['vulkan/graphics.cpp', 'screen(streak, "volume-spark-ps");'],
   ]) {
     const path = 'engine/device/' + file;
-    assert.match(files.get(path), holder, 'Missing shared pass in ' + file);
     changed.set(path, files.get(path) + '\n' + legacy);
     expected.push(path);
   }
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
     const source = files.get('engine/device/' + file);
-    const [reserves, steps, lights] = ['reserve', 'step', 'shine'].map(name => source.search(new RegExp(`\\bvolumes(?:\\.|->)gas\\.${name}\\(`)));
-    assert.ok(steps > 0 && lights > steps, 'The shared pass records nothing in ' + file);
-    assert.ok(file.startsWith('vulkan') || (reserves > 0 && reserves < steps), 'Room comes before the steps in ' + file);
+    assert.match(source, /passes::volume::SmokePass<(?:\w+::)?EffectContext> volumes;/, 'Missing shared pass in ' + file);
+    const calls = ['reserve', 'step', 'shine', 'draw'].map(name => source.search(new RegExp(`\\bvolumes\\.${name}\\(`)));
+    assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared pass misses a step in ' + file);
   }
-  const refusal = 'step and light the smoke with the shared pass';
+  const refusal = 'step, light and draw the smoke with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
   for (const path of expected)
