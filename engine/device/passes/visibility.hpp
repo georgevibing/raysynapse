@@ -126,6 +126,9 @@ class Rounds {
     }
 };
 
+// What a view found no memory for: the lists, what brings the counts back, or its depth pyramid.
+enum class Short : std::uint8_t { none, lists, readback, depth };
+
 // Memory that a view can do without: clusters, the lists of the object test, the buffers of traced shadows. After a
 // refusal the views go on without it and rest before one of them asks again. A full card then costs no view a failed
 // allocation or a wait for the queue.

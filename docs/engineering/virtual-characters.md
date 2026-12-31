@@ -199,7 +199,7 @@ Limits that every device promises, from the [specification](https://www.w3.org/T
 
 | Limit | Promise | What this needs |
 |---|---|---|
-| Storage buffers for one compute shader | 8 | The walk uses all 8 (`engine/device/webgpu/clusters.hpp:45`). So matrices cannot have a buffer of their own. They share the one with the tree. The index pass goes from 6 to 7 |
+| Storage buffers for one compute shader | 8 | The walk uses all 8 (`walkSlots` in `engine/device/passes/clusters.hpp`). So matrices cannot have a buffer of their own. They share the one with the tree. The index pass goes from 6 to 7 |
 | Storage buffers for a vertex shader | 8, and 0 in compatibility mode | 3 today, 4 with the matrices |
 | Size of one binding | 128 MB | The largest list is 6.3 MB for 65,536 joints |
 | Groups in one direction | 65,535 | Unchanged |

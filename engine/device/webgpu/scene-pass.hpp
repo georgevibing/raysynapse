@@ -406,6 +406,7 @@ class ScenePass {
         std::uint64_t argumentBytes = 0;
         wgpu::Buffer indices, arguments;
         wgpu::BindGroup corners, none;
+        std::array<WGPUBuffer, 3> from{}; // What `corners` binds, and so keeps.
     } collected;
     // Call before the first program. Each program with the stock camera or page vertex stage then has another one.
     // Those sleep until wakeCollected() unless `awake`.

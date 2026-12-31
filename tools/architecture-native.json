@@ -737,10 +737,6 @@
     "AirVolume::bytes": "GetSize",
     "AirVolume::make": "CreateBuffer"
   },
-  "engine/device/webgpu/asked.hpp": {
-    "AskedBuffer::fits": "CreateBuffer PopErrorScope PushErrorScope",
-    "AskedBuffer::size": "GetSize"
-  },
   "engine/device/webgpu/bend.cpp": {
     "BendPass::create": "GetLimits",
     "BendPass::encode": "GetSize"
@@ -748,19 +744,10 @@
   "engine/device/webgpu/brief.hpp": {
     "engine_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
   },
-  "engine/device/webgpu/clusters.hpp": {
-    "ClusterPass::begin": "WriteBuffer",
-    "ClusterPass::pick": "CopyBufferToBuffer*2 End",
-    "ClusterPass::pickAgain": "End",
-    "ClusterPass::record": "DispatchWorkgroupsIndirect SetBindGroup SetPipeline",
-    "ClusterPass::report": "CopyBufferToBuffer*2",
-    "ClusterPass::run": "DispatchWorkgroups SetBindGroup SetPipeline"
-  },
   "engine/device/webgpu/compute.hpp": {
     "ComputePrograms::add": "CreateComputePipeline CreateComputePipelineAsync CreateRenderPipeline CreateRenderPipelineAsync",
     "ComputePrograms::group": "CreateBindGroup",
-    "ComputePrograms::kind": "CreateBindGroupLayout CreatePipelineLayout",
-    "Readback::submitted": "GetConstMappedRange GetMapState MapAsync Unmap"
+    "ComputePrograms::kind": "CreateBindGroupLayout CreatePipelineLayout"
   },
   "engine/device/webgpu/cull.cpp": {
     "CullPass::configure": "GetSize*4",

@@ -8,7 +8,7 @@
     "files": [
       "d3d12/context.cpp", "d3d12/context.hpp", "d3d12/slot.hpp", "d3d12/map-cost.hpp",
       "vulkan/context.cpp", "vulkan/context.hpp", "vulkan/resources.cpp", "vulkan/diagnostics.cpp", "vulkan/diagnostics.hpp",
-      "webgpu/scene-pass.cpp", "webgpu/scene-pass.hpp", "webgpu/asked.hpp", "webgpu/brief.hpp", "webgpu/map-scene.hpp", "webgpu/retirement.js", "webgpu/submission-check.hpp", "webgpu/watch.hpp"
+      "webgpu/scene-pass.cpp", "webgpu/scene-pass.hpp", "webgpu/brief.hpp", "webgpu/map-scene.hpp", "webgpu/retirement.js", "webgpu/submission-check.hpp", "webgpu/watch.hpp"
     ]
   },
   {
@@ -72,13 +72,12 @@
   {
     "name": "Clusters",
     "native": "Indirect dispatch, storage limits and readback of the picked clusters are native.",
-    "owner": ["engine/device/passes/cluster-walk.hpp", "engine/device/passes/cluster-pool.hpp"],
+    "owner": ["engine/device/passes/cluster-walk.hpp", "engine/device/passes/cluster-pool.hpp", "engine/device/passes/clusters.hpp"],
     "tests": ["engine/device/clusters-tests.cpp", "engine/device/tests/passes/cluster-tests.cpp", "engine/device/vulkan/clusters-tests.cpp"],
     "review": "A new step in the walk or another way to reserve its memory.",
     "files": [
       "d3d12/clusters.hpp",
-      "vulkan/clusters.cpp",
-      "webgpu/clusters.hpp"
+      "vulkan/clusters.cpp"
     ]
   },
   {

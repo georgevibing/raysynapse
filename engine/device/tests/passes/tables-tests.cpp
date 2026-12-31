@@ -4,6 +4,7 @@
 #include "../../passes/ambient-occlusion.hpp"
 #include "../../passes/bend.hpp"
 #include "../../passes/bloom.hpp"
+#include "../../passes/clusters.hpp"
 #include "../../passes/contact-shadows.hpp"
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/diffuse-light.hpp"
@@ -109,6 +110,11 @@ int main() {
             for (unsigned view = 0; view < cameras; ++view)
                 (void)pass.prepare(gpu, view, {.id = -1}, large);
         });
+        count("Clusters", [](auto& gpu) {
+            passes::selection::ClusterPass<Recorded> pass;
+            pass.open({}, cameras);
+            pass.add(gpu, false);
+        }, false);
         count("Contact shadows", [](auto& gpu) {
             passes::mixed::ContactPass<Recorded> pass;
             pass.add(gpu, cameras, 1), pass.add(gpu, cameras, 4);

@@ -405,6 +405,9 @@ bool ScenePass::collectedReady() const {
     return doze->wanted.empty();
 }
 void ScenePass::bindCollected(const Corners& of, const Buffer& pool, const Buffer& indices, const Buffer& arguments) {
+    if (const std::array from{of.drawn.Get(), of.tree.Get(), pool.Get()}; std::exchange(collected.from, from) == from && collected.indices.Get() == indices.Get() &&
+        collected.arguments.Get() == arguments.Get())
+        return; // Most frames.
     collected.corners = group(cornerLayout, {bind(0, of.drawn), bind(1, pool), bind(2, of.tree)});
     collected.indices = indices;
     collected.arguments = arguments;

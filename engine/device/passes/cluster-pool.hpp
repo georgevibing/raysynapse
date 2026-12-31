@@ -74,6 +74,8 @@ class ClusterPool {
         clearedTree = tree.bytes(), clearedPages = pages.bytes();
         pages.settled(gpu);
     }
+    // Whether a frame was sent that brought pages. The store does not bring those again.
+    [[nodiscard]] bool used() const { return clearedTree; }
     // Gives all of it back.
     void release(Gpu& gpu) {
         tree.release(gpu), pages.release(gpu);

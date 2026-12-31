@@ -56,8 +56,8 @@ struct Room {
     explicit Room(unsigned count = MOST)
         : triangles(count), queue(count / 32), groups(count / 32), laterRecords(count / 64), laterClusters(count / 64), drawn(count / 64) {}
     [[nodiscard]] unsigned items() const { return queue + groups + laterRecords + laterClusters; }
-    [[nodiscard]] static unsigned counters() { return BINS + 2 * MOST_BINS; }
-    [[nodiscard]] static unsigned arguments() { return DRAW_ARGS + 5 * 2 * MOST_BINS; }
+    [[nodiscard]] static constexpr unsigned counters() { return BINS + 2 * MOST_BINS; }
+    [[nodiscard]] static constexpr unsigned arguments() { return DRAW_ARGS + 5 * 2 * MOST_BINS; }
 };
 constexpr float FILLED = .7f; // A list may be this full before a frame asks for more room or more error.
 // How full the fullest list of a frame was.
