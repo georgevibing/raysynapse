@@ -466,6 +466,7 @@ concept EffectDevice =
         // A view takes back what it copied itself. Vulkan then has it in the next frame of that view and Direct3D 12 when the
         // same frame in flight comes round again, so that every run is the same. A browser cannot promise when. With `soon`
         // it comes when the graphics card is done, for an effect that says itself which answer a frame uses, or a report.
+        // A browser can lose the bytes of a frame that was sent. The buffer is then free, though nobody took them.
         { gpu.free(buffer) } -> std::same_as<bool>;
         { gpu.take(request.buffer, room) } -> std::same_as<bool>;
         { gpu.take(request.buffer, room, true) } -> std::same_as<bool>;

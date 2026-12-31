@@ -971,6 +971,8 @@ struct Recorded {
         std::ranges::copy(std::span(item.constants).first(std::min(to.size(), item.constants.size())), to.begin());
         return true;
     }
+    // A browser that could not hand over what a frame sent there.
+    void lose(int buffer) { world->require(std::exchange(world->items.at(buffer).back, Item::free) == Item::sent, "Nothing was on its way"); }
     // What the graphics card would have written there, for a test.
     void put(const Buffer& buffer, std::span<const std::byte> bytes) { world->items.at(buffer.id).constants.assign(bytes.begin(), bytes.end()); }
     // What the graphics card finds there in this frame.

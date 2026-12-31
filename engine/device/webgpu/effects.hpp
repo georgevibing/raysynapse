@@ -571,10 +571,10 @@ class EffectContext {
     [[nodiscard]] static bool take(Buffer& buffer, std::span<std::byte> to, bool = false) {
         if (buffer.back->state != Return::here)
             return false;
-        std::memcpy(to.data(), buffer.buffer.GetConstMappedRange(0, to.size()), to.size());
+        const auto read = buffer.buffer.ReadMappedRange(0, to.data(), to.size());
         buffer.buffer.Unmap();
         buffer.back->state = Return::free;
-        return true;
+        return read == wgpu::Status::Success;
     }
     // The browser itself lets submitted work finish, but takes no work with something in it that is gone.
     void retire(Buffer&& old) { retire(Retired{.buffer = std::move(old)}); }

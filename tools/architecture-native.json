@@ -828,7 +828,7 @@
     "EffectContext::picture": "CreateTexture CreateView GetQueue WriteTexture",
     "EffectContext::send": "GetQueue WriteBuffer",
     "EffectContext::submitted": "MapAsync",
-    "EffectContext::take": "GetConstMappedRange Unmap",
+    "EffectContext::take": "ReadMappedRange Unmap",
     "EffectContext::write": "GetQueue*2 GetSize WriteBuffer*2",
     "sampler": "CreateSampler"
   },
