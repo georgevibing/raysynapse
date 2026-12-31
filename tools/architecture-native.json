@@ -45,13 +45,13 @@
     "Context::finished": "GetCompletedValue"
   },
   "engine/device/d3d12/device.cpp": {
+    "ForwardAdapter::abandon": "Reset*2",
     "ForwardAdapter::blacken": "ClearRenderTargetView",
     "ForwardAdapter::createCounted": "CreateCommandSignature",
     "ForwardAdapter::open": "Reset*2",
     "ForwardAdapter::pass": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootShaderResourceView SetGraphicsRootSignature",
     "ForwardAdapter::replace": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
     "ForwardAdapter::resize": "CreateDepthStencilView",
-    "ForwardAdapter::turn": "Reset*2",
     "ForwardAdapter::write": "GetDesc"
   },
   "engine/device/d3d12/diffuse.hpp": {

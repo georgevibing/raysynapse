@@ -1103,6 +1103,43 @@ Picture windowed(const Lab& lab, unsigned again) {
     game.draw(again, frames);
     return look(game);
 }
+// The HUD of a forward Device finds no memory at each of its steps in turn, the last of them after it has the image of the
+// window. Every time the window can take another size at once, and shows the same HUD there.
+void forwardHudRefusal(const Lab& lab) {
+    auto sheet = std::make_shared<render::GlyphSheet>();
+    sheet->size = render::GlyphSheet::minSize;
+    sheet->coverage.assign(std::size_t(sheet->size) * sheet->size, 0);
+    const std::vector<render::GlyphQuad> quads{paint(*sheet, 8, 8, 16, 12)};
+    gpu::Hud hud;
+    hud.rect({16, 100, 90, 30}, {.2f, .7f, .4f, .8f}).glyphs(sheet, quads, {0, 0}, {1, .3f, .1f, 1});
+    const auto surface = window(lab);
+    auto config = lab.config;
+    config.window = surface.get();
+    render::Scene scene = gpu::test::receiverAndBlocker();
+    const auto enlarged = [&](gpu::Device& device) {
+        device.resize(432, 288);
+        device.present(hud, {.1f, .2f, .3f, 1});
+        if (!vulkan) return calls::shown();
+        const auto path = lab.output / "hud.png";
+        device.capture(path);
+        return bytesOf(path);
+    };
+    const Picture wanted = enlarged(*std::make_unique<gpu::Device>(scene, config));
+    unsigned made = 0, reported = 0;
+    for (;; ++made) {
+        gpu::Device device(scene, config);
+        lab.refuse(Call::create, made);
+        const auto error = failure([&] { device.present(hud, {.1f, .2f, .3f, 1}); });
+        const bool refused = calls::refused();
+        require(refused || error.empty(), "The HUD failed without a refusal: " + error);
+        same(enlarged(device), wanted, ("The HUD after refusal " + std::to_string(made)).c_str());
+        if (!refused) break;
+        reported += !error.empty(); // Direct3D 12 asks a second time for some.
+        require(made < 100, "The HUD makes more than a hundred things");
+    }
+    require(reported >= 2, "The HUD takes less than its records and its glyphs");
+    say("Refused each of %u parts of a HUD, %u of them ended the frame, then took another size", made, reported);
+}
 void presentError(const Lab& lab, Call call, long code, const char* name) {
     const Picture wanted[]{windowed(lab, 0), windowed(lab, 4)};
     require(wanted[0] != wanted[1], "The picture does not depend on a new history");
@@ -1335,6 +1372,7 @@ constexpr Case cases[]{
     {"size-refusal", sizeRefusal},
     {"profile-refusal", profileRefusal},
     {"forward-size-refusal", forwardSizeRefusal},
+    {"forward-hud-refusal", forwardHudRefusal},
     {"first-targets", firstTargets},
     {"state-restoration", stateRestoration},
     {"delayed-descriptors", delayedDescriptors},

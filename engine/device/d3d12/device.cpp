@@ -239,11 +239,8 @@ struct ForwardAdapter {
         auto& [slot, ring, all, views] = turns[cursor];
         if (opened && views)
             return true; // The views of a frame share its list.
-        if (opened) {    // A view that failed left it. An open list keeps its allocator from being reset.
-            slot.list.Reset();
-            slot.allocator.Reset();
-            opened = false, shown.reset(), staged.reset();
-        }
+        if (opened) // A view that failed left it.
+            abandon();
         context.wait(slot.serial);
         const auto completed = context.finished(slot.serial) ? slot.serial : 0;
         for (auto& view : leases())
@@ -365,6 +362,16 @@ struct ForwardAdapter {
     void failed() noexcept {
         if (shown && turns[cursor].views)
             maps.fail();
+        else if (opened && !turns[cursor].views)
+            abandon();
+    }
+    // Nothing of the list has reached the queue. An open one keeps its allocator from being reset, and it can name an image of
+    // the window, which gives those back before it takes another size.
+    void abandon() noexcept {
+        auto& slot = turns[cursor].slot;
+        slot.list.Reset();
+        slot.allocator.Reset();
+        opened = false, shown.reset(), staged.reset();
     }
 
   private:
