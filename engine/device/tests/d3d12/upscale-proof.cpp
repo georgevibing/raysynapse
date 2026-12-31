@@ -53,12 +53,12 @@ class Watchdog {
 
 void wait(Context& gpu, UINT64 serial) {
     const auto started = GetTickCount64();
-    while (!gpu.finished(serial)) {
+    while (!gpu.finished(serial) && !gpu.lost()) {
         if (GetTickCount64() - started >= FENCE_LIMIT_MS)
             TerminateProcess(GetCurrentProcess(), 2);
         Sleep(1);
     }
-    gpu.wait(serial); // Already signalled; checks device removal without an infinite wait.
+    gpu.wait(serial); // Does not wait any more. It throws for a lost device and names it.
 }
 
 void drain(Context& gpu) {

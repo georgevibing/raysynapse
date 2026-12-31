@@ -403,7 +403,7 @@ UINT64 Context::send(List* list) {
     }
     if (copies) {
         copies->bytes = copies->changes = 0;
-        copies->trim(fence->GetCompletedValue());
+        copies->trim(done());
     }
     return submitted;
 }
@@ -433,7 +433,7 @@ List& Context::ahead() {
 Context::Staged Context::stage(UINT64 bytes) {
     if (!copies)
         copies = std::make_unique<Ahead>();
-    const auto done = fence->GetCompletedValue();
+    const auto over = done();
     const auto take = [&](Ahead::Page& page) {
         const auto offset = page.used;
         page.used += (bytes + 15) & ~15ull;
@@ -441,7 +441,7 @@ Context::Staged Context::stage(UINT64 bytes) {
         return Staged{page.buffer.Get(), offset, page.data + offset};
     };
     for (auto& page : copies->pages) {
-        if (page.serial <= done)
+        if (page.serial <= over)
             page.used = 0;
         if (page.used <= page.size && page.size - page.used >= bytes)
             return take(page);

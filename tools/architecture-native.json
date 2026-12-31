@@ -25,8 +25,8 @@
     "Context::lost": "As GetDeviceRemovedReason GetPageFaultAllocationOutput",
     "Context::memory": "QueryVideoMemoryInfo*2",
     "Context::messages": "ClearStoredMessages GetMessage*2 GetNumStoredMessagesAllowedByRetrievalFilter",
-    "Context::send": "Close ExecuteCommandLists GetCompletedValue Signal",
-    "Context::stage": "GetCompletedValue Map",
+    "Context::send": "Close ExecuteCommandLists Signal",
+    "Context::stage": "Map",
     "Context::stopVendors": "GetDeviceRemovedReason*2",
     "Context::submit": "Close",
     "Context::tryCreate": "CreateCommittedResource GetResourceAllocationInfo SetName",
@@ -40,7 +40,7 @@
     "transition": "ResourceBarrier"
   },
   "engine/device/d3d12/context.hpp": {
-    "Context::finished": "GetCompletedValue"
+    "Context::done": "GetCompletedValue"
   },
   "engine/device/d3d12/device.cpp": {
     "ForwardAdapter::abandon": "Reset*2",

@@ -17,7 +17,7 @@ try {
     pipeline->draw(view, light, effects);
 } catch (const engine::gpu::DeviceLost& error) {
     keepForLater(error.what(), error.report().json());
-    throw; // Or make a new Pipeline and go on.
+    throw; // Or go on: destroy this Pipeline first, because it holds the lost device, and then make a new one.
 }
 ```
 

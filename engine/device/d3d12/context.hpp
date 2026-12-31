@@ -166,9 +166,10 @@ class Context {
     // Drop what waits, for a change that was refused halfway.
     void forget() noexcept;
     void wait(UINT64 serial);
-    // The latest submission, and whether one has finished on the GPU. Neither waits.
+    // The latest submission, and whether one has finished on the GPU. Neither waits. On a lost device none has, because the
+    // software adapter goes on with its work and still reads what the commands use.
     [[nodiscard]] UINT64 latest() const { return submitted; }
-    [[nodiscard]] bool finished(UINT64 serial) const { return fence->GetCompletedValue() >= serial; }
+    [[nodiscard]] bool finished(UINT64 serial) const { return done() >= serial; }
     void drain();
     // Call this before what the commands use goes for good. It waits as drain() does. On a device that was removed there is
     // no fence to wait for, and the software adapter still has work, so the queue itself goes, which waits for that work.
@@ -216,6 +217,11 @@ class Context {
     };
     std::unique_ptr<void, CloseEvent> event;
     UINT64 submitted = 0;
+    // The latest submission that has finished. A fence of a lost device names the largest number of all.
+    [[nodiscard]] UINT64 done() const {
+        const auto value = fence->GetCompletedValue();
+        return value == UINT64_MAX ? 0 : value;
+    }
     struct Ahead;
     std::unique_ptr<Ahead> copies;
     UINT64 send(List* list);

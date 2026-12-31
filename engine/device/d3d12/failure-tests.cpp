@@ -151,6 +151,44 @@ void loseBusy() {
     require(context.lost().has_value(), "a busy device is lost");
 }
 
+// The next frame of a lost device begins as any other. Until it finds out, it must not free what the frames on their way read,
+// and must not fill that memory again.
+void loseRead() {
+    Context context({.software = true, .follow = true});
+    EffectContext effects(context, {});
+    ComPtr<ID3D12Fence> never;
+    check(context.gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&never)), "Create fence");
+    check(context.queue->Wait(never.Get(), 1), "Wait for the fence");
+    const auto allocator = context.allocator();
+    const auto list = context.commandList(*allocator.Get());
+    const std::array<std::byte, 256> bytes{};
+    const gpu::rhi::Piece<EffectContext> all{.bytes = bytes};
+    effects.begin(0);
+    auto used = effects.buffer({.bytes = bytes.size(), .label = "Used by a frame"});
+    const auto resource = used.resource;
+    const auto holders = [&] { return resource->AddRef(), resource->Release(); };
+    effects.open();
+    EffectContext::Recorder(*list.Get(), effects).load(effects, used, std::span(&all, 1));
+    effects.retire(std::move(used));
+    const auto edit = context.stage(bytes.size());
+    effects.submitted(context.submit(*list.Get()));
+    context.gpu->RemoveDevice();
+    const bool over = context.finished(context.latest());
+    effects.begin(1);
+    const auto held = holders();
+    const auto next = context.stage(bytes.size());
+    bool said = false;
+    try {
+        context.end(); // The queue goes before what its commands use.
+    } catch (const gpu::DeviceLost&) {
+        said = true;
+    }
+    require(said, "the end of a lost device says so");
+    require(!over, "nothing counts as finished on a lost device");
+    require(held > 1, "the next frame frees what a frame on its way uses");
+    require(next.buffer != edit.buffer || next.offset != edit.offset, "a scene edit fills memory that a frame on its way reads");
+}
+
 // What a device draws into goes before its context, so the queue has to be gone by then. A window holds it as well.
 void loseShown(bool window) {
     constexpr UINT size = 64;
@@ -1274,6 +1312,7 @@ int main(int argc, char** argv) {
         missingPrograms();
         lose(true);
         loseBusy();
+        loseRead();
         for (const bool window : {false, true})
             loseShown(window);
         ownCulling();
