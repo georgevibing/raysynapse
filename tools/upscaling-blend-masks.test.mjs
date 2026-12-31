@@ -68,7 +68,7 @@ test('all mask entries compile without warnings and use the existing host layout
   for (const [name, table] of [['composite', 'composite'], ['coverage', 'coverage']])
     assert.match(host, new RegExp(`Step\\{Program::${name}, [^}]*bindings::${table}, [\\s\\S]*?Resource::mask,\\s*rhi::Format::rg8, rhi::Blend::most\\}`));
   assert.doesNotMatch(host, /Read\{Resource::mask|mask\{Resource::mask/, 'the mask-writing pass never binds its attachment for sampling');
-  assert.match(read('engine/device/webgpu/scene-pass.cpp'), /const BlendState masks\{\.color = \{BlendOperation::Max/);
+  assert.match(read('engine/device/webgpu/scene-pass.hpp'), /BlendState most\{\{Op::Max, By::One, By::One\}/);
   assert.match(read('engine/device/upscaling.cmake'), /if\(name STREQUAL "upscale-snapshot"\)\s+set\(flags -DUPSCALE_SNAPSHOT=1\)/);
 });
 
