@@ -119,7 +119,7 @@ void edits() {
     layers.place(gpu, 0, 0, pack());
     t.frame(0);
     layers.paint(0, {0, 0, 1, 1}, colour(1, 1, 1));
-    const auto before = layers.sources(gpu, 1);
+    auto before = layers.sources(gpu, 1);
     const auto waits = gpu.waits;
 
     // Refusals and a lack of memory leave the slot, and what was painted there.
@@ -147,7 +147,9 @@ void edits() {
 
     // New layers replace those that the last frame may still read, together with the paint on them.
     layers.place(gpu, 0, 0, next);
-    check(gpu.waits == waits + 1 && layers.sources(gpu, 1)[3] != before[3] && gpu.alive() == alive + 4, "new layers wait for the old ones");
+    check(gpu.waits == waits + 1 && layers.sources(gpu, 1)[3] != before[3], "new layers wait for the old ones");
+    before = {}; // A source keeps what it shows.
+    check(gpu.alive() == alive + 4, "the old ones are gone");
     check(t.frame(0).empty(), "a frame draws with them, without the paint on the old ones");
     layers.place(gpu, 0, 0, pack());
     check(gpu.alive() == alive + 2, "the maps of a slot go with it");
