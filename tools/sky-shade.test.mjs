@@ -197,7 +197,11 @@ test('light-point reuse requires a nearby backing surface and the stock D3D12 bl
   const host = read('d3d12/transport.cpp');
   assert.match(host, /bool fitView = passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\);/);
   assert.match(host, /allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;/);
-  assert.match(host, /SetGraphicsRoot32BitConstant\(DRAW, 4u, 1\);[^{}]*draw\(run, inspect \? solid : states.blended, transparentStats\);[^{}]*SetGraphicsRoot32BitConstant\(DRAW, 0u, 1\);/);
+  // The word belongs to this draw alone. Every other one brings its own, and they are zero unless it says so.
+  assert.match(host, /d3d12::DrawWords words;\s+#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS/);
+  assert.match(host, /if \(allowFit\)\s+words\.cutDone = 4;\s+#endif\s+draw\(run, inspect \? solid : states.blended, transparentStats, words\);/);
+  assert.equal(host.match(/cutDone = 4/g).length, 1);
+  assert.match(host, /const auto draw = \[&\]\([^)]*d3d12::DrawWords words = \{\}\)/);
   assert.match(read('shaders/transport-lighting.slang'), /command.cutDone==4u && a.surface.w<0. && a.detail.w==0. && lightSet\[base\+3u\]==0u/);
   assert.match(read('shaders/transport-lighting.slang'), /if\(backed\) search=false;\s+\}\s+\[branch\] if\(search\) field=fieldLight/);
   const points = read('shaders/points.slang');
@@ -304,7 +308,7 @@ test('The optional front shader needs live points, uncoated stock draws and no l
   assert.match(host, /samples == 1 && !upscaleCameras && file\.filename\(\) == "bare-grid-physical-occlusion-center-pages-ps.dxil"/);
   assert.match(host, /if \(std::filesystem::exists\(path\)\) \{\s+front.emplace\(path\);/);
   assert.match(host, /if \(front && states.frontPoints && states.bare && stock == &\*states.bare &&\s+!reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(ids,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);/);
-  assert.match(host, /draw\(ids, \*states.frontPoints, opaqueStats\);\s+return;\s+\}\s+#endif\s+draw\(ids, statesForPart, opaqueStats\);/);
+  assert.match(host, /draw\(ids, \*states.frontPoints, opaqueStats, \{\.points = 1\}\);\s+return;\s+\}\s+#endif\s+draw\(ids, statesForPart, opaqueStats, \{\.points = front\}\);/);
 });
 
 test('Scheduled points fetch visibility first and retain blocked support', () => {
