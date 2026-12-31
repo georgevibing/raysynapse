@@ -2,6 +2,7 @@
 // With FSR the scene attachments are larger than their populated viewport.
 // Match fog attenuation, camera-only sun blockers and automatic point lighting.
 #include "test-scene.hpp"
+#include "../../render/primitives.hpp"
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -157,7 +158,14 @@ struct Faded : render::ScenePolicy {
 void keptLight(const gpu::Config& config, const fs::path& output) {
     auto scene = gpu::test::receiverAndBlocker();
     scene.materials[1] = {.name = "shelf", .base = {.9f, .05f, .02f, 1}};
-    scene.nodes[1].local = {{.9f, 0, 0, 0}, {0, 0, -.5f, 0}, {0, 1, 0, 0}, {0, -.45f, .55f, 1}};
+    // A plank with six sides. The surface grid gets no bounced sunlight from a sheet without thickness.
+    const auto plank = render::box(1.8f, .04f, 1);
+    const auto first = unsigned(scene.vertices.size());
+    scene.draws[1] = {1, 1, unsigned(scene.indices.size()), unsigned(plank.indices.size()), {-.9f, -.02f, -.5f}, {.9f, .02f, .5f}};
+    scene.vertices.insert(scene.vertices.end(), plank.vertices.begin(), plank.vertices.end());
+    for (const auto i : plank.indices)
+        scene.indices.push_back(first + i);
+    scene.nodes[1].local = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, -.47f, .55f, 1}};
     scene.materials.push_back({.name = "card"});
     scene.nodes.push_back({"card", -1, {{.2f, 0, 0, 0}, {0, .2f, 0, 0}, {0, 0, .2f, 0}, {1.1f, .5f, .3f, 1}}});
     scene.draws.push_back({2, 2, 0, 6, {-1, -1, 0}, {1, 1, 0}});
