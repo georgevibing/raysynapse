@@ -60,7 +60,7 @@ When the graphics card has too little free memory for one frame, many effects ma
 
 ### Resize without memory in a browser
 
-A browser says after the frame whether it had memory for a larger window. Until then, for a few frames, the scene keeps the earlier size and shows scaled. Your HUD already has the new size.
+A browser says after the frame whether it had memory for a larger window. Until then, for a few frames, the scene, also when [upscaled](upscaling.md), keeps the earlier size and shows scaled. Your HUD already has the new size.
 
 After a refusal the earlier size stays and nothing throws. The log says so once, and the state has the reason:
 

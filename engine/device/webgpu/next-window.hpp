@@ -8,6 +8,7 @@
 #include "submission-check.hpp"
 #include "targets.hpp"
 #include "timing.hpp"
+#include "upscale-part.hpp"
 #include <algorithm>
 #include <atomic>
 #include <memory>
@@ -95,6 +96,8 @@ struct NextWindow {
     ViewImages window, spare;
     std::vector<ViewImages> targets; // For another view profile: what it adds to each render target.
     Grant grant;
+    std::unique_ptr<UpscalePart> upscale; // For these images, where the window draws with one now.
+    bool askedUpscale = false;
     std::string fault; // Of a refusal that was not about memory.
 };
 
