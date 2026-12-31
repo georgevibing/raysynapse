@@ -3979,6 +3979,7 @@ struct Pipeline::Impl {
         if (field) {
             const TimedPass pass(list, "Field");
             field->encode(list, cursor, plan, flightImports.field);
+            field->snapshot(list, plan);
         }
         if (vendor) {
             d3d12::upscale::vendor::Frame input;
@@ -4114,8 +4115,6 @@ struct Pipeline::Impl {
                 if (states.historyState)
                     transition(list, *(detailPair.bytes ? detailPair : noDetail).data[historyWrite].Get(),
                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
-                if (field)
-                    field->snapshot(list, plan);
                 transition(list, feedback, DRAWING, READ);
             }
             if (fsr || spatial)

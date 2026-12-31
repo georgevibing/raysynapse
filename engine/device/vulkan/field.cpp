@@ -165,7 +165,7 @@ struct HostResolve::Simulation {
     void preflight(const FieldFrame& frame) {
         auto* slot = detail::fieldCopySlot(copies, frame.copy.tag);
         const auto index = slot ? std::optional<unsigned>(unsigned(slot - copies.data())) : std::nullopt;
-        auto work = schedule.prepare(definition, frame, fp::Policy::resetBeforeResolve, current(), index);
+        auto work = schedule.prepare(definition, frame, fp::Policy::reset, current(), index);
         planned = slot;
         plan = std::move(work);
     }

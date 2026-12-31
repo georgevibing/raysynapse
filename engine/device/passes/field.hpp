@@ -9,9 +9,8 @@
 #include <span>
 
 namespace engine::gpu::passes::field {
-// Each policy preserves the existing source index after reset and the point
-// where the snapshot is recorded relative to the fragment resolve.
-enum class Policy { retainAfterResolve, resetBeforeResolve, implicitBeforeResolve };
+// Each policy preserves the existing source index after reset and what a first frame clears.
+enum class Policy { retain, reset, implicit };
 struct Bindings {
     std::uint64_t inputs{};
     std::array<std::uint64_t, 2> states{};
@@ -25,14 +24,13 @@ struct Step {
 // These values are admitted together for one submission. The graph cache
 // deliberately excludes the readback tag and the chosen physical slot.
 struct Controls {
-    bool upload{}, clearInputs{}, clearStates{}, copyBeforeResolve{};
+    bool upload{}, clearInputs{}, clearStates{};
     unsigned buffers{}, start{}, result{};
     FieldCopy copy{};
     std::optional<unsigned> copySlot; // Physical binding for this submission only.
     bool operator==(const Controls& b) const {
         return upload == b.upload && clearInputs == b.clearInputs && clearStates == b.clearStates &&
-               copyBeforeResolve == b.copyBeforeResolve && buffers == b.buffers && start == b.start &&
-               result == b.result && copySlot == b.copySlot && copy.tag == b.copy.tag &&
+               buffers == b.buffers && start == b.start && result == b.result && copySlot == b.copySlot && copy.tag == b.copy.tag &&
                copy.first == b.copy.first && copy.count == b.copy.count;
     }
 };

@@ -215,7 +215,7 @@ struct Recording {
             // the 32-bit completion word immediately after the payload.
             const rhi::Identity id{domain, staging + *plan.copySlot, 1};
             auto bytes = records(0, plan.copy.count);
-            if (policy == Policy::implicitBeforeResolve)
+            if (policy == Policy::implicit)
                 bytes.size += sizeof(std::uint32_t);
             const auto target = Index(batch.resources.size());
             batch.resources.push_back({Kind::buffer, id, id, bytes, bytes.size, allow(Access::copyTarget), {},
@@ -233,14 +233,12 @@ struct Recording {
     }
 
     void finish(const Plan& plan, std::uint64_t serial, std::span<const Step> steps, Compiled& output) {
-        if (plan.copyBeforeResolve && plan.copySlot)
+        if (plan.copySlot)
             consume(plan, true, output.key.policy);
         // fieldResolve disables the shader hook only for empty inputs.
         // Paused simulation still consumes the new inputs and retained state.
         if (plan.upload)
             consume(plan, false, output.key.policy);
-        if (!plan.copyBeforeResolve && plan.copySlot)
-            consume(plan, true, output.key.policy);
 
         std::array<Live, 4> current{};
         for (std::size_t i = 0; i < batch.resources.size(); ++i)
@@ -309,8 +307,8 @@ Plan Schedule::prepare(FieldProgram definition, const FieldFrame& frame, Policy 
                        std::optional<unsigned> copySlot) {
     pending.reset();
     if (!definition.inputs || !definition.states || definition.inputs > FieldProgram::maxRecords ||
-        definition.states > FieldProgram::maxRecords || mode > Policy::implicitBeforeResolve ||
-        mode < Policy::retainAfterResolve)
+        definition.states > FieldProgram::maxRecords || mode > Policy::implicit ||
+        mode < Policy::retain)
         throw std::invalid_argument("Invalid field program or policy");
     frame.validate(definition);
     if (bool(frame.copy.tag) != copySlot.has_value() || (copySlot && *copySlot >= FieldCopy::slots))
@@ -329,14 +327,13 @@ Plan Schedule::prepare(FieldProgram definition, const FieldFrame& frame, Policy 
     plan.owner = session.domain();
     plan.serial = ++serial;
     plan.upload = !frame.inputs.empty();
-    plan.copyBeforeResolve = mode != Policy::retainAfterResolve;
     plan.buffers = definition.graph ? 1u : 2u;
     plan.copy = frame.copy;
     plan.copySlot = copySlot;
-    const auto valid = initialized || mode == Policy::implicitBeforeResolve;
-    plan.clearInputs = !initialized && !plan.upload && mode == Policy::retainAfterResolve;
+    const auto valid = initialized || mode == Policy::implicit;
+    plan.clearInputs = !initialized && !plan.upload && mode == Policy::retain;
     plan.clearStates = !valid || frame.reset;
-    plan.start = plan.clearStates && mode != Policy::retainAfterResolve ? 0u : source;
+    plan.start = plan.clearStates && mode != Policy::retain ? 0u : source;
     plan.result = plan.start;
 
     const Compiled::Key key{definition.inputs, definition.states, frame.steps, frame.copy.first, frame.copy.count,
@@ -377,7 +374,7 @@ void Compute::prepare(const Schedule& schedule, const Plan& plan, Bindings curre
     schedule.check(plan, current);
     const auto owner = plan.owner;
     const auto program = schedule.program;
-    const auto root = schedule.policy == Policy::retainAfterResolve;
+    const auto root = schedule.policy == Policy::retain;
     const auto inlineWords = root && !program.graph;
     constexpr unsigned pitch = 256;
     static_assert(sizeof(detail::FieldDispatch) <= pitch);
@@ -399,7 +396,7 @@ void Compute::prepare(const Schedule& schedule, const Plan& plan, Bindings curre
     if (!inputBytes.fits(kernel.inputCapacity) || !stateBytes.fits(kernel.stateCapacity[0]) ||
         (!program.graph && !stateBytes.fits(kernel.stateCapacity[1])))
         throw std::invalid_argument("Field buffers are shorter than the declared program");
-    const auto trailer = schedule.policy == Policy::implicitBeforeResolve ? sizeof(std::uint32_t) : 0;
+    const auto trailer = schedule.policy == Policy::implicit ? sizeof(std::uint32_t) : 0;
     if (bool(copy.object) != plan.copySlot.has_value() ||
         (copy.object && (records(0, plan.copy.count).size + trailer > copy.bytes ||
                          *plan.copySlot >= FieldCopy::slots)))

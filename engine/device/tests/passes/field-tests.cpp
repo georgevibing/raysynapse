@@ -36,10 +36,10 @@ void ordinary(Policy mode) {
     const auto record = [&](const FieldFrame& frame) {
         return owner.prepare(program, frame, mode, pair, frame.copy.tag ? std::optional{0u} : std::nullopt);
     };
-    const bool retain = mode == Policy::retainAfterResolve;
+    const bool retain = mode == Policy::retain;
     auto off = record({});
     require(!off.upload && off.steps.empty() && off.clearInputs == retain &&
-                off.clearStates == (mode != Policy::implicitBeforeResolve),
+                off.clearStates == (mode != Policy::implicit),
             "First bypass initializes only required buffers");
     owner.submitted(off);
     auto step = record({values, 3});
@@ -67,21 +67,20 @@ void ordinary(Policy mode) {
     slot.accepted(owner.submitted(abandoned), 7);
     require(!slot.ticket.tag && !slot.serial, "A superseded copy reserves nothing");
     require(owner.read() == 1 && pause.steps.empty() && pause.result == 1 && pause.copy.tag == 123 &&
-                pause.copyBeforeResolve != retain && pause.compiled().order.size() == 3,
+                pause.compiled().order.size() == 3,
             "Paused copy must use last submitted source");
-    const auto copyIndex = retain ? 2u : 1u;
+    constexpr auto copyIndex = 1u, resolveIndex = 2u;
     require(std::ranges::any_of(pause.compiled().edges, [&](const auto& edge) {
                 return edge.after == copyIndex && edge.resource == 1 &&
                        edge.destination.access == graph::Access::copySource &&
                        std::get<rhi::ByteRange>(edge.range) == rhi::ByteRange{251 * 16, 6 * 16};
             }), "Copy of exact source records at the preserved boundary");
-    const auto resolveIndex = retain ? 1u : 2u;
     require(std::ranges::any_of(pause.compiled().edges, [&](const auto& edge) {
                 return edge.before == 0 && edge.after == resolveIndex && edge.resource == pause.buffers &&
                        edge.destination.stage == graph::Stage::fragment &&
                        edge.destination.access == graph::Access::storageRead;
             }), "An active pause still reads freshly uploaded inputs");
-    const auto trailer = mode == Policy::implicitBeforeResolve ? 4u : 0u;
+    const auto trailer = mode == Policy::implicit ? 4u : 0u;
     require(pause.copySlot == 0u && std::ranges::any_of(pause.compiled().edges, [&](const auto& edge) {
                 return edge.after == copyIndex && edge.resource == pause.buffers + 1 &&
                        edge.destination.access == graph::Access::copyTarget &&
@@ -174,7 +173,7 @@ void fieldGraph(Policy mode) {
 void reuse() {
     fp::Schedule owner;
     constexpr FieldProgram program{1, 257};
-    constexpr auto mode = Policy::retainAfterResolve;
+    constexpr auto mode = Policy::retain;
     const auto record = [&](const FieldFrame& frame, std::optional<unsigned> slot = {}) {
         return owner.prepare(program, frame, mode, pair, slot);
     };
@@ -232,7 +231,7 @@ void fragmented() {
         }
     }
     const auto record = [&] {
-        return owner.prepare(program, {values, 1, true, nodes}, Policy::resetBeforeResolve, arena);
+        return owner.prepare(program, {values, 1, true, nodes}, Policy::reset, arena);
     };
     const auto plan = record();
     const auto& graph = plan.compiled();
@@ -247,7 +246,7 @@ void fragmented() {
     require(bytes == 1024 * 16, "Complete arena coverage after 769 input intervals");
     require(&record().compiled() == &graph, "Repeated graph reuses immutable storage");
     const auto copy = [&](unsigned i) {
-        auto p = owner.prepare(program, {values, 1, true, nodes, {i + 1, 0, 16}}, Policy::resetBeforeResolve,
+        auto p = owner.prepare(program, {values, 1, true, nodes, {i + 1, 0, 16}}, Policy::reset,
                                arena, i % FieldCopy::slots);
         owner.check(p, arena);
         owner.submitted(p);
@@ -272,7 +271,7 @@ void fragmented() {
 void limits() {
     fp::Schedule owner;
     constexpr FieldProgram program{1, FieldProgram::maxRecords, true};
-    constexpr auto mode = Policy::implicitBeforeResolve;
+    constexpr auto mode = Policy::implicit;
     const FieldRange add[]{{program.states - 1, 1, FieldAccess::atomic}};
     std::array<FieldNode, FieldFrame::maxSteps + 1> nodes;
     std::array<unsigned, FieldFrame::maxSteps> parents;
@@ -295,7 +294,7 @@ void limits() {
 
 void ownership() {
     fp::Schedule owner, other;
-    constexpr auto mode = Policy::resetBeforeResolve;
+    constexpr auto mode = Policy::reset;
     constexpr FieldProgram program{1, 64};
     constexpr auto stale = "Stale or foreign field recording";
     const auto record = [&](fp::Bindings current) { return owner.prepare(program, {values}, mode, current); };
@@ -322,7 +321,7 @@ void compute(Policy mode) {
     fp::Schedule owner;
     fp::Lease flight;
     auto commands = std::make_unique<fp::Compute>();
-    const auto root = mode == Policy::retainAfterResolve;
+    const auto root = mode == Policy::retain;
     const fp::Kernel kernel{10, 11, {12, 13}, pair, root ? 0u : 14u, 5, 16, {257 * 16, 257 * 16}};
     fp::Transfer pages{{14, 64 * 256}, {}, 0, 15, {2, 3}, {}};
     const auto empty = owner.prepare(program, {}, mode, pair);
@@ -345,7 +344,6 @@ void compute(Policy mode) {
     altered([](auto& work) { ++work.copy.count; });
     altered([](auto& work) { ++work.copy.tag; });
     altered([](auto& work) { work.copySlot = 1u; });
-    altered([](auto& work) { work.copyBeforeResolve = !work.copyBeforeResolve; });
     altered([](auto& work) { work.clearStates = !work.clearStates; });
     altered([](auto& work) { work.clearInputs = !work.clearInputs; });
     altered([](auto& work) { work.upload = !work.upload; });
@@ -383,7 +381,7 @@ void compute(Policy mode) {
         transfer.resolve = fp::Resolve::descriptors(17, program, input, stale);
     });
     pages.resolve = fp::Resolve::descriptors(17, program, input, result);
-    if (mode == Policy::implicitBeforeResolve) {
+    if (mode == Policy::implicit) {
         reject("Invalid field readback allocation", [&] { commands->prepare(owner, pause, pair, kernel, pages, flight); });
         pages.snapshot.bytes += 4;
     }
@@ -445,7 +443,7 @@ void graphCompute(Policy mode) {
     const unsigned after[]{1};
     const FieldNode nodes[]{{4, 65, add, after}, {4, 1, add}};
     const auto work = owner.prepare({1, 65, true}, {values, 1, true, nodes}, mode, arena);
-    const bool root = mode == Policy::retainAfterResolve;
+    const bool root = mode == Policy::retain;
     const fp::Kernel kernel{10, 11, {12, 0}, arena, root ? 0u : 14u, 2, 16, {65 * 16, 0}};
     const fp::Transfer pages{{14, 3 * 256}, {}, root ? 256u : 0u, 15, {2, 3}, {}};
     commands->prepare(owner, work, arena, kernel, pages, flight);
@@ -554,7 +552,7 @@ void retirement() {
 
 int main() try {
     retirement();
-    for (auto mode : {Policy::retainAfterResolve, Policy::resetBeforeResolve, Policy::implicitBeforeResolve}) {
+    for (auto mode : {Policy::retain, Policy::reset, Policy::implicit}) {
         ordinary(mode);
         fieldGraph(mode);
         compute(mode);

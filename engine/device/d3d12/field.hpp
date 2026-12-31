@@ -84,7 +84,7 @@ class FieldPass {
     [[nodiscard]] Plan prepare(Context& context, const FieldFrame& frame) {
         auto* slot = detail::fieldCopySlot(snapshots, frame.copy.tag);
         const auto index = slot ? std::optional<unsigned>(unsigned(slot - snapshots.data())) : std::nullopt;
-        Plan plan{schedule.prepare(program, frame, fp::Policy::retainAfterResolve, bindings(), index), frame.inputs, slot};
+        Plan plan{schedule.prepare(program, frame, fp::Policy::retain, bindings(), index), frame.inputs, slot};
         plan.input = inputs.Get();
         plan.result = state.at(plan.work.result).Get();
         const auto copy = plan.work.copy;
@@ -178,8 +178,7 @@ class FieldPass {
         list.SetGraphicsRootShaderResourceView(2, plan.input->GetGPUVirtualAddress());
         list.SetGraphicsRootShaderResourceView(3, plan.result->GetGPUVirtualAddress());
     }
-    // The pixel shader has finished reading this result. The subsequent
-    // direct-queue submission sees the state buffer decay back to COMMON.
+    // After the last step and before the pixel shader, which only reads this result as well.
     void snapshot(List& list, const Plan& plan) const {
         if (!plan.destination)
             return;
@@ -188,6 +187,7 @@ class FieldPass {
         transition(list, source, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
         list.CopyBufferRegion(plan.destination->buffer.Get(), 0, &source, copy.first * sizeof(glm::vec4),
                               copy.count * sizeof(glm::vec4));
+        transition(list, source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     }
     void submitted(const Plan& plan, UINT64 serial) noexcept {
         const auto copy = schedule.submitted(plan.work);

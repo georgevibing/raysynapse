@@ -2671,7 +2671,7 @@ struct Pipeline::Impl final : MapScene {
         auto* snapshot = field.copies.available(packet.field.copy.tag);
         const auto fieldPlan = field.program.enabled()
                                    ? field.schedule.prepare(field.program, packet.field,
-                                                            fp::Policy::implicitBeforeResolve, field.bindings(),
+                                                            fp::Policy::implicit, field.bindings(),
                                                             field.copies.index(snapshot))
                                    : fp::Plan{};
         const auto resolvePlan = po::resolve(field.program.enabled(), effects.resolve.enabled);
