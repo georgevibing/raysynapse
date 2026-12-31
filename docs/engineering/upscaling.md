@@ -22,7 +22,7 @@ NVIDIA DLSS uses Streamline 2.14.16. AMD’s runtime queries its provider for th
 | Error against the ideal picture, our port divided by AMD’s | 0.999–1.002 in the sequences with lines, masks, camera cuts and disocclusion |
 | Difference between the port’s picture and AMD’s picture | Up to 1.63 colour steps RMS in the thin still line |
 
-Two causes of the picture difference were isolated by switching each off. The driver’s fast arithmetic puts locks for rows lying exactly on an output row one pixel lower, only at camera offsets with thirds. The GPU also mixes neighbouring pixels with different weights from Direct3D’s 8-bit weights.
+Two causes of the picture difference were isolated by switching each off. The driver’s fast arithmetic puts locks for rows lying exactly on an output row one pixel lower, only at camera offsets with thirds. Since 31 December 2026 the browser computes that row with one factor instead of two steps, see [the RTX 4090](#browser-on-a-geforce-rtx-4090). The Apple M5 has not been compared again since. The GPU also mixes neighbouring pixels with different weights from Direct3D’s 8-bit weights.
 
 In the diagnostic control with exact arithmetic and 8-bit weights, the thin line’s RMS difference fell from 1.03 to 0.017 colour steps and the masks from 0.36 to 0.017. Every pixel in those comparisons was within two colour steps. These controls explain those differences; they do not establish that every sequence is identical or that the controls have no performance cost.
 
@@ -41,6 +41,21 @@ In the diagnostic control with exact arithmetic and 8-bit weights, the thin line
 **Open:** the browser shows the first difference at the same strength, 0.214, so its cause is shared by both ports. The second appears on Windows only. Its lines lie slightly further from their ideal place than AMD’s, 0.0737 against 0.0691 with a limit of 0.0705. The other quality limits of that sequence pass.
 
 On 29 December 2026 both programs replayed the same inputs on a GeForce RTX 4090. All 15 sequences met the pixel parity limits, including both software adapter misses. The quality check failed on `moving-quality` alone. Its brightness error was 0.000456 against 0.000429 for AMD’s signed 3.1.6 runtime and a limit of 0.000437.
+
+## Browser on a GeForce RTX 4090
+
+31 December 2026, Chromium 160. The browser replayed the 15 sequences on the card, and AMD’s signed 3.1.6 program drew the reference on the same card with Direct3D 12.
+
+| `hairline-pan-balanced` | Two steps, as in AMD’s source | One factor |
+|---|---|---|
+| Difference from AMD’s picture, over all frames | 0.267 colour steps RMS | 0.011 |
+| Pixels within two colour steps, at least 99.99% wanted | 99.929% | 100% |
+| Drift of the line, limit 0.2764, AMD 0.2710 | 0.2769 | 0.2711 |
+| Sequences that pass | 14 of 15 | 15 of 15 |
+
+A new lock belongs to the output row under its render row: `position / render size × output size`. Some rows fall exactly on an output row, and the last bit then decides. In this sequence the browser put the line’s first lock in row 115. The pictures of AMD’s program and of our Direct3D 12 port on the same card agree with row 116. The browser now computes `position × (output size / render size)`. Only the 30 pictures of this sequence changed, out of 457. The narrow and the wide storage formats give the same results.
+
+Direct3D 12 and Vulkan keep AMD’s two steps, and their programs are unchanged. On this card the driver of Direct3D 12 already draws the same pictures with either form. On the software adapter it does not: AMD’s program computes the two steps exactly there, and one factor would move four thin and thick line sequences by up to 3.8 colour steps RMS in their worst frame.
 
 ## Scenes on Windows
 
