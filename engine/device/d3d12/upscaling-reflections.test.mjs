@@ -41,7 +41,8 @@ test('sharp reflection descriptors are rebound once per generation after the las
     assert.match(body(reflect, 'void unbind()'), /starts.release\(0\), blends.release\(0\), traces.release\(0\);/);
     assert.match(body(transport, 'UpscaleHost::Answer restoreStock('), /reflectionView\(slot\).trace.release\(\)/);
     const stock = body(transport, 'bool releaseStock(');
-    const done = stock.indexOf('!context.finished(viewFence(slot))'), let_go = stock.indexOf('reflectionView(slot).trace.unbind()');
+    const done = stock.indexOf('!context.finished(viewFence(slot))'), let_go = stock.indexOf('unbindPictures(slot);');
+    assert.match(body(transport, 'void unbindPictures('), /reflectionView\(slot\)\.trace\.unbind\(\)/);
     assert.ok(done >= 0 && done < let_go && let_go < stock.indexOf('stockImage(slot, 0).Reset()'), 'a trace lets go of the ordinary pair before that goes');
     assert.throws(() => generations(prepare.replace('!p.context.finished(p.viewFence(slot))', 'false')));
     assert.throws(() => generations(prepare.replace('view.reflectionHistory = nullptr;', '')));

@@ -44,6 +44,7 @@ struct Show {
         unsigned slot = 0;
         bool cut = false, high = false, sent = true;
         int history = 0;
+        Recorded::Source lent{}; // With its memory.
     };
 
     const detail::OutputFrame* shown = nullptr; // Of the last frame.
@@ -54,7 +55,7 @@ struct Show {
         const po::Mapping finish(effects, more.slot, more.high, false, false);
         pre = pass.begin(gpu, more.slot, .5f, more.cut, finish.automatic);
         pass.prepare(gpu, more.slot, finish, camera, size, 4, 2,
-                     more.history ? std::optional(Recorded::Source{more.history}) : std::nullopt);
+                     more.history ? std::optional(Recorded::Source{.id = more.history, .memory = more.lent.memory}) : std::nullopt);
         shown = &pass.settings(more.slot);
         recorder.emplace(gpu);
         pass.open(*recorder, more.slot);
@@ -207,6 +208,12 @@ void views() {
         require(work.back().reads[1] == -2 - int(n % 2) && lent.shown->frame.w == 1 && !lent.shown->frame.x, "Lent history");
     }
     require(lent.gpu.alive() == 2 + 3, "A lent picture needs constants alone");
+    // A window that shows its history gets another size, or its upscaler takes over. The meter and the bloom run no more.
+    Show own(1);
+    const auto seen = [&](const Recorded::Source& from) { (void)own.draw(asks(true, true), {64, 64}, {.history = -2, .lent = from}); };
+    require(!test::comesBack(own.gpu, seen, [] {}), "The test does not see who holds on to a picture");
+    require(test::comesBack(own.gpu, seen, [&] { own.pass.unbind(0); }) && !own.gpu.waits, "The display keeps a history that is gone");
+    require(own.draw(asks(true, true), {64, 64}, {.history = -3}).back().reads[1] == -3, "The display shows a history that is gone");
 }
 
 void encodings() {

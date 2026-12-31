@@ -65,10 +65,17 @@ class HiddenObjects {
             return fit;
         const hidden::Storage need(tested, words);
         const auto wish = [](rhi::Asked<Gpu>& at, std::uint64_t bytes) { return rhi::Wish<Gpu>{at, bytes, bytes / 8 * 12}; };
-        return std::max(fit, rhi::fits(gpu, LABEL,
+        const auto held = [&] { // Each of these only grows.
+            return eye.boxes.bytes() + eye.guess.bytes() + eye.commands.bytes() + bits.bytes() + starts.bytes() + objects.bytes() + args.bytes();
+        };
+        const auto before = held();
+        fit = std::max(fit, rhi::fits(gpu, LABEL,
             {{eye.groups, need.dispatch}, wish(eye.boxes, need.boxes), wish(eye.guess, need.bits), wish(eye.commands, need.commands),
              wish(eye.list, need.objects), wish(bits, need.bits), wish(starts, need.prefixes), wish(objects, need.objects),
              wish(args, need.arguments)}));
+        if (held() != before) // The tables would hold on to the old ones.
+            tests.unbind(), sums.unbind(), writes.unbind();
+        return fit;
     }
     // After a no: whether there was none for what comes back, or else for the lists.
     [[nodiscard]] bool withoutResults() const { return unread; }

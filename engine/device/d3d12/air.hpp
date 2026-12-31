@@ -31,10 +31,10 @@ class AirVolume {
 
     // Before the passes that write a view, unless nothing is on. The volume then takes copies. `owner`: the command
     // slot, whose upload is free again.
-    void begin(Context& context, List& list, const detail::AirTable& table, bool froxels, const void* owner) {
+    bool begin(Context& context, List& list, const detail::AirTable& table, bool froxels, const void* owner) {
         shows = froxels || table.bits;
         if (!shows)
-            return;
+            return false;
         auto& own = turns[owner];
         own.outgrown.Reset(); // The last list of this slot has finished.
         const bool replaced = !volume || volume->GetDesc().Width < table.bytes;
@@ -59,6 +59,7 @@ class AirVolume {
         }
         transition(list, *volume.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
         list.CopyBufferRegion(volume.Get(), 0, upload.Get(), 0, sizeof(header));
+        return replaced;
     }
     // After the copies and before the passes that write froxels and parts. These never touch the same bytes.
     void open(List& list) const {

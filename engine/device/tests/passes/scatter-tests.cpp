@@ -40,8 +40,9 @@ struct Frame {
         recorder.scene(blur.lit(slot), {area.x, area.y});
         recorder.scene(blur.pigment(slot), {area.x, area.y});
     }
-    void record(unsigned slot, glm::uvec2 area, int motion = -2) {
-        blur.record(gpu, recorder, slot, skin, lens, area, {{.id = motion, .texel = rhi::Texel::exact, .samples = samples}},
+    void record(unsigned slot, glm::uvec2 area, Recorded::Source motion = {-2}) {
+        motion.texel = rhi::Texel::exact, motion.samples = samples;
+        blur.record(gpu, recorder, slot, skin, lens, area, {motion},
                     {.id = -1, .format = rhi::Format::rgba16f, .samples = samples});
     }
     void end() {
@@ -117,7 +118,7 @@ void views() {
     const auto draw = [&](unsigned slot, glm::uvec2 area, int motion) {
         Frame frame{gpu, blur, 4};
         frame.surfaces(slot, area);
-        frame.record(slot, area, motion);
+        frame.record(slot, area, {motion});
         frame.end();
     };
     // Each frame in flight binds its tables once, and again when the camera has another motion image.
@@ -137,6 +138,16 @@ void views() {
             "Another size waits, and leaves the other views alone");
     draw(0, {80, 40}, -3);
     draw(2, {30, 20}, -4);
+    // The window gets other samples, and no surface scatters any more.
+    const auto lent = [&](Recorded::Source motion) {
+        motion.id = -5;
+        Frame frame{gpu, blur, 4};
+        frame.surfaces(0, {80, 40});
+        frame.record(0, {80, 40}, motion);
+        frame.recorder.done();
+    };
+    require(!test::comesBack(gpu, lent, [] {}), "The test does not see who holds on to the motion");
+    require(test::comesBack(gpu, lent, [&] { blur.unbind(0), blur.unbind(1); }), "The skin light keeps the motion of a window that is gone");
     gpu.idle();
     blur.release(0);
     require(!blur.bytes(0) && blur.bytes(2), "A view gave up the images of another one");

@@ -40,7 +40,8 @@ struct Recorded {
         unsigned samples = 1;
         rhi::Shape shape = rhi::Shape::flat;
         rhi::Extent size;
-        bool alive = true;
+        bool alive = true; // Its owner has it.
+        bool held = true;  // It takes memory: its owner has it, or a source that something keeps, as on Direct3D 12.
         long used = never;
         std::uint64_t bytes = 0;
         std::vector<std::byte> constants; // Of a block, or of a buffer that is bound like one.
@@ -130,13 +131,23 @@ struct Recorded {
             return size;
         }
     };
+    struct Memory {
+        std::shared_ptr<World> world;
+        int id;
+        Memory(std::shared_ptr<World> of, int number) : world(std::move(of)), id(number) {}
+        Memory(const Memory&) = delete;
+        Memory& operator=(const Memory&) = delete;
+        ~Memory() { world->items.at(id).held = false; }
+    };
     // An image or a buffer.
     struct Own {
         int id = 0;
         rhi::Extent size;
         std::shared_ptr<World> world;
+        std::shared_ptr<const Memory> memory;
         Own() = default;
-        Own(int number, rhi::Extent extent, std::shared_ptr<World> of) : id(number), size(extent), world(std::move(of)) {}
+        Own(int number, rhi::Extent extent, std::shared_ptr<World> of)
+            : id(number), size(extent), world(std::move(of)), memory(std::make_shared<Memory>(world, number)) {}
         Own(Own&& other) noexcept { swap(other); }
         Own& operator=(Own&& other) noexcept {
             Own(std::move(other)).swap(*this);
@@ -153,7 +164,7 @@ struct Recorded {
 
       private:
         void swap(Own& other) noexcept {
-            std::swap(id, other.id), std::swap(size, other.size), world.swap(other.world);
+            std::swap(id, other.id), std::swap(size, other.size), world.swap(other.world), memory.swap(other.memory);
         }
     };
     struct Image : Own {
@@ -207,6 +218,7 @@ struct Recorded {
         unsigned samples = 1;
         unsigned level = rhi::everyLevel;
         std::uint64_t at = 0, bytes = ~0ull; // Of a buffer or a block.
+        std::shared_ptr<const Memory> memory{}; // Null for one that an adapter lends.
         bool operator==(const Source&) const = default;
     };
     struct Lent {
@@ -998,7 +1010,7 @@ struct Recorded {
         item.constants.assign(bytes.begin(), bytes.end());
         block.patched = patched;
         item.write(!patched), item.keep();
-        return {block.current};
+        return {.id = block.current, .memory = block.parts[flight()].memory};
     }
     Source part(Source whole, std::uint64_t at, std::uint64_t bytes) const {
         world->require(at % 4 == 0 && bytes, "A part of a buffer is empty or starts between two steps");
@@ -1014,18 +1026,19 @@ struct Recorded {
     }
     Source source(const Own& own) const {
         const auto& item = world->items.at(own.id);
-        return {own.id, item.shape, texel(item.format), item.samples};
+        return {.id = own.id, .shape = item.shape, .texel = texel(item.format), .samples = item.samples, .memory = own.memory};
     }
     Source source(const Image& image, unsigned level) const {
         const auto& item = world->items.at(image.id);
         world->require(level < item.parts.size(), "A source names a level that is not there");
         const auto shape = item.shape == rhi::Shape::cube ? rhi::Shape::layers : item.shape;
-        return {.id = image.id, .shape = shape, .texel = texel(item.format), .level = level};
+        return {.id = image.id, .shape = shape, .texel = texel(item.format), .level = level, .memory = image.memory};
     }
     Source source(const Image& image, rhi::Plane plane) const {
         const auto& item = world->items.at(image.id);
         world->require(item.format == rhi::Format::depthStencil, "Only a depth and stencil image has planes");
-        return {image.id, rhi::Shape::flat, plane == rhi::Plane::stencil ? rhi::Texel::integer : rhi::Texel::exact, item.samples};
+        return {.id = image.id, .texel = plane == rhi::Plane::stencil ? rhi::Texel::integer : rhi::Texel::exact, .samples = item.samples,
+                .memory = image.memory};
     }
     Tables tables(const rhi::TableBudget& budget) {
         if (full)
@@ -1053,7 +1066,7 @@ struct Recorded {
                     world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&
                                        (source->texel != rhi::Texel::exact || slot.texel == rhi::Texel::exact) &&
                                        (source->samples == 1 || slot.multisampled), "A program reads texels of another kind");
-                table.sources.push_back(*source);
+                table.sources.push_back(*source), table.sources.back().memory.reset(); // A descriptor keeps nothing.
                 table.bound.push_back((source++)->id);
             }
         ++fills;
@@ -1096,11 +1109,15 @@ struct Recorded {
     [[nodiscard]] std::uint64_t bytes() const {
         std::uint64_t all = 0;
         for (const auto& [id, item] : world->items)
-            all += item.alive ? item.bytes : 0;
+            all += item.held ? item.bytes : 0;
         return all;
     }
+    // What takes memory for a table alone. Its owner gave it up.
+    [[nodiscard]] long kept() const {
+        return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.held && !entry.second.alive; }));
+    }
     [[nodiscard]] long alive() const {
-        return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.alive; }));
+        return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.held; }));
     }
 
     struct Early { // What went into a buffer before its first frame.
@@ -1132,5 +1149,18 @@ struct Recorded {
     }
 };
 static_assert(rhi::EffectDevice<Recorded>);
+
+// An adapter gives up something that it lent for a few frames, and the effect draws no more. Whether the memory comes back once
+// the effect was asked to let go. `draw` gets the source, whose number it can change to that of a loan.
+[[nodiscard]] inline bool comesBack(Recorded& gpu, auto draw, auto letGo) {
+    auto old = gpu.buffer({.bytes = 1 << 20, .label = "What an adapter lends"});
+    const auto id = old.id;
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        gpu.next(), draw(gpu.source(old));
+    gpu.next(), gpu.retire(std::move(old)), letGo();
+    for (unsigned i = 0; i <= Recorded::flights; ++i)
+        gpu.next();
+    return !gpu.world->items.at(id).held;
+}
 
 } // namespace engine::gpu::test

@@ -600,13 +600,20 @@ class LiveTables {
         gpu.constants(tables, index, constants);
         return index;
     }
-    // Let go of what a view bound. Submitted work must not read it.
+    // Let go of what a view bound. The table itself stays as it is. Submitted work can go on reading it as long as the owner
+    // keeps the resource, as retire() does.
     void release(unsigned view) {
         const auto first = std::size_t(view) * steps * Gpu::flights, count = std::size_t(steps) * Gpu::flights;
         if (first + count > filled.size())
             return;
         std::fill_n(bound.begin() + std::ptrdiff_t(first * width), count * width, typename Gpu::Source{});
         std::fill_n(filled.begin() + std::ptrdiff_t(first), count, false);
+    }
+    // The same for all views, when something that they share gives way to a larger one. A source keeps its resource on Direct3D
+    // 12, and a view that draws no more would never bind another. What went through retire() stays for submitted work.
+    void unbind() {
+        std::ranges::fill(bound, typename Gpu::Source{});
+        std::fill(filled.begin(), filled.end(), false);
     }
 
     typename Gpu::Tables tables;

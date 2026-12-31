@@ -178,6 +178,7 @@ class FieldPass {
     }
     // Likewise, for the images that a view bound. Its field stays.
     void unbind(unsigned index) { lookTables.release(index), queryTables.release(index), filterTables.release(index); }
+    void unbind() { lookTables.unbind(), queryTables.unbind(), filterTables.unbind(); } // The light buffer is another one now.
 
   private:
     struct View {

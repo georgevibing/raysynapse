@@ -71,8 +71,8 @@ class DepthPyramid {
             return rhi::Fit::yes;
         const auto bytes = 4ull * pyramid::Pyramid(pixels).texels, had = eye.texels.bytes();
         const auto fit = rhi::fits(gpu, "Depth bounds", {{eye.texels, bytes, had ? bytes / 8 * 12 : 0}});
-        if (eye.texels.bytes() != had) // What it held is gone.
-            eye.pixels = {};
+        if (eye.texels.bytes() != had) // What it held is gone, and the tables would hold on to the old one.
+            eye.pixels = {}, covers.release(view), levels.release(view);
         return fit;
     }
     // Something changed that may leave more memory.

@@ -279,6 +279,18 @@ class OpenSky {
     void march(Gpu& gpu, Recorder& recorder, const Source& depth) {
         graph.give(detail::CLOUD_DEPTH, depth);
         graph.run(gpu, recorder, work.clouds.list.after, "Clouds");
+        graph.give(detail::CLOUD_DEPTH, {}); // Nothing else holds on to it but the tables.
+    }
+    // Let go of the depth that a view lent. Submitted work must not read it.
+    void unbind(unsigned slot) {
+        graph.release(slot);
+        if (slot < views.size())
+            views[slot].looks.unbind();
+    }
+    // The volume of the air is another one now. Of what binds these tables, only farAir() may follow in this frame.
+    void unbindAir() {
+        for (auto& each : views)
+            each.few.unbind();
     }
     // After the opaque draws, in the open pass of the scene: the picture where nothing wrote depth, and its stars. A `plain` view
     // has no clouds of its own, such as the one in a mirror, and shows those of the whole sky.
@@ -412,7 +424,7 @@ class OpenSky {
     }
     void forget() {
         for (auto& each : views)
-            each.few.release(0), each.many.release(0), each.looks.release(0);
+            each.few.unbind(), each.many.unbind(), each.looks.unbind();
     }
     [[nodiscard]] std::size_t place(unsigned samples) const {
         const auto found = std::ranges::find(draws.scenes, samples, [](const Passes& scene) { return unsigned(scene.open.samples); });

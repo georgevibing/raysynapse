@@ -279,6 +279,17 @@ void cloudy() {
     }
     check(player.pass.cloudy() && player.pass.shadow() && read.contains(player.pass.cloud(player.gpu, CLOUD_WHOLE).id) &&
               read.contains(player.pass.cloud(player.gpu, CLOUD_WHOLE + 2).id), "The light of the sky follows its clouds");
+    // The window gets another size while the clouds rest.
+    const auto marches = [&](Recorded::Source depth) {
+        depth.id = -5, depth.texel = rhi::Texel::exact;
+        player.plan();
+        auto frame = player.record();
+        player.pass.march(player.gpu, frame, depth);
+        check(std::ranges::any_of(frame.work, [](const auto& each) { return std::ranges::contains(each.reads, -5); }), "No cloud looked at the depth");
+        player.send();
+    };
+    check(!engine::gpu::test::comesBack(player.gpu, marches, [] {}), "The test does not see who holds on to a depth");
+    check(engine::gpu::test::comesBack(player.gpu, marches, [&] { player.pass.unbind(0); }), "The clouds keep the depth of a window that is gone");
     player.sky.clouds = {};
     while (player.pass.work.clouds.items[CLOUD_WHOLE].wanted())
         player.frame();
@@ -469,6 +480,16 @@ void air() {
         check(recorder.labels.back() == "Far air" && last.writes == std::vector{-3} && values.at == 77 && values.across == airAcross, "The far air");
         player.send();
     }
+    // The volume gives way to a larger one, and no far air follows.
+    const auto fills = [&](Recorded::Source from) {
+        from.id = -3;
+        player.plan();
+        auto recorder = player.record();
+        player.pass.farAir(player.gpu, recorder, {from, true}, table);
+        player.send();
+    };
+    check(!engine::gpu::test::comesBack(player.gpu, fills, [] {}), "The test does not see who holds on to a volume");
+    check(engine::gpu::test::comesBack(player.gpu, fills, [&] { player.pass.unbindAir(); }), "The far air keeps a volume that is gone");
     // Another volume, then a view that lets go of all.
     player.plan();
     auto recorder = player.record();

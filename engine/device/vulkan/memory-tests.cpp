@@ -4,10 +4,13 @@
 // and ask again after the pause or a scene edit, while the game keeps drawing.
 #include "cluster-panel.hpp"
 #include "../clusters.hpp"
+#include "../contact-shadows.hpp"
 #include "../passes/rays.hpp"
 #include "../passes/visibility.hpp"
 #include <atomic>
 #include <cstdio>
+#include <map>
+#include <mutex>
 #include <string>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -26,11 +29,14 @@ enum class Full { no, plain, all, room };
 std::atomic<Full> full = Full::no;
 std::atomic<unsigned> refusals = 0;
 std::string step; // Names the place when the renderer throws.
+std::atomic<std::uint64_t> taken = 0; // Bytes of graphics memory that the renderer holds now.
 } // namespace
 
 #ifdef ENGINE_VULKAN_MEMORY
 // The renderer is a static library, so its calls arrive here before the loader.
 static VkPhysicalDeviceMemoryProperties kinds{};
+static std::map<VkDeviceMemory, VkDeviceSize> sizes;
+static std::mutex guard;
 extern "C" VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice physical,
                                                                           VkPhysicalDeviceMemoryProperties* found) {
     static const auto loader = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
@@ -47,7 +53,21 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, cons
     if (graphics && (full == Full::all || (full == Full::plain && !traced)))
         return ++refusals, VK_ERROR_OUT_OF_DEVICE_MEMORY;
     static const auto driver = reinterpret_cast<PFN_vkAllocateMemory>(vkGetDeviceProcAddr(device, "vkAllocateMemory"));
-    return driver(device, info, callbacks, memory);
+    const auto result = driver(device, info, callbacks, memory);
+    if (graphics && result == VK_SUCCESS) {
+        const std::scoped_lock lock(guard);
+        sizes[*memory] = info->allocationSize, taken += info->allocationSize;
+    }
+    return result;
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks* callbacks) {
+    static const auto driver = reinterpret_cast<PFN_vkFreeMemory>(vkGetDeviceProcAddr(device, "vkFreeMemory"));
+    {
+        const std::scoped_lock lock(guard);
+        if (const auto found = sizes.extract(memory))
+            taken -= found.mapped();
+    }
+    driver(device, memory, callbacks);
 }
 #endif
 
@@ -67,12 +87,36 @@ void intercept() {}
 using Create = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*,
                                            D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**);
 Create driver = nullptr;
+// Goes with the resource that it lies in, once nothing holds on to that.
+struct Watch final : IUnknown {
+    explicit Watch(std::uint64_t size) : bytes(size) { taken += bytes; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID type, void** result) override {
+        *result = type == __uuidof(IUnknown) ? this : nullptr;
+        return *result ? (AddRef(), S_OK) : E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++users; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG left = --users;
+        if (!left)
+            taken -= bytes, delete this;
+        return left;
+    }
+    std::uint64_t bytes;
+    std::atomic<ULONG> users = 1;
+};
+constexpr GUID watched{0x6f1d3b52, 0x2c0e, 0x4d7a, {0x9b, 0x41, 0x5e, 0x0c, 0x77, 0x21, 0xd8, 0x36}};
 HRESULT STDMETHODCALLTYPE create(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags,
                                  const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
                                  REFIID type, void** result) {
     if ((full == Full::all || full == Full::plain) && heap->Type == D3D12_HEAP_TYPE_DEFAULT)
         return ++refusals, E_OUTOFMEMORY;
-    return driver(device, heap, flags, desc, state, clear, type, result);
+    const auto made = driver(device, heap, flags, desc, state, clear, type, result);
+    if (SUCCEEDED(made) && result && *result && heap->Type == D3D12_HEAP_TYPE_DEFAULT) {
+        auto* const watch = new Watch(device->GetResourceAllocationInfo(0, 1, desc).SizeInBytes);
+        static_cast<ID3D12Object*>(*result)->SetPrivateDataInterface(watched, watch);
+        watch->Release();
+    }
+    return made;
 }
 using Query = HRESULT(STDMETHODCALLTYPE*)(IDXGIAdapter3*, UINT, DXGI_MEMORY_SEGMENT_GROUP, DXGI_QUERY_VIDEO_MEMORY_INFO*);
 Query budget = nullptr;
@@ -250,6 +294,46 @@ void rays(const gpu::Config& config, const char* name, bool cutout, Full level) 
         pipeline.edit({.draws = {&blocker, 1}});
     });
 }
+
+// The light buffer grows for a large target, while the window has stopped to use an effect that read the old one. The old
+// one has to go. It holds the lights and the bounce light as well, so it takes more than what the growth adds.
+void growth(const gpu::Config& config) {
+    auto scene = gpu::test::receiverAndBlocker();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .shadowPages = 1,
+                            .pageSize = 256,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .contactShadows = true,
+                            .sunCache = false});
+    pipeline.setSunCascades(1, 5);
+    const gpu::RenderTarget feed{1536, 1024};
+    pipeline.setTargets({&feed, 1});
+    const auto window = gpu::test::camera(config);
+    auto large = window;
+    large.width = feed.width, large.height = feed.height;
+    const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .15f, .65f}, .radiance = glm::vec3(4)};
+    const auto frames = [&](bool contact, bool target) {
+        gpu::Effects effects{.indirect = 0, .reflections = 0};
+        effects.contactShadows = {.enabled = contact, .thickness = .015f, .lamps = 0};
+        for (unsigned i = 0; i < 8; ++i) {
+            if (target)
+                pipeline.renderTo(0, large, light, effects);
+            pipeline.draw(window, light, target ? gpu::Effects{.indirect = 0, .reflections = 0} : effects);
+        }
+    };
+    step = "Growth, warm";
+    frames(false, true), frames(true, false);
+    require(pipeline.contactShadows(), "The window has no contact shadows");
+    const std::uint64_t before = taken, more = gpu::detail::contactBytes(feed.width, feed.height);
+    step = "Growth, a large target";
+    frames(true, true);
+    const auto added = std::int64_t(taken - before);
+    std::printf("Growth of the light buffer: %.2f MB for the target, %.2f MB more in use after it\n", double(more) / 1e6, double(added) / 1e6);
+    require(added > 0 && added < std::int64_t(2 * more), "The old light buffer stays after a larger one took its place");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -265,6 +349,7 @@ int main(int argc, char** argv) try {
         }
         full = Full::no;
     };
+    check([&] { growth(config); });
     check([&] { clusters(config); });
     check([&] { culling(config); });
     check([&] { rays(config, "Trees of traced shadows", false, Full::all); });

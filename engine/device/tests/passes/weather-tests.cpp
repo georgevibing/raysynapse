@@ -587,6 +587,16 @@ void sharedFog() {
     check(window.draw(1, size) == plain && window.gpu.waits == 0, "a render target took the fog of the window");
     check(window.draw(0, {32, 32}) == plain && window.gpu.waits == 1 && window.gpu.alive() == alive - 2 + 3, "a new size kept the old pair");
     check(window.draw(0, {128, 64}) == plain && window.gpu.waits == 2, "a larger view wrote beyond the samples");
+    check(!window.gpu.kept(), "the fog of a render target keeps the samples that a larger view replaced");
+    // The light buffer grows while the fog is off.
+    FogView gone;
+    const auto lit = [&](const FogView::Recorded::Source& from) {
+        gone.loans.lights = {{.id = FogView::lights, .memory = from.memory}};
+        (void)gone.draw(0, size);
+        gone.loans.lights = {{FogView::lights}};
+    };
+    check(!engine::gpu::test::comesBack(gone.gpu, lit, [] {}), "the test does not see who holds on to a buffer");
+    check(engine::gpu::test::comesBack(gone.gpu, lit, [&] { gone.pass.unbind(); }) && !gone.gpu.waits, "the fog keeps the old light buffer");
     // Off records nothing. The next frame starts again.
     fog::Pending off;
     const auto recorded = window.recorder.work.size();

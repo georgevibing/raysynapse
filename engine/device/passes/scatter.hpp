@@ -156,6 +156,11 @@ class ScatterPass {
     }
     // Only while no submitted work reads the images.
     void release(unsigned slot) { views.at(slot).reset(); }
+    // Let go of the motion that a view lent. Its owner keeps that until submitted work is over.
+    void unbind(unsigned slot) {
+        if (auto& view = views.at(slot))
+            view->tables.unbind();
+    }
     // Where the scene keeps the light and the colour of a surface apart. It clears both and leaves them as every image of
     // an effect rests.
     [[nodiscard]] const typename Gpu::Image& lit(unsigned slot) const { return own(*views.at(slot), Texture::lit); }

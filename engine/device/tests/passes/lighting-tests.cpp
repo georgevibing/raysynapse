@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/pages.hpp"
+#include "../../passes/contact-shadows.hpp"
 #include "../../passes/diffuse-light.hpp"
 #include "../../passes/light-buffer.hpp"
 #include "../../passes/lighting.hpp"
@@ -149,7 +150,7 @@ void bounceEffect() {
     require(gpu.kernels == 7, "The probes asked for other programs");
 
     enum Loan { frame = -1, light = -2, clouds = -3, trees = -4, vertices = -5, indices = -6, grown = -7 };
-    constexpr std::array<Recorded::Source, 3> scene{{{trees}, {vertices}, {indices}}};
+    const std::array<Recorded::Source, 3> scene{{{trees}, {vertices}, {indices}}};
     std::uint64_t used = 0;
     const auto draw = [&](const li::Bounce& work, bool hardware = false, int buffer = light) {
         Recorded::Recorder recorder(gpu);
@@ -195,7 +196,7 @@ void bounceEffect() {
     gpu.next();
     require(draw({65, 1, false}, false, grown)[1].writes == std::vector<int>{grown} && gpu.fills == steady + 2, "The probes go to the old light buffer");
     gpu.idle();
-    bounce.release();
+    bounce.unbind();
     gpu.next();
     require(draw({65, 1, false}).size() == 2 && gpu.fills == steady + 4, "A released solve kept its tables");
     gpu.next(), (void)draw({65, 1, false}, true);
@@ -498,6 +499,7 @@ struct FieldView {
     AmbientOcclusion settings{.enabled = true, .quality = OcclusionQuality::traced};
     ao::Seen seen{.size = {65, 35}, .camera = {{}, {0, 0, -1}}, .accumulate = true};
     std::vector<Recorded::Source> scene;
+    Recorded::Source lights{light};
     int shown = 0; // The field that the camera read.
 
     explicit FieldView(unsigned samples = 1, bool probes = true) { pass.create(gpu, 3, samples, probes, "sky-", true); }
@@ -511,7 +513,7 @@ struct FieldView {
         shown = field ? field->id : 0;
         require(bool(field) == (choice.source == ao::Source::field && constant.x > 0), "The camera and its constants disagree");
         if (pass.running())
-            pass.record(gpu, recorder, view, {{{depth}}, {{motion}}, {{light}}, {clouds}, scene},
+            pass.record(gpu, recorder, view, {{{depth}}, {{motion}}, {lights}, {clouds}, scene},
                         pass.pending().lens(frame, true, false, 4096, 1 << 26));
         recorder.done();
         if (sent)
@@ -749,6 +751,55 @@ void pointEffect() {
     (void)draw(1, 1, -1, {{20, 12}, true, true});
     require(gpu.fills == steady + 2, "A released view kept its tables");
 }
+
+// The light buffer grows, and no effect that read the old one draws again. Without unbind() a table would keep its memory for good.
+void lettingGo() {
+    using test::Recorded;
+    using Source = Recorded::Source;
+    const auto check = [](Recorded& gpu, auto draw, auto unbind, const char* message) {
+        const auto lent = [&](Source from) {
+            from.id = -3;
+            draw(from);
+        };
+        require(!test::comesBack(gpu, lent, [] {}), "The test does not see who holds on to a buffer");
+        require(test::comesBack(gpu, lent, unbind) && !gpu.waits, message);
+    };
+    Recorded gpu;
+    li::PointPass<Recorded> points;
+    points.add(gpu, 2, 1, true, true);
+    check(gpu, [&](const Source& lights) {
+        Recorded::Recorder recorder(gpu);
+        points.record(gpu, recorder, 1, 1, {{-1}}, {lights, true}, {}, {{20, 12}, true, true});
+    }, [&] { points.unbind(); }, "Light points keep the old light buffer");
+
+    passes::mixed::ContactPass<Recorded> contacts;
+    contacts.add(gpu, 2, 1);
+    detail::ContactPlan plan{};
+    plan.sun = true, plan.count = 1;
+    plan.frames[0].layout = {16, 257, 129, 1}, plan.frames[0].depth.x = 1, plan.frames[0].fans[0] = {0, 0, 3, 2};
+    check(gpu, [&](const Source& lights) {
+        const passes::mixed::Contacts work({.slot = 1, .samples = 1, .raster = {257, 129}, .output = {257, 129}}, &plan, 64 + 257 * 129 * 8);
+        Recorded::Recorder recorder(gpu);
+        recorder.disjoint = true;
+        contacts.record(gpu, recorder, 1, 1, {{-1}}, {lights, true}, work);
+    }, [&] { contacts.unbind(); }, "Contact shadows keep the old light buffer");
+
+    li::BouncePass<Recorded> bounce;
+    bounce.create(gpu, "sky-", true), bounce.add(gpu, true), bounce.addTraced(gpu, true);
+    const std::array<Source, 3> scene{{{-4}, {-5}, {-6}}};
+    check(gpu, [&](const Source& lights) {
+        Recorded::Recorder recorder(gpu);
+        (void)bounce.record(gpu, recorder, {{-1}, {lights, true}, {-2}, {}}, {65, 1, false});
+        (void)bounce.record(gpu, recorder, {{-1}, {lights, true}, {-2}, scene}, {65, 1, false});
+    }, [&] { bounce.unbind(); }, "Bounced light keeps the old light buffer");
+
+    FieldView occlusion;
+    check(occlusion.gpu, [&](const Source& lights) {
+        occlusion.lights = lights;
+        (void)occlusion.draw(0, FieldView::points);
+        occlusion.lights = {FieldView::light};
+    }, [&] { occlusion.pass.unbind(); }, "Ambient occlusion keeps the old light buffer");
+}
 } // namespace
 
 int main() try {
@@ -764,6 +815,7 @@ int main() try {
     occlusionChoice();
     occlusion();
     fieldEffect();
+    lettingGo();
     std::cout << "Shadow pages, light uploads, probes, light points, occlusion and fallback checks passed\n";
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';

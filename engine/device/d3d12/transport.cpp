@@ -1115,8 +1115,8 @@ struct Pipeline::Impl {
     const d3d12::Resource& localData() const { return lightBuffer.buffer().resource; }
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
-        if (lightBuffer.reserve(shared(), bytes))
-            diffuse.release();
+        if (lightBuffer.reserve(shared(), bytes)) // A table would hold on to the old one.
+            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), diffuse.unbind();
     }
     detail::PointDepthCoverage depthCoverage;
     bool probeLight = false;
@@ -2117,6 +2117,33 @@ struct Pipeline::Impl {
             if (set && set->states.post)
                 set->states.post->release(slot);
     }
+    // The resolved pictures of a view go away. A table of an effect that holds on to one would keep its memory.
+    void unbindPictures(unsigned slot) {
+        reflectionView(slot).trace.unbind(), outlines.forget(slot), unbindResolve(slot);
+        if (focus.ready())
+            focus.forget(slot);
+        if (mapping.ready())
+            mapping.unbind(slot);
+    }
+    // All images of the window go away, and no submitted work reads them.
+    void unbindWindow() {
+        unbindPictures(0), occlusion.unbind(0);
+        passes::released(0, lightPoints, contacts, farthest);
+        if (scatter.ready())
+            scatter.unbind(0);
+        if (openSky.ready())
+            openSky.unbind(0);
+        if (colour)
+            colour->copy.release(0);
+    }
+    // Room for the depth pyramid of a view. The test for hidden objects would hold on to a shorter one.
+    [[nodiscard]] rhi::Fit reservePyramid(unsigned slot, glm::uvec2 pixels) {
+        const auto* const old = farthest.has(slot) ? farthest.texels(slot).resource.Get() : nullptr;
+        const auto fit = farthest.reserve(shared(), slot, pixels);
+        if (old && farthest.texels(slot).resource.Get() != old)
+            hiding.release(slot);
+        return fit;
+    }
     // At an edit boundary only. Do not overwrite descriptors or release a view
     // still referenced by a submitted list. The display keeps its last picture
     // while the fence advances; this does not wait on the device.
@@ -2124,8 +2151,7 @@ struct Pipeline::Impl {
         if (!stockBytes(slot)) return true;
         if (!context.finished(viewFence(slot))) return false;
         const auto old = stockBytes(slot);
-        reflectionView(slot).trace.unbind(); // Its tables hold the pictures.
-        unbindResolve(slot);
+        unbindPictures(slot);
         if (stockDetail(slot).bytes && slot < upscales.size()) upscales[slot].policy.gaveUp();
         stockImage(slot, 0).Reset(); stockImage(slot, 1).Reset(); stockDetail(slot) = {};
         stockColorBytes(slot) = 0;
@@ -2255,8 +2281,7 @@ struct Pipeline::Impl {
                 context.diagnostics();
                 next->window = std::move(images);
                 windowViews(*next);
-                windowReflection.trace.unbind(); // It read the old images.
-                unbindResolve(0);
+                unbindWindow();
                 raster->window = {};
             } catch (const DeviceLost&) { throw; }
               catch (const std::bad_alloc&) {
@@ -2291,6 +2316,7 @@ struct Pipeline::Impl {
         if (!colour || !next)
             return;
         context.drain();
+        colour->copy.unbind();
         colour->picture = std::move(next);
         colour->views(context, heap);
         if (views)
@@ -2347,8 +2373,8 @@ struct Pipeline::Impl {
         display.resize(context, rtvs, w, h, &hint);
         temporal = std::move(history);
         rendered = false;
-        windowReflection.trace.unbind(); // It read the old images.
-        unbindResolve(0);
+        unbindWindow();
+        passes::released(0, scatter, outlines, focus); // Their own have the old size.
         if (lazyRaster()) {
             primary.window = {};
             alternate->window = {};
@@ -2368,10 +2394,6 @@ struct Pipeline::Impl {
         // Adopt after display.resize; retain the explicit drain because Display::resize only drains
         // when images[0] is live (not on first resize or after an earlier failed display resize).
         adoptColour(std::move(nextColour));
-        passes::released(0, scatter, lightPoints, contacts, outlines, farthest, hiding); // They also read the old images.
-        occlusion.unbind(0);
-        if (colour)
-            colour->copy.release(0);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -2415,7 +2437,7 @@ struct Pipeline::Impl {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             adaptive.release(i);
 #endif
-            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
+            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding);
             unbindResolve(i);
             if (colour)
                 colour->copy.release(i);
@@ -2969,7 +2991,7 @@ struct Pipeline::Impl {
             picks.prepare(context, shared(), outputSlot, flightIndex, *feed, packet.picked, looks, pixels, clusterWalk);
             pickWait.retry();
         }
-        if (culling && !(farthest.reserve(shared(), outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
+        if (culling && !(reservePyramid(outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
             hideWait.refuse(packet.hidden); // Every object draws.
             culling = false;
         }
@@ -3506,7 +3528,8 @@ struct Pipeline::Impl {
                         given = Given::nothing;
                 }
                 if (states.fogVolume) {
-                    air.begin(context, list, airs, fogged, &slot);
+                    if (air.begin(context, list, airs, fogged, &slot)) // A table would hold on to the old volume.
+                        fog.unbind(), openSky.unbindAir();
                     if (shade) {
                         const auto copy = passes::weather::cloudCopy(airs, shade->GetDesc().Width, air.bytes());
                         list.CopyBufferRegion(&air.buffer(), copy.target, shade, copy.source, copy.bytes);
@@ -4674,7 +4697,7 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     if (const auto* const wait = my.pickWait.next(clusters::SHORT))
         return wait;
     my.farthest.retry();
-    if ((early || my.farthest.reserve(my.shared(), slot, pixels) == rhi::Fit::yes) && my.picks.reserve(my.context, my.shared(), *my.clusterStore, pixels, detail, objects, early))
+    if ((early || my.reservePyramid(slot, pixels) == rhi::Fit::yes) && my.picks.reserve(my.context, my.shared(), *my.clusterStore, pixels, detail, objects, early))
         return nullptr;
     my.pickWait.refuse();
     return clusters::SHORT;

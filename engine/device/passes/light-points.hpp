@@ -64,6 +64,7 @@ class PointPass {
         recorder.give(loans);
     }
     void release(unsigned view) { tables.release(view); }
+    void unbind() { tables.unbind(); } // The light buffer is another one now.
 
   private:
     struct Kind {

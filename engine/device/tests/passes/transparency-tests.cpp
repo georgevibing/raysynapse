@@ -804,6 +804,15 @@ void sceneCopy() {
         const tx::Pyramid chain(picture.size, picture.size, picture.levels, picture.size);
         copy.record(gpu, recorder, 0, 1, picture, chain, lend(1, false), false);
     });
+    // A larger picture replaces the one of all views, and this view copies no more.
+    auto old = Copy::picture(gpu, {64, 32}, false);
+    const auto gone = old.colour.id;
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        gpu.next(), (void)record(1, 1, old, {64, 32}, {}, false);
+    gpu.next(), gpu.retire(std::move(old.colour)), copy.unbind();
+    for (unsigned i = 0; i <= Recorded::flights; ++i)
+        gpu.next();
+    require(!gpu.world->items.at(gone).held, "A view that copies no more keeps the old picture");
     // Another size takes new images. The view lets go of the old ones first.
     gpu.idle();
     copy.release(0);

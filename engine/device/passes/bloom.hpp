@@ -114,6 +114,8 @@ class BloomPyramid {
         }
         return view.images.back();
     }
+    // Let go of the pictures that a view read. Submitted work must not read them.
+    void unbind(unsigned slot) { views.at(slot).read = {}; }
     void release(Gpu& gpu, unsigned slot) {
         auto& view = views.at(slot);
         if (!view.images.empty())

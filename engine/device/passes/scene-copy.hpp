@@ -144,6 +144,10 @@ class SceneCopy {
         }
         recorder.end();
     }
+    void unbind() { // The picture is another one now.
+        for (auto& tables : views)
+            tables.unbind();
+    }
     void release(unsigned view) {
         if (view < views.size())
             views[view] = {};

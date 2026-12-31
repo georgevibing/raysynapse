@@ -175,7 +175,7 @@ class Graph {
             const auto room = std::max<std::uint64_t>(4096, 2 * need);
             auto larger = gpu.block({room, "Sky pass constants"});
             if (mine.room)
-                gpu.retire(std::move(mine.block));
+                gpu.retire(std::move(mine.block)), mine.release();
             mine.block = std::move(larger), mine.room = room;
         }
         mine.constants = gpu.write(mine.block, list.constants, false);

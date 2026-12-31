@@ -290,14 +290,14 @@ class Skins {
                                                            std::size_t(std::min<std::uint64_t>(options.binding, SIZE_MAX)));
             auto next = gpu.buffer({.bytes = more, .label = "Skin palette", .written = true});
             if (std::exchange(eye.rows, more))
-                gpu.retire(std::move(eye.joints));
+                gpu.retire(std::move(eye.joints)), forget(eye);
             eye.joints = std::move(next);
         }
         if (calls.size() > eye.calls) {
             const auto more = std::bit_ceil(calls.size());
             auto next = gpu.block({more * STEP, LABEL});
             if (eye.constants)
-                gpu.retire(std::move(*eye.constants));
+                gpu.retire(std::move(*eye.constants)), forget(eye);
             eye.constants = std::move(next), eye.calls = more;
         }
         while (eye.tables.size() * TABLES < calls.size()) {
@@ -335,11 +335,11 @@ class Skins {
             bound.push_back(eye.tables[i / TABLES].bind(gpu, 0, unsigned(i % TABLES), posed, {}, sources));
         }
     }
-    // The tables bind their buffers again.
-    void forget() {
-        for (auto& eye : eyes)
-            for (auto& tables : eye.tables)
-                tables.release(0);
+    // The tables bind their buffers again. Until then they hold on to nothing.
+    void forget() { std::ranges::for_each(eyes, [](Eye& eye) { forget(eye); }); }
+    static void forget(Eye& eye) {
+        for (auto& tables : eye.tables)
+            tables.unbind();
     }
 
     void load(Gpu& gpu, typename Gpu::Recorder& recorder) {

@@ -108,6 +108,7 @@ class VolumePass {
         const auto froxels = [&] { return gpu.buffer({plan.bytes, "Fog froxels"}); };
         if (plan.release) {
             gpu.idle();
+            unbind(); // The tables would hold on to it.
             view.scatter = {};
             view.paired = view.stored = false;
             view.grid = {}; // A refused allocation starts again.
@@ -127,7 +128,7 @@ class VolumePass {
         const bool lent = plan.keeping && loans.samples;
         if (!lent && rawBytes < plan.bytes) {
             if (std::exchange(rawBytes, 0))
-                gpu.idle();
+                gpu.idle(), unbind();
             raw = froxels();
             rawBytes = plan.bytes;
         }
@@ -199,6 +200,8 @@ class VolumePass {
     // The background has no surface to carry the fog in front of it. After the opaque draws, where the scene reads the volume.
     void background(typename Gpu::Scene&& scene, bool reversed) const { scene.draw(behind, reversed); }
 
+    // The light buffer, or the volume of the air, is another one now.
+    void unbind() { injectTables.unbind(), temporalTables.unbind(), integrateTables.unbind(); }
     // Only while no submitted work can read the buffers of the view.
     void release(unsigned index) {
         views.at(index) = {};

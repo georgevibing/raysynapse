@@ -474,6 +474,14 @@ void hiddenObjects() {
     all.frame(few);
     require(gpu.requests == grown, "A few more objects took other lists");
     gpu.next();
+    // The pyramid gives way as well, and no test follows. Nothing holds on to what is gone.
+    const auto held = [&](int id) { return gpu.world->items.at(id).held; };
+    const int pyramid = farthest.texels(0).id;
+    require(farthest.reserve(gpu, 0, 8u * Hiding::size) == Fit::yes && farthest.texels(0).id != pyramid, "The pyramid did not grow");
+    objects.release(0);
+    for (unsigned i = 0; i <= Hiding::Gpu::flights; ++i)
+        gpu.next();
+    require(!held(pyramid) && !held(bits), "A table keeps the old pyramid or the old lists");
 
     // Nobody looks at the results: the frames go on without another one. A frame that is given up returns nothing.
     Hiding behind;

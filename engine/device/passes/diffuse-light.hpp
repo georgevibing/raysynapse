@@ -65,8 +65,8 @@ class BouncePass {
     }
 
     // Let go of what the last solves read, or only of the scene of hardware rays. Submitted work must not read it.
-    void release() { tables.release(0), releaseScene(); }
-    void releaseScene() { tracedTables.release(0); }
+    void unbind() { tables.unbind(), releaseScene(); }
+    void releaseScene() { tracedTables.unbind(); }
 
     // After the uploads to the light buffer. Returns the bytes behind the grid that this solve used for a while.
     std::uint64_t record(Gpu& gpu, typename Gpu::Recorder& recorder, const Loans& in, const Bounce& all) {

@@ -328,6 +328,27 @@ void growing() {
     require(moved > 2 && longer > 2 && given > 50, "The random setup never grew");
 }
 
+// Another actor needs a longer buffer for the joints. From then on fewer dispatches follow, which bind fewer tables.
+void replaced() {
+    Tail tail(200);
+    Skin setup(tail.scene);
+    const auto weights = stiff(100), many = stiff(100, 40);
+    const auto one = setup.add({tail.vertices().first(100), weights, 1, Tail::FIRST});
+    Player player(setup, tail.scene);
+    const auto frames = [&](const render::SkinNeed& need, std::size_t calls) {
+        for (unsigned i = 0; i <= Recorded::flights; ++i) {
+            require(setup.writePalette(one, [&](std::span<glm::mat4> pose) { return pose[0][3].x += 1, true; }), "Move an actor");
+            require(player.pose(true, 0, need) && player.calls.size() == calls, "Another number of dispatches");
+            player.send();
+        }
+    };
+    frames({false, {{0, 10}, {30, 10}, {60, 10}}}, 3);
+    (void)setup.add({tail.vertices().subspan(100), many, 40, Tail::FIRST + 100});
+    player.made = 0;
+    frames({false, {{0, 10}}}, 1);
+    require(player.made == 1 && !player.gpu.kept(), "A table keeps joints that a longer buffer replaced");
+}
+
 // Memory that is not there, for a cast that needs more.
 void refusals() {
     Tail tail(8);
@@ -462,6 +483,7 @@ int main() try {
     uploads(Skin::Weights::full);
     uploads(Skin::Weights::compact);
     growing();
+    replaced();
     refusals();
     for (const auto output : {Skin::Output::separate, Skin::Output::scene})
         for (const auto format : {Skin::Weights::full, Skin::Weights::compact})

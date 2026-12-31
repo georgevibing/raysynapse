@@ -179,7 +179,7 @@ class DiffusePass {
     }
 
     // Before the light buffer goes away, with no work on the graphics card.
-    void release() { bounce.release(); }
+    void unbind() { bounce.unbind(); } // The light buffer is another one now.
     // A list with encode() never ran.
     void lost() noexcept {
         if (hierarchy)

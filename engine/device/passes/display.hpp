@@ -212,6 +212,13 @@ class DisplayPass {
         cleared |= std::exchange(opened, false);
     }
 
+    // Let go of the histories that a view showed. Submitted work must not read them.
+    void unbind(unsigned slot) {
+        views.at(slot).source = views[slot].glow = {};
+        tables.release(slot);
+        if (bloom.ready())
+            bloom.unbind(slot);
+    }
     // The view goes away, and no submitted work reads its images.
     void forget(Gpu& gpu, unsigned slot) {
         views.at(slot) = {}, frames[slot] = {};
