@@ -213,6 +213,12 @@ struct Recorded {
             unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
             std::vector<unsigned> numbers{}; // Of marks.
             int counts = 0;                  // The buffer that says how many groups there are.
+            struct Loaded {
+                std::uint64_t at, size;
+                std::vector<std::byte> bytes; // Of the processor. Otherwise `from` has them.
+                int from;
+            };
+            std::vector<Loaded> pieces{}; // In their order.
             template<class Block>
             [[nodiscard]] Block block() const {
                 Block copy;
@@ -245,6 +251,33 @@ struct Recorded {
             if (!give.constants.empty())
                 take.constants.assign(give.constants.begin() + std::ptrdiff_t(from.at), give.constants.begin() + std::ptrdiff_t(from.at + bytes));
             work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}});
+        }
+        void load(Recorded&, const Buffer& to, std::span<const rhi::Piece<Recorded>> pieces) {
+            auto& take = world.items.at(to.id);
+            world.require(!open, "Pieces inside a scope");
+            world.require(take.alive && take.buffer && !take.fed && take.back == Item::no, "Pieces go into another buffer that the graphics card writes");
+            world.require(take.fresh(world.frame) && std::exchange(take.opened, world.frame) != world.frame && take.rests(), "Pieces go into a buffer that the frame has used");
+            Work next{.kernel = "load", .writes = {to.id}};
+            for (const auto& piece : pieces) {
+                const auto size = piece.length();
+                world.require((piece.at | size) % 4 == 0 && size <= take.bytes && piece.at <= take.bytes - size, "A piece reaches past its buffer, or starts between two steps");
+                world.require(piece.from ? piece.bytes.empty() : !piece.size, "A piece has bytes from two places");
+                if (piece.from) {
+                    world.require(piece.from->id != to.id && piece.from->at % 4 == 0 && size <= piece.from->bytes, "A piece reads what its source does not have");
+                    if (piece.from->id > 0) {
+                        auto& give = world.items.at(piece.from->id);
+                        settled(give, 0);
+                        world.require(piece.from->at + size <= give.bytes, "A piece reads what its source does not have");
+                        give.used = world.frame;
+                    }
+                    next.reads.push_back(piece.from->id);
+                }
+                take.parts[0].written |= size == take.bytes;
+                next.pieces.push_back({piece.at, size, {piece.bytes.begin(), piece.bytes.end()}, piece.from ? piece.from->id : 0});
+            }
+            world.require(take.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
+            take.used = world.frame, take.cleared = never;
+            work.push_back(std::move(next));
         }
         void begin(const char* name) {
             world.require(!open, "A scope opened inside another");

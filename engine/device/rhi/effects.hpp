@@ -4,9 +4,13 @@
 #include "asked.hpp"
 #include "compute.hpp"
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // What an effect needs from a graphics API, so that the effect itself is written once. Each adapter has one type of
@@ -169,6 +173,71 @@ struct Change {
     unsigned level = everyLevel;              // Of an image.
 };
 
+// What goes to one place of a buffer: bytes of the processor, or `size` bytes from the start of a source. All in steps of four.
+template<class Gpu>
+struct Piece {
+    std::uint64_t at = 0;
+    std::span<const std::byte> bytes{};
+    const typename Gpu::Source* from = nullptr; // Instead of them.
+    std::uint64_t size = 0;
+
+    [[nodiscard]] std::uint64_t length() const { return from ? size : bytes.size(); }
+    [[nodiscard]] bool touches(const Piece& other) const { return at < other.at + other.length() && other.at < at + length(); }
+    [[nodiscard]] bool holds(const Piece& other) const { return at <= other.at && other.at + other.length() <= at + length(); }
+};
+inline constexpr std::size_t mostPieces = 16; // At once.
+template<class Gpu>
+void checkPieces(std::span<const Piece<Gpu>> pieces) {
+    if (pieces.size() > mostPieces)
+        throw std::invalid_argument("A buffer takes too many pieces at once");
+}
+// For an API where the processor fills memory of the frame first: `store` puts bytes into it, and `copy` records a copy from
+// there or from the source, with `over` when it has to wait for an earlier one. A piece inside of earlier bytes needs no copy.
+template<class Gpu>
+void gather(std::span<const Piece<Gpu>> pieces, auto&& store, auto&& copy) {
+    checkPieces(pieces);
+    std::array<std::uint64_t, mostPieces> places;
+    std::uint64_t used = 0;
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        const auto& piece = pieces[i];
+        if (!piece.length())
+            continue;
+        auto below = i; // One more than the last piece under this one.
+        while (below && !(pieces[below - 1].length() && piece.touches(pieces[below - 1])))
+            --below;
+        const auto* const under = below ? &pieces[below - 1] : nullptr;
+        const bool inside = !piece.from && under && !under->from && under->holds(piece);
+        if (!piece.from) {
+            places[i] = inside ? places[below - 1] + piece.at - under->at : std::exchange(used, used + piece.length());
+            store(places[i], piece.bytes);
+        }
+        if (!inside)
+            copy(piece, piece.from ? 0 : places[i], under != nullptr);
+    }
+}
+// For an API whose queue writes before all that a frame records: one bit for each piece that has to be a recorded copy.
+// These come from a source or go over another one of them.
+template<class Gpu>
+[[nodiscard]] std::uint32_t late(std::span<const Piece<Gpu>> pieces) {
+    checkPieces(pieces);
+    std::uint32_t copies = 0;
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        bool after = pieces[i].from != nullptr;
+        for (std::size_t j = 0; j < i; ++j)
+            after |= (copies >> j & 1) && pieces[j].length() && pieces[i].length() && pieces[i].touches(pieces[j]);
+        copies |= std::uint32_t(after) << i;
+    }
+    return copies;
+}
+// At most what `store` fills.
+template<class Gpu>
+[[nodiscard]] std::uint64_t gathered(std::span<const Piece<Gpu>> pieces) {
+    std::uint64_t sum = 0;
+    for (const auto& piece : pieces)
+        sum += piece.from ? 0 : piece.length();
+    return sum;
+}
+
 template<class Gpu>
 concept EffectDevice =
     std::default_initializable<typename Gpu::Kernel> && std::movable<typename Gpu::Kernel> &&
@@ -183,7 +252,8 @@ concept EffectDevice =
              std::span<const Change<Gpu>> changes, std::span<const typename Gpu::Lent* const> loans,
              std::span<const std::byte> bytes, std::span<std::byte> room, const char* label, const typename Gpu::SceneLayout& layout,
              typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
-             const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request) {
+             const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request,
+             std::span<const Piece<Gpu>> pieces) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
         // Whether it can run, and why it never will. Both take programs that draw as well.
         { gpu.state(kernel) } -> std::same_as<Compiled>;
@@ -241,6 +311,10 @@ concept EffectDevice =
         // that is abandoned takes it back, so repeat it until one was submitted. Only Vulkan has something to do here.
         recorder.zero(image);
         recorder.zero(buffer);
+        // Also outside of a scope: pieces of this frame for a buffer that the frame has not used yet. Later ones go over earlier
+        // ones, and the buffer keeps the rest. It is open then and rests in `read`. A source rests as for a copy. The
+        // memory for the bytes belongs to the device. A browser writes them through its queue, so nothing is copied twice.
+        recorder.load(gpu, buffer, pieces);
         recorder.begin(label);
         recorder.part(label); // Names what comes next, up to the end, for the report on a lost device. A literal.
         recorder.order(changes);

@@ -172,6 +172,27 @@ class EffectContext {
         }
         void zero(const Image&) {} // A browser clears what it makes.
         void zero(const Buffer&) {}
+        // The queue writes before this encoder runs.
+        void load(EffectContext& gpu, const Buffer& to, std::span<const gpu::rhi::Piece<EffectContext>> pieces) {
+            const auto late = gpu::rhi::late(pieces);
+            for (std::size_t i = 0; i < pieces.size(); ++i) {
+                const auto& piece = pieces[i];
+                const auto size = piece.length();
+                if (!size)
+                    continue;
+                if (piece.from) {
+                    encoder.CopyBufferToBuffer(piece.from->buffer, piece.from->offset, to.buffer, piece.at, size);
+                } else if (!(late >> i & 1)) {
+                    gpu.device.GetQueue().WriteBuffer(to.buffer, piece.at, piece.bytes.data(), size);
+                } else {
+                    const wgpu::BufferDescriptor desc{.label = "What a frame loads", .usage = wgpu::BufferUsage::CopySrc, .size = size, .mappedAtCreation = true};
+                    const auto memory = gpu.device.CreateBuffer(&desc); // The browser frees it after the copy.
+                    std::memcpy(memory.GetMappedRange(), piece.bytes.data(), size);
+                    memory.Unmap();
+                    encoder.CopyBufferToBuffer(memory, 0, to.buffer, piece.at, size);
+                }
+            }
+        }
         // A copy ends the pass, and the next dispatch opens another.
         void copy(const Image& from, const Image& to, const gpu::rhi::Copy& box) {
             end();

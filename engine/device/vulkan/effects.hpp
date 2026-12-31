@@ -6,6 +6,7 @@
 #include "graphics.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <map>
 #include <memory>
 #include <string>
@@ -160,6 +161,37 @@ class EffectContext {
                                               VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_QUEUE_FAMILY_IGNORED,
                                               VK_QUEUE_FAMILY_IGNORED, buffer.buffer, 0, VK_WHOLE_SIZE};
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 1, &ready, 0, nullptr);
+        }
+        void load(EffectContext& gpu, const Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces) {
+            constexpr auto moving = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            const auto wait = [&](VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, VkAccessFlags wrote, VkAccessFlags next,
+                                  VkPipelineStageFlags first, VkPipelineStageFlags then) {
+                if (buffers == bufferWork.size())
+                    flush();
+                bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, wrote, next, VK_QUEUE_FAMILY_IGNORED,
+                                         VK_QUEUE_FAMILY_IGNORED, buffer, offset, size};
+                before |= first, after |= then;
+            };
+            constexpr VkAccessFlags wrote = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            for (const auto& piece : pieces)
+                if (piece.from && piece.size)
+                    wait(piece.from->buffer, piece.from->offset, piece.size, wrote, VK_ACCESS_TRANSFER_READ_BIT, reading | moving, moving);
+            wait(to.buffer, 0, VK_WHOLE_SIZE, wrote, VK_ACCESS_TRANSFER_WRITE_BIT, reading | moving | drawn(to), moving);
+            flush();
+            const auto bytes = rhi::gathered(pieces);
+            const auto [memory, start] = bytes ? gpu.stage(bytes) : std::pair<Buffer*, VkDeviceSize>{};
+            rhi::gather(pieces, [&](VkDeviceSize at, std::span<const std::byte> data) { memory->write(data.data(), data.size(), std::size_t(start + at)); },
+                        [&](const auto& piece, VkDeviceSize at, bool over) {
+                            if (over) {
+                                wait(to.buffer, piece.at, piece.length(), VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, moving, moving);
+                                flush();
+                            }
+                            const VkBufferCopy region{piece.from ? piece.from->offset : start + at, piece.at, piece.length()};
+                            vkCmdCopyBuffer(cmd, piece.from ? piece.from->buffer : memory->buffer, to.buffer, 1, &region);
+                        });
+            wait(to.buffer, 0, VK_WHOLE_SIZE, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, moving, reading);
+            rests(to);
+            flush();
         }
         void copy(const Image& from, const Image& to, const rhi::Copy& box) {
             constexpr auto source = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -367,6 +399,7 @@ class EffectContext {
     void begin(unsigned flight) {
         current = flight;
         collect();
+        stages[current].used = 0, stages[current].full.clear();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
     // After the frame was sent.
@@ -657,6 +690,22 @@ class EffectContext {
                 visit(*back);
     }
     std::vector<std::shared_ptr<Return>> returns;
+    // Where the processor puts what this frame copies. The first frames find out how much that is.
+    struct Stage {
+        Buffer memory;
+        VkDeviceSize used = 0;
+        std::vector<Buffer> full; // This frame reads them as well.
+    };
+    std::array<Stage, flights> stages;
+    [[nodiscard]] std::pair<Buffer*, VkDeviceSize> stage(VkDeviceSize bytes) {
+        auto& own = stages[current];
+        if (own.memory.size - own.used < bytes) {
+            Buffer larger(context, std::bit_ceil(own.used + bytes), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            own.full.push_back(std::exchange(own.memory, std::move(larger)));
+            own.used = 0;
+        }
+        return {&own.memory, std::exchange(own.used, own.used + bytes)};
+    }
     void collect() {
         std::erase_if(retired, [&](const auto& old) { return context.finished(old.serial); });
         std::erase_if(replaced, [&](const auto& old) { return context.finished(old.second); });

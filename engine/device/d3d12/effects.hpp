@@ -8,6 +8,8 @@
 #include "timing.hpp"
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cstring>
 #include <format>
 #include <memory>
 #include <optional>
@@ -213,6 +215,24 @@ class EffectContext {
             }
             flush();
         }
+        void load(EffectContext& gpu, const Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces) {
+            auto& target = *to.resource.Get();
+            const auto bytes = rhi::gathered(pieces);
+            const auto [memory, first] = bytes ? gpu.stage(bytes) : std::pair<ID3D12Resource*, UINT64>{};
+            std::optional<Mapping> mapped;
+            if (memory)
+                mapped.emplace(*memory);
+            move(target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); // Its first use in this list. See order().
+            flush();
+            // Each copy is over before the next one begins, as long as the state stays the same.
+            rhi::gather(pieces, [&](UINT64 at, std::span<const std::byte> data) { std::memcpy(mapped->data() + first + at, data.data(), data.size()); },
+                        [&](const auto& piece, UINT64 at, bool) {
+                            list.CopyBufferRegion(&target, piece.at, piece.from ? piece.from->resource.Get() : memory,
+                                                  piece.from ? piece.from->offset : first + at, piece.length());
+                        });
+            move(target, D3D12_RESOURCE_STATE_COPY_DEST, to.rest);
+            flush();
+        }
         void copy(const Image& from, const Image& to, const rhi::Copy& box) {
             constexpr auto source = D3D12_RESOURCE_STATE_COPY_SOURCE, target = D3D12_RESOURCE_STATE_COPY_DEST;
             move(from, 0, READABLE, source);
@@ -416,6 +436,7 @@ class EffectContext {
     void begin(unsigned flight) {
         current = flight;
         collect();
+        stages[current].used = 0, stages[current].full.clear();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
     // After the frame was sent.
@@ -688,6 +709,23 @@ class EffectContext {
             return {desc.bytes, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE};
         return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 desc.numbers ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS};
+    }
+    // Where the processor puts what this frame copies. The first frames find out how much that is.
+    struct Stage {
+        Resource memory;
+        UINT64 size = 0, used = 0;
+        std::vector<Resource> full; // This frame reads them as well.
+    };
+    std::array<Stage, flights> stages;
+    [[nodiscard]] std::pair<ID3D12Resource*, UINT64> stage(UINT64 bytes) {
+        auto& own = stages[current];
+        if (own.size - own.used < bytes) {
+            const auto size = std::bit_ceil(own.used + bytes);
+            auto larger = context.buffer(size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"What a frame loads");
+            own.full.push_back(std::exchange(own.memory, std::move(larger)));
+            own.size = size, own.used = 0;
+        }
+        return {own.memory.Get(), std::exchange(own.used, own.used + bytes)};
     }
     void collect() {
         std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });
