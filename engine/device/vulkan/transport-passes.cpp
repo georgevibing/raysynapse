@@ -821,47 +821,59 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
     auto& p = *state;
     if (profile == p.profile)
         return;
-    p.context.wait();
     const auto& cameras = p.feeds.cameras;
     std::vector<RenderTarget> shapes;
     for (const auto& camera : cameras)
         shapes.push_back(camera->shape);
     const auto shares = p.shareViews(shapes, profile);
+    if (profile.screenReflections && !p.reflections)
+        throw std::invalid_argument("Vulkan reflection profile requires Quality::screenReflections");
     const bool switched = profile.screenReflections != p.profile.screenReflections;
-    std::unique_ptr<ReflectionPass::Camera> window;
-    std::vector<std::unique_ptr<ReflectionPass::Camera>> feeds(cameras.size());
-    if (profile.screenReflections) {
-        if (!p.reflections)
-            throw std::invalid_argument("Vulkan reflection profile requires Quality::screenReflections");
+    struct Parts {
+        std::unique_ptr<ReflectionPass::Camera> window;
+        std::vector<std::unique_ptr<ReflectionPass::Camera>> feeds;
+    };
+    const auto make = [&] {
+        p.context.wait(); // Whatever earlier frames gave back is free then.
+        auto next = std::make_unique<Parts>();
+        next->feeds.resize(cameras.size());
+        if (!profile.screenReflections)
+            return next;
         if (switched)
-            window = p.window->makeReflection(p, passes::view::windowMirror({p.window->shape.width, p.window->shape.height}, p.viewRoom(profile)).mirror);
+            next->window = p.window->makeReflection(p, passes::view::windowMirror({p.window->shape.width, p.window->shape.height}, p.viewRoom(profile)).mirror);
         for (size_t i = 0; i < cameras.size(); ++i) {
             const auto& current = cameras[i]->reflection;
             if (!current || current->hasMirror() != bool(shares[i].mirror))
-                feeds[i] = cameras[i]->makeReflection(p, shares[i].mirror);
+                next->feeds[i] = cameras[i]->makeReflection(p, shares[i].mirror);
         }
-    }
-    if (p.reflections) {
-        for (unsigned k = 0; k < State::flights; ++k) {
-            bindTo<Reads::reflectionImage>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
-            bindTo<Reads::reflectedMotion>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
+        return next;
+    };
+    const auto settle = [] {}; // Nothing was submitted since the wait.
+    const auto forget = [&] {
+        if (p.reflections)
+            for (unsigned k = 0; k < State::flights; ++k) {
+                bindTo<Reads::reflectionImage>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
+                bindTo<Reads::reflectedMotion>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
+            }
+        for (unsigned i = 0; i <= cameras.size(); ++i)
+            p.post.release(i);
+    };
+    passes::view::replace(make, settle, forget, [&](std::unique_ptr<Parts> next) {
+        // A profile change cuts history. The last colour and the monitors stay.
+        const auto cut = [](State::Camera& camera) {
+            camera.locks = {};
+            camera.last.picture = false;
+        };
+        if (switched)
+            p.window->reflection = std::move(next->window);
+        cut(*p.window);
+        for (size_t i = 0; i < cameras.size(); ++i) {
+            if (switched || next->feeds[i])
+                cameras[i]->reflection = std::move(next->feeds[i]);
+            cameras[i]->pendingField = shares[i].history;
+            cut(*cameras[i]);
         }
-    }
-    if (switched)
-        p.window->reflection = std::move(window);
-    for (size_t i = 0; i < cameras.size(); ++i) {
-        if (switched || feeds[i])
-            cameras[i]->reflection = std::move(feeds[i]);
-        // A profile change cuts history. Keep the last colour and monitors,
-        // and commit the new reservations only after all reflections succeeded.
-        cameras[i]->pendingField = shares[i].history;
-        p.post.release(unsigned(i) + 1);
-        cameras[i]->locks = {};
-        cameras[i]->last.picture = false;
-    }
-    p.post.release(0);
-    p.window->locks = {};
-    p.window->last.picture = false;
+    });
     p.profile = profile;
 }
 
