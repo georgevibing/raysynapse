@@ -272,7 +272,8 @@ int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     for (const auto samples : {1u, 4u}) {
         check(config, argv[2], samples);
-        surfaces(config, argv[2], samples);
+        if (!gpu::test::blendsAlike) // Its lobes need independentBlend.
+            surfaces(config, argv[2], samples);
         bodies(config, argv[2], samples);
     }
     return 0;

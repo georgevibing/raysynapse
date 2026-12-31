@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Check captures from the engine/device/vulkan test executables in a fresh directory.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { blendInCodes, checkHdr, compareHdr, half } from './vulkan-hdr.mjs';
@@ -2569,12 +2569,21 @@ function check(folder, browser = false) {
 
 try {
   const paths = process.argv.slice(2), browser = paths.at(-1) === '--browser' && Boolean(paths.pop());
+  const part = paths.at(-1) === '--part' && Boolean(paths.pop());
   const [candidate, reference, extra] = paths;
   if (!candidate || extra || (reference && resolve(candidate) === resolve(reference)))
     throw new Error('Use node tests/vulkan-images.mjs <vulkan-folder> [d3d12-folder] with separate captures.\n' +
-      'With --browser at the end the first folder holds the pictures of a browser');
-  const actual = check(candidate, browser);
-  if (reference) {
+      'With --browser at the end the first folder holds the pictures of a browser.\n' +
+      'With --part the first folder holds only some of the pictures');
+  if (part) {
+    const names = readdirSync(candidate).filter(name => name.endsWith('.png'));
+    const read = (folder, name) => Object.assign(PNG.sync.read(readFileSync(join(folder, name))), {path: join(folder, name)});
+    if (!names.length) throw new Error(`No pictures in ${candidate}`);
+    const worst = Math.max(...names.map(name => compare(read(candidate, name), read(reference, name), 2)));
+    console.log(`Compared all RGBA channels in ${names.length} image pairs. Maximum difference ${worst}/255.`);
+  }
+  const actual = part ? null : check(candidate, browser);
+  if (actual && reference) {
     const expected = check(reference);
     if (expected.size !== actual.size || [...actual.keys()].some(name => !expected.has(name)))
       throw new Error('Match the captured tests and ENGINE_MATERIAL_MAPS in the two builds');

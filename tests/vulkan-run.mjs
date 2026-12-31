@@ -17,7 +17,9 @@ const selectable = [...profiles, ...rayProfiles];
 // Programs that draw with a native batch and no Pipeline. The browser page has no profile for them.
 const nativeOnly = ['sprites'];
 // On a device without independentBlend the first ones draw the same pictures, in more passes. The others say what they need.
+// Lobes and an open sky need the feature. So clusters and weather draw only a part of their pictures.
 const alike = ['pipeline', 'temporal', 'fog', 'material', 'terrain', 'clusters'], refusedAlike = ['lobes', 'volumes', 'weather'];
+const partAlike = ['clusters', 'weather'];
 const usage = `node tests/vulkan-run.mjs <vulkan-device-dir> <new-output-dir> [--d3d12 <device-dir>]
   [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--alike] [--keep-going] [--json]
 Use --keep-going to finish independent checks after a failed profile.
@@ -29,7 +31,7 @@ The window check needs Windows. The D3D12 reference is optional. No builds or do
 Use --webgpu with the folder of the engine-web-profiles target to draw the same profiles in a browser
 and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH. Native only are ${nativeOnly.join(', ')}.
 Use --alike to draw ${alike.join(', ')} once more on Vulkan as on a device without independentBlend and compare
-the pictures. ${refusedAlike.join(', ')} have to name that feature there.
+the pictures. ${refusedAlike.join(', ')} have to name that feature there. ${partAlike.join(' and ')} draw the pictures without it.
 Use --software for an offscreen Vulkan CPU diagnostic. Use --timing to check Vulkan profiler counters.`;
 const tool = file => join(import.meta.dirname, file);
 const exe = (dir, name) => join(dir, 'engine-vulkan-' + name + (process.platform === 'win32' ? '.exe' : ''));
@@ -52,6 +54,7 @@ function main() {
   if (values.help) return console.log(usage);
   if (positionals.length !== 2 || (values.only !== undefined && !selectable.includes(values.only)))
     throw new Error(usage);
+  if (values.alike && values.software) throw new Error('Use --alike or --software, not both.');
   if (values.alike && values.only && ![...alike, ...refusedAlike].includes(values.only))
     throw new Error(`Use --alike with ${[...alike, ...refusedAlike].join(', ')}.`);
   const [device, output] = positionals.map(p => resolve(p));
@@ -125,12 +128,14 @@ function main() {
         if (!(passes >= 0) || (!passes && !['terrain', 'clusters'].includes(name)))
           throw new Error(`${name} never drew as without independentBlend. See ${join(output, `alike-${name}.log`)}`);
         lines.push(`Without independentBlend, ${passes} more passes. ` + run(output, 'check-alike-' + name, process.execPath,
-          [tool('vulkan-images.mjs'), folder, captures[0]]).split('\n').at(-1));
+          [tool('vulkan-images.mjs'), folder, captures[0], ...(partAlike.includes(name) ? ['--part'] : [])]).split('\n').at(-1));
       } else if (values.alike && refusedAlike.includes(name)) {
         const {status, stderr} = spawnSync(exe(device, name), [join(device, 'shaders'), join(output, 'alike', name), '--alike'],
           {encoding: 'utf8', windowsHide: true});
         if (status !== 1 || !/requires? (.*, )?independentBlend/.test(stderr)) throw new Error(`${name} did not name independentBlend: ${stderr.trim()}`);
         lines.push('Without independentBlend: ' + stderr.trim().split('\n').at(-1));
+        if (partAlike.includes(name)) lines.push(run(output, 'check-alike-' + name, process.execPath,
+          [tool('vulkan-images.mjs'), join(output, 'alike', name), captures[0], '--part']).split('\n').at(-1));
       }
       return lines.join('\n');
     }});
