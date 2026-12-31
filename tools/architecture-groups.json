@@ -37,12 +37,12 @@
   },
   {
     "name": "Scene draws",
-    "native": "How a pass binds a program, a material, the triangles and the object numbers, and which indirect draws go in one call.",
-    "owner": ["engine/device/rhi/draws.hpp", "engine/device/passes/scene-draws.hpp"],
-    "tests": ["engine/device/tests/passes/scene-draws-tests.cpp", "engine/device/d3d12/draws-tests.cpp", "engine/device/vulkan/draws-tests.cpp", "engine/device/webgpu/draws-tests.cpp"],
+    "native": "How a pass over a place begins and ends, how it binds a program, a material, the triangles and the object numbers, and which indirect draws go in one call.",
+    "owner": ["engine/device/rhi/draws.hpp", "engine/device/passes/scene-draws.hpp", "engine/device/passes/scene-view.hpp", "engine/device/passes/scene-steps.hpp"],
+    "tests": ["engine/device/tests/passes/scene-draws-tests.cpp", "engine/device/tests/passes/scene-steps-tests.cpp", "engine/device/d3d12/draws-tests.cpp", "engine/device/vulkan/draws-tests.cpp", "engine/device/webgpu/draws-tests.cpp"],
     "review": "Another kind of draw, or a recorder that calls its API more often for the same list.",
     "files": [
-      "d3d12/draws.hpp", "vulkan/draws.hpp", "webgpu/draws.hpp"
+      "d3d12/draws.hpp", "vulkan/draws.hpp", "webgpu/draws.hpp", "d3d12/scene-view.hpp", "vulkan/scene-view.hpp"
     ]
   },
   {

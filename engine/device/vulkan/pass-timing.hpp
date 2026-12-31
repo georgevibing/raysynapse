@@ -47,10 +47,12 @@ class PassTimer {
             recording = next;
         return next;
     }
-    void pass(render::ProfileName name) {
-        context.markPass(name.c_str()); // Debug labels work even without timestamp support or a profiler.
+    void pass(render::ProfileName name) { passNamed(name.c_str()); }
+    // The same for the literal of a shared step.
+    void passNamed(const char* literal) {
+        context.markPass(literal); // Debug labels work even without timestamp support or a profiler.
         if (recording)
-            mark(name.c_str());
+            mark(literal);
     }
     // A non-null image is presented after the last timestamp. Window
     // acquisition and the swapchain blit are outside the measured passes.

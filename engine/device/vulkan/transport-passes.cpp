@@ -31,6 +31,7 @@
 #include "material.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
+#include "scene-view.hpp"
 #include "terrain.hpp"
 #include "field.hpp"
 #include "../passes/visibility.hpp"
@@ -51,6 +52,7 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
+#include "../passes/scene-steps.hpp"
 #include "../passes/smoke.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -1894,6 +1896,18 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             beginPass(cmd, p.resumeScene, camera.scene.frame, viewport, {}, true);
         bindScene();
     };
+    // The steps of passes/scene-steps.hpp draw through this.
+    SceneView sceneView({p.context, cmd, p.timing, drawSources, geometry, materials, lobes},
+                        {ranges, geometry.runs, test ? plan : nullptr},
+                        [&](const rhi::Opening& opening) -> ScenePlace {
+                            switch (opening.place) {
+                            case rhi::Place::sun: return {p.sunPass, p.sun->frame, p.sun->a.extent, p.sunLayout, lightSet};
+                            default: throw std::logic_error("The scene does not draw there yet");
+                            }
+                        },
+                        [&](rhi::Look look) { return look == rhi::Look::sun ? &p.light : nullptr; });
+    static_assert(passes::scene::SceneView<decltype(sceneView)>);
+    const passes::scene::Shaders shaders{source, false, {}}; // A MaterialPass holds the programs of all shaders.
     const bool posing = p.skins.posing(), deforms = posing || packet.bend.count;
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
@@ -2019,12 +2033,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             }
             break;
         case fo::sun:
-            p.timing.pass("Reflective shadow map");
-            beginPass(cmd, p.sunPass, p.sun->frame, p.sun->a.extent, {}, true);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sunLayout, 0, 1, &lightSet, 0,
-                                    nullptr);
-            draw(packet.shadows[0], p.sunLayout, p.light, nullptr);
-            vkCmdEndRenderPass(cmd);
+            passes::scene::sun(sceneView, shaders, packet.shadows[0]);
             break;
         case fo::air:
             if (p.openSky || p.falling.ready())

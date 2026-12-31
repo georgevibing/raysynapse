@@ -184,6 +184,9 @@
     "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2 GetResourceAllocationInfo",
     "ReflectionView::begin": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets"
   },
+  "engine/device/d3d12/scene-view.hpp": {
+    "SceneView::open": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets"
+  },
   "engine/device/d3d12/slot.hpp": {
     "Slot::begin": "GetDesc Reset*2",
     "Slot::stageVertices": "GetDesc",
@@ -503,6 +506,10 @@
     "beginScatter": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "scatterPass": "ref.vkCreateRenderPass"
   },
+  "engine/device/vulkan/scene-view.hpp": {
+    "SceneView::close": "vkCmdEndRenderPass",
+    "SceneView::open": "vkCmdBindDescriptorSets"
+  },
   "engine/device/vulkan/studio-timer.hpp": {
     "StudioTimer": "ref.vkDestroyQueryPool",
     "StudioTimer::StudioTimer": "ref.vkCreateQueryPool vkGetPhysicalDeviceQueueFamilyProperties*2",
@@ -523,7 +530,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*7 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*4 vkCmdEndRenderPass*6 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },

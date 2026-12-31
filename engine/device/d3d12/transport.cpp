@@ -17,7 +17,7 @@
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
-#include "../passes/scene-draws.hpp"
+#include "../passes/scene-steps.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
 #include "../passes/ambient-occlusion.hpp"
@@ -57,6 +57,7 @@
 #include "../passes/falling.hpp"
 #include "../passes/smoke.hpp"
 #include "ray-shadows.hpp"
+#include "scene-view.hpp"
 #include "lobes.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
@@ -3066,21 +3067,24 @@ struct Pipeline::Impl {
         const passes::GatheredDraws gathered{standing, unsigned(packet.picked.parts[clusters::PICTURE].bins.size()),
                                              picking ? picks.args.bytes() : 0, own, stand};
         const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
+        // What a material binds.
+        const auto fill = [&](const TransportStates::Sides& pipelines, unsigned material, bool collected, auto& bound, const d3d12::Descriptors& maps,
+                              D3D12_GPU_DESCRIPTOR_HANDLE beside, d3d12::DrawWords words, bool plain) {
+            const auto& base = pipelines[geometry.twoSided.at(material) ? 1 : 0];
+            const bool layer = collected && clusterView && states.hasClusterLayer(base.Get());
+            const auto& program = !collected ? base : layer ? states.clusterLayer(context, shaderDirectory, base.Get())
+                                                            : states.clustered.at(base.Get());
+            const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
+            bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), {words.cutDone, words.points | (layer ? 2u : 0u)}},
+                     {maps.gpu(geometry.materialOffset[material]), ground ? maps.gpu(terrainLayers.first(material)) : beside}};
+        };
         // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
         const auto drawWith = [&](const d3d12::Descriptors& maps, std::span<const unsigned> ids, const TransportStates::Sides& pipelines,
                                   FrameStats::Pass* counts, std::span<const render::Draw> ranges, d3d12::DrawWords words, bool plain) {
             const auto beside = plain ? D3D12_GPU_DESCRIPTOR_HANDLE{} : besideMaps(maps);
             Recorder to(list, drawSources, carried);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, counts, &gathered}, ids,
-                           [&](unsigned material, bool collected, auto& bound) {
-                const auto& base = pipelines[geometry.twoSided.at(material) ? 1 : 0];
-                const bool layer = collected && clusterView && states.hasClusterLayer(base.Get());
-                const auto& program = !collected ? base : layer ? states.clusterLayer(context, shaderDirectory, base.Get())
-                                                                : states.clustered.at(base.Get());
-                const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
-                bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), {words.cutDone, words.points | (layer ? 2u : 0u)}},
-                         {maps.gpu(geometry.materialOffset[material]), ground ? maps.gpu(terrainLayers.first(material)) : beside}};
-            });
+                           [&](unsigned material, bool collected, auto& bound) { fill(pipelines, material, collected, bound, maps, beside, words, plain); });
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr, d3d12::DrawWords words = {}) {
             drawWith(active, ids, pipelines, counts, {}, words, false);
@@ -3133,21 +3137,20 @@ struct Pipeline::Impl {
         const auto rtv = [&](UINT i) {
             return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
         };
-        const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear, bool keepDepth = false) {
-            for (UINT i = id; i <= id + 1; ++i)
+        const auto startCamera = [&](bool keepDepth = false) {
+            for (UINT i = HDR; i <= MOTION; ++i)
                 transition(list, *surface(*raster, i, offscreen).Get(), READ, DRAWING);
-            const auto first = rtv(id);
-            const auto z = offscreen && zslot == 0 ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv + zslot);
+            const auto first = rtv(HDR);
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             constexpr float black[4]{};
-            list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
-            list.ClearRenderTargetView(rtv(id + 1), black, 0, nullptr);
+            list.ClearRenderTargetView(first, black, 0, nullptr);
+            list.ClearRenderTargetView(rtv(MOTION), black, 0, nullptr);
             if (!keepDepth)
-                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, zslot == 0 ? mixed.clear : 1.f, 0, 0,
-                                           nullptr);
+                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, mixed.clear, 0, 0, nullptr);
         };
-        const auto finish = [&](UINT id) {
-            for (UINT i = id; i <= id + 1; ++i)
+        const auto finishCamera = [&] {
+            for (UINT i = HDR; i <= MOTION; ++i)
                 transition(list, *surface(*raster, i, offscreen).Get(), DRAWING, READ);
         };
         // `constants`: those of the view that the targets belong to.
@@ -3267,6 +3270,28 @@ struct Pipeline::Impl {
         constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
         const bool cloudy = opened && pictured && openSky.marched();
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
+        // The steps of passes/scene-steps.hpp draw through this.
+        d3d12::SceneView sceneView(
+            {list, drawSources, carried}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered}, bindScene,
+            [&](const rhi::Opening& opening) -> d3d12::ScenePlace {
+                switch (opening.place) {
+                case rhi::Place::sun:
+                    return {{raster->light[NORMALS].Get(), raster->light[FLUX].Get()}, rtvs.cpu(raster->rtv + NORMALS), rtvs.cpu(raster->rtv + FLUX),
+                            dsv.cpu(raster->dsv + 1), {resolution, resolution}};
+                default: throw std::logic_error("The scene does not draw there yet");
+                }
+            },
+            [&](rhi::Look look, const mr::Program& program, std::span<const unsigned>) -> const TransportStates::Sides* {
+                switch (look) {
+                case rhi::Look::sun: return program.shader < 0 ? &states.light : &states.hosts[size_t(program.shader)].light;
+                default: return nullptr;
+                }
+            },
+            [&](const TransportStates::Sides& programs, unsigned material, bool collected, auto& bound) {
+                fill(programs, material, collected, bound, active, besideMaps(active), {}, false);
+            });
+        static_assert(passes::scene::SceneView<decltype(sceneView)>);
+        const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -3392,17 +3417,9 @@ struct Pipeline::Impl {
                 rounds.leave();
                 break;
             }
-            case fo::sun: {
-                const TimedPass pass(list, "Reflective shadow map");
-                bindScene();
-                viewport(list, resolution, resolution);
-                start(NORMALS, 1, glm::vec4(0));
-                detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                    draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
-                });
-                finish(NORMALS);
+            case fo::sun:
+                passes::scene::sun(sceneView, shaders, packet.shadows[0]);
                 break;
-            }
             case fo::air:
                 if (states.fogVolume) {
                     EffectContext::Recorder recorder(list, *effectContext);
@@ -3542,9 +3559,9 @@ struct Pipeline::Impl {
                         }
                         const TimedPass pass(list, "Reflection surfaces");
                         viewport(list, packet.temporal.width, packet.temporal.height);
-                        start(HDR, 0, glm::vec4(0), cameraWork.hasDepth());
+                        startCamera(cameraWork.hasDepth());
                         emit(list);
-                        finish(HDR);
+                        finishCamera();
                     },
                     [&](auto&, mr::Target target) {
                         bindScene();
@@ -3589,7 +3606,7 @@ struct Pipeline::Impl {
                          detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
                 bindScene();
                 viewport(list, packet.temporal.width, packet.temporal.height);
-                start(HDR, 0, glm::vec4(0), cameraWork.hasDepth());
+                startCamera(cameraWork.hasDepth());
                 const auto drawDepth = [&] {
                     const TimedPass pass(list, "Depth");
                     depthFirst(opaqueDraws, whole);
@@ -3832,7 +3849,7 @@ struct Pipeline::Impl {
                 maskPlan->finish([&] { upPart->steps().composite(list, {slot.upload}); },
                                 [&] { upPart->steps().remember(list, {slot.upload}); },
                                 [&] { upPart->steps().coverage(list, {slot.upload}, smoke); });
-                finish(HDR);
+                finishCamera();
                 if (packet.mirror.moving)
                     transition(list, *reflectionView(outputSlot).motion.Get(), READ, DRAWING);
                 break;
@@ -4000,9 +4017,9 @@ struct Pipeline::Impl {
                 if (states.upscaleCameras) states.upscaleCameras->begin(false);
                 list.SetGraphicsRootConstantBufferView(FRAME, base + sizeof(frame));
             }
-            start(HDR, 0, glm::vec4(0));
+            startCamera();
             drawThin(true);
-            finish(HDR);
+            finishCamera();
             pass.end();
             EffectContext::Recorder recorder(list, *effectContext);
             states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
