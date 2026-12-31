@@ -1,3 +1,4 @@
+cmake_minimum_required(VERSION 3.28)
 file(GLOB programs RELATIVE "${stock}" "${stock}/*.${format}")
 if(NOT programs)
     message(FATAL_ERROR "No ${format} programs in ${stock}")
