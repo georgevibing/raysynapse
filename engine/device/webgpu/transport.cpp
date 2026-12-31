@@ -476,7 +476,8 @@ struct Pipeline::Impl final : MapScene {
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
     // Quality::outputPass: automatic exposure and the extended-range canvas.
     std::optional<webgpu::EffectContext> effectContext; // For what is written once for every graphics API.
-    std::array<unsigned, webgpu::OutputPass::SLOTS> effectTurns{}; // The set of constants that each view wrote last.
+    // The set of constants that each view writes next. The last submission may still read the other.
+    std::array<unsigned, webgpu::OutputPass::SLOTS> effectTurns{};
     webgpu::EffectContext& shared() {
         return effectContext ? *effectContext
                              : effectContext.emplace(gpu, [this](const char* file) {
@@ -2783,7 +2784,7 @@ struct Pipeline::Impl final : MapScene {
         chosen = packet.ranges;
         const unsigned outputSlot = target ? 1 + packet.target : 0;
         if (effectContext)
-            effectContext->begin(effectTurns[outputSlot] ^= 1u);
+            effectContext->begin(effectTurns[outputSlot]);
         const po::Mapping finishing(effects, outputSlot, hdrActive, falling && packet.weather.drops.count > 0,
                                     focus.ready());
         const po::Overlays overlays(outputSlot, packet.outline.active() && !outlinesComing(), packet.debug.active(),
@@ -3031,6 +3032,7 @@ struct Pipeline::Impl final : MapScene {
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
+            effectTurns[outputSlot] ^= 1u; // A record that is not submitted writes the same set again.
             gasWork.submitted();
             fogWork.submitted();
             weatherRecording.submitted();
