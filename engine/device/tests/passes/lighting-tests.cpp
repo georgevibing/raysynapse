@@ -80,8 +80,8 @@ void pages() {
     all.turns(&lists, pick, record);
     require(events == "C3C05S0M01P2S2L1M26", "Inactive first turn and active second turn");
     unsigned next = 0;
-    all.constants<detail::PageFrame>(5.f, 3.f, [&](size_t i, unsigned layer, const detail::PageFrame& frame) {
-        require(next++ == i && changes[i].slot == layer && changes[i].matrix == frame.matrix &&
+    all.constants<detail::PageFrame>(5.f, 3.f, [&](size_t i, const detail::PageFrame& frame) {
+        require(next++ == i && changes[i].matrix == frame.matrix &&
                     frame.motion == glm::vec4(5, 3, 0, 0), "Per-view page constants");
     });
     require(next == 4, "Missing changed constants");

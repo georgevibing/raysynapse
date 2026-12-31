@@ -347,7 +347,7 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
     if (p.batch.empty())
         return;
     const auto size = p.active.extent;
-    p.batch.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t i, unsigned, const detail::PageFrame& value) {
+    p.batch.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t i, const detail::PageFrame& value) {
         p.transforms[i] = value;
     });
     p.matrices[p.activeSlot].write(p.transforms.data(), p.transforms.size() * sizeof(detail::PageFrame));

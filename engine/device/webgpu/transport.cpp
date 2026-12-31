@@ -1300,7 +1300,7 @@ struct Pipeline::Impl final : MapScene {
         if (pages.empty())
             return;
         // Submit all page constants together. Only the changed slices are cleared.
-        pages.constants<detail::PageFrame>(packed, time, [&](size_t i, unsigned, const detail::PageFrame& frameData) {
+        pages.constants<detail::PageFrame>(packed, time, [&](size_t i, const detail::PageFrame& frameData) {
             transforms[i] = frameData;
         });
         queue.WriteBuffer(pageMatrices, 0, transforms.data(), packet.changes.size() * sizeof(detail::PageFrame));

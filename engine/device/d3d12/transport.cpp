@@ -3274,8 +3274,8 @@ struct Pipeline::Impl {
                 if (shadowDepth) {
                     extras.pages = {.at = render::lights::MAX_BYTES, .bytes = std::as_bytes(std::span(packet.shadowWords))};
                     const Mapping data(*pageStage.Get());
-                    pageWork.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t, unsigned layer, const detail::PageFrame& constant) {
-                        std::memcpy(data.data() + layer * sizeof(constant), &constant, sizeof(constant));
+                    pageWork.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t change, const detail::PageFrame& constant) {
+                        std::memcpy(data.data() + change * sizeof(constant), &constant, sizeof(constant));
                     });
                 }
                 d3d12::EffectContext::Recorder recorder(list, *effectContext);
@@ -3350,7 +3350,7 @@ struct Pipeline::Impl {
                     list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
                     if (clear)
                         list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-                    bindings.bind(matrices + update.slot * sizeof(detail::PageFrame), geometry);
+                    bindings.bind(matrices + change * sizeof(detail::PageFrame), geometry);
                     detail::splitShaders(casting, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
                         // Stock psPage only discards below the resolved alpha cutoff. Check every
