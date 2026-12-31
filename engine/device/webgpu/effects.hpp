@@ -16,8 +16,8 @@ namespace engine::webgpu {
 
 [[nodiscard]] inline wgpu::Sampler sampler(const wgpu::Device& device, gpu::rhi::Edge edge, gpu::rhi::Filter filter, bool repeats = false,
                                            bool across = false) {
-    const auto blend = filter == gpu::rhi::Filter::linear ? wgpu::FilterMode::Linear : wgpu::FilterMode::Nearest;
-    const auto levels = filter == gpu::rhi::Filter::linear ? wgpu::MipmapFilterMode::Linear : wgpu::MipmapFilterMode::Nearest;
+    const bool nearest = filter == gpu::rhi::Filter::nearest;
+    const auto blend = nearest ? wgpu::FilterMode::Nearest : wgpu::FilterMode::Linear;
     const auto address = repeats                             ? wgpu::AddressMode::Repeat
                          : edge == gpu::rhi::Edge::mirror ? wgpu::AddressMode::MirrorRepeat
                                                            : wgpu::AddressMode::ClampToEdge;
@@ -27,7 +27,8 @@ namespace engine::webgpu {
                                        .addressModeW = other,
                                        .magFilter = blend,
                                        .minFilter = blend,
-                                       .mipmapFilter = levels};
+                                       .mipmapFilter = nearest ? wgpu::MipmapFilterMode::Nearest : wgpu::MipmapFilterMode::Linear,
+                                       .maxAnisotropy = std::uint16_t(filter == gpu::rhi::Filter::anisotropic ? 8 : 1)};
     return device.CreateSampler(&desc);
 }
 
@@ -63,7 +64,7 @@ class EffectContext {
         std::shared_ptr<Program> program;
         Prepared drawn; // Instead of that one.
         bool later = false;
-        wgpu::Sampler sampler, compare, repeating;
+        std::vector<wgpu::Sampler> samplers; // Of the slots that are one, in their order.
         std::vector<gpu::rhi::Slot> slots;
         unsigned constantBytes = 0;
     };
@@ -666,6 +667,7 @@ class EffectContext {
         };
         std::vector<wgpu::BindGroupEntry> entries;
         auto source = sources.begin();
+        auto next = kernel.samplers.begin();
         for (const auto& slot : kernel.slots) {
             if (slot.block)
                 entries.push_back(stretch(slot.number, *source++));
@@ -675,7 +677,7 @@ class EffectContext {
                 slice.size = kernel.constantBytes;
                 entries.push_back(slice);
             } else if (slot.access == gpu::rhi::BindingAccess::sampler)
-                entries.push_back(bind(slot.number, slot.compare ? kernel.compare : slot.repeats ? kernel.repeating : kernel.sampler));
+                entries.push_back(bind(slot.number, *next++));
             else if (slot.access == sample || slot.access == store)
                 entries.push_back(bind(slot.number, (source++)->view));
             else
@@ -758,11 +760,11 @@ class EffectContext {
                 entry.sampler = {.type = SamplerBindingType::Comparison};
                 const SamplerDescriptor depth{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
                                               .compare = CompareFunction::GreaterEqual};
-                made.compare = device.CreateSampler(&depth);
+                made.samplers.push_back(device.CreateSampler(&depth));
             } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
-                entry.sampler = {.type = desc.filter == gpu::rhi::Filter::linear ? SamplerBindingType::Filtering
-                                                                                 : SamplerBindingType::NonFiltering};
-                (slot.repeats ? made.repeating : made.sampler) = webgpu::sampler(device, desc.edge, desc.filter, slot.repeats, slot.across);
+                const auto filter = slot.filter.value_or(desc.filter);
+                entry.sampler = {.type = filter == gpu::rhi::Filter::nearest ? SamplerBindingType::NonFiltering : SamplerBindingType::Filtering};
+                made.samplers.push_back(webgpu::sampler(device, desc.edge, filter, slot.repeats, slot.across));
             } else
                 entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
             entries.push_back(entry);

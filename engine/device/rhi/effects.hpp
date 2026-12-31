@@ -91,7 +91,7 @@ struct Rows {
 }
 enum class Plane : std::uint8_t { depth, stencil };
 enum class Edge : std::uint8_t { clamp, mirror };
-enum class Filter : std::uint8_t { linear, nearest };
+enum class Filter : std::uint8_t { linear, nearest, anisotropic }; // The last one takes up to eight samples along a slope.
 enum class Texel : std::uint8_t { filtered, exact, depth, integer }; // A sampler must not blend exact values. It compares a depth.
 enum class Shape : std::uint8_t { flat, layers, volume, cube }; // The last one is read by direction, over all of its levels.
 
@@ -109,6 +109,7 @@ struct Slot {
     bool block = false;            // Of constants that the table binds like a buffer: a block, or those of the scene.
     bool repeats = false;          // Of a sampler: goes on from the opposite side, whatever edge the program names.
     bool across = false;           // With it: only to the left and right, as a map of all directions does.
+    std::optional<Filter> filter{}; // Of a sampler: in place of that of the program.
     bool operator==(const Slot&) const = default;
 
     // Other constants and the sampler come with the table and the program.
@@ -138,7 +139,7 @@ struct KernelDesc {
     const char *file, *entry, *label;
     std::span<const Slot> slots;
     unsigned constantBytes = 0; // Of the uniform slot that is no block. A multiple of four.
-    Edge edge = Edge::clamp;    // Of the sampler, as is the filter.
+    Edge edge = Edge::clamp;    // Of its samplers, as is the filter.
     Filter filter = Filter::linear;
     bool later = false; // A browser compiles it in the background, and nothing runs it before it is ready.
     bool apart = false; // With `later`: Direct3D 12 does so too, on one thread for all of them. For what a frame can do without.

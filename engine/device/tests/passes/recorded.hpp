@@ -817,8 +817,9 @@ struct Recorded {
         bool depth = false, compare = false;
         for (const auto& slot : desc.slots) {
             depth |= slot.texel == rhi::Texel::depth, compare |= slot.compare;
-            world->require(!(slot.compare || slot.repeats) || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares or repeats");
+            world->require(!(slot.compare || slot.repeats || slot.filter) || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares, repeats or filters");
             world->require(!(slot.compare && slot.repeats), "A sampler that compares ends at the edge");
+            world->require(!(slot.compare && slot.filter), "A sampler that compares blends as it does everywhere");
             world->require(!slot.across || slot.repeats, "Only a sampler that repeats does so across");
             world->require(slot.shape != rhi::Shape::cube || slot.access == rhi::BindingAccess::sample, "A program stores into one level of a cube");
         }

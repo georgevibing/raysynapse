@@ -977,7 +977,7 @@ void copies() {
     refused("rows of other texels", [&] { recorder.copy(constants, flat, {.size = {8, 8}, .texel = 8}); }, "another kind");
     refused("rows into layers", [&] { recorder.copy(constants, large, {.size = {8, 8}, .texel = 4}); }, "flat image or a volume");
 }
-// Packed bits are no colours, a browser stores into fewer formats, and one program has a sampler that ends beside one that repeats.
+// Packed bits are no colours, a browser stores into fewer formats, and the samplers of one program differ in their edge and filter.
 void formats() {
     using engine::gpu::rhi::Format;
     using engine::gpu::rhi::Shape;
@@ -1010,6 +1010,15 @@ void formats() {
     refused("a store into what copies fill", [&] { gpu.fill(tables, 0, make, std::array{gpu.source(noise)}); }, "stores texels of another kind");
     constexpr std::array odd{Slot{.number = 0, .access = sample, .repeats = true}};
     refused("an image that repeats", [&] { (void)gpu.kernel({"odd", "cs", "Odd", odd}); }, "Only a sampler");
+    using engine::gpu::rhi::Filter;
+    constexpr std::array filters{Slot{.number = 0, .access = sampler}, Slot{.number = 1, .access = sampler, .place = 1, .filter = Filter::nearest},
+                                 Slot{.number = 2, .access = sampler, .place = 2, .repeats = true, .filter = Filter::linear},
+                                 Slot{.number = 3, .access = sampler, .place = 3, .repeats = true, .filter = Filter::anisotropic}};
+    check(gpu.kernel({"filters", "cs", "Filters", filters}).slots[3] != filters[2], "each sampler of a program has a filter of its own");
+    constexpr std::array sharp{Slot{.number = 0, .access = sample, .filter = Filter::nearest}};
+    refused("an image with a filter", [&] { (void)gpu.kernel({"sharp", "cs", "Sharp", sharp}); }, "Only a sampler");
+    constexpr std::array compared{Slot{.number = 0, .access = sample, .texel = Texel::depth}, Slot{.number = 1, .access = sampler, .compare = true, .filter = Filter::nearest}};
+    refused("a comparison with a filter", [&] { (void)gpu.kernel({"near", "cs", "Near", compared}); }, "blends as it does");
 }
 // A map that a frame in flight still reads gives way to a larger one, and so does the block of its constants.
 void retiring() {

@@ -26,7 +26,7 @@ class EffectContext {
         SetLayout bindings;
         Layout layout;
         Program program;
-        Sampler sampler, compare, repeating;
+        std::vector<Sampler> samplers; // Of the slots that are one, in their order.
         std::vector<rhi::Slot> slots;
         VkDeviceSize constantBytes = 0;
         bool clears = false;
@@ -849,6 +849,7 @@ class EffectContext {
         if (!set)
             set = allocate(d, tables.pool, kernel.bindings);
         auto source = sources.begin();
+        auto next = kernel.samplers.begin();
         for (const auto& slot : kernel.slots) {
             if (slot.block) {
                 bindBuffer(d, set, slot.number, {source->buffer, source->offset, source->bytes}, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
@@ -857,7 +858,7 @@ class EffectContext {
                 bindBuffer(d, set, slot.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, tables.constants, index * tables.stride,
                            kernel.constantBytes);
             else if (slot.access == rhi::BindingAccess::sampler)
-                bindSampler(d, set, slot.number, slot.compare ? kernel.compare : slot.repeats ? kernel.repeating : kernel.sampler);
+                bindSampler(d, set, slot.number, *next++);
             else if (slot.access == sample) {
                 bindTexture(d, set, slot.number, source->view, source->layout);
                 ++source;
@@ -946,10 +947,8 @@ class EffectContext {
         std::vector<Slot> slots;
         for (const auto& slot : desc.slots) {
             slots.push_back({slot.number, type(slot.access), stage});
-            if (slot.compare)
-                made.compare = comparison();
-            else if (slot.access == rhi::BindingAccess::sampler)
-                (slot.repeats ? made.repeating : made.sampler) = sampler(desc, slot.repeats, slot.across);
+            if (slot.access == rhi::BindingAccess::sampler)
+                made.samplers.push_back(slot.compare ? comparison() : sampler(desc, slot));
         }
         made.bindings = descriptorLayout(context.device, slots);
         made.layout = scene ? pipelineLayout(context.device, {scene, made.bindings}) : pipelineLayout(context.device, {made.bindings});
@@ -1003,17 +1002,19 @@ class EffectContext {
         known.pass = Pass::make(context.device, "Create Vulkan marking pass", vkCreateRenderPass, &info);
         return known;
     }
-    [[nodiscard]] Sampler sampler(const auto& desc, bool repeats, bool across) const {
-        const auto address = repeats ? VK_SAMPLER_ADDRESS_MODE_REPEAT : desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        if (desc.filter == rhi::Filter::linear && !across)
-            return vk::sampler(context.device, address);
+    [[nodiscard]] Sampler sampler(const auto& desc, const rhi::Slot& slot) const {
+        const auto wanted = slot.filter.value_or(desc.filter);
+        const auto address = slot.repeats ? VK_SAMPLER_ADDRESS_MODE_REPEAT : desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        const bool slopes = wanted == rhi::Filter::anisotropic && context.features.samplerAnisotropy;
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         info.addressModeU = address;
-        info.addressModeV = info.addressModeW = across ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : address;
-        if (desc.filter == rhi::Filter::linear) {
+        info.addressModeV = info.addressModeW = slot.across ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : address;
+        info.maxLod = VK_LOD_CLAMP_NONE; // Every level, as on the others.
+        if (wanted != rhi::Filter::nearest) {
             info.magFilter = info.minFilter = VK_FILTER_LINEAR;
             info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            info.maxLod = VK_LOD_CLAMP_NONE;
+            info.maxAnisotropy = slopes ? (std::min)(8.f, context.properties.limits.maxSamplerAnisotropy) : 1.f;
+            info.anisotropyEnable = info.maxAnisotropy > 1;
         }
         return Sampler::make(context.device, "Create Vulkan effect sampler", vkCreateSampler, &info);
     }

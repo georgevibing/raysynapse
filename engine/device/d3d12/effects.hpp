@@ -1099,7 +1099,7 @@ class EffectContext {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter, .scene = scene};
         for (const auto& slot : desc.slots) // Without what the programs alone depend on.
-            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats, .across = slot.across});
+            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats, .across = slot.across, .filter = slot.filter});
         for (const auto& known : shapes)
             if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter && known.scene == scene)
                 return known.root;
@@ -1110,7 +1110,12 @@ class EffectContext {
         D3D12_ROOT_PARAMETER constants{};
         constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         const auto address = desc.edge == rhi::Edge::mirror ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-        const auto filter = desc.filter == rhi::Filter::nearest ? D3D12_FILTER_MIN_MAG_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        const auto filter = [&](const rhi::Slot& slot) {
+            const auto wanted = slot.filter.value_or(desc.filter);
+            return wanted == rhi::Filter::nearest       ? D3D12_FILTER_MIN_MAG_MIP_POINT
+                   : wanted == rhi::Filter::anisotropic ? D3D12_FILTER_ANISOTROPIC
+                                                        : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        };
         for (const auto& slot : next.slots) {
             const auto [access, place] = std::pair(slot.access, slot.place);
             if (viewed(access))
@@ -1125,7 +1130,7 @@ class EffectContext {
                 samplers.push_back(d3d12::sampler(place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
                 samplers.back().ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             } else if (access == rhi::BindingAccess::sampler) {
-                samplers.push_back(d3d12::sampler(place, filter, slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : address));
+                samplers.push_back(d3d12::sampler(place, filter(slot), slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : address));
                 if (slot.across)
                     samplers.back().AddressV = samplers.back().AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
             } else
