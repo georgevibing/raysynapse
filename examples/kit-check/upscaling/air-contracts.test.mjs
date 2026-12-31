@@ -102,11 +102,21 @@ function nativeSkyTargets(text) {
   assert.doesNotMatch(text, /RenderTarget\[1\]\.RenderTargetWriteMask = 0/);
 }
 test('both sky backends write the existing motion attachment; only additive stars suppress it', () => {
-  const ws = clean(read('engine/device/webgpu/sky.hpp'));
+  // Only a backdrop that lies over the scene, as the fog does, leaves the motion alone.
+  const backdrop = (api, over) => {
+    const text = between(clean(read(`engine/device/${api}/effects.hpp`)), 'Backdrop backdrop(const SceneLayout', '\n    }\n');
+    assert.match(text, over);
+    return text.replace(over, '');
+  };
+  const ws = backdrop('webgpu', /if \(wanted\.over\) \{[^}]*writeMask = ColorWriteMask::None;\s*\}/);
   const wo = between(clean(read('engine/device/webgpu/open-sky.hpp')), 'std::array<ColorTargetState, 2> colors', 'const BlendState adds');
-  const ns = between(clean(read('engine/device/d3d12/sky.hpp')), 'auto desc = graphics', 'pipeline = build');
+  const ns = backdrop('d3d12', /if \(wanted\.over\) \{[^}]*RenderTargetWriteMask = 0;\s*\}/);
   const no = between(clean(read('engine/device/d3d12/open-sky.hpp')), 'static D3D12_GRAPHICS_PIPELINE_STATE_DESC screen', 'struct Covers');
   webSkyTargets(ws); webSkyTargets(wo); nativeSkyTargets(ns); nativeSkyTargets(no);
+  const panorama = clean(read('engine/device/passes/sky-picture.hpp')), made = panorama.match(/gpu\.backdrop\(scene, \{[^}]*\}/g);
+  assert.equal(made?.length, 2);
+  for (const call of made) assert.doesNotMatch(call, /true/, 'the sky picture draws its own motion');
+  assert.match(clean(read('engine/device/passes/fog-volume.hpp')), /gpu\.backdrop\(scene, \{[^}]*"Fog background", true\}/);
   assert.throws(() => webSkyTargets(wo.replace('ColorTargetState, 2', 'ColorTargetState, 1')));
   assert.throws(() => nativeSkyTargets(ns.replace('NumRenderTargets = 2', 'NumRenderTargets = 1')));
 });
@@ -141,14 +151,16 @@ test('atmosphere FSR sky reuses the scene atlas and sampler on both backends and
   assert.match(upCmake, /upscale-camera-atmosphere-sky-ps[^]*-DUPSCALE_ATMOSPHERE=1/);
   assert.match(cmakeBody(cmake, 'engine_stage_atmosphere'), /ENGINE_HAS_ATMOSPHERE TRUE/);
   assert.match(cmakeBody(cmake, '_engine_upscale_programs'), /if\(hasAtmosphere\)[^]*engine-upscaling-atmosphere-shaders/);
-  assert.match(web, /atmosphereSky\.createAtmosphere\(gpu, shader\(dir, "upscale-camera-atmosphere-sky-vs"\),\s*shader\(dir, "upscale-camera-atmosphere-sky-ps"\), sceneLayout\)/);
-  const drawn = /const bool pictured = passes::sky::pictured\(\{\.opened = opened, \.panorama = sky\.ready\(\), \.atmosphere = atmosphereSky\.ready\(\), \.fsr = fsr\}/;
+  assert.match(clean(read('engine/device/passes/sky-picture.hpp')),
+    /gpu\.backdrop\(scene, \{"upscale-camera-atmosphere-sky-vs", "upscale-camera-atmosphere-sky-ps", "vsSky", "psSky", "Atmosphere"\}, nullptr\)/);
+  assert.match(web, /sky\.createAtmosphere\(shared\(\), \{sceneLayout\}\)/);
+  const drawn = /const bool pictured = passes::sky::pictured\(\{\.opened = opened, \.panorama = sky\.isPanorama\(\), \.atmosphere = sky\.isAtmosphere\(\), \.fsr = fsr\}/;
   assert.match(clean(read('engine/device/passes/sky.hpp')), /from\.fsr && from\.atmosphere/);
   assert.match(web, drawn);
-  assert.match(web, /atmosphereSky\.draw\(cmds, reverse\)/);
-  assert.match(native, /p\.atmosphereSky\.createAtmosphere\(p\.context, p\.shaderDirectory, \*p\.primary\.states\.mesh\.Get\(\)\)/);
+  assert.match(web, /sky\.draw\(behind, reverse\)/);
+  assert.match(native, /p\.sky\.createAtmosphere\(p\.shared\(\), \{p\.primary\.states\.mesh\.Get\(\)\}\)/);
   assert.match(native, drawn);
-  assert.match(native, /atmosphereSky\.drawAtmosphere\(list, DRAW, reverse\)/);
+  assert.match(native, /sky\.draw\(behind, reverse\)/);
   assert.match(between(native, 'const auto rebind = [&]', 'if (const auto* const above'), /if \(atmosphere\)\s*list\.SetGraphicsRootDescriptorTable\(ATMOSPHERE, active\.gpu\(firstMaterial - 1\)\);/);
   assert.doesNotMatch(read('examples/kit-check/upscaling/effects-air.hpp'), /"atmosphere"[^\n]*\.fallback/);
 });

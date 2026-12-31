@@ -37,11 +37,11 @@ function depthConsumers(text) {
     const readable = text.indexOf('transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);');
     const restored = text.indexOf('transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);');
     assert.ok(encoded >= 0 && encoded < readable && readable < restored, 'sharp result must enter and leave pixel-read state');
-    for (const consumer of ['falling.drops(', 'focus.record(', 'outlines.finish(', 'debugShapes.draw(']) {
+    for (const consumer of ['falling.drops(', 'focus.record(', 'outlines.record(', 'debugShapes.draw(']) {
         const at = text.indexOf(consumer);
         assert.ok(readable < at && at < restored, `${consumer} must be inside the sharp depth state bracket`);
     }
-    assert.ok(text.indexOf('mapping.record(') < text.indexOf('outlines.finish('), 'outlines must follow output mapping');
+    assert.ok(text.indexOf('mapping.record(') < text.indexOf('outlines.record('), 'outlines must follow output mapping');
     assert.ok(text.indexOf('debugShapes.draw(') < text.indexOf('overlay->pass.draw('), 'HUD must follow debug drawing');
 }
 
