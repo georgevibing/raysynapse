@@ -1741,7 +1741,7 @@ struct Pipeline::Impl {
         if (!surface(set, HISTORY0, offscreen))
             for (const auto& view : upscales)
                 if (view.inputColor.Get() == surface(set, HDR, offscreen).Get() && view.part) {
-                    sharp = view.part->result();
+                    sharp = view.part->steps().result();
                     break;
                 }
         for (UINT i = 0; i < 2; ++i) {
@@ -2780,7 +2780,7 @@ struct Pipeline::Impl {
             return mx::feedback(mx::resolve(fsr, spatial),
                                 [&] { return surface(*raster, HISTORY0 + historyWrite, offscreen).Get(); },
                                 [&] { return surface(*raster, HDR, offscreen).Get(); },
-                                [&] { return upPart->result(); });
+                                [&] { return upPart->steps().result(); });
         };
         if (defocused)
             focus.prepare(*effectContext, outputSlot, {viewWidth, viewHeight});
@@ -2903,7 +2903,7 @@ struct Pipeline::Impl {
         const auto cameraInputs = [&] {
             return mx::Inputs{reinterpret_cast<std::uintptr_t>(&depth), sceneImage(HDR), sceneImage(MOTION),
                               {sceneImage(HISTORY0 + 1 - historyWrite), sceneImage(HISTORY0 + historyWrite)},
-                              fsr ? reinterpret_cast<std::uintptr_t>(upPart->result()) : 0};
+                              fsr ? reinterpret_cast<std::uintptr_t>(upPart->steps().result()) : 0};
         };
         const auto depthDesc = contact ? depth.GetDesc() : D3D12_RESOURCE_DESC{};
         const auto contactCapacity = contact ? lightBuffer.bytes() : 0;
@@ -3013,7 +3013,7 @@ struct Pipeline::Impl {
         if (effectContext)
             effectContext->open();
         PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
-        if (fsr) upPart->beginMasks(list);
+        if (fsr) upPart->steps().begin(list);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
         if (pictures)
@@ -3047,6 +3047,7 @@ struct Pipeline::Impl {
         EffectContext::Source reflectedCamera{};
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
+        const EffectContext::Source resolveFrame{.resource = slot.upload, .offset = resolveBase - base};
         const auto instances = upscaleForeground ? base + 3 * sizeof(frame) : resolveBase + sizeof(frame);
         if (picking) {
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
@@ -3364,7 +3365,7 @@ struct Pipeline::Impl {
             case fo::sky:
                 openSky.encode(list);
                 shade = openSky.shadow();
-                if (fsr && !upPart->prepareClouds(openSky.cloudInputs()))
+                if (fsr && !upPart->steps().take(openSky.cloudInputs()))
                     return false;
                 break;
             case fo::lights: {
@@ -3665,7 +3666,7 @@ struct Pipeline::Impl {
                     const auto lent = [](const Resource& image) { return EffectContext::Lent{{image}, READ, READ | compute}; };
                     ReflectionPass::Loans loans{
                         lent(surface(*raster, HDR, offscreen)), lent(surface(*raster, MOTION, offscreen)),
-                        fsr ? EffectContext::Lent{{upPart->result()}, compute, compute} : lent(surface(*raster, HISTORY0 + 1 - historyWrite, offscreen))};
+                        fsr ? EffectContext::Lent{{upPart->steps().result()}, compute, compute} : lent(surface(*raster, HISTORY0 + 1 - historyWrite, offscreen))};
                     if (mirrorActive)
                         loans.mirror = {{{kept.radiance}, compute, compute}, {{kept.motion}, DRAWING, compute}, reflectedCamera, {}};
                     EffectContext::Recorder recorder(list, *effectContext);
@@ -3797,9 +3798,9 @@ struct Pipeline::Impl {
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
                                                        packet.upscale.active == UpscaleActive::dlss));
                 maskPlan->begin(reflectionHistoryValid, opened && pictured,
-                               [&] { upPart->reflectionMask(list, base); resumeCamera(); },
-                               [&] { if (upPart->clouds(list, flightIndex, packet.view.reset)) resumeCamera(); },
-                               [&] { upPart->snapshot(list, base); resumeCamera(); });
+                               [&] { upPart->steps().reflections(list, {slot.upload}); resumeCamera(); },
+                               [&] { if (upPart->steps().clouds(list, {slot.upload}, packet.view.reset)) resumeCamera(); },
+                               [&] { upPart->steps().snapshot(list, {slot.upload}); resumeCamera(); });
                 break;
             case fo::clouds:
                 openSky.over(context, list,
@@ -3846,7 +3847,7 @@ struct Pipeline::Impl {
                         return;
                     const TimedPass pass(list, "Transparent");
                     if (fsr) {
-                        const std::array targets{rtv(HDR), rtv(MOTION), upPart->maskView()};
+                        const std::array targets{rtv(HDR), rtv(MOTION), upPart->steps().maskView()};
                         list.OMSetRenderTargets(UINT(targets.size()), targets.data(), FALSE, &cameraDepth);
                     }
                     materialPass.blended(some, std::span(std::as_const(packet.instances)), states.emitters && !inspect,
@@ -3872,9 +3873,9 @@ struct Pipeline::Impl {
                     constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
                     transmissive.reset();
                     if (sharpMotion && version == tx::Version::opaque)
-                        transition(list, *upPart->result(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
+                        transition(list, *upPart->steps().result(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
                     auto* const travel = reflecting && lobeProgram >= 0
-                                             ? (fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
+                                             ? (fsr ? upPart->steps().result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
                                              : nullptr;
                     const rhi::Extent size{viewWidth, viewHeight};
                     const tx::Pyramid chain(colour->picture.size, size, colour->picture.levels, travel ? size : rhi::Extent{});
@@ -3884,7 +3885,7 @@ struct Pipeline::Impl {
                                                   .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
                     if (travel) {
                         lent.travel = {{travel}, READ, DRAWN};
-                        lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
+                        lent.beside.view = fsr ? upPart->steps().resultView() : rtv(HISTORY0 + historyWrite);
                     }
                     EffectContext::Recorder recorder(list, *effectContext);
                     colour->copy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
@@ -3926,7 +3927,7 @@ struct Pipeline::Impl {
                         if (copies.first && copies.blendedDistance != measured)
                             measure(copies.blendedDistance);
                         if (sharpMotion)
-                            transition(list, *upPart->result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                            transition(list, *upPart->steps().result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                         transmissive.reset();
                     });
                 if (measured) {
@@ -3937,12 +3938,9 @@ struct Pipeline::Impl {
                 break;
             }
             case fo::masks:
-                maskPlan->finish([&] { upPart->composite(list, base); },
-                                [&] { upPart->reflectionSnapshot(list, base); },
-                                [&] {
-                                    passes::bridge::reactive(smoke, pixels, passes::bridge::Coverage::draw,
-                                                             [&](auto rect) { upPart->reactive(list, base, rect); });
-                                });
+                maskPlan->finish([&] { upPart->steps().composite(list, {slot.upload}); },
+                                [&] { upPart->steps().remember(list, {slot.upload}); },
+                                [&] { upPart->steps().coverage(list, {slot.upload}, smoke); });
                 finish(HDR);
                 if (packet.mirror.moving)
                     transition(list, *reflectionView(outputSlot).motion.Get(), READ, DRAWING);
@@ -3992,7 +3990,7 @@ struct Pipeline::Impl {
             d3d12::UpscalePart::VendorProgress progress{};
             bool accepted = false;
             try {
-                accepted = upPart->evaluateVendor(list, *slot.allocator.Get(), input, resolveBase, flightIndex, &progress, transfer);
+                accepted = upPart->evaluateVendor(list, *slot.allocator.Get(), input, resolveFrame, flightIndex, &progress, transfer);
             } catch (...) {
                 // Either list may have executed before its fence signal failed.
                 // A confirmed scene alone does not release the provider flight.
@@ -4046,12 +4044,10 @@ struct Pipeline::Impl {
         transition(list, target, idle, DRAWING);
         const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
         EffectContext::Source exposure; // That the resolve reads.
-        D3D12_GPU_VIRTUAL_ADDRESS gain = 0;
         if (delivery.linear) {
             EffectContext::Recorder recorder(list, *effectContext);
             mapping.open(recorder, outputSlot);
             exposure = mapping.state(*effectContext, outputSlot);
-            gain = exposure.resource->GetGPUVirtualAddress() + exposure.offset;
             transition(list, *linearImage, READABLE, DRAWING);
         }
         const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{delivery.linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
@@ -4070,12 +4066,12 @@ struct Pipeline::Impl {
                                                               packet.view.eyeTime.w, frame.reserved[1].x);
                 const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
                     packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-                unsent.upscaleTicket = upPart->encode(list, c, resolveBase, resolved[0], linear, flightIndex, gain);
+                unsent.upscaleTicket = upPart->encode(list, c, resolveFrame, resolved[0], linear, flightIndex, exposure);
                 // The bridge keeps its result in compute-read state between frames. Existing
                 // depth consumers below enter and leave pixel-read state.
                 transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
             } else if (delivery.resolve == mx::Resolve::spatial) {
-                upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveBase, resolved[0], linear, gain);
+                upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveFrame, resolved[0], linear, exposure);
             } else if (states.post) {
                 transition(list, feedback, READ, DRAWING);
                 auto in = lends(resolveBase - base, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
@@ -4437,7 +4433,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         Offer open() override {
             if (!view.part && d3d12::makeUpscale) {
                 if (!p.upscaleShared)
-                    p.upscaleShared = d3d12::makeUpscale(p.context, p.shaderDirectory, pipeline.photometric);
+                    p.upscaleShared = d3d12::makeUpscale(p.context, p.shared(), p.shaderDirectory, pipeline.photometric);
                 view.part = p.upscaleShared->makeView();
             }
             Offer offer{.tier = UpscaleFormatTier::narrow, .linked = d3d12::makeUpscale != nullptr,
@@ -4517,7 +4513,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
 
         // Once per attachment generation, after every reader of the old descriptors has finished.
         void prepareEffects() {
-            if (p.profile.screenReflections && view.reflectionHistory != view.part->result()) {
+            if (p.profile.screenReflections && view.reflectionHistory != view.part->steps().result()) {
                 // The trace holds the picture that it read. Retain it until every reader has finished.
                 if (!p.context.finished(p.viewFence(slot))) {
                     status.state = Status::State::preparing;
@@ -4529,7 +4525,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                         p.postViews(*p.raster, p.heap);
                         if (p.sets && p.sets->budget.active()) p.postViews(*p.raster, p.sets->budget.active()->heap);
                     }
-                    view.reflectionHistory = view.part->result();
+                    view.reflectionHistory = view.part->steps().result();
                 }
             }
             if (status.state == Status::State::ready && p.atmosphere) {

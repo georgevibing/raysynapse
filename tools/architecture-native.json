@@ -135,7 +135,6 @@
     "measureMaps": "GetCopyableFootprints GetDescriptorHandleIncrementSize GetResourceAllocationInfo*2"
   },
   "engine/device/d3d12/open-sky.hpp": {
-    "OpenSkyPass::cloudInputs": "GetGPUVirtualAddress",
     "OpenSkyPass::over": "CreateDepthStencilView OMSetRenderTargets",
     "OpenSkyPass::views": "CreateShaderResourceView"
   },
@@ -251,7 +250,7 @@
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -270,22 +269,11 @@
     "UpscaleCameras::Impl::launch": "CreateGraphicsPipelineState"
   },
   "engine/device/d3d12/upscale-part.cpp": {
-    "Bridge::beginMasks": "ClearRenderTargetView",
-    "Bridge::encode": "Dispatch SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
-    "Bridge::finish": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
-    "Bridge::maskDraw": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState",
-    "Bridge::prepare": "CreateRenderTargetView*3 CreateUnorderedAccessView*2 GetResourceAllocationInfo",
-    "Bridge::prepareSpatial": "GetDesc",
-    "Bridge::snapshot": "Dispatch SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
-    "Bridge::srv": "CreateShaderResourceView"
+    "Bridge::prepare": "GetResourceAllocationInfo",
+    "Bridge::prepareSpatial": "GetDesc"
   },
   "engine/device/d3d12/upscale/amd.cpp": {
     "defined": "CreateCommittedResource CreateHeap GetDesc*2 GetDevice*2 GetDeviceRemovedReason GetResourceAllocationInfo QueryInterface*2 Release*6 Reset*2"
-  },
-  "engine/device/d3d12/upscale/cloud-mask.hpp": {
-    "CloudMask::Storage::allocate": "GetResourceAllocationInfo",
-    "CloudMask::Storage::bindStatic": "CreateShaderResourceView*2 CreateUnorderedAccessView",
-    "CloudMask::record": "CreateShaderResourceView Dispatch DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets RSSetScissorRects RSSetViewports SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps*2 SetGraphicsRootConstantBufferView*2 SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState*2"
   },
   "engine/device/d3d12/upscale/dlss.cpp": {
     "defined": "Attach Detach"
@@ -301,6 +289,10 @@
     "multi": "Close*2 EndQuery*2 GetDesc",
     "test": "EndQuery*2"
   },
+  "engine/device/d3d12/upscale/steps.hpp": {
+    "UpscaleImages::create": "CreateRenderTargetView",
+    "UpscaleSteps::begin": "ClearRenderTargetView"
+  },
   "engine/device/d3d12/upscale/upscale.cpp": {
     "Session::Api::allocate": "CreateCommittedResource GetResourceAllocationInfo Release SetPrivateData",
     "Session::Api::checkDevice": "GetDeviceRemovedReason",
@@ -313,12 +305,9 @@
     "validImages": "GetDesc*2"
   },
   "engine/device/d3d12/upscale/vendor-part.cpp": {
-    "Part::beginMasks": "ClearRenderTargetView",
-    "Part::encode": "DrawInstanced*2 IASetPrimitiveTopology*2 OMSetRenderTargets*2 RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRoot32BitConstants*2 SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable*2 SetGraphicsRootShaderResourceView SetGraphicsRootSignature*2 SetPipelineState*2",
-    "Part::evaluateVendor": "Close*3 Dispatch*2 GetDeviceRemovedReason Reset*3 SetComputeRoot32BitConstants*2 SetComputeRootConstantBufferView SetComputeRootDescriptorTable*4 SetComputeRootSignature*2 SetDescriptorHeaps*2 SetPipelineState*2",
-    "Part::maskDraw": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState",
-    "Part::prepareVendor": "Close CreateRenderTargetView*3 CreateShaderResourceView CreateUnorderedAccessView*7 Dispatch GetDeviceRemovedReason GetResourceAllocationInfo Reset SetComputeRootDescriptorTable SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
-    "Part::snapshot": "Dispatch SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
+    "Part::encode": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState",
+    "Part::evaluateVendor": "Close*3 Dispatch GetDeviceRemovedReason Reset*3 SetComputeRoot32BitConstants SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
+    "Part::prepareVendor": "Close CreateShaderResourceView CreateUnorderedAccessView Dispatch GetDeviceRemovedReason GetResourceAllocationInfo Reset SetComputeRootDescriptorTable SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::~Part": "GetDeviceRemovedReason"
   },
   "engine/device/d3d12/upscaling.cpp": {
@@ -620,16 +609,7 @@
   "engine/device/vulkan/transport.cpp": {
     "Pipeline::Impl::Impl": "vkGetPhysicalDeviceProperties2"
   },
-  "engine/device/vulkan/upscale-air.cpp": {
-    "UpscaleAir::record": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass vkCmdPipelineBarrier*2"
-  },
   "engine/device/vulkan/upscale-part.cpp": {
-    "MaskHistory::copy": "vkCmdPipelineBarrier*2",
-    "MaskHistory::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "UpscalePart::composite": "vkCmdEndRenderPass",
-    "UpscalePart::finish": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "UpscalePart::masks": "vkCmdEndRenderPass",
-    "UpscalePart::save": "vkCmdEndRenderPass",
     "coveragePass": "ref.vkCreateRenderPass"
   },
   "engine/device/vulkan/upscaling.cpp": {
@@ -841,23 +821,12 @@
     "UpscaleAsync::~UpscaleAsync": "wgpuPipelineLayoutRelease wgpuShaderModuleRelease*2"
   },
   "engine/device/webgpu/upscale-part.cpp": {
-    "BridgePrograms::initialize": "CreateBindGroupLayout CreatePipelineLayout CreateSampler*2",
     "Charge::~Charge": "GetQueue OnSubmittedWorkDone",
     "Scope::Scope": "PushErrorScope",
     "Scope::~Scope": "PopErrorScope",
     "UpscaleBridge::allocate": "CreateBuffer CreateTexture",
-    "UpscaleBridge::beginMasks": "End",
-    "UpscaleBridge::clouds": "DispatchWorkgroups Draw End*2 GetQueue SetBindGroup*2 SetPipeline*2 SetViewport WriteBuffer",
-    "UpscaleBridge::composite": "Draw End SetBindGroup SetPipeline SetViewport",
-    "UpscaleBridge::constants": "GetQueue WriteBuffer",
-    "UpscaleBridge::encode": "DispatchWorkgroups End SetBindGroup SetPipeline",
-    "UpscaleBridge::finish": "Draw End SetBindGroup*2 SetPipeline",
-    "UpscaleBridge::makeImages": "CreateView*5 GetHeight GetWidth",
-    "UpscaleBridge::makeSpatial": "CreateView*2 GetFormat*3 GetHeight*4 GetSampleCount*3 GetSize*2 GetWidth*4",
-    "UpscaleBridge::reactive": "Draw End SetBindGroup SetPipeline SetScissorRect SetViewport",
-    "UpscaleBridge::reflectionMask": "Draw End SetBindGroup SetPipeline SetViewport",
-    "UpscaleBridge::reflectionSnapshot": "Draw End SetBindGroup SetPipeline SetViewport",
-    "UpscaleBridge::snapshot": "DispatchWorkgroups End SetBindGroup SetPipeline",
+    "UpscaleBridge::makeImages": "CreateView GetHeight GetWidth",
+    "UpscaleBridge::makeSpatial": "CreateView*3 GetFormat*3 GetHeight*4 GetSampleCount*3 GetWidth*4",
     "UpscaleBridge::spatial": "GetHeight GetWidth"
   },
   "engine/device/webgpu/upscaling.cpp": {

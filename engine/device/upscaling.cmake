@@ -4,7 +4,7 @@ if(EMSCRIPTEN)
     # Separate archive objects keep the implementation out of an unprepared game.
     target_sources(engine-device PRIVATE webgpu/upscaling.cpp webgpu/upscale-part.cpp webgpu/upscale-load.cpp)
 elseif(ENGINE_VULKAN)
-    target_sources(engine-device PRIVATE vulkan/upscaling.cpp vulkan/upscale-part.cpp vulkan/upscale-air.cpp)
+    target_sources(engine-device PRIVATE vulkan/upscaling.cpp vulkan/upscale-part.cpp)
 else()
     # Native programs use the same staged Slang sources, compiled to DXIL.
     # Optional graph/camera objects are created only for a present upscale option.

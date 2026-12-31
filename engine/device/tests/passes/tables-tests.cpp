@@ -26,6 +26,7 @@
 #include "../../passes/scene-copy.hpp"
 #include "../../passes/skinning.hpp"
 #include "../../passes/smoke.hpp"
+#include "../../passes/upscale.hpp"
 #include "recorded.hpp"
 #include <cstdio>
 
@@ -225,6 +226,14 @@ int main() {
         count("Smoke", [](auto& gpu) {
             passes::volume::SmokePass<Recorded> pass;
             pass.create(gpu, cameras, maxVolumes, "sky-", true);
+        });
+        count("Upscaling", [](auto& gpu) {
+            passes::upscale::Programs<Recorded> programs;
+            for (const auto& step : passes::upscale::steps)
+                programs.add(gpu, std::span(&step.program, 1));
+            std::vector<std::unique_ptr<passes::upscale::View<Recorded>>> views(cameras);
+            for (auto& view : views)
+                view = std::make_unique<passes::upscale::View<Recorded>>(gpu, programs), view->create(true);
         });
         const auto others = total;
         sky(false);

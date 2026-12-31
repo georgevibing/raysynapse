@@ -146,11 +146,9 @@ void OpenSkyPass::over(VkCommandBuffer cmd, VkDescriptorSet set) {
 }
 
 OpenSkyPass::CloudInputs OpenSkyPass::cloudInputs() const {
-    auto in = moving<CloudInputs>(effects, [](const EffectContext::Source& source) { return source.view; });
-    if (in.active) {
-        const auto sky = Shared::frame(effects);
-        in.sky = {sky.buffer, sky.offset, sky.bytes};
-    }
+    auto in = moving<CloudInputs>(effects, std::identity());
+    if (in.active)
+        in.sky = Shared::frame(effects);
     return in;
 }
 } // namespace engine::gpu::vk

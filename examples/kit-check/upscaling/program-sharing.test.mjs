@@ -62,15 +62,19 @@ function graphOwnership(source) {
     assert.doesNotMatch(body(view, 'void release()'), /shared\s*=|shared\.reset/);
     assert.match(programs, /if \(fsr\) return std::make_unique<sr::Fsr31>\(allocator, fsr\)/);
     assert.match(programs, /if \(fsrAttempted\) return/);
-    assert.match(view, /Allocation uniform;/);
-    assert.doesNotMatch(programs, /Allocation uniform|allocate\(/);
+    assert.match(programs, /up::Programs<EffectContext> around;/);
+    assert.match(view, /std::optional<up::View<EffectContext>> around;/, 'each view has tables and clouds of its own');
+    assert.doesNotMatch(programs, /Allocation|allocate\(|up::View/);
   });
 }
 
 test('d3d12: views get their own images and one shared set of programs', () => {
-  const source = clean(read('d3d12', 'upscale-part.cpp'));
+  const source = clean(read('d3d12', 'upscale-part.cpp')), steps = clean(read('d3d12', 'upscale/steps.hpp'));
   const programs = body(source, 'class Shared final'), view = body(source, 'class Bridge final');
-  assert.match(programs, compile);
+  assert.match(programs, /const UpscalePrograms around;/);
+  assert.match(body(steps, 'struct UpscalePrograms'), /all\.add\(gpu, some\);/);
+  assert.doesNotMatch(body(steps, 'class UpscaleSteps'), /programs?\.(?:all\.)?add\(|gpu\.(?:kernel|screen)\(/);
+  assert.match(view, /around\(shared->effects, shared->around, shared->photometric\)/);
   assert.doesNotMatch(view, /\b(?:build|signature)\s*\(/);
   assert.doesNotMatch(programs, /Descriptors|tryCreate|tryBuffer/);
   assert.match(view, /std::shared_ptr<const Shared> shared;/);

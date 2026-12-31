@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Native D3D12 + WebGPU cloud mask transition, lifecycle and ordering contracts.
+// Direct3D 12, Vulkan and WebGPU: cloud mask transition, lifecycle and ordering contracts.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,11 +9,14 @@ const device = resolve(import.meta.dirname, '..');
 const read = file => readFileSync(resolve(device, file), 'utf8');
 const clean = text => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const nativeBridge = read('d3d12/upscale-part.cpp');
-const cloudMask = read('d3d12/upscale/cloud-mask.hpp');
+const steps = read('d3d12/upscale/steps.hpp');
 const vendorBridge = read('d3d12/upscale/vendor-part.cpp');
 const webBridge = read('webgpu/upscale-part.cpp');
+const vulkanBridge = read('vulkan/upscale-part.cpp');
+const shared = read('passes/upscale.hpp');
 const nativeTransport = clean(read('d3d12/transport.cpp'));
 const webTransport = clean(read('webgpu/transport.cpp'));
+const vulkanTransport = clean(read('vulkan/transport-passes.cpp'));
 const bridgePlan = clean(read('passes/upscale-bridge.hpp'));
 
 function body(source, signature) {
@@ -27,81 +30,46 @@ function body(source, signature) {
   }
   assert.fail(`Unclosed ${signature}`);
 }
-const state = name => ({ compute: 'NON_PIXEL_SHADER_RESOURCE', pixel: 'PIXEL_SHADER_RESOURCE', writable: 'UNORDERED_ACCESS', drawing: 'RENDER_TARGET' }[name] ?? name.replace('D3D12_RESOURCE_STATE_', ''));
-
-function transitions(source, initial) {
-  const current = { ...initial };
-  for (const [, resource, before, after] of source.matchAll(/transition\(list, \*(\w+(?:->\w+)?)(?:\.Get\(\))?, (\w+), (\w+)\)/g)) {
-    assert.equal(current[resource], state(before), `${resource} enters a transition in the wrong state`);
-    current[resource] = state(after);
-  }
-  return current;
-}
-
 const noAlloc = /\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared)\s*\(|\.create\s*\(/;
 
-test('native shared cloud pass keeps snapshot/motion states balanced and allocates nothing while recording', () => {
-  const record = body(cloudMask, 'bool record(');
-  const initial = { snapshot: 'NON_PIXEL_SHADER_RESOURCE', motion: 'RENDER_TARGET' };
-  assert.deepEqual(transitions(record, initial), initial);
-  assert.throws(() => transitions(record.replace('transition(list, *snapshot, writable, pixel);', ''), initial), /wrong state/);
-  assert.notDeepEqual(transitions(record.replace('transition(list, *motion, pixel, drawing);', ''), initial), initial);
-  for (const fn of ['bool prepare(', 'bool record('])
-    assert.doesNotMatch(body(cloudMask, fn), noAlloc);
-  assert.match(cloudMask, /static constexpr UINT STRIDE = 512, SLOTS = 9;/);
-  assert.match(body(cloudMask, 'AllocResult allocate('), /uploadBytes = UINT64\(FRAME_COUNT\) \* STRIDE;[\s\S]*?upload = context\.tryBuffer\(uploadBytes/);
-  const create = body(cloudMask, 'void create(');
-  assert.match(create, /cloudMask = shader\("upscale-cloud-mask\.dxil"\)[\s\S]*?auto cloudDraw = maskTemplate;[\s\S]*?maskProgram = build\(gpu, cloudDraw\)/);
-  assert.match(create, /cloudPicture = shader\("upscale-cloud-picture\.dxil"\)[\s\S]*?pictureProgram = build\(gpu, desc/);
-
-  // Built-in FSR owns the shared type with identical heap base, MAX blend and zero record-time allocations.
-  assert.match(nativeBridge, /CLOUD_BASE = 16, CLOUD_SLOTS = CloudMask::SLOTS;/);
-  assert.match(body(nativeBridge, 'class Shared final'), /merge\.BlendOp = merge\.BlendOpAlpha = D3D12_BLEND_OP_MAX;[\s\S]*?clouds\.create\(gpu, directory, draw\);[\s\S]*?BlendEnable = FALSE/);
-  assert.match(body(nativeBridge, 'void prepare('), /next->clouds\.allocate\(\*context,[\s\S]*?next->clouds\.bindStatic\(\*context->gpu\.Get\(\), next->heap, CLOUD_BASE/);
-  for (const fn of ['bool prepareClouds(', 'bool clouds('])
-    assert.doesNotMatch(body(nativeBridge, fn), noAlloc);
-  assert.match(body(nativeBridge, 'bool clouds('), /cloudMask\.record\(/);
-
-  // Vendor bridge shares the same cloud-mask type for AMD only, keeping cloud slots disjoint from reflections (15..20).
-  const cloudBase = Number(vendorBridge.match(/constexpr UINT CLOUD_BASE = (\d+);/)?.[1]);
-  assert.ok(cloudBase >= 21, `vendor CLOUD_BASE (${cloudBase}) must lie above reflection descriptors 15..20`);
-  assert.match(body(vendorBridge, 'class Programs'), /merge\.BlendOp = merge\.BlendOpAlpha = D3D12_BLEND_OP_MAX;[\s\S]*?clouds\.create\(gpu, directory, draw\);[\s\S]*?BlendEnable = FALSE/);
+test('one cloud pass serves every upscaler and allocates nothing while recording', () => {
+  for (const name of ['bool take(', 'bool drift(', 'void run('])
+    assert.doesNotMatch(body(shared, name), noAlloc);
+  for (const name of ['bool take(', 'bool clouds('])
+    assert.doesNotMatch(body(steps, name), noAlloc);
+  // A program marks with the larger value, so clouds never take away what something else has marked.
+  assert.match(shared, /Step\{Program::clouds, "upscale-cloud-mask", [^}]*rhi::Blend::most\}/);
+  // The constants of the comparison belong to a view that compares, and there they are made between frames.
+  assert.match(body(shared, 'void create('), /if \(compares && !placed\) \{\s*constants = gpu\.block\(/);
+  assert.match(body(shared, 'void release()'), /if \(std::exchange\(placed, false\)\)\s*gpu\.retire\(std::move\(constants\)\);/);
+  for (const [name, source] of [['d3d12', nativeBridge], ['vendors', vendorBridge], ['webgpu', webBridge], ['vulkan', vulkanBridge], ['steps', steps]])
+    assert.doesNotMatch(source, /cloudConstants\(|upscale-cloud-(?:mask|picture)/, `${name} compares clouds by itself`);
+  // NVIDIA takes one mask as a hint. It keeps no picture, and clouds do not stop it.
   const prepVendor = body(vendorBridge, 'void prepareVendor(');
   assert.match(prepVendor, /const bool wantSnapshot = amd && compositeSnapshot;/);
-  assert.match(prepVendor, /if \(wantSnapshot\) \{[\s\S]*?next->clouds\.allocate\(context,/);
-  assert.match(prepVendor, /if \(wantSnapshot\) \{[\s\S]*?srv\(inputs\.reflection\.Get\(\), 20\);[\s\S]*?next->clouds\.bindStatic\(\*context\.gpu\.Get\(\), next->heap, CLOUD_BASE/);
-  assert.match(prepVendor, /wantSnapshot \? CLOUD_BASE \+ FRAME_COUNT \* CloudMask::SLOTS : 11/);
-  const vPrep = body(vendorBridge, 'bool prepareClouds(');
-  const vClouds = body(vendorBridge, 'bool clouds(');
-  assert.doesNotMatch(vPrep, noAlloc);
-  assert.doesNotMatch(vClouds, noAlloc);
-  assert.match(vPrep, /if \(selection\.provider == UpscaleActive::dlss\) return true;[\s\S]*?return cloudMask\.prepare\(/);
-  assert.match(vClouds, /if \(selection\.provider == UpscaleActive::dlss\) return false;[\s\S]*?return cloudMask\.record\(/);
+  assert.match(prepVendor, /next->create\(\*context\.gpu\.Get\(\), wantSnapshot,/);
+  assert.match(prepVendor, /around->use\(inputs, next\.get\(\), nvidia\);/);
+  assert.match(body(steps, 'bool take('), /return hinted \|\| view\.take\(of, compares\(\)\);/);
+  assert.match(body(steps, 'bool clouds('), /if \(!hinted\)/);
 });
 
-test('both backends and vendor bridge treat inactive clouds as ready and commit previous state only on submit', () => {
-  assert.match(body(cloudMask, 'bool prepare('), /if \(!in\.active\) return true;/, 'd3d12 shared: inactive clouds must not stall clear open-sky or low-clouds-only');
-  assert.match(body(cloudMask, 'void submitted('), /if \(recorded\) \{ before = pending; valid = true; recorded = false; \}/);
-  assert.match(body(cloudMask, 'void discarded('), /recorded = false;/);
-  assert.doesNotMatch(body(cloudMask, 'void discarded('), /before =/);
-  assert.match(body(cloudMask, 'void reset('), /valid = recorded = false;/);
-  for (const [label, source] of [['d3d12-fsr', nativeBridge], ['d3d12-vendor', vendorBridge]]) {
-    assert.match(body(source, 'void submitted('), /cloudMask\.submitted\(\);/, label);
-    assert.match(body(source, 'void discarded('), /cloudMask\.discarded\(\);/, label);
-    assert.match(body(source, 'void reset('), /cloudMask\.reset\(\);/, label);
-  }
-  assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?cloudMask\.discarded\(\);/);
+test('all bridges treat inactive clouds as ready and commit previous state only on submit', () => {
+  assert.match(body(shared, 'bool take('), /if \(!of\.active\)\s*return true;/, 'inactive clouds must not stall a clear sky or low clouds alone');
+  assert.match(body(shared, 'void submitted()'), /if \(std::exchange\(recorded, false\)\)\s*last = pending, valid = true;/);
+  assert.match(body(shared, 'void discarded()'), /^\s*recorded = false;\s*$/);
+  assert.match(body(shared, 'void cut()'), /valid = recorded = false;/);
+  const forwards = (label, source) => {
+    for (const [name, call] of [['submitted', 'submitted'], ['discarded', 'discarded'], ['reset', 'cut']])
+      assert.match(body(source, `void ${name}(`), new RegExp(`around(?:\\.|->)${call}\\(\\);`), `${label} ${name}`);
+  };
+  const bridges = [['d3d12-fsr', nativeBridge], ['d3d12-vendor', vendorBridge], ['webgpu', webBridge]];
+  for (const one of bridges)
+    forwards(...one);
+  assert.throws(() => forwards('webgpu', webBridge.replaceAll('around->submitted();', '')));
+  assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /\.submitted\(\);/);
+  assert.match(body(vulkanBridge, 'void UpscalePart::reset('), /\.cut\(\);/);
+  assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?around->discarded\(\);/);
   assert.match(nativeTransport, /if \(vendor\) \{\s*upPart->submitted\(\{\}, slot\.serial\);/);
-
-  const prepare = body(webBridge, 'bool prepareClouds(');
-  assert.match(prepare, /if \(!in\.active\) return true;/, 'webgpu: inactive clouds must not stall clear open-sky or low-clouds-only');
-  const submit = body(webBridge, 'void submitted(');
-  const discard = body(webBridge, 'void discarded(');
-  const reset = body(webBridge, 'void reset(');
-  assert.match(submit, /if \(cloudRecorded\) \{ cloudBefore = cloudPending; cloudValid = true; cloudRecorded = false; \}/, 'webgpu');
-  assert.match(discard, /cloudRecorded = false;/, 'webgpu');
-  assert.doesNotMatch(discard, /cloudBefore =/, 'webgpu');
-  assert.match(reset, /cloudValid = cloudRecorded = false;/, 'webgpu');
 });
 
 test('clouds borrow the snapshot only after the preceding reflections were compared', () => {
@@ -109,10 +77,12 @@ test('clouds borrow the snapshot only after the preceding reflections were compa
     const at = [mask, clouds, snap, save].map(call => text.indexOf(call));
     assert.ok(at[0] > 0 && at.every((value, i) => i === 0 || value > at[i - 1]), `order of ${at}`);
   };
-  const d = ['upPart->reflectionMask(list, base)', 'upPart->clouds(list, flightIndex', 'upPart->snapshot(list, base)', 'upPart->reflectionSnapshot(list, base)'];
-  const w = ['upPart->reflectionMask(encoder,', 'upPart->clouds(encoder,', 'upPart->snapshot(encoder,', 'upPart->reflectionSnapshot(encoder,'];
-  ordered(nativeTransport, ...d); ordered(webTransport, ...w);
+  const d = ['reflections(list,', 'clouds(list,', 'snapshot(list,', 'remember(list,'].map(call => 'upPart->steps().' + call);
+  const w = ['upPart->reflections(encoder,', 'upPart->clouds(encoder,', 'upPart->snapshot(encoder,', 'upPart->remember(encoder)'];
+  const v = ['upscale->reflections(cmd,', 'upscale->clouds(cmd,', 'upscale->snapshot(cmd)', 'upscale->remember(cmd)'];
+  ordered(nativeTransport, ...d); ordered(webTransport, ...w); ordered(vulkanTransport, ...v);
   assert.throws(() => ordered(webTransport.replace(w[0], '').replace(w[1], w[1] + w[0]), ...w));
+  assert.throws(() => ordered(vulkanTransport.replace(v[1], '').replace(v[2], v[2] + v[1]), ...v));
   // Both transports give their facts to one shared plan, which keeps the receiver depth for a
   // reflection also when nothing else needs the snapshot.
   assert.match(nativeTransport, /passes::bridge::masks\(fsr, needColour, cloudy, smoke\.any\(\), reflecting,/);
@@ -122,22 +92,22 @@ test('clouds borrow the snapshot only after the preceding reflections were compa
 });
 
 test('both transports run cloud masks after opaque+sky and before snapshot/over/composite', () => {
-  const dPrep = nativeTransport.indexOf('upPart->prepareClouds(openSky.cloudInputs())');
-  const dClouds = nativeTransport.indexOf('upPart->clouds(list, flightIndex, packet.view.reset)');
-  const dSnap = nativeTransport.indexOf('upPart->snapshot(list, base)');
+  const dPrep = nativeTransport.indexOf('upPart->steps().take(openSky.cloudInputs())');
+  const dClouds = nativeTransport.indexOf('upPart->steps().clouds(list, {slot.upload}, packet.view.reset)');
+  const dSnap = nativeTransport.indexOf('upPart->steps().snapshot(list, {slot.upload})');
   const dOver = nativeTransport.indexOf('openSky.over(context, list,');
-  const dComp = nativeTransport.indexOf('upPart->composite(list, base)');
+  const dComp = nativeTransport.indexOf('upPart->steps().composite(list, {slot.upload})');
   assert.ok(dPrep > 0 && dPrep < dClouds && dClouds < dSnap && dSnap < dOver && dOver < dComp, 'd3d12 cloud pass order');
   for (const text of [nativeTransport, webTransport])
     assert.match(text, /maskPlan->begin\(reflectionHistoryValid, opened && pictured,/);
-  assert.match(nativeTransport, /if \(upPart->clouds\(list, flightIndex, packet\.view\.reset\)\) resumeCamera\(\);/);
+  assert.match(nativeTransport, /if \(upPart->steps\(\)\.clouds\(list, \{slot\.upload\}, packet\.view\.reset\)\) resumeCamera\(\);/);
   assert.match(nativeTransport, /const auto resumeCamera = \[&\] \{\s*given = Given::nothing;\s*bindScene\(\);/);
 
-  const wPrep = webTransport.indexOf('upPart->prepareClouds(openSky->cloudInputs())');
+  const wPrep = webTransport.indexOf('upPart->take(openSky->cloudInputs())');
   const wClouds = webTransport.indexOf('upPart->clouds(encoder, packet.view.reset)');
-  const wSnap = webTransport.indexOf('upPart->snapshot(encoder, images.write)');
+  const wSnap = webTransport.indexOf('upPart->snapshot(encoder, resolveFrame)');
   const wOver = webTransport.indexOf('openSky->over(encoder,');
-  const wComp = webTransport.indexOf('upPart->composite(encoder, images.write)');
+  const wComp = webTransport.indexOf('upPart->composite(encoder, resolveFrame)');
   assert.ok(wPrep > 0 && wPrep < wClouds && wClouds < wSnap && wSnap < wOver && wOver < wComp, 'webgpu cloud pass order');
   assert.doesNotMatch(nativeTransport, /if \(fsr && packet\.view\.reset\) upPart->reset\(\);/, 'cut resets are passed to clouds() directly');
   assert.doesNotMatch(webTransport, /if \(fsr && packet\.view\.reset\) upPart->reset\(\);/, 'cut resets are passed to clouds() directly');

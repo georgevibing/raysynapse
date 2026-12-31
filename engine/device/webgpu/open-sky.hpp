@@ -54,10 +54,9 @@ class OpenSkyPass final : public OpenSkyPart {
     [[nodiscard]] std::string fault() const override { return tables.fault(); }
     [[nodiscard]] unsigned age() const override { return recovery.rebuild ? 0 : tables.age(); }
     [[nodiscard]] CloudInputs cloudInputs() const override {
-        auto in = tables.moving<CloudInputs>(*effects, [](const EffectContext::Source& source) { return source.view; });
-        const auto sky = tables.frame(*effects);
+        auto in = tables.moving<CloudInputs>(*effects, std::identity());
         if (in.active)
-            in.sky = {.binding = 0, .buffer = sky.buffer, .offset = sky.offset, .size = sky.bytes};
+            in.sky = tables.frame(*effects);
         return in;
     }
     // No allocation on the exception path. The next view rebuilds the

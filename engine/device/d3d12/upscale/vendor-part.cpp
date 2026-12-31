@@ -1,6 +1,4 @@
 #include "vendor-part.hpp"
-#include "../../passes/upscale-bridge.hpp"
-#include "cloud-mask.hpp"
 #include "transport-owner.hpp"
 #include "vendor-state.hpp"
 #include "../pipeline.hpp"
@@ -23,79 +21,34 @@ namespace {
 constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto writable = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-// Vendor heap layout (AMD snapshot): 0..10 core/masks/exposure, 11..14 composite,
-// 15..20 reflections, 21..47 per-flight clouds (FRAME_COUNT * CloudMask::SLOTS).
-constexpr UINT CLOUD_BASE = 21;
 struct Constants {
     std::array<unsigned, 2> render, output;
     std::array<float, 2> depth{}, jitter{};
     unsigned invertedDepth = 0;
     std::array<unsigned, 3> padding{};
 };
-using BridgeConstants = passes::bridge::Constants;
 static_assert(sizeof(Constants) == 48);
 
 class Programs {
   public:
     Context& context;
-    bool photometric;
-    ComPtr<ID3D12RootSignature> composeRoot, finishRoot, depthRoot, masksRoot, exposureRoot;
-    Pipeline compose, snapshot, display, linear, composite, reactive, reflectionMask, reflectionSnapshot, masks, depth, exposure;
-    CloudMaskPrograms clouds;
+    const std::shared_ptr<const UpscaleShared> around; // With the programs of the steps that every upscaler shares.
+    ComPtr<ID3D12RootSignature> depthRoot, masksRoot, exposureRoot;
+    Pipeline masks, depth, exposure;
     Reason failure = Reason::none;
     std::string detail;
-    Programs(Context& gpu, const std::filesystem::path& directory, bool exposed) : context(gpu), photometric(exposed) {
+    Programs(Context& gpu, const std::filesystem::path& directory, std::shared_ptr<const UpscaleShared> shared)
+        : context(gpu), around(std::move(shared)), failure(around->programs().failure), detail(around->programs().detail) {
+        if (failure != Reason::none) return;
         try {
-            D3D12_ROOT_PARAMETER bridgeConstants{};
-            bridgeConstants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            bridgeConstants.Constants = {1, 0, UINT(sizeof(BridgeConstants) / 4)};
-            const D3D12_DESCRIPTOR_RANGE sources{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
-            const D3D12_DESCRIPTOR_RANGE destination{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0};
-            composeRoot = signature(*gpu.gpu.Get(),
-                std::array{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), bridgeConstants, table(sources), table(destination)}, {});
             const auto shader = [&](const char* name) {
                 auto file = directory / name;
                 if (!std::filesystem::is_regular_file(file))
                     throw std::runtime_error(std::string("Upscale program missing: ") + name);
                 return Shader(file);
             };
+            const auto vs = shader("upscale-bridge-vs.dxil");
             D3D12_COMPUTE_PIPELINE_STATE_DESC description{};
-            description.pRootSignature = composeRoot.Get();
-            const auto cs = shader("upscale-compose.dxil");
-            description.CS = cs.code();
-            compose = build(gpu, description, "Create vendor compose");
-            const auto snap = shader("upscale-snapshot.dxil");
-            description.CS = snap.code();
-            snapshot = build(gpu, description, "Create vendor composite snapshot");
-
-            const D3D12_DESCRIPTOR_RANGE finishSources{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
-            finishRoot = signature(*gpu.gpu.Get(),
-                std::array{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), bridgeConstants,
-                           table(finishSources), descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4)}, {});
-            const auto vs = shader("upscale-bridge-vs.dxil"), ps = shader("upscale-finish-ps.dxil"), lp = shader("upscale-finish-linear-ps.dxil");
-            auto draw = graphics(finishRoot.Get(), vs, ps.code(), true, true);
-            draw.NumRenderTargets = 1; draw.RTVFormats[0] = OUTPUT_FORMAT;
-            display = build(gpu, draw);
-            draw.PS = lp.code(); draw.RTVFormats[0] = HDR_FORMAT;
-            linear = build(gpu, draw);
-
-            draw.RTVFormats[0] = DXGI_FORMAT_R8G8_UNORM;
-            auto& merge = draw.BlendState.RenderTarget[0];
-            merge.BlendEnable = TRUE;
-            merge.SrcBlend = merge.DestBlend = merge.SrcBlendAlpha = merge.DestBlendAlpha = D3D12_BLEND_ONE;
-            merge.BlendOp = merge.BlendOpAlpha = D3D12_BLEND_OP_MAX;
-            const auto comp = shader("upscale-composite.dxil"), react = shader("upscale-reactive.dxil");
-            const auto reflMask = shader("upscale-reflection-mask.dxil"), reflSnap = shader("upscale-reflection-snapshot.dxil");
-            draw.PS = comp.code(); composite = build(gpu, draw);
-            draw.PS = react.code(); reactive = build(gpu, draw);
-            clouds.create(gpu, directory, draw);
-            draw.PS = reflMask.code(); reflectionMask = build(gpu, draw);
-            draw.PS = reflSnap.code(); draw.RTVFormats[0] = HDR_FORMAT;
-            draw.BlendState.RenderTarget[0].BlendEnable = FALSE;
-            draw.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED |
-                D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
-            reflectionSnapshot = build(gpu, draw);
-
             D3D12_ROOT_PARAMETER vendorConstants{};
             vendorConstants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
             vendorConstants.Constants = {0, 0, UINT(sizeof(Constants) / 4)};
@@ -139,20 +92,18 @@ class Part final : public UpscalePart {
     std::string diagnostic;
     bool releasing = false, spatialReady = false, snapshotActive = false;
     UpscaleActive attempted = UpscaleActive::off;
-    struct Images {
-        Resource color, result, masks, reactive, composition, biasHint, exposure, snapshot;
+    struct Images : UpscaleImages {
+        Resource reactive, composition, biasHint, exposure;
         // A preallocated holder can retain every bridge dependency if a wait
         // fails while the device is still live. The error path allocates nothing.
         Inputs retainedInputs;
         std::shared_ptr<const Programs> retainedPrograms;
-        Descriptors heap, rtvs;
-        CloudMask::Storage clouds;
-        std::uint64_t bytes = 0;
+        Descriptors heap; // Depth, both masks as they are drawn, the split ones, and the exposure.
         struct Flight { ComPtr<ID3D12CommandAllocator> allocator; ComPtr<List> list; UINT64 serial = 0; };
         std::array<Flight, 3> flights;
     };
     std::unique_ptr<Images> images;
-    CloudMask cloudMask;
+    std::unique_ptr<UpscaleSteps> around;
     std::uint64_t featureBytes = 0;
     UINT64 releaseSerial = 0;
     static View identity() {
@@ -178,8 +129,8 @@ class Part final : public UpscalePart {
                 if (refusedRelease)
                     if (auto* owner = context.vendors()) owner->refused(attempted == UpscaleActive::dlss, failure, diagnostic);
             }
+            around->release();
             adapter = nullptr; images.reset(); featureBytes = 0; selection = {};
-            cloudMask.clear();
             releasing = false; releaseSerial = 0; snapshotActive = false;
         }
     }
@@ -188,32 +139,9 @@ class Part final : public UpscalePart {
         failure = why == Reason::none ? Reason::evaluationFailed : why;
         diagnostic = detail;
     }
-    BridgeConstants bridgeValues() const {
-        return passes::bridge::prepare({selection.render.width, selection.render.height},
-                                       {settings.output.width, settings.output.height}, true, programs->photometric);
-    }
-    void maskDraw(List& list, ID3D12PipelineState* program, UINT first, GpuAddress frame,
-                  std::array<unsigned, 4> rectangle, bool saveReflection = false) {
-        ID3D12DescriptorHeap* heaps[]{images->heap.get()};
-        list.SetDescriptorHeaps(1, heaps);
-        list.SetGraphicsRootSignature(programs->finishRoot.Get());
-        list.SetPipelineState(program);
-        list.SetGraphicsRootConstantBufferView(0, frame);
-        const auto c = bridgeValues();
-        list.SetGraphicsRoot32BitConstants(1, UINT(sizeof(c) / 4), &c, 0);
-        list.SetGraphicsRootDescriptorTable(2, images->heap.gpu(first));
-        const D3D12_VIEWPORT viewport{0, 0, float(selection.render.width), float(selection.render.height), 0, 1};
-        const D3D12_RECT scissor{LONG(rectangle[0]), LONG(rectangle[1]),
-                                 LONG(rectangle[0] + rectangle[2]), LONG(rectangle[1] + rectangle[3])};
-        list.RSSetViewports(1, &viewport); list.RSSetScissorRects(1, &scissor);
-        const auto target = images->rtvs.cpu(saveReflection ? 2 : 1);
-        list.OMSetRenderTargets(1, &target, FALSE, nullptr);
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list.DrawInstanced(3, 1, 0, 0);
-    }
   public:
-    Part(std::unique_ptr<UpscalePart> fallback, std::shared_ptr<const Programs> p)
-        : portable(std::move(fallback)), programs(std::move(p)), context(programs->context), view(identity()) {}
+    Part(std::unique_ptr<UpscalePart> fallback, std::shared_ptr<const Programs> p, std::unique_ptr<UpscaleSteps> steps)
+        : portable(std::move(fallback)), programs(std::move(p)), context(programs->context), view(identity()), around(std::move(steps)) {}
     ~Part() override {
         bool idle = false;
         try { context.wait(context.latest()); idle = true; }
@@ -221,7 +149,7 @@ class Part final : public UpscalePart {
         if (!idle) {
             // Context retains the feature until a safe shutdown. Keep our input,
             // image, allocator and program references when completion is unknown.
-            (void)images.release(); (void)portable.release();
+            (void)images.release(); (void)portable.release(); (void)around.release();
             return;
         }
         if (adapter) try { adapter->release(view); } catch (...) {}
@@ -239,88 +167,7 @@ class Part final : public UpscalePart {
         release(); collect();
         if (!adapter) { failure = Reason::none; diagnostic.clear(); portable->prepare(render, output, budget, compositeSnapshot); }
     }
-    void beginMasks(List& list) override {
-        if (!vendorActive()) { portable->beginMasks(list); return; }
-        cloudMask.beginFrame();
-        transition(list, *images->masks.Get(), compute, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        constexpr float zero[4]{};
-        list.ClearRenderTargetView(images->rtvs.cpu(1), zero, 0, nullptr);
-    }
-    D3D12_CPU_DESCRIPTOR_HANDLE maskView() const override {
-        if (!vendorActive()) return portable->maskView();
-        return images->rtvs.cpu(1);
-    }
-    void snapshot(List& list, GpuAddress frame) override {
-        if (!vendorActive()) { portable->snapshot(list, frame); return; }
-        if (!images->snapshot) return;
-        const TimedPass pass(list, "Upscale composite snapshot");
-        constexpr auto drawing = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        transition(list, *inputs.color.Get(), drawing, compute);
-        transition(list, *inputs.motion.Get(), drawing, compute);
-        transition(list, *images->snapshot.Get(), compute, writable);
-        ID3D12DescriptorHeap* heaps[]{images->heap.get()}; list.SetDescriptorHeaps(1, heaps);
-        list.SetComputeRootSignature(programs->composeRoot.Get()); list.SetPipelineState(programs->snapshot.Get());
-        list.SetComputeRootConstantBufferView(0, frame);
-        const auto c = bridgeValues();
-        list.SetComputeRoot32BitConstants(1, UINT(sizeof(c) / 4), &c, 0);
-        list.SetComputeRootDescriptorTable(2, images->heap.gpu(0)); list.SetComputeRootDescriptorTable(3, images->heap.gpu(11));
-        const auto grid = passes::bridge::groups(c.render);
-        list.Dispatch(grid.width, grid.height, 1);
-        transition(list, *images->snapshot.Get(), writable, compute);
-        transition(list, *inputs.color.Get(), compute, drawing);
-        transition(list, *inputs.motion.Get(), compute, drawing);
-    }
-    void composite(List& list, GpuAddress frame) override {
-        if (!vendorActive()) { portable->composite(list, frame); return; }
-        if (!images->snapshot) return;
-        const TimedPass pass(list, "Upscale composite masks");
-        constexpr auto drawing = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        transition(list, *inputs.color.Get(), drawing, pixel);
-        transition(list, *inputs.motion.Get(), drawing, pixel);
-        transition(list, *images->snapshot.Get(), compute, pixel);
-        maskDraw(list, programs->composite.Get(), 12, frame, {0, 0, selection.render.width, selection.render.height});
-        transition(list, *inputs.color.Get(), pixel, drawing);
-        transition(list, *inputs.motion.Get(), pixel, drawing);
-        transition(list, *images->snapshot.Get(), pixel, compute);
-    }
-    bool prepareClouds(const CloudInputs& in) override {
-        if (!vendorActive()) return portable->prepareClouds(in);
-        if (selection.provider == UpscaleActive::dlss) return true; // DLSS uses no masks.
-        return cloudMask.prepare(in, &images->clouds, bool(images->snapshot));
-    }
-    bool clouds(List& list, UINT flight, bool cut) override {
-        if (!vendorActive()) return portable->clouds(list, flight, cut);
-        if (selection.provider == UpscaleActive::dlss) return false; // DLSS allocates/draws no cloud mask.
-        return cloudMask.record(context, list, programs->clouds, &images->clouds, &images->heap,
-                                images->snapshot.Get(), inputs.motion.Get(), images->rtvs.cpu(1),
-                                {selection.render.width, selection.render.height}, flight, cut);
-    }
-    void reactive(List& list, GpuAddress frame, std::array<unsigned, 4> rectangle) override {
-        if (!vendorActive()) { portable->reactive(list, frame, rectangle); return; }
-        if (!rectangle[2] || !rectangle[3]) return;
-        const TimedPass pass(list, "Upscale compositor coverage");
-        maskDraw(list, programs->reactive.Get(), 3, frame, rectangle);
-    }
-    void reflectionMask(List& list, GpuAddress frame) override {
-        if (!vendorActive()) { portable->reflectionMask(list, frame); return; }
-        if (!images->snapshot || !inputs.reflection) return;
-        const TimedPass pass(list, "Upscale reflection masks");
-        transition(list, *inputs.motion.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, pixel);
-        transition(list, *images->snapshot.Get(), compute, pixel);
-        maskDraw(list, programs->reflectionMask.Get(), 15, frame, {0, 0, selection.render.width, selection.render.height});
-        transition(list, *inputs.motion.Get(), pixel, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        transition(list, *images->snapshot.Get(), pixel, compute);
-    }
-    void reflectionSnapshot(List& list, GpuAddress frame) override {
-        if (!vendorActive()) { portable->reflectionSnapshot(list, frame); return; }
-        if (!images->snapshot || !inputs.reflection) return;
-        const TimedPass pass(list, "Upscale reflection snapshot");
-        transition(list, *inputs.motion.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, pixel);
-        transition(list, *images->snapshot.Get(), compute, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        maskDraw(list, programs->reflectionSnapshot.Get(), 18, frame, {0, 0, selection.render.width, selection.render.height}, true);
-        transition(list, *images->snapshot.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
-        transition(list, *inputs.motion.Get(), pixel, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    }
+    UpscaleSteps& steps() override { return vendorActive() ? *around : portable->steps(); }
     void prepareVendor(Adapter& provider, const Settings& requested, std::uint64_t budget, bool compositeSnapshot = false) override {
         collect();
         auto* const owner = context.vendors();
@@ -357,90 +204,62 @@ class Part final : public UpscalePart {
         // On the happy path ownership transfers to `images` without waiting on the GPU.
         struct Pending {
             Context& gpu;
+            UpscaleSteps& steps;
             std::unique_ptr<Images> resources;
             UINT64 serial = 0;
             ~Pending() {
+                if (resources) steps.release();
                 if (!resources || !serial) return;
                 bool idle = false;
                 try { gpu.wait(serial); idle = true; }
                 catch (...) { idle = gpu.gpu && FAILED(gpu.gpu->GetDeviceRemovedReason()); }
                 if (!idle) (void)resources.release();
             }
-        } pending{context, nullptr, 0};
+        } pending{context, *around, nullptr, 0};
         try {
             pending.resources = std::make_unique<Images>();
             auto& next = pending.resources;
             next->retainedInputs = inputs; next->retainedPrograms = programs;
-            const auto texture = [&](Resource& target, Size size, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, const wchar_t* name) {
+            next->render = {render.width, render.height}; next->output = {requested.output.width, requested.output.height};
+            const auto texture = [&](Resource& target, Extent size, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES rest, std::string_view name) {
                 const auto desc = imageDesc(size.width, size.height, format, flags);
                 const auto amount = context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
                 if (amount > budget - retiring - estimate - next->bytes) throw std::length_error("Vendor bridge exceeds view budget");
                 D3D12_CLEAR_VALUE clear{}; clear.Format = format;
-                target = context.tryCreate(desc, compute, D3D12_HEAP_TYPE_DEFAULT, name,
+                target = context.tryCreate(desc, rest, D3D12_HEAP_TYPE_DEFAULT, std::wstring(name.begin(), name.end()),
                     flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET ? &clear : nullptr);
                 if (!target) throw std::bad_alloc();
                 next->bytes += amount;
             };
-            texture(next->color, render, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Vendor composed color");
-            texture(next->result, requested.output, HDR_FORMAT,
-                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, L"Vendor RGB and physical depth");
-            texture(next->exposure, {1, 1}, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Vendor unit exposure");
-            // Blended camera pipelines bind this output-sized RG8 attachment alongside HDR and motion.
-            texture(next->masks, requested.output, DXGI_FORMAT_R8G8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, L"Vendor packed masks");
-            if (amd) {
-                // Separate render-sized R8 planes, snapshot and cloud constants exist only while AMD's signed program draws.
-                texture(next->reactive, render, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Vendor reactive mask");
-                texture(next->composition, render, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Vendor composition mask");
-                if (wantSnapshot) {
-                    texture(next->snapshot, render, HDR_FORMAT,
-                            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, L"Vendor composite snapshot");
-                    const auto allocated = next->clouds.allocate(context, budget - retiring - estimate - next->bytes);
-                    if (allocated == CloudMask::AllocResult::overBudget)
-                        throw std::length_error("Vendor cloud constants exceed view budget");
-                    if (allocated == CloudMask::AllocResult::refused)
-                        throw std::bad_alloc();
-                    next->bytes += next->clouds.bytes;
-                }
-            } else {
-                // DLSS consumes a single render-sized R8 bias-current-color plane from the packed masks.
-                texture(next->biasHint, render, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Vendor DLSS bias hint");
-            }
-            next->rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, wantSnapshot ? 3 : 2);
-            context.gpu->CreateRenderTargetView(next->result.Get(), nullptr, next->rtvs.cpu(0));
-            context.gpu->CreateRenderTargetView(next->masks.Get(), nullptr, next->rtvs.cpu(1));
-            if (wantSnapshot)
-                context.gpu->CreateRenderTargetView(next->snapshot.Get(), nullptr, next->rtvs.cpu(2));
-            next->heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                              wantSnapshot ? CLOUD_BASE + FRAME_COUNT * CloudMask::SLOTS : 11);
-            const auto srv = [&](ID3D12Resource* resource, UINT index, DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN) {
+            const auto stored = [&](Resource& target, Extent size, DXGI_FORMAT format, std::string_view name) {
+                texture(target, size, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, compute, name);
+            };
+            // Blended camera pipelines bind the output-sized RG8 attachment alongside HDR and motion. The snapshot and the
+            // constants for clouds exist only while AMD's signed program draws.
+            next->create(*context.gpu.Get(), wantSnapshot,
+                         {"Vendor composed color", "Vendor composite snapshot", "Vendor RGB and physical depth", "Vendor packed masks"}, texture);
+            around->use(inputs, next.get(), nvidia);
+            stored(next->exposure, {1, 1}, DXGI_FORMAT_R32_FLOAT, "Vendor unit exposure");
+            if (amd) { // Separate render-sized R8 planes.
+                stored(next->reactive, next->render, DXGI_FORMAT_R8_UNORM, "Vendor reactive mask");
+                stored(next->composition, next->render, DXGI_FORMAT_R8_UNORM, "Vendor composition mask");
+            } else // DLSS consumes a single render-sized R8 bias-current-color plane from the packed masks.
+                stored(next->biasHint, next->render, DXGI_FORMAT_R8_UNORM, "Vendor DLSS bias hint");
+            next->heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 5);
+            const auto srv = [&](ID3D12Resource* resource, UINT index, DXGI_FORMAT format) {
                 D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
                 desc.Format = format; desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; desc.Texture2D.MipLevels = 1;
                 desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                context.gpu->CreateShaderResourceView(resource, format == DXGI_FORMAT_UNKNOWN ? nullptr : &desc, next->heap.cpu(index));
+                context.gpu->CreateShaderResourceView(resource, &desc, next->heap.cpu(index));
             };
-            srv(inputs.color.Get(), 0); srv(inputs.motion.Get(), 1);
-            context.gpu->CreateUnorderedAccessView(next->color.Get(), nullptr, nullptr, next->heap.cpu(2));
-            srv(inputs.color.Get(), 3); srv(inputs.motion.Get(), 4); srv(next->result.Get(), 5);
-            srv(inputs.depth.Get(), 6, DXGI_FORMAT_R32_FLOAT);
-            srv(next->masks.Get(), 7, DXGI_FORMAT_R8G8_UNORM);
-            if (amd) {
-                context.gpu->CreateUnorderedAccessView(next->reactive.Get(), nullptr, nullptr, next->heap.cpu(8));
-                context.gpu->CreateUnorderedAccessView(next->composition.Get(), nullptr, nullptr, next->heap.cpu(9));
-            } else {
-                context.gpu->CreateUnorderedAccessView(next->biasHint.Get(), nullptr, nullptr, next->heap.cpu(8));
-                context.gpu->CreateUnorderedAccessView(next->biasHint.Get(), nullptr, nullptr, next->heap.cpu(9));
-            }
-            context.gpu->CreateUnorderedAccessView(next->exposure.Get(), nullptr, nullptr, next->heap.cpu(10));
-            if (wantSnapshot) {
-                context.gpu->CreateUnorderedAccessView(next->snapshot.Get(), nullptr, nullptr, next->heap.cpu(11));
-                srv(inputs.color.Get(), 12); srv(inputs.motion.Get(), 13); srv(next->snapshot.Get(), 14);
-                if (inputs.reflection) {
-                    srv(inputs.reflection.Get(), 15); srv(inputs.motion.Get(), 16); srv(next->snapshot.Get(), 17);
-                    // The save draw attaches snapshot, so none of its descriptors may sample it.
-                    srv(inputs.reflection.Get(), 18); srv(inputs.motion.Get(), 19); srv(inputs.reflection.Get(), 20);
-                }
-                next->clouds.bindStatic(*context.gpu.Get(), next->heap, CLOUD_BASE, *next->snapshot.Get(), *inputs.motion.Get());
-            }
+            const auto uav = [&](const Resource& resource, UINT index) {
+                context.gpu->CreateUnorderedAccessView(resource.Get(), nullptr, nullptr, next->heap.cpu(index));
+            };
+            srv(inputs.depth.Get(), 0, DXGI_FORMAT_R32_FLOAT);
+            srv((*next)[Images::Picture::mask].Get(), 1, DXGI_FORMAT_R8G8_UNORM);
+            uav(amd ? next->reactive : next->biasHint, 2);
+            uav(amd ? next->composition : next->biasHint, 3);
+            uav(next->exposure, 4);
             for (auto& flight : next->flights) {
                 flight.allocator = context.allocator(); flight.list = context.commandList(*flight.allocator.Get());
                 check(flight.list->Close(), "Close prepared vendor commands");
@@ -455,7 +274,7 @@ class Part final : public UpscalePart {
             initFlight.list->SetDescriptorHeaps(1, initHeaps);
             initFlight.list->SetComputeRootSignature(programs->exposureRoot.Get());
             initFlight.list->SetPipelineState(programs->exposure.Get());
-            initFlight.list->SetComputeRootDescriptorTable(0, next->heap.gpu(10));
+            initFlight.list->SetComputeRootDescriptorTable(0, next->heap.gpu(4));
             initFlight.list->Dispatch(1, 1, 1);
             transition(*initFlight.list.Get(), *next->exposure.Get(), writable, compute);
             initFlight.serial = context.submit(*initFlight.list.Get());
@@ -501,31 +320,18 @@ class Part final : public UpscalePart {
     }
     std::uint64_t bytes() const noexcept override { return portable->bytes() + featureBytes + (images ? images->bytes : 0); }
     std::uint64_t vendorBytes() const noexcept override { return featureBytes; }
-    bool evaluateVendor(List& scene, ID3D12CommandAllocator& sceneAllocator, Frame frame, GpuAddress address, UINT index,
+    bool evaluateVendor(List& scene, ID3D12CommandAllocator& sceneAllocator, Frame frame, const EffectContext::Source& constants, UINT index,
                         VendorProgress* progress = nullptr, List* transfer = nullptr) override {
         if (!vendorActive() || index >= images->flights.size()) throw std::logic_error("Vendor view not prepared");
         const auto split = passes::bridge::split(selection.provider, bool(images->reactive),
                                                   bool(images->composition), bool(images->biasHint));
         const bool amd = split == passes::bridge::Split::reactiveAndComposition;
-        const auto bridge = bridgeValues();
-        const auto grid = passes::bridge::groups(bridge.render);
+        auto& owned = *images;
+        const auto &color = owned[Images::Picture::composed], &result = owned[Images::Picture::result], &packed = owned[Images::Picture::mask];
+        const auto grid = passes::bridge::groups(owned.render);
         const auto read = amd ? compute : pixel;
-        transition(scene, *inputs.color.Get(), pixel, compute);
-        transition(scene, *inputs.motion.Get(), pixel, compute);
-        transition(scene, *images->color.Get(), compute, writable);
-        transition(scene, *images->masks.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
-        {
-            const TimedPass pass(scene, "Upscale compose");
-            ID3D12DescriptorHeap* heaps[]{images->heap.get()}; scene.SetDescriptorHeaps(1, heaps);
-            scene.SetComputeRootSignature(programs->composeRoot.Get()); scene.SetPipelineState(programs->compose.Get());
-            scene.SetComputeRootConstantBufferView(0, address);
-            scene.SetComputeRoot32BitConstants(1, UINT(sizeof(bridge) / 4), &bridge, 0);
-            scene.SetComputeRootDescriptorTable(2, images->heap.gpu(0)); scene.SetComputeRootDescriptorTable(3, images->heap.gpu(2));
-            scene.Dispatch(grid.width, grid.height, 1);
-        }
-        transition(scene, *inputs.color.Get(), compute, pixel);
-        transition(scene, *inputs.motion.Get(), compute, pixel);
-        transition(scene, *images->color.Get(), writable, compute);
+        around->compose(scene, constants, pixel);
+        transition(scene, *packed.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
         {
             const TimedPass pass(scene, "Upscale split masks");
             if (amd) {
@@ -539,8 +345,8 @@ class Part final : public UpscalePart {
             ID3D12DescriptorHeap* heaps[]{images->heap.get()}; scene.SetDescriptorHeaps(1, heaps);
             scene.SetComputeRootSignature(programs->masksRoot.Get()); scene.SetPipelineState(programs->masks.Get());
             scene.SetComputeRoot32BitConstants(0, UINT(sizeof(c) / 4), &c, 0);
-            scene.SetComputeRootDescriptorTable(1, images->heap.gpu(7));
-            scene.SetComputeRootDescriptorTable(2, images->heap.gpu(8));
+            scene.SetComputeRootDescriptorTable(1, images->heap.gpu(1));
+            scene.SetComputeRootDescriptorTable(2, images->heap.gpu(2));
             scene.Dispatch(grid.width, grid.height, 1);
             if (amd) {
                 transition(scene, *images->reactive.Get(), writable, compute);
@@ -552,14 +358,14 @@ class Part final : public UpscalePart {
         auto& flight = images->flights[index]; context.wait(flight.serial);
         check(flight.allocator->Reset(), "Reset vendor allocator");
         check(flight.list->Reset(flight.allocator.Get(), nullptr), "Open vendor commands");
-        transition(*flight.list.Get(), *images->color.Get(), compute, read);
+        transition(*flight.list.Get(), *color.Get(), compute, read);
         transition(*flight.list.Get(), *inputs.motion.Get(), pixel, read);
         transition(*flight.list.Get(), *inputs.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, read);
         transition(*flight.list.Get(), *images->exposure.Get(), compute, read);
         if (!amd) transition(*flight.list.Get(), *images->biasHint.Get(), compute, read);
-        transition(*flight.list.Get(), *images->result.Get(), compute, writable);
-        frame.images = {images->color.Get(), inputs.depth.Get(), inputs.motion.Get(), images->exposure.Get(),
-                        images->result.Get(), images->reactive.Get(), images->composition.Get(), images->biasHint.Get()};
+        transition(*flight.list.Get(), *result.Get(), compute, writable);
+        frame.images = {color.Get(), inputs.depth.Get(), inputs.motion.Get(), images->exposure.Get(),
+                        result.Get(), images->reactive.Get(), images->composition.Get(), images->biasHint.Get()};
         frame.render = selection.render;
         const auto beforeBytes = adapter->bytes();
         bool accepted = false;
@@ -569,7 +375,7 @@ class Part final : public UpscalePart {
         } catch (...) { (void)flight.list->Close(); throw; }
         if (!accepted) {
             (void)flight.list->Close();
-            cloudMask.discarded();
+            around->discarded();
             refuse(adapter->reason(), adapter->detail());
             // Latch device-wide refusal only on fatal provider errors so per-view
             // validation refusals keep other views active and allow Off-and-back retry.
@@ -583,12 +389,12 @@ class Part final : public UpscalePart {
             }
             return false;
         }
-        transition(*flight.list.Get(), *images->color.Get(), read, compute);
+        transition(*flight.list.Get(), *color.Get(), read, compute);
         transition(*flight.list.Get(), *inputs.motion.Get(), read, pixel);
         transition(*flight.list.Get(), *inputs.depth.Get(), read, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         transition(*flight.list.Get(), *images->exposure.Get(), read, compute);
         if (!amd) transition(*flight.list.Get(), *images->biasHint.Get(), read, compute);
-        transition(*flight.list.Get(), *images->result.Get(), writable, compute);
+        transition(*flight.list.Get(), *result.Get(), writable, compute);
         // Submit ordered lists only once vendor encoding succeeded.
         bool submittedScene = false;
         try {
@@ -613,7 +419,7 @@ class Part final : public UpscalePart {
             } else {
                 adapter->discarded(view);
             }
-            cloudMask.discarded();
+            around->discarded();
             throw;
         }
         adapter->submitted(view);
@@ -627,12 +433,12 @@ class Part final : public UpscalePart {
         if (progress) progress->sceneClosed = false;
         return true;
     }
-    Ticket encode(List& list, upscaling::fsr31::Constants constants, GpuAddress frame,
-                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, UINT flight, GpuAddress exposure) override {
+    Ticket encode(List& list, upscaling::fsr31::Constants constants, const EffectContext::Source& frame,
+                  D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, UINT flight, const EffectContext::Source& exposure) override {
         if (!vendorActive()) return portable->encode(list, constants, frame, target, linear, flight, exposure);
-        if (linear && !exposure) throw std::invalid_argument("Linear upscale finish requires exposure state");
+        auto& result = *(*images)[Images::Picture::result].Get();
         transition(list, *inputs.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, pixel);
-        transition(list, *images->result.Get(), compute, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(list, result, compute, D3D12_RESOURCE_STATE_RENDER_TARGET);
         const Constants c{{selection.render.width, selection.render.height}, {settings.output.width, settings.output.height},
                           {constants.deviceToViewDepth[0], constants.deviceToViewDepth[1]}, constants.jitter,
                           unsigned(constants.invertedDepth), {}};
@@ -642,62 +448,51 @@ class Part final : public UpscalePart {
         list.RSSetViewports(1, &viewport); list.RSSetScissorRects(1, &scissor);
         list.SetGraphicsRootSignature(programs->depthRoot.Get()); list.SetPipelineState(programs->depth.Get());
         list.SetGraphicsRoot32BitConstants(0, UINT(sizeof(c) / 4), &c, 0);
-        list.SetGraphicsRootDescriptorTable(1, images->heap.gpu(6));
-        const auto depthTarget = images->rtvs.cpu(0);
+        list.SetGraphicsRootDescriptorTable(1, images->heap.gpu(0));
+        const auto depthTarget = images->target(Images::Picture::result);
         list.OMSetRenderTargets(1, &depthTarget, FALSE, nullptr); list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
-        transition(list, *images->result.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, pixel);
+        transition(list, result, D3D12_RESOURCE_STATE_RENDER_TARGET, compute);
         transition(list, *inputs.depth.Get(), pixel, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        {
-            const TimedPass pass(list, "Upscale spatial finish");
-            list.SetGraphicsRootSignature(programs->finishRoot.Get());
-            list.SetPipelineState(linear ? programs->linear.Get() : programs->display.Get());
-            list.SetGraphicsRootConstantBufferView(0, frame);
-            const auto bridge = bridgeValues();
-            list.SetGraphicsRoot32BitConstants(1, UINT(sizeof(bridge) / 4), &bridge, 0);
-            list.SetGraphicsRootDescriptorTable(2, images->heap.gpu(3));
-            if (linear)
-                list.SetGraphicsRootShaderResourceView(3, exposure);
-            list.OMSetRenderTargets(1, &target, FALSE, nullptr); list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            list.DrawInstanced(3, 1, 0, 0);
-        }
-        transition(list, *images->result.Get(), pixel, compute);
+        around->finish(list, frame, target, linear, exposure, pixel);
         return {};
     }
-    void spatial(List& list, Extent render, Extent output, GpuAddress frame,
-                 D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, GpuAddress exposure) override {
+    void spatial(List& list, Extent render, Extent output, const EffectContext::Source& frame,
+                 D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) override {
         portable->spatial(list, render, output, frame, target, linear, exposure);
     }
     void submitted(Ticket ticket, UINT64 serial) override {
-        if (vendorActive()) { cloudMask.submitted(); return; }
+        if (vendorActive()) { around->submitted(); return; }
         portable->submitted(ticket, serial);
     }
     void discarded(Ticket ticket) override {
-        if (vendorActive()) { cloudMask.discarded(); return; }
+        if (vendorActive()) { around->discarded(); return; }
         portable->discarded(ticket);
     }
     void release() override {
         if (adapter && !releasing) { releasing = true; releaseSerial = context.latest(); }
         collect(); portable->release();
     }
-    void reset() override { if (adapter) adapter->reset(view); cloudMask.reset(); portable->reset(); }
-    ID3D12Resource* result() const override { return vendorActive() ? images->result.Get() : portable->result(); }
-    D3D12_CPU_DESCRIPTOR_HANDLE resultView() const override { return vendorActive() ? images->rtvs.cpu(0) : portable->resultView(); }
+    void reset() override { if (adapter) adapter->reset(view); around->cut(); portable->reset(); }
 };
 
 class Shared final : public UpscaleShared {
-    std::shared_ptr<const UpscaleShared> portable;
-    std::shared_ptr<const Programs> programs;
+    std::shared_ptr<const Programs> native;
+    EffectContext& effects;
+    const bool photometric;
   public:
-    Shared(std::shared_ptr<const UpscaleShared> fallback, Context& context, const std::filesystem::path& directory, bool photometric)
-        : portable(std::move(fallback)), programs(std::make_shared<Programs>(context, directory, photometric)) {}
-    std::unique_ptr<UpscalePart> makeView() const override { return std::make_unique<Part>(portable->makeView(), programs); }
+    Shared(std::shared_ptr<const UpscaleShared> portable, Context& context, EffectContext& owner, const std::filesystem::path& directory, bool exposed)
+        : native(std::make_shared<Programs>(context, directory, std::move(portable))), effects(owner), photometric(exposed) {}
+    std::unique_ptr<UpscalePart> makeView() const override {
+        return std::make_unique<Part>(native->around->makeView(), native, std::make_unique<UpscaleSteps>(effects, programs(), photometric));
+    }
+    const UpscalePrograms& programs() const override { return native->around->programs(); }
 };
 } // namespace
 
-std::shared_ptr<const UpscaleShared> wrapShared(std::shared_ptr<const UpscaleShared> fallback, Context& context,
+std::shared_ptr<const UpscaleShared> wrapShared(std::shared_ptr<const UpscaleShared> fallback, Context& context, EffectContext& effects,
                                                const std::filesystem::path& directory, bool photometric) {
     if (!context.vendors()) return fallback;
-    return std::make_shared<Shared>(std::move(fallback), context, directory, photometric);
+    return std::make_shared<Shared>(std::move(fallback), context, effects, directory, photometric);
 }
 } // namespace engine::gpu::d3d12::upscale::vendor

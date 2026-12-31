@@ -2,8 +2,8 @@
 #include "../display.slang"
 [[vk::binding(3,0)]] Texture2D<float4> sharp : register(t2);
 // The same borrowed per-view state as the stock linear resolve. Only psLinear
-// reads it; direct display and mask programs need no output-pass binding.
-[[vk::binding(0,1)]] StructuredBuffer<float4> exposureStates : register(t4);
+// reads it; direct display and mask programs need no binding for it.
+[[vk::binding(5,0)]] StructuredBuffer<float4> exposureStates : register(t4);
 
 float4 vsBridge(uint id:SV_VertexID):SV_Position {
     float2 xy=float2((id<<1u)&2u,id&2u);

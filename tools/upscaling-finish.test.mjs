@@ -76,7 +76,7 @@ test('local bloom preserves the meter, reflected edge kernel and sharp input', (
 });
 
 test('linear bloom uses the stock prior GPU exposure and leaves direct display independent', () => {
-  assert.match(finish, /\[\[vk::binding\(0,1\)\]\] StructuredBuffer<float4> exposureStates : register\(t4\)/);
+  assert.match(finish, /\[\[vk::binding\(5,0\)\]\] StructuredBuffer<float4> exposureStates : register\(t4\)/);
   const adaptation = /float4 state=exposureStates\[0\];\s*if\(frame.temporal.w>0\. && state.w>0\. && frame.reserved\[1\].x>0\.\)\s*bloomExposureScale=state.y\/frame.reserved\[1\].x;/;
   assert.match(finish, adaptation);
   assert.match(stock, adaptation);
@@ -114,7 +114,7 @@ test('optional display shaders compile with a linear-only exposure binding and b
       writeFileSync(file, code);
       const bindings = [...code.matchAll(/@binding\((\d+)\)\s*@group\((\d+)\)/g)]
         .map(([, binding, group]) => `${group}:${binding}`).sort();
-      assert.deepEqual(bindings, stage === 'vertex' ? [] : ['0:0', '0:1', '0:2', '0:3', '0:4', ...(entry === 'psLinear' ? ['1:0'] : [])], `${entry}: resource contract`);
+      assert.deepEqual(bindings, stage === 'vertex' ? [] : ['0:0', '0:1', '0:2', '0:3', '0:4', ...(entry === 'psLinear' ? ['0:5'] : [])], `${entry}: resource contract`);
       assert.doesNotMatch(code, /texture_storage|var<storage,\s*read_write>/);
       assert.ok(checkLoops(code).every(count => count <= 16), `${entry}: all runtime gathers retain the compact bound`);
     }
@@ -298,24 +298,23 @@ function webFinishOrder(shared, web, bridge) {
   assert.match(input, /else if \(localBloom && effects\.finish\.coverageBloom\)/, 'coverage bloom keeps its stock fallback');
 
   assert.match(web, /v\.hdr = image\(extent, HDR, ATTACH, "Camera light", 1, view\.samples\);/, 'camera colour attachment keeps unchanged usage');
-  const encodeCall = 'upPart->encode(encoder, c, linear ? linearTarget : output, linear, images.write,';
+  const encodeCall = 'upPart->encode(encoder, c, linear ? linearTarget : output, linear, resolveFrame,';
   const resolveCall = '{.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},';
   assert.match(web.slice(web.indexOf('camera.post.record(')), /^camera\.post\.record\([^;]*\{\.view = delivery\.linear \? linearTarget : output, /);
   const dropsCall = 'falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},';
   const encodeAt = web.indexOf(encodeCall), resolveAt = web.indexOf(resolveCall), dropsAt = web.indexOf(dropsCall);
   assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < web.indexOf('mapping.record('),
     'FSR finish must be encoded before drops on linearTarget, matching temporal resolve');
-  assert.match(web, /upPart->encode\(encoder, c, linear \? linearTarget : output, linear, images\.write,\s*linear \? exposures\[outputSlot\] : wgpu::BindGroup\{\}\);/);
-  assert.match(web, /upPart->spatial\(encoder, packet\.upscale\.render, packet\.upscale\.output,\s*linear \? linearTarget : output, linear, images\.write,\s*linear \? exposures\[outputSlot\] : wgpu::BindGroup\{\}\);/);
+  assert.match(web, /upPart->encode\(encoder, c, linear \? linearTarget : output, linear, resolveFrame, exposure\);/);
+  assert.match(web, /upPart->spatial\(encoder, packet\.upscale\.render, packet\.upscale\.output,\s*linear \? linearTarget : output, linear, resolveFrame, exposure\);/);
+  assert.match(web, /const auto exposure = linear \? mapping\.state\(\*effectContext, outputSlot\) : webgpu::EffectContext::Source\{\};/);
   assert.doesNotMatch(web, /upPart->finish\(/, 'finish must stay inside encode, not run after drops');
 
-  assert.match(bridge, /addRender\(async, displayProgram, finishKind\.pipeline, vertex, load\("upscale-finish-ps"\),\s*"upscale-finish-ps", "psDisplay", displayTarget\);/);
-  assert.match(bridge, /addRender\(async, linearProgram, linearLayout, vertex, load\("upscale-finish-linear-ps"\),\s*"upscale-finish-linear-ps", "psLinear", linearTarget\);/);
-  assert.match(bridge, /if \(linear\) pass\.SetBindGroup\(1, exposure\);/);
+  assert.match(bridge, /case R::exposure: return \{exposure\};/);
   assert.doesNotMatch(bridge, /CopyTextureToTexture|CopySrc/);
   const encode = body(bridge, 'Ticket encode');
-  assert.match(encode, /if \(linear && !exposure\)/);
-  assert.ok(encode.indexOf('fsr->encode(') > 0 && encode.indexOf('finish(encoder, images->finish[frameIndex], target, linear, exposure);') > encode.indexOf('fsr->encode('),
+  assert.match(encode, /if \(linear && !exposure\.buffer\)/);
+  assert.ok(encode.indexOf('fsr->encode(') > 0 && encode.indexOf('finish(encoder, frame, target, linear, exposure, area());') > encode.indexOf('fsr->encode('),
     'WebGPU encode must finish immediately after FSR');
 }
 
@@ -327,7 +326,7 @@ test('WebGPU FSR encodes finish before drops on linearTarget, matching temporal 
   assert.throws(() => webFinishOrder(sharedTransport,
     webTransport.replace('loans, {{.view = feedback}}, {.view = linearTarget},', 'loans, {{.view = feedback}}, {.view = images.hdr.view},'), webBridge), /linearTarget/);
   assert.throws(() => webFinishOrder(sharedTransport, webTransport,
-    webBridge.replace('finish(encoder, images->finish[frameIndex], target, linear, exposure);', '')), /finish immediately after FSR/);
+    webBridge.replace('finish(encoder, frame, target, linear, exposure, area());', '')), /finish immediately after FSR/);
   assert.throws(() => webFinishOrder(sharedTransport, webTransport,
-    webBridge.replace('if (linear) pass.SetBindGroup(1, exposure);', '')));
+    webBridge.replace('case R::exposure: return {exposure};', '')));
 });

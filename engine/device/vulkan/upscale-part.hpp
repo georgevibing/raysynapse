@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "effects.hpp"
 #include "material.hpp"
 #include "upscaling.hpp"
+#include "../passes/upscale.hpp"
 #include "../transport.hpp"
 
 namespace engine::gpu::vk {
-class OpenSkyPass;
 struct UpscaleFrame {
     bool fsr{}; // Otherwise the spatial filter.
     unsigned phase{};
@@ -25,33 +26,44 @@ struct UpscaleCamera {
                   VkRenderPass depth, VkPipelineLayout lobeLayout, VkRenderPass scatterPass);
 };
 
+// The steps of passes/upscale.hpp around FSR 3.1, or the spatial filter alone. The queue is idle whenever a camera gets one
+// or loses it.
 class UpscalePart {
   public:
     using Extent = upscaling::Extent;
-    UpscalePart(Context&, const std::filesystem::path&, const Buffer& frame, const Image& color,
-                const Image& motion, const Image& depth, VkRenderPass direct, VkRenderPass linear,
-                const UpscaleCamera*, Extent render, Extent displaySize, UpscaleFormatTier, bool snapshot);
+    using Source = EffectContext::Source;
+    using Target = EffectContext::Target;
+    using Programs = passes::upscale::Programs<EffectContext>;
+    using CloudInputs = passes::upscale::View<EffectContext>::CloudInputs;
+    struct Scene {
+        const Image &color, &motion, &depth;
+        const Image& shown; // Without an output pass the finish draws into this one.
+        VkImageLayout rest; // Of that image.
+    };
+    UpscalePart(Context&, EffectContext&, const Programs&, const std::filesystem::path&, const Scene&, const UpscaleCamera*,
+                Extent render, Extent displaySize, UpscaleFormatTier, bool snapshot);
     ~UpscalePart();
-    [[nodiscard]] bool matches(Extent render, Extent displaySize, UpscaleFormatTier,
-                               bool snapshot) const noexcept;
+    [[nodiscard]] bool matches(Extent render, Extent displaySize, UpscaleFormatTier, bool snapshot) const noexcept;
     [[nodiscard]] VkExtent2D viewport() const noexcept;
     [[nodiscard]] bool active() const noexcept;
     [[nodiscard]] uint64_t bytes() const noexcept;
-    // The mask persists across translucent passes. One render-grid snapshot
-    // serves reflections, clouds and finally the opaque camera in that order.
-    void masks(VkCommandBuffer, VkImageView reflected, bool reuse) const;
-    void clouds(VkCommandBuffer, const OpenSkyPass*, bool reset);
-    void snapshot(VkCommandBuffer) const;
+    // Of the frame that is recorded now, until the next one.
+    void begin(const Source& numbers, const Source& reflected);
+    // Clears the masks and, with something to compare, marks where the reflected light has changed. They persist across the
+    // translucent passes. A view without a snapshot clears them there.
+    void reflections(VkCommandBuffer, bool compare);
+    void clouds(VkCommandBuffer, const CloudInputs&, bool cut);
+    void snapshot(VkCommandBuffer);
     void beginMasks(VkCommandBuffer, bool resume = false) const;
-    void composite(VkCommandBuffer) const;
-    void save(VkCommandBuffer, VkImageView reflected) const;
-    [[nodiscard]] VkImageView previous() const noexcept;
+    void composite(VkCommandBuffer);
+    void remember(VkCommandBuffer);
+    [[nodiscard]] bool hasHistory() const noexcept;
     // The FSR result carries physical axial depth in alpha at display size.
     [[nodiscard]] const Image& feedback() const noexcept;
-    void encode(VkCommandBuffer, const UpscaleFrame&, const detail::Constants&, const render::Perspective&,
-                bool reversed, bool reset);
-    // In the ordinary direct or linear resolve pass. Linear borrows the previous exposure.
-    void finish(VkCommandBuffer, VkDescriptorSet exposure = VK_NULL_HANDLE) const;
+    void encode(VkCommandBuffer, const UpscaleFrame&, const detail::Constants&, const render::Perspective&, bool reversed, bool reset);
+    void finish(VkCommandBuffer);
+    // Into the picture of an output pass, which exposes it like the last frame.
+    void finish(VkCommandBuffer, const Target& linear, const Source& exposure);
     void submitted() noexcept;
     void reset() noexcept;
 

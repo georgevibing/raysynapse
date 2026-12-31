@@ -36,7 +36,7 @@ function rainWeb(text) {
 }
 function rainNative(text) {
   assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
-  assert.match(text, /mx::feedback\(mx::resolve\(fsr, spatial\),[^]*?return upPart->result\(\);/);
+  assert.match(text, /mx::feedback\(mx::resolve\(fsr, spatial\),[^]*?return upPart->steps\(\)\.result\(\);/);
   const before = 'transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);';
   const call = text.match(/falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*\{\.view = linearTarget\},/)?.[0];
   assert.ok(call, 'drops read the result and draw into the linear picture');

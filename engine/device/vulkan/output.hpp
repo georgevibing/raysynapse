@@ -40,9 +40,8 @@ class OutputPass {
     // The linear picture beside the history that this frame writes. `open` comes before the resolve that draws into them.
     void open(VkCommandBuffer, unsigned slot);
     [[nodiscard]] EffectContext::Target both(unsigned slot, unsigned write) const { return {linear, views.at(slot)->histories[write]}; }
+    [[nodiscard]] EffectContext::Target alone(unsigned slot) const { return effects.target(display.picture(slot)); } // Without a history.
     [[nodiscard]] EffectContext::Source state(unsigned slot) const { return display.state(effects, slot); }
-    [[nodiscard]] VkRenderPass linearPass() const { return linear; }
-    [[nodiscard]] VkDescriptorSet linearState(unsigned slot) const { return exposures[slot]; } // For the finish of an upscaler.
     void defocus(VkCommandBuffer, unsigned slot, unsigned write, const Finish&, const Image& feedback);
     void map(VkCommandBuffer, unsigned slot, const HdrOutput*);
     void submitted() { display.submitted(); }
@@ -59,9 +58,6 @@ class OutputPass {
     bool blurred = false; // The view that is recorded now.
     Pass window, target, linear;
     Pass layered;
-    SetLayout exposure;
-    Pool pool;
-    std::array<VkDescriptorSet, passes::output::viewSlots> exposures{}; // Of each view.
     std::array<std::optional<View>, passes::output::viewSlots> views;
 };
 } // namespace engine::gpu::vk

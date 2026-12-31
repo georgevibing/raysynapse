@@ -159,8 +159,12 @@ test('native recording creates no resources, buffers, descriptors or programs', 
 
 test('spatial fallback samples borrowed scene inputs independently of FSR allocation', () => {
   const spatial = body(bridge, 'void spatial(');
-  assert.match(spatial, /finish\(list, spatialHeap/);
-  assert.doesNotMatch(spatial, /images|fsr->|composeProgram/);
+  assert.match(spatial, /if \(!bound \|\| fatal\) throw/);
+  assert.match(spatial, /around\.spatial\(list, render, output, frame, target, linear, exposure\)/);
+  assert.doesNotMatch(spatial, /images|fsr->/);
+  // It reads the picture of the scene where a finish reads the result, so it needs none of those images.
+  assert.match(body(read('d3d12/upscale/steps.hpp'), 'void spatial('), /passes::bridge::prepare\(render, output, false, photometric\)/);
+  assert.match(read('passes/upscale.hpp'), /read\.of == Resource::result && !area->fromFsr \? sources\[1\]/);
   const source = read('shaders/upscaling/upscale-bridge.slang');
   assert.match(source, /color\.rgb\s*\/=\s*frame\.reserved\[1\]\.w/);
   assert.match(source, /sceneMotion\.Load[^\n]+\.w==0\./);

@@ -31,14 +31,6 @@ OutputPass::OutputPass(Context& ctx, EffectContext& shared, const Quality& quali
     window = shows(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), target = shows(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     linear = colorPass(d, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, hdr, true, VK_SAMPLE_COUNT_1_BIT,
                        false, false, false, false, {.reused = true});
-    constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    exposure = descriptorLayout(d, {{0, storage, VK_SHADER_STAGE_FRAGMENT_BIT}});
-    pool = descriptorPool(d, po::viewSlots, {{storage, po::viewSlots}});
-    for (unsigned i = 0; i < po::viewSlots; ++i) {
-        const auto state = display.state(effects, i);
-        exposures[i] = allocate(d, pool, exposure);
-        bindBuffer(d, exposures[i], 0, {state.buffer, state.offset, state.bytes});
-    }
 }
 
 float OutputPass::begin(unsigned slot, float hostGain, bool cut, const Effects& settings) {

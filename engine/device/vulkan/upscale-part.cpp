@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "upscale-part.hpp"
-#include "../passes/upscale-bridge.hpp"
-#include "upscale-air.hpp"
 #include "../passes/temporal.hpp"
-#include <algorithm>
 #include <array>
-#include <cmath>
 
 namespace engine::gpu::vk {
 namespace {
-constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-constexpr auto texture = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-constexpr auto image = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
-constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto coverage = VK_FORMAT_R8G8_UNORM;
 
@@ -67,99 +57,6 @@ Pass coveragePass(Context& ctx, bool keepMask = false) {
     info.pDependencies = dependencies;
     return Pass::make(ctx.device, "Create Vulkan upscaling mask pass", vkCreateRenderPass, &info);
 }
-
-// Only cameras with scene readers need this allocation. Reflections
-// retain physical depth in alpha while the RGB lanes carry radiance.
-struct MaskHistory {
-    VkDevice device;
-    Image before;
-    Pass maskPass, overlay, savePass;
-    Framebuffer initial, response, history;
-    Program remember, mask, change, save;
-    Pool descriptors;
-    VkDescriptorSet copySet{}, maskSet{}, changeSet{}, saveSet{};
-
-    MaskHistory(Context& ctx, const std::filesystem::path& directory, const Buffer& frame,
-                const Buffer& bridge, const Image& scene, const Image& motion, const Image& masks,
-                VkExtent2D extent, VkDescriptorSetLayout composeBindings,
-                VkDescriptorSetLayout finishBindings, VkPipelineLayout composeLayout,
-                VkPipelineLayout finishLayout, VkShaderModule vs)
-        : device(ctx.device), before(ctx, extent, hdr,
-                                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                         VK_IMAGE_USAGE_SAMPLED_BIT),
-          maskPass(colorPass(device, VK_FORMAT_UNDEFINED, sampled, coverage)),
-          overlay(overlayPass(device, coverage)), savePass(overlayPass(device, hdr)),
-          initial(framebuffer(device, maskPass, extent, std::array{masks.view})),
-          response(framebuffer(device, overlay, extent, std::array{masks.view})),
-          history(framebuffer(device, savePass, extent, std::array{before.view})) {
-        const auto load = [&](const char* name) { return shader(device, directory / name); };
-        remember = computePipeline(ctx, composeLayout, load("upscale-snapshot.spv"));
-        const auto program = [&](VkRenderPass pass, VkShaderModule ps, bool preserve, bool maximum) {
-            return graphics(ctx, {.pass = pass,
-                                     .layout = finishLayout,
-                                     .vs = vs,
-                                     .ps = ps,
-                                     .mesh = false,
-                                     .twoSided = true,
-                                     .depth = false,
-                                     .preserveAlpha = preserve,
-                                     .maskMaximum = maximum});
-        };
-        mask = program(maskPass, load("upscale-reflection-mask.spv"), false, false);
-        change = program(overlay, load("upscale-composite.spv"), false, true);
-        save = program(savePass, load("upscale-reflection-snapshot.spv"), true, false);
-        descriptors = descriptorPool(device, 4, {{uniform, 8}, {texture, 11}, {image, 1}});
-        const auto inputs = [&](VkDescriptorSetLayout layout) {
-            const auto binding = allocate(device, descriptors, layout);
-            bindBuffer(device, binding, 0, uniform, frame);
-            bindTexture(device, binding, 2, motion.view);
-            bindBuffer(device, binding, 4, uniform, bridge);
-            return binding;
-        };
-        copySet = inputs(composeBindings);
-        bindTexture(device, copySet, 1, scene.view);
-        bindStorageImage(device, copySet, 3, before.view);
-        maskSet = inputs(finishBindings);
-        bindTexture(device, maskSet, 3, before.view);
-        changeSet = inputs(finishBindings);
-        bindTexture(device, changeSet, 1, scene.view);
-        bindTexture(device, changeSet, 3, before.view);
-        saveSet = inputs(finishBindings);
-        bindTexture(device, saveSet, 3, motion.view);
-    }
-
-    void draw(VkCommandBuffer cmd, VkPipelineLayout layout, VkPipeline program, VkDescriptorSet set) const {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-    }
-
-    // The previous reader may be the reflection or cloud mask. Discard its
-    // colours only after that draw and publish the copy to the compositor.
-    void copy(VkCommandBuffer cmd, VkPipelineLayout layout) const {
-        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        barrier.image = before.image;
-        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        constexpr auto cs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-        constexpr auto color = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | color | cs, cs, 0, 0, nullptr, 0,
-                             nullptr, 1, &barrier);
-        const auto extent = before.extent;
-        const auto grid = passes::bridge::groups({extent.width, extent.height});
-        dispatch(cmd, layout, remember, copySet, grid.width, grid.height);
-        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        barrier.newLayout = sampled;
-        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-                                VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(cmd, cs, color | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
-                             nullptr, 1, &barrier);
-    }
-};
 
 } // namespace
 
@@ -214,119 +111,94 @@ UpscaleCamera::UpscaleCamera(Context& ctx, const std::filesystem::path& director
 }
 
 struct UpscalePart::State {
-    Extent render, displaySize;
-    UpscaleFormatTier tier;
+    using Picture = passes::upscale::Picture;
+    EffectContext& effects;
+    const Extent render, displaySize;
+    const UpscaleFormatTier tier;
     const UpscaleCamera* camera;
-    Buffer bridge;
-    SetLayout composeBindings, finishBindings, exposureBindings;
-    Layout composeLayout, finishLayout, linearLayout;
-    Program compose, display, linear;
-    Image color, masks, result;
-    Framebuffer blended;
-    Pool descriptors;
-    VkDescriptorSet finishSet{}, composeSet{};
+    std::array<Image, unsigned(Picture::count)> images;
+    Pass clears, shows;
+    Framebuffer cleared, marked, kept, blended, shown;
+    passes::upscale::View<EffectContext> view;
+    Source color, motion, numbers, reflected;
     std::unique_ptr<Fsr31> fsr;
-    std::unique_ptr<MaskHistory> snapshot;
-    std::unique_ptr<UpscaleAir> air;
     passes::temporal::Sample last, next;
     bool valid{};
     uint64_t charge{};
 
-    State(Context& ctx, const std::filesystem::path& directory, const Buffer& frame, const Image& scene,
-          const Image& motion, const Image& depth, VkRenderPass direct, VkRenderPass meter,
-          const UpscaleCamera* programs, Extent r, Extent o, UpscaleFormatTier format, bool snapshotNeeded)
-        : render(r), displaySize(o), tier(format), camera(programs),
-          bridge(ctx, sizeof(passes::bridge::Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) {
+    State(Context& ctx, EffectContext& shared, const Programs& programs, const std::filesystem::path& directory, const Scene& scene,
+          const UpscaleCamera* cameras, Extent r, Extent o, UpscaleFormatTier format, bool compares)
+        : effects(shared), render(r), displaySize(o), tier(format), camera(cameras), view(shared, programs),
+          color(shared.source(scene.color)), motion(shared.source(scene.motion)) {
         const auto d = ctx.device;
-        const auto load = [&](const std::string& name) { return shader(d, directory / (name + ".spv")); };
-        const bool active = format != UpscaleFormatTier::none;
-        const auto data = passes::bridge::prepare(r, o, active, true);
-        bridge.write(&data, sizeof(data));
-        descriptors = descriptorPool(d, 2, {{uniform, 4}, {texture, 5}, {image, 1}});
-        if (active) {
-            if (!camera)
-                throw std::logic_error("Missing Vulkan upscaling camera");
-            constexpr auto usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            const VkExtent2D extent{r.width, r.height};
-            color = Image(ctx, extent, hdr, usage);
-            result = Image(ctx, scene.extent, hdr, usage);
-            masks = Image(ctx, scene.extent, coverage,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-            blended = framebuffer(d, camera->pass, scene.extent,
-                                  std::array{scene.view, motion.view, masks.view, depth.view});
-            composeBindings = descriptorLayout(d, {{0, uniform, compute},
-                                                   {1, texture, compute},
-                                                   {2, texture, compute},
-                                                   {3, image, compute},
-                                                   {4, uniform, compute}});
-            composeLayout = pipelineLayout(d, {composeBindings});
-            compose = computePipeline(ctx, composeLayout, load("upscale-compose"));
-            composeSet = allocate(d, descriptors, composeBindings);
-            bindBuffer(d, composeSet, 0, uniform, frame);
-            bindTexture(d, composeSet, 1, scene.view);
-            bindTexture(d, composeSet, 2, motion.view);
-            bindStorageImage(d, composeSet, 3, color.view);
-            bindBuffer(d, composeSet, 4, uniform, bridge);
-            fsr = std::make_unique<Fsr31>(ctx, directory, tier);
-            fsr->prepare(extent, scene.extent);
-            fsr->bindInputs(color, depth, motion, masks, result);
-            charge = upscaling::memory(render, displaySize, tier, snapshotNeeded).totalBytes;
+        shows = colorPass(d, VK_FORMAT_UNDEFINED, scene.rest, scene.shown.format, false, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
+                          {.reused = true});
+        shown = framebuffer(d, shows, scene.shown.extent, std::array{scene.shown.view});
+        view.create(compares);
+        if (format == UpscaleFormatTier::none)
+            return;
+        if (!camera)
+            throw std::logic_error("Missing Vulkan upscaling camera");
+        const VkExtent2D size{render.width, render.height};
+        for (unsigned i = 0; i < images.size(); ++i) {
+            const auto& image = passes::upscale::images[i];
+            if (Picture(i) != Picture::before || compares)
+                images[i] = Image(ctx, image.shown ? scene.color.extent : size, i == unsigned(Picture::mask) ? coverage : hdr,
+                                  VK_IMAGE_USAGE_SAMPLED_BIT | (image.stored ? VK_IMAGE_USAGE_STORAGE_BIT : 0) |
+                                      (image.drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
         }
-        finishBindings = descriptorLayout(d, {{0, uniform, fragment},
-                                              {1, texture, fragment},
-                                              {2, texture, fragment},
-                                              {3, texture, fragment},
-                                              {4, uniform, fragment}});
-        finishLayout = pipelineLayout(d, {finishBindings});
-        finishSet = allocate(d, descriptors, finishBindings);
-        bindBuffer(d, finishSet, 0, uniform, frame);
-        bindTexture(d, finishSet, 1, scene.view);
-        bindTexture(d, finishSet, 2, motion.view);
-        bindTexture(d, finishSet, 3, active ? result.view : scene.view);
-        bindBuffer(d, finishSet, 4, uniform, bridge);
-        const auto vs = load("upscale-bridge-vs"), ps = load("upscale-finish-ps");
-        Graphics g{.pass = direct,
-                   .layout = finishLayout,
-                   .vs = vs,
-                   .ps = ps,
-                   .mesh = false,
-                   .twoSided = true,
-                   .depth = false,
-                   .dual = true};
-        g.resolveOnly = ctx.features.independentBlend != VK_FALSE;
-        display = graphics(ctx, g);
-        if (snapshotNeeded) {
-            snapshot = std::make_unique<MaskHistory>(ctx, directory, frame, bridge, scene, motion, masks,
-                                                     color.extent, composeBindings, finishBindings,
-                                                     composeLayout, finishLayout, vs);
-            if (camera->openSky)
-                air = std::make_unique<UpscaleAir>(ctx, directory, snapshot->before, motion, masks,
-                                                   color.extent);
+        const auto &before = own(Picture::before), &mask = own(Picture::mask);
+        blended = framebuffer(d, camera->pass, scene.color.extent,
+                              std::array{scene.color.view, scene.motion.view, mask.view, scene.depth.view});
+        if (compares) {
+            clears = colorPass(d, VK_FORMAT_UNDEFINED, sampled, coverage);
+            cleared = framebuffer(d, clears, size, std::array{mask.view});
+            marked = framebuffer(d, effects.over(coverage), size, std::array{mask.view});
+            kept = framebuffer(d, effects.over(hdr), size, std::array{before.view});
         }
-        if (meter) {
-            exposureBindings = descriptorLayout(d, {{0, storage, fragment}});
-            linearLayout = pipelineLayout(d, {finishBindings, exposureBindings});
-            const auto shaderLinear = load("upscale-finish-linear-ps");
-            g.pass = meter;
-            g.layout = linearLayout;
-            g.ps = shaderLinear;
-            linear = graphics(ctx, g);
-        }
+        fsr = std::make_unique<Fsr31>(ctx, directory, tier);
+        fsr->prepare(size, scene.color.extent);
+        fsr->bindInputs(own(Picture::composed), scene.depth, scene.motion, mask, own(Picture::result));
+        charge = upscaling::memory(render, displaySize, tier, compares).totalBytes;
+    }
+    [[nodiscard]] const Image& own(Picture one) const { return images[unsigned(one)]; }
+    [[nodiscard]] passes::bridge::Constants area() const { return passes::bridge::prepare(render, displaySize, bool(fsr), true); }
+    [[nodiscard]] bool compares() const noexcept { return own(Picture::before).view; }
+    [[nodiscard]] Target marks() { return {effects.over(coverage), marked}; }
+    void record(VkCommandBuffer cmd, auto&& step, const Source& exposure = {}) {
+        using R = passes::upscale::Resource;
+        const auto lend = [&](R one, graph::State use) -> EffectContext::Lent {
+            const auto mine = [&](Picture picture) -> EffectContext::Lent {
+                const auto& image = own(picture);
+                const bool stores = use.access == graph::Access::storageWrite;
+                return {effects.source(image), stores, stores ? image.image : VK_NULL_HANDLE};
+            };
+            switch (one) {
+            case R::frame: return {numbers};
+            case R::colour: return {color};
+            case R::motion: return {motion};
+            case R::reflected: return {reflected};
+            case R::exposure: return {exposure};
+            case R::before: return mine(Picture::before);
+            case R::composed: return mine(Picture::composed);
+            case R::result: return mine(Picture::result);
+            default: throw std::logic_error("A step of the upscaling asks for what the view does not lend");
+            }
+        };
+        EffectContext::Recorder recorder(cmd);
+        step(recorder, lend);
     }
 };
 
-UpscalePart::UpscalePart(Context& ctx, const std::filesystem::path& directory, const Buffer& frame,
-                         const Image& color, const Image& motion, const Image& depth, VkRenderPass direct,
-                         VkRenderPass linear, const UpscaleCamera* programs, Extent render,
-                         Extent displaySize, UpscaleFormatTier tier, bool snapshotNeeded)
-    : state(std::make_unique<State>(ctx, directory, frame, color, motion, depth, direct, linear, programs,
-                                    render, displaySize, tier, snapshotNeeded)) {}
+UpscalePart::UpscalePart(Context& ctx, EffectContext& effects, const Programs& programs, const std::filesystem::path& directory,
+                         const Scene& scene, const UpscaleCamera* cameras, Extent render, Extent displaySize, UpscaleFormatTier tier,
+                         bool compares)
+    : state(std::make_unique<State>(ctx, effects, programs, directory, scene, cameras, render, displaySize, tier, compares)) {}
 UpscalePart::~UpscalePart() = default;
 
-bool UpscalePart::matches(Extent render, Extent displaySize, UpscaleFormatTier tier,
-                          bool snapshotNeeded) const noexcept {
-    return state->render == render && state->displaySize == displaySize && state->tier == tier &&
-           bool(state->snapshot) == snapshotNeeded;
+bool UpscalePart::matches(Extent render, Extent displaySize, UpscaleFormatTier tier, bool compares) const noexcept {
+    const auto& p = *state;
+    return p.render == render && p.displaySize == displaySize && p.tier == tier && p.compares() == compares;
 }
 VkExtent2D UpscalePart::viewport() const noexcept {
     return {state->render.width, state->render.height};
@@ -339,39 +211,46 @@ uint64_t UpscalePart::bytes() const noexcept {
 }
 
 const Image& UpscalePart::feedback() const noexcept {
-    return state->result;
+    return state->own(State::Picture::result);
 }
 
-VkImageView UpscalePart::previous() const noexcept {
-    return state->valid ? state->result.view : VK_NULL_HANDLE;
+bool UpscalePart::hasHistory() const noexcept {
+    return state->valid;
 }
 
-void UpscalePart::masks(VkCommandBuffer cmd, VkImageView reflected, bool reuse) const {
-    const auto& p = *state;
-    if (!p.snapshot)
-        return;
-    const auto& s = *p.snapshot;
-    beginPass(cmd, s.maskPass, s.initial, viewport(), {}, false, -1.f);
-    if (reflected && reuse && p.valid) {
-        bindTexture(s.device, s.maskSet, 1, reflected);
-        s.draw(cmd, p.finishLayout, s.mask, s.maskSet);
-    }
-    vkCmdEndRenderPass(cmd);
+void UpscalePart::begin(const Source& numbers, const Source& reflected) {
+    state->numbers = numbers, state->reflected = reflected;
+    state->view.discarded();
 }
 
-void UpscalePart::clouds(VkCommandBuffer cmd, const OpenSkyPass* sky, bool reset) {
+void UpscalePart::reflections(VkCommandBuffer cmd, bool compare) {
     auto& p = *state;
-    if (p.air)
-        p.air->record(cmd, sky, reset || !p.valid);
+    if (!p.compares())
+        return;
+    const Target clean{p.clears, p.cleared};
+    p.record(cmd, [&](auto& recorder, const auto& lend) {
+        if (compare && p.valid)
+            p.view.reflections(recorder, lend, clean, p.area());
+        else
+            recorder.open(clean, {p.render.width, p.render.height}), recorder.close(clean);
+    });
 }
 
-void UpscalePart::snapshot(VkCommandBuffer cmd) const {
-    state->snapshot->copy(cmd, state->composeLayout);
+void UpscalePart::clouds(VkCommandBuffer cmd, const CloudInputs& sky, bool cut) {
+    auto& p = *state;
+    if (!p.view.take(sky, p.compares()))
+        throw std::logic_error("High clouds need the snapshot of the Vulkan upscaling");
+    p.record(cmd, [&](auto& recorder, const auto& lend) { (void)p.view.drift(recorder, lend, p.marks(), p.area(), cut || !p.valid); });
+}
+
+void UpscalePart::snapshot(VkCommandBuffer cmd) {
+    auto& p = *state;
+    p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.snapshot(recorder, lend, p.area()); });
 }
 
 void UpscalePart::beginMasks(VkCommandBuffer cmd, bool resume) const {
     const auto& p = *state;
-    if (p.snapshot || resume) {
+    if (p.compares() || resume) {
         // The transparency pass MAX-blends over earlier mask contributions.
         beginPass(cmd, p.camera->keep, p.blended, viewport(), {}, true, -1.f);
         return;
@@ -380,29 +259,21 @@ void UpscalePart::beginMasks(VkCommandBuffer cmd, bool resume) const {
     beginPass(cmd, p.camera->pass, p.blended, viewport(), {}, true, 0.f);
 }
 
-void UpscalePart::composite(VkCommandBuffer cmd) const {
-    const auto& s = *state->snapshot;
-    beginPass(cmd, s.overlay, s.response, viewport(), {}, false, -1.f);
-    s.draw(cmd, state->finishLayout, s.change, s.changeSet);
-    vkCmdEndRenderPass(cmd);
+void UpscalePart::composite(VkCommandBuffer cmd) {
+    auto& p = *state;
+    p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.composite(recorder, lend, p.marks(), p.area()); });
 }
 
-void UpscalePart::save(VkCommandBuffer cmd, VkImageView reflected) const {
-    const auto& s = *state->snapshot;
-    bindTexture(s.device, s.saveSet, 1, reflected);
-    beginPass(cmd, s.savePass, s.history, viewport(), {}, false, -1.f);
-    s.draw(cmd, state->finishLayout, s.save, s.saveSet);
-    vkCmdEndRenderPass(cmd);
+void UpscalePart::remember(VkCommandBuffer cmd) {
+    auto& p = *state;
+    p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.remember(recorder, lend, {p.effects.over(hdr), p.kept}, p.area()); });
 }
 
 void UpscalePart::encode(VkCommandBuffer cmd, const UpscaleFrame& plan, const detail::Constants& frame,
                          const render::Perspective& eye, bool reversed, bool reset) {
     auto& p = *state;
     const auto size = viewport();
-    storageTransition(cmd, p.color.image, true);
-    const auto grid = passes::bridge::groups({size.width, size.height});
-    dispatch(cmd, p.composeLayout, p.compose, p.composeSet, grid.width, grid.height);
-    storageTransition(cmd, p.color.image, false);
+    p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.compose(recorder, lend, p.area()); });
     p.next = passes::temporal::Sample::from(glm::vec2(frame.jitter), size.width, size.height,
                                            frame.eyeTime.w, frame.reserved[1].x);
     reset |= !p.valid || p.next.seconds < p.last.seconds;
@@ -411,28 +282,26 @@ void UpscalePart::encode(VkCommandBuffer cmd, const UpscaleFrame& plan, const de
     p.fsr->encode(cmd, constants);
 }
 
-void UpscalePart::finish(VkCommandBuffer cmd, VkDescriptorSet exposure) const {
-    const auto& p = *state;
-    const std::array sets{p.finishSet, exposure};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, exposure ? p.linear : p.display);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, exposure ? p.linearLayout : p.finishLayout,
-                            0, exposure ? 2 : 1, sets.data(), 0, nullptr);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
+void UpscalePart::finish(VkCommandBuffer cmd) {
+    auto& p = *state;
+    p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.finish(recorder, lend, {p.shows, p.shown}, p.area(), false); });
+}
+void UpscalePart::finish(VkCommandBuffer cmd, const Target& linear, const Source& exposure) {
+    auto& p = *state;
+    p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.finish(recorder, lend, linear, p.area(), true); }, exposure);
 }
 
 void UpscalePart::submitted() noexcept {
     auto& p = *state;
     if (p.fsr) {
         p.fsr->submitted();
-        if (p.air)
-            p.air->submitted();
+        p.view.submitted();
         p.last = p.next;
         p.valid = true;
     }
 }
 void UpscalePart::reset() noexcept {
-    if (state->air)
-        state->air->reset();
+    state->view.cut();
     if (state->fsr)
         state->fsr->reset();
     state->valid = false;

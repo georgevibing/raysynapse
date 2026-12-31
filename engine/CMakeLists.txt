@@ -217,7 +217,8 @@ if(BUILD_TESTING)
     add_executable(engine-rhi-recording-tests device/tests/rhi/recording-tests.cpp)
     add_executable(engine-rhi-address-tests device/tests/rhi/address-tests.cpp)
     add_executable(engine-render-graph-tests device/graph/plan.cpp device/output.cpp device/tests/graph/tests.cpp device/tests/graph/focus.cpp
-                   device/tests/graph/display.cpp device/tests/graph/resolve.cpp device/tests/graph/scatter.cpp)
+                   device/tests/graph/display.cpp device/tests/graph/resolve.cpp device/tests/graph/scatter.cpp
+                   device/tests/graph/upscale.cpp)
     target_link_libraries(engine-render-graph-tests PRIVATE engine::render)
     target_compile_definitions(engine-rhi-recording-tests PRIVATE RHI_TEST_FAILURES=1)
     add_executable(engine-forward-schedule-tests device/tests/passes/forward-tests.cpp)
@@ -231,7 +232,7 @@ if(BUILD_TESTING)
     target_link_libraries(engine-marker-tests PRIVATE engine::render)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction fsr31 output display resolve focus view-plan scene-draws skinning bend particle-batch)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction fsr31 output display resolve upscale focus view-plan scene-draws skinning bend particle-batch)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
@@ -276,7 +277,7 @@ if(BUILD_TESTING)
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
-                          engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
+                          engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-upscale-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
                           engine-skinning-schedule-tests engine-bend-schedule-tests
                           engine-terrain-layers-tests engine-upscale-policy-tests
                           engine-frame-order-tests)

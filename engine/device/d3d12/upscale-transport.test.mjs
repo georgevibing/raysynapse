@@ -195,7 +195,7 @@ test('vendor DLSS/AMD transport preserves reversed depth, held-frame serials, ag
   // DLSS preserves pre-exposed radiance, passes biasHint, uses eValidUntilEvaluate, correct Extent top/left, projection aspect, and transactional prepare.
   assert.match(dlss, /dlssPolicy::exposureScale\(frame\.preExposure\)/);
   assert.match(dlss, /images\.biasHint = i\.biasHint;/);
-  assert.match(vendorPart, /L"Vendor DLSS bias hint"/);
+  assert.match(vendorPart, /"Vendor DLSS bias hint"/);
   assert.match(upscale, /sl::kBufferTypeBiasCurrentColorHint/);
   assert.match(upscale, /sl::Extent\s+depthRect\{\.top\s*=\s*input\.depthY,\s*\.left\s*=\s*input\.depthX/);
   assert.match(upscale, /sl::ResourceLifecycle::eValidUntilEvaluate/);

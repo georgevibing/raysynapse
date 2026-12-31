@@ -9,6 +9,7 @@
 #include "timing.hpp"
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -45,11 +46,11 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         const auto* map = Shared::shadow();
         return map ? map->resource.Get() : nullptr;
     }
-    using CloudInputs = upscaling::CloudInputs<ID3D12Resource*, GpuAddress>;
+    using CloudInputs = upscaling::CloudInputs<EffectContext::Source, EffectContext::Source>;
     [[nodiscard]] CloudInputs cloudInputs() const {
-        auto in = moving<CloudInputs>(*effects, [](const EffectContext::Source& source) { return source.resource.Get(); });
-        const auto sky = frame(*effects);
-        in.sky = in.active ? sky.resource->GetGPUVirtualAddress() + sky.offset : 0;
+        auto in = moving<CloudInputs>(*effects, std::identity());
+        if (in.active)
+            in.sky = frame(*effects);
         return in;
     }
 

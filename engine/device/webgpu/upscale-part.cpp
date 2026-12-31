@@ -1,9 +1,6 @@
 #include "upscale-part.hpp"
-#include "../passes/upscale-bridge.hpp"
+#include "../passes/upscale.hpp"
 #include "upscale-load.hpp"
-#include "compute.hpp"
-#include "upscale-async.hpp"
-#include "timing.hpp"
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -13,10 +10,10 @@
 namespace engine::webgpu {
 namespace {
 namespace sr = gpu::upscaling;
+namespace up = gpu::passes::upscale;
 using Reason = gpu::UpscaleReason;
 using State = UpscalePart::Status::State;
 using Allocation = sr::Allocation;
-using BridgeConstants = gpu::passes::bridge::Constants;
 struct Check {
     std::mutex mutex;
     unsigned remaining = 3;
@@ -71,36 +68,28 @@ struct Charge {
 };
 bool same(const UpscalePart::Inputs& a, const UpscalePart::Inputs& b) {
     return a.color.Get() == b.color.Get() && a.motion.Get() == b.motion.Get() && a.depth.Get() == b.depth.Get() &&
-           a.frames[0].Get() == b.frames[0].Get() && a.frames[1].Get() == b.frames[1].Get() && a.reflection.Get() == b.reflection.Get();
+           a.reflection.Get() == b.reflection.Get();
 }
 struct BridgePrograms final : UpscalePart::Programs {
     Device device;
+    EffectContext& effects;
     UpscalePart::Load load;
     std::filesystem::path directory;
     gpu::UpscaleFormatTier tier;
-    wgpu::TextureFormat displayFormat;
     bool started = false, ready = false, fsrAttempted = false, fsrReady = false;
-    ComputePrograms programs;
-    std::shared_ptr<UpscaleAsync> async;
-    ComputeKind composeKind, finishKind, cloudPictureKind, cloudMaskKind;
-    wgpu::ComputePipeline composeProgram, snapshotProgram, cloudPictureProgram;
-    wgpu::RenderPipeline displayProgram, linearProgram, compositeProgram, reactiveProgram, reflectionMaskProgram, reflectionSnapshotProgram,
-                         cloudMaskProgram;
-    wgpu::Sampler cloudSmooth, cloudWrap;
+    up::Programs<EffectContext> around;
     std::shared_ptr<Check> programCheck;
     sr::Fsr31::SharedPrograms fsr;
     Reason failure = Reason::none, fsrFailure = Reason::none;
     std::string detail, fsrDetail;
-    ~BridgePrograms() override { if (async) async->alive = false; }
     bool retire() const override {
         if (failure == Reason::none && fsrFailure == Reason::none) return false;
         forgetUpscaleGroup(directory);
         return true;
     }
-    BridgePrograms(const Device& from, const UpscalePart::Load& loader, gpu::UpscaleFormatTier formats,
-                   wgpu::TextureFormat output, const std::filesystem::path& path)
-        : device(from), load(loader), directory(path), tier(formats), displayFormat(output),
-          async(std::make_shared<UpscaleAsync>(from)) {}
+    BridgePrograms(const Device& from, EffectContext& shared, const UpscalePart::Load& loader, gpu::UpscaleFormatTier formats,
+                   const std::filesystem::path& path)
+        : device(from), effects(shared), load(loader), directory(path), tier(formats) {}
     static Reason exceptionReason(const std::string& text) {
         return text.find("issing") != std::string::npos ? Reason::programMissing : Reason::evaluationFailed;
     }
@@ -121,72 +110,9 @@ struct BridgePrograms final : UpscalePart::Programs {
         if (group == UpscaleGroupStatus::failed) { fail(Reason::programMissing, std::move(error)); return; }
         started = true;
         Scope scope(device); programCheck = scope.check;
-        programs.begin(device, false);
-        const auto constant = [](unsigned binding, wgpu::ShaderStage stage, unsigned size) {
-            return wgpu::BindGroupLayoutEntry{.binding = binding, .visibility = stage,
-                .buffer = {.type = wgpu::BufferBindingType::Uniform, .minBindingSize = size}};
-        };
-        const auto texture = [](unsigned binding, wgpu::ShaderStage stage) {
-            return wgpu::BindGroupLayoutEntry{.binding = binding, .visibility = stage,
-                .texture = {.sampleType = wgpu::TextureSampleType::UnfilterableFloat, .viewDimension = wgpu::TextureViewDimension::e2D}};
-        };
-        const auto cs = wgpu::ShaderStage::Compute, ps = wgpu::ShaderStage::Fragment;
-        composeKind = programs.kind({constant(0, cs, 1024), texture(1, cs), texture(2, cs),
-            {.binding = 3, .visibility = cs, .storageTexture = {.access = wgpu::StorageTextureAccess::WriteOnly,
-                .format = wgpu::TextureFormat::RGBA16Float, .viewDimension = wgpu::TextureViewDimension::e2D}},
-            constant(4, cs, sizeof(BridgeConstants))});
-        finishKind = programs.kind({constant(0, ps, 1024), texture(1, ps), texture(2, ps), texture(3, ps), constant(4, ps, sizeof(BridgeConstants))});
-        UpscaleAsync::addCompute(async, composeProgram, "Upscale compose", load("upscale-compose"), composeKind, "main");
-        UpscaleAsync::addCompute(async, snapshotProgram, "Upscale composite snapshot", load("upscale-snapshot"), composeKind, "snapshot");
-        const auto vertex = load("upscale-bridge-vs");
-        // The transport binds the exposure of the view here, as for its own resolve. Direct display never reads it.
-        const wgpu::BindGroupLayoutEntry state{.binding = 0, .visibility = ps,
-            .buffer = {.type = wgpu::BufferBindingType::ReadOnlyStorage}};
-        const wgpu::BindGroupLayoutDescriptor stateShape{.entryCount = 1, .entries = &state};
-        const std::array linearGroups{finishKind.layout, device.CreateBindGroupLayout(&stateShape)};
-        const wgpu::PipelineLayoutDescriptor linearShape{.bindGroupLayoutCount = linearGroups.size(), .bindGroupLayouts = linearGroups.data()};
-        const auto linearLayout = device.CreatePipelineLayout(&linearShape);
-        const wgpu::ColorTargetState displayTarget{.format = displayFormat};
-        const wgpu::ColorTargetState linearTarget{.format = wgpu::TextureFormat::RGBA16Float};
-        UpscaleAsync::addRender(async, displayProgram, finishKind.pipeline, vertex, load("upscale-finish-ps"),
-            "upscale-finish-ps", "psDisplay", displayTarget);
-        UpscaleAsync::addRender(async, linearProgram, linearLayout, vertex, load("upscale-finish-linear-ps"),
-            "upscale-finish-linear-ps", "psLinear", linearTarget);
-        const wgpu::ColorTargetState reflectedColor{.format = wgpu::TextureFormat::RGBA16Float,
-            .writeMask = wgpu::ColorWriteMask::Red | wgpu::ColorWriteMask::Green | wgpu::ColorWriteMask::Blue};
-        UpscaleAsync::addRender(async, reflectionSnapshotProgram, finishKind.pipeline, vertex, load("upscale-reflection-snapshot"),
-            "upscale-reflection-snapshot", "reflectionSnapshot", reflectedColor);
-        const wgpu::BlendComponent maximum{.operation = wgpu::BlendOperation::Max,
-            .srcFactor = wgpu::BlendFactor::One, .dstFactor = wgpu::BlendFactor::One};
-        const wgpu::BlendState blend{.color = maximum, .alpha = maximum};
-        const wgpu::ColorTargetState mask{.format = wgpu::TextureFormat::RG8Unorm, .blend = &blend};
-        for (unsigned kind = 0; kind != 3; ++kind) {
-            const auto stem = kind == 2 ? "upscale-reflection-mask" : kind == 1 ? "upscale-reactive" : "upscale-composite";
-            UpscaleAsync::addRender(async, kind == 2 ? reflectionMaskProgram : kind == 1 ? reactiveProgram : compositeProgram,
-                finishKind.pipeline, vertex, load(stem), stem, kind == 2 ? "reflectionMask" : kind == 1 ? "reactive" : "composite", mask);
-        }
-        const auto filtered = [](unsigned binding, wgpu::ShaderStage stage) {
-            return wgpu::BindGroupLayoutEntry{.binding = binding, .visibility = stage,
-                .texture = {.sampleType = wgpu::TextureSampleType::Float, .viewDimension = wgpu::TextureViewDimension::e2D}};
-        };
-        const auto sampler = [](unsigned binding, wgpu::ShaderStage stage) {
-            return wgpu::BindGroupLayoutEntry{.binding = binding, .visibility = stage,
-                .sampler = {.type = wgpu::SamplerBindingType::Filtering}};
-        };
-        cloudPictureKind = programs.kind({constant(0, cs, sizeof(gpu::detail::SkyFrame)), constant(1, cs, sizeof(gpu::detail::HighFrame)),
-            sampler(2, cs), sampler(4, cs), filtered(5, cs), filtered(6, cs), filtered(7, cs), filtered(8, cs), filtered(9, cs),
-            {.binding = 10, .visibility = cs, .storageTexture = {.access = wgpu::StorageTextureAccess::WriteOnly,
-                .format = wgpu::TextureFormat::RGBA16Float, .viewDimension = wgpu::TextureViewDimension::e2D}}});
-        cloudMaskKind = programs.kind({constant(0, ps, sizeof(gpu::detail::SkyFrame)), constant(1, ps, sizeof(sr::CloudConstants)),
-            sampler(2, ps), filtered(5, ps), filtered(6, ps), texture(7, ps)});
-        wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear, .minFilter = wgpu::FilterMode::Linear,
-            .mipmapFilter = wgpu::MipmapFilterMode::Linear};
-        cloudSmooth = device.CreateSampler(&sampling);
-        sampling.addressModeU = sampling.addressModeV = sampling.addressModeW = wgpu::AddressMode::Repeat;
-        cloudWrap = device.CreateSampler(&sampling);
-        UpscaleAsync::addCompute(async, cloudPictureProgram, "Upscale preceding cloud drift", load("upscale-cloud-picture"), cloudPictureKind, "previousClouds");
-        UpscaleAsync::addRender(async, cloudMaskProgram, cloudMaskKind.pipeline, vertex, load("upscale-cloud-mask"),
-            "upscale-cloud-mask", "cloudMask", mask);
+        for (const auto some : {std::span<const up::Program>(up::finishes), std::span<const up::Program>(up::masks),
+                                std::span<const up::Program>(up::gas), std::span<const up::Program>(up::clouds)})
+            around.add(effects, some, true);
         // Start FSR compute pipelines in the background alongside the bridge,
         // even while prepared-off, without allocating any view images or histories.
         prepareFsr();
@@ -200,11 +126,12 @@ struct BridgePrograms final : UpscalePart::Programs {
                 Reason why; std::string text;
                 const auto state = programCheck->read(why, text);
                 if (state == State::failed && why == Reason::memoryRefused) { fail(why, std::move(text)); return; }
-                if (!async->fault.empty()) {
-                    fail(Reason::evaluationFailed, "Upscale bridge program refused: " + async->fault); return;
+                const auto compiled = around.state(effects);
+                if (compiled == gpu::rhi::Compiled::refused) {
+                    fail(Reason::evaluationFailed, "Upscale bridge program refused: " + around.fault(effects)); return;
                 }
                 if (state == State::failed) { fail(why, std::move(text)); return; }
-                if (state == State::ready && async->pending == 0) ready = true;
+                if (state == State::ready && compiled == gpu::rhi::Compiled::ready) ready = true;
             }
             if (fsr && !fsrReady && fsrFailure == Reason::none) {
                 const auto fsrState = sr::Fsr31::programState(*fsr);
@@ -223,23 +150,15 @@ struct BridgePrograms final : UpscalePart::Programs {
     }
 };
 class UpscaleBridge final : public UpscalePart {
-    struct SpatialBindings {
-        Inputs inputs;
-        wgpu::TextureView color, motion;
-        std::array<wgpu::BindGroup, 2> groups;
-        std::shared_ptr<Check> check;
-    };
+    using Picture = up::Picture;
     struct Images {
         Extent render{}, output{};
-        Allocation color, masks, result, snapshot, cloudUniform;
-        wgpu::TextureView colorView, maskView, resultView, snapshotView;
-        std::array<wgpu::BindGroup, 2> compose, finish, capture, composite, reflectionCapture, reflectionMasks;
+        std::array<Allocation, unsigned(Picture::count)> all;
+        std::array<wgpu::TextureView, unsigned(Picture::count)> views;
         std::shared_ptr<Check> check;
-    };
-    struct CloudBindings {
-        CloudInputs inputs;
-        wgpu::BindGroup picture, mask;
-        void clear() { inputs = {}; picture = {}; mask = {}; }
+        [[nodiscard]] const wgpu::Texture& operator[](Picture one) const { return all[unsigned(one)].texture; }
+        [[nodiscard]] const wgpu::TextureView& view(Picture one) const { return views[unsigned(one)]; }
+        [[nodiscard]] bool compares() const { return bool(view(Picture::before)); }
     };
     Device device;
     gpu::UpscaleFormatTier tier = gpu::UpscaleFormatTier::none;
@@ -247,13 +166,10 @@ class UpscaleBridge final : public UpscalePart {
     std::shared_ptr<BridgePrograms> shared;
     std::shared_ptr<Budget> budget = std::make_shared<Budget>();
     std::shared_ptr<sr::ResourceAllocator> allocator;
-    Allocation uniform;
     std::unique_ptr<sr::Fsr31> fsr;
-    std::unique_ptr<SpatialBindings> spatialBindings, spatialCandidate;
     std::unique_ptr<Images> images, candidate;
-    CloudBindings cloudBindings, cloudSpare; // The constants of the sky take turns.
-    gpu::detail::HighFrame cloudBefore{}, cloudPending{};
-    bool cloudActive = false, cloudValid = false, cloudRecorded = false;
+    std::optional<up::View<EffectContext>> around;
+    struct { wgpu::TextureView color, motion, reflection; } scene; // There once the spatial filter can draw.
     Inputs requestedInputs;
     bool haveInputs = false, spatialFailed = false, requested = false;
     bool compositeSnapshot = false;
@@ -282,48 +198,40 @@ class UpscaleBridge final : public UpscalePart {
         }
         return {charge->texture, charge->buffer, request.bytes, std::move(charge)};
     }
-    // Their previous picture and its bindings belong to one set of images.
-    void forgetClouds() { cloudBindings.clear(); cloudSpare.clear(); cloudActive = cloudValid = cloudRecorded = false; }
+    // The steps let go of the old images first, and of the clouds that went with them.
+    void draw(std::unique_ptr<Images> next) {
+        around->release();
+        images = std::move(next);
+        around->create(images && images->compares());
+    }
     void fail(Reason reason, std::string detail, bool permanent = false) {
         // No candidate dimension survives refusal. Compiled programs and the
         // allocation-independent fallback bindings remain available.
         if (fsr) fsr->release();
-        candidate.reset(); images.reset(); forgetClouds();
+        candidate.reset();
+        if (images) draw({});
         failure = reason; failureDetail = std::move(detail); fatal = permanent;
     }
-    wgpu::BindGroup group(const ComputeKind& kind, const Inputs& inputs, unsigned frame,
-                         const wgpu::TextureView& color, const wgpu::TextureView& motion, const wgpu::TextureView& third) {
-        return shared->programs.group(kind, {{.binding = 0, .buffer = inputs.frames[frame], .size = 1024},
-            {.binding = 1, .textureView = color}, {.binding = 2, .textureView = motion}, {.binding = 3, .textureView = third},
-            {.binding = 4, .buffer = uniform.buffer, .size = sizeof(BridgeConstants)}});
-    }
     void makeSpatial() {
-        if (!programsReady || !haveInputs || spatialFailed || spatialCandidate || (spatialBindings && same(spatialBindings->inputs, requestedInputs))) return;
+        if (!programsReady || !haveInputs || spatialFailed || scene.color) return;
         const auto& in = requestedInputs;
-        if (!in.color || !in.motion || !in.depth || !in.frames[0] || !in.frames[1] ||
+        if (!in.color || !in.motion || !in.depth ||
             in.color.GetSampleCount() != 1 || in.motion.GetSampleCount() != 1 || in.depth.GetSampleCount() != 1 ||
             in.color.GetFormat() != wgpu::TextureFormat::RGBA16Float || in.motion.GetFormat() != wgpu::TextureFormat::RGBA16Float ||
             in.depth.GetFormat() != wgpu::TextureFormat::Depth32Float ||
             in.color.GetWidth() != in.motion.GetWidth() || in.color.GetHeight() != in.motion.GetHeight() ||
-            in.color.GetWidth() != in.depth.GetWidth() || in.color.GetHeight() != in.depth.GetHeight() ||
-            in.frames[0].GetSize() < 1024 || in.frames[1].GetSize() < 1024) {
+            in.color.GetWidth() != in.depth.GetWidth() || in.color.GetHeight() != in.depth.GetHeight()) {
             spatialFailed = true;
-            fail(Reason::evaluationFailed, "Upscale scene attachments/frame uniforms");
+            fail(Reason::evaluationFailed, "Upscale scene attachments");
             return;
         }
-        Scope scope(device);
-        if (!uniform.buffer) uniform = allocator->allocate({.kind = sr::ResourceRequest::Kind::buffer, .label = "Upscale bridge constants",
-            .bufferUsage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, .bytes = sizeof(BridgeConstants)});
-        auto next = std::make_unique<SpatialBindings>();
-        next->inputs = in; next->check = scope.check;
-        next->color = in.color.CreateView(); next->motion = in.motion.CreateView();
-        for (unsigned f = 0; f != 2; ++f) next->groups[f] = group(shared->finishKind, in, f, next->color, next->motion, next->color);
-        spatialCandidate = std::move(next);
+        around->create(false);
+        scene = {in.color.CreateView(), in.motion.CreateView(), in.reflection ? in.reflection.CreateView() : wgpu::TextureView{}};
     }
     void makeImages() {
-        if (!requested || failure != Reason::none || !programsReady || !spatialBindings || spatialCandidate || candidate ||
+        if (!requested || failure != Reason::none || !programsReady || !scene.color || candidate ||
             (images && images->render == requestedRender && images->output == requestedOutput &&
-             bool(images->snapshotView) == compositeSnapshot)) return;
+             images->compares() == compositeSnapshot)) return;
         if (tier == gpu::UpscaleFormatTier::none) { fail(Reason::hardwareUnsupported, "Portable FSR format tier unavailable"); return; }
         if (shared->fsrFailure != Reason::none) { fail(shared->fsrFailure, shared->fsrDetail); return; }
         if (!shared->fsrReady) return;
@@ -337,12 +245,11 @@ class UpscaleBridge final : public UpscalePart {
         }
         // Keep the live graph drawing during a mode switch when both fit in
         // budget; retire it first only when the replacement does not fit beside it.
-        const auto live = budget->bytes.load();
-        const auto retiring = live - std::min(live, uniform.bytes);
+        const auto retiring = budget->bytes.load();
         if (retiring > budget->limit - required) {
             if (images) {
                 if (fsr) fsr->release();
-                images.reset(); forgetClouds();
+                draw({});
             }
             return;
         }
@@ -352,42 +259,25 @@ class UpscaleBridge final : public UpscalePart {
         {
             Scope scope(device);
             next->render = requestedRender; next->output = requestedOutput; next->check = scope.check;
-            const auto texture = [&](const char* label, Extent size, wgpu::TextureFormat format, unsigned bytes, wgpu::TextureUsage usage) {
-                return allocator->allocate({.label = label, .size = size, .format = format, .textureUsage = usage,
-                    .bytes = std::uint64_t(size.width) * size.height * bytes});
-            };
-            const auto sampledStorage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::StorageBinding;
-            next->color = texture("Upscale composed color", next->render, wgpu::TextureFormat::RGBA16Float, 8, sampledStorage);
-            if (compositeSnapshot) {
-                next->snapshot = texture("Upscale composite snapshot", next->render, wgpu::TextureFormat::RGBA16Float, 8, sampledStorage | wgpu::TextureUsage::RenderAttachment);
-                next->snapshotView = next->snapshot.texture.CreateView();
-                next->cloudUniform = allocator->allocate({.kind = sr::ResourceRequest::Kind::buffer,
-                    .label = "Upscale cloud constants", .bufferUsage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
-                    .bytes = sizeof(sr::CloudConstants)});
-            }
-            next->result = texture("Upscale sharp result", next->output, wgpu::TextureFormat::RGBA16Float, 8, sampledStorage | wgpu::TextureUsage::RenderAttachment);
-            next->masks = texture("Upscale reactive/transparency mask", next->output, wgpu::TextureFormat::RG8Unorm, 2,
-                wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment);
-            next->colorView = next->color.texture.CreateView(); next->maskView = next->masks.texture.CreateView(); next->resultView = next->result.texture.CreateView();
-            const auto reflection = requestedInputs.reflection ? requestedInputs.reflection.CreateView() : wgpu::TextureView{};
-            for (unsigned f = 0; f != 2; ++f) {
-                next->compose[f] = group(shared->composeKind, requestedInputs, f, spatialBindings->color, spatialBindings->motion, next->colorView);
-                next->finish[f] = group(shared->finishKind, requestedInputs, f, spatialBindings->color, spatialBindings->motion, next->resultView);
-                if (next->snapshotView) {
-                    next->capture[f] = group(shared->composeKind, requestedInputs, f, spatialBindings->color, spatialBindings->motion, next->snapshotView);
-                    next->composite[f] = group(shared->finishKind, requestedInputs, f, spatialBindings->color, spatialBindings->motion, next->snapshotView);
-                    if (reflection) {
-                        next->reflectionCapture[f] = group(shared->finishKind, requestedInputs, f, reflection, spatialBindings->motion, reflection);
-                        next->reflectionMasks[f] = group(shared->finishKind, requestedInputs, f, reflection, spatialBindings->motion, next->snapshotView);
-                    }
-                }
+            for (unsigned i = 0; i != up::images.size(); ++i) {
+                const auto& image = up::images[i];
+                if (Picture(i) == Picture::before && !compositeSnapshot) continue;
+                const auto size = image.shown ? next->output : next->render;
+                next->all[i] = allocator->allocate({.label = image.label, .size = size,
+                    .format = Picture(i) == Picture::mask ? wgpu::TextureFormat::RG8Unorm : wgpu::TextureFormat::RGBA16Float,
+                    .textureUsage = wgpu::TextureUsage::TextureBinding |
+                        (image.stored ? wgpu::TextureUsage::StorageBinding : wgpu::TextureUsage::None) |
+                        (image.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::None),
+                    .bytes = std::uint64_t(size.width) * size.height * gpu::rhi::texelBytes(image.format)});
+                next->views[i] = next->all[i].texture.CreateView();
             }
         }
         // Keep FSR's own OOM error scope separate from bridge allocations, while
         // issuing prepare and bindInputs in the same frame for one validation round-trip.
         fsr->prepare(next->render, next->output);
-        fsr->bindInputs({next->color.texture, requestedInputs.depth, requestedInputs.motion,
-            next->masks.texture, next->result.texture, {}});
+        const auto& made = *next;
+        fsr->bindInputs({made[Picture::composed], requestedInputs.depth, requestedInputs.motion,
+            made[Picture::mask], made[Picture::result], {}});
         candidate = std::move(next);
     }
     void advance() {
@@ -401,12 +291,6 @@ class UpscaleBridge final : public UpscalePart {
             programsReady = true;
             Reason why; std::string detail;
             makeSpatial();
-            if (spatialCandidate) {
-                const auto state = spatialCandidate->check->read(why, detail);
-                if (state == State::failed) { spatialCandidate.reset(); spatialFailed = true; fail(why, std::move(detail)); return; }
-                if (state != State::ready) return;
-                spatialBindings = std::move(spatialCandidate);
-            }
             makeImages();
             if (!candidate) return;
             const auto bridgeState = candidate->check->read(why, detail);
@@ -418,33 +302,50 @@ class UpscaleBridge final : public UpscalePart {
             }
             if (bridgeState == State::failed) { fail(why, std::move(detail)); return; }
             if (bridgeState != State::ready || preparation.state != sr::Fsr31::Preparation::State::ready) return;
-            images = std::move(candidate); forgetClouds();
+            draw(std::move(candidate));
         } catch (const BudgetRefusal& error) { fail(Reason::memoryBudget, error.what(), !programsReady); }
           catch (const std::bad_alloc& error) { fail(Reason::memoryRefused, error.what(), !programsReady); }
           catch (const std::exception& error) { fail(Reason::evaluationFailed, error.what(), !programsReady); }
     }
-    void constants(Extent render, Extent output, bool fromFsr) {
-        const auto data = gpu::passes::bridge::prepare(render, output, fromFsr, photometric);
-        device.GetQueue().WriteBuffer(uniform.buffer, 0, &data, sizeof(data));
+    [[nodiscard]] up::Constants area() const { return gpu::passes::bridge::prepare(images->render, images->output, true, photometric); }
+    [[nodiscard]] EffectContext::Target mask() const { return {.view = images->view(Picture::mask)}; }
+    void record(const wgpu::CommandEncoder& encoder, const Source& frame, auto&& step, const Source& exposure = {}) {
+        using R = up::Resource;
+        const auto lend = [&](R one, gpu::graph::State) -> EffectContext::Lent {
+            const auto own = [&](Picture picture) -> EffectContext::Lent {
+                if (!images || !images->view(picture)) throw std::logic_error("Upscale images are not ready");
+                return {{.view = images->view(picture)}};
+            };
+            switch (one) {
+            case R::frame: return {frame};
+            case R::exposure: return {exposure};
+            case R::colour: return {{.view = scene.color}};
+            case R::motion: return {{.view = scene.motion}};
+            case R::reflected: return {{.view = scene.reflection}};
+            case R::before: return own(Picture::before);
+            case R::composed: return own(Picture::composed);
+            case R::result: return own(Picture::result);
+            default: throw std::logic_error("A step of the upscaling asks for what the view does not lend");
+            }
+        };
+        EffectContext::Recorder recorder(encoder);
+        step(recorder, lend);
     }
-    void finish(const wgpu::CommandEncoder& encoder, const wgpu::BindGroup& bindings,
-                const wgpu::TextureView& target, bool linear, const wgpu::BindGroup& exposure) {
-        const wgpu::RenderPassColorAttachment attachment{.view = target, .loadOp = wgpu::LoadOp::Clear,
-            .storeOp = wgpu::StoreOp::Store, .clearValue = {0, 0, 0, 1}};
-        const wgpu::RenderPassDescriptor desc{.label = "Upscale spatial finish", .colorAttachmentCount = 1, .colorAttachments = &attachment};
-        auto pass = beginPass(encoder, desc);
-        pass.SetPipeline(linear ? shared->linearProgram : shared->displayProgram); pass.SetBindGroup(0, bindings);
-        if (linear) pass.SetBindGroup(1, exposure);
-        pass.Draw(3); pass.End();
+    void finish(const wgpu::CommandEncoder& encoder, const Source& frame, const wgpu::TextureView& target, bool linear, const Source& exposure,
+                const up::Constants& sizes) {
+        record(encoder, frame, [&](auto& recorder, const auto& lend) {
+            around->finish(recorder, lend, {.view = target, .keeps = false}, sizes, linear);
+        }, exposure);
     }
   public:
-    void create(const Device& from, const Load& loader, gpu::UpscaleFormatTier formats, wgpu::TextureFormat output,
+    void create(const Device& from, EffectContext& effects, const Load& loader, gpu::UpscaleFormatTier formats,
                 bool exposed, const std::filesystem::path& shaderDirectory, SharedPrograms programSet) override {
         if (device || !from || !loader) throw std::invalid_argument("Upscale bridge creation");
         shared = programSet ? std::static_pointer_cast<BridgePrograms>(std::move(programSet)) :
-            std::make_shared<BridgePrograms>(from, loader, formats, output, shaderDirectory);
-        if (shared->device.Get() != from.Get() || shared->tier != formats || shared->displayFormat != output || shared->directory != shaderDirectory)
+            std::make_shared<BridgePrograms>(from, effects, loader, formats, shaderDirectory);
+        if (shared->device.Get() != from.Get() || &shared->effects != &effects || shared->tier != formats || shared->directory != shaderDirectory)
             throw std::invalid_argument("Upscale shared program configuration");
+        around.emplace(effects, shared->around);
         device = from; tier = formats; photometric = exposed;
         allocator = std::make_shared<sr::ResourceAllocator>(device, [this](const sr::ResourceRequest& r) { return allocate(r); });
         // Start only the optional file fetch. All GPU setup waits until the owner
@@ -455,7 +356,7 @@ class UpscaleBridge final : public UpscalePart {
     SharedPrograms sharedPrograms() const override { return shared; }
     void prepareSpatial(const Inputs& inputs) override {
         if (haveInputs && same(requestedInputs, inputs)) return;
-        release(); spatialCandidate.reset(); spatialBindings.reset();
+        release(); around->release(); scene = {};
         requestedInputs = inputs; haveInputs = true; spatialFailed = false;
     }
     void prepare(Extent render, Extent output, std::uint64_t bytes, bool snapshot) override {
@@ -463,11 +364,11 @@ class UpscaleBridge final : public UpscalePart {
         if (requested && requestedRender == render && requestedOutput == output && compositeSnapshot == snapshot) return;
         candidate.reset();
         if (images) {
-            if (images->render == render && images->output == output && bool(images->snapshotView) == snapshot) {
+            if (images->render == render && images->output == output && images->compares() == snapshot) {
                 if (fsr) fsr->prepare(render, output);
-            } else if (images->output != output || bool(images->snapshotView) != snapshot) {
+            } else if (images->output != output || images->compares() != snapshot) {
                 if (fsr) fsr->release();
-                images.reset(); forgetClouds();
+                draw({});
             }
         }
         requested = true; requestedRender = render; requestedOutput = output;
@@ -479,7 +380,7 @@ class UpscaleBridge final : public UpscalePart {
         Status result;
         result.bytes = budget->bytes.load();
         result.groupReady = shared && shared->started;
-        result.spatialReady = programsReady && spatialBindings && !spatialCandidate && haveInputs && !spatialFailed;
+        result.spatialReady = bool(scene.color);
         if (images) { result.render = images->render; result.output = images->output; }
         if (failure != Reason::none) { result.state = State::failed; result.reason = failure; result.detail = failureDetail; }
         else if (images && !candidate &&
@@ -492,143 +393,71 @@ class UpscaleBridge final : public UpscalePart {
     }
     void beginMasks(const wgpu::CommandEncoder& encoder) override {
         if (!images) throw std::logic_error("Upscale masks are not ready");
-        cloudRecorded = false;
-        const wgpu::RenderPassColorAttachment mask{.view = images->maskView, .loadOp = wgpu::LoadOp::Clear,
-            .storeOp = wgpu::StoreOp::Store, .clearValue = {0, 0, 0, 0}};
-        const wgpu::RenderPassDescriptor clear{.label = "Upscale masks", .colorAttachmentCount = 1, .colorAttachments = &mask};
-        beginPass(encoder, clear).End();
-        constants(images->render, images->output, true);
+        around->discarded();
+        const EffectContext::Target clear{.view = images->view(Picture::mask), .keeps = false};
+        EffectContext::Recorder recorder(encoder);
+        recorder.begin("Upscale masks");
+        recorder.open(clear, gpu::rhi::Extent{images->output.width, images->output.height});
+        recorder.close(clear);
+        recorder.end();
     }
-    void snapshot(const wgpu::CommandEncoder& encoder, unsigned frameIndex) override {
-        if (!images || !images->snapshotView || frameIndex >= 2) throw std::logic_error("Upscale composite snapshot is not ready");
-        const wgpu::ComputePassDescriptor desc{.label = "Upscale composite snapshot"};
-        auto pass = beginPass(encoder, desc); pass.SetPipeline(shared->snapshotProgram); pass.SetBindGroup(0, images->capture[frameIndex]);
-        const auto grid = gpu::passes::bridge::groups(images->render);
-        pass.DispatchWorkgroups(grid.width, grid.height);
-        pass.End();
+    void reflections(const wgpu::CommandEncoder& encoder, const Source& frame) override {
+        record(encoder, frame, [&](auto& recorder, const auto& lend) { around->reflections(recorder, lend, mask(), area()); });
     }
-    void composite(const wgpu::CommandEncoder& encoder, unsigned frameIndex) override {
-        if (!images || !images->snapshotView || frameIndex >= 2) throw std::logic_error("Upscale composite snapshot is not ready");
-        const wgpu::RenderPassColorAttachment mask{.view = images->maskView, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
-        const wgpu::RenderPassDescriptor desc{.label = "Upscale composite masks", .colorAttachmentCount = 1, .colorAttachments = &mask};
-        auto pass = beginPass(encoder, desc); pass.SetPipeline(shared->compositeProgram); pass.SetBindGroup(0, images->composite[frameIndex]);
-        pass.SetViewport(0, 0, float(images->render.width), float(images->render.height), 0, 1); pass.Draw(3); pass.End();
-    }
-    void reflectionMask(const wgpu::CommandEncoder& encoder, unsigned frameIndex) override {
-        if (!images || !images->snapshotView || frameIndex >= 2 || !images->reflectionMasks[frameIndex])
-            throw std::logic_error("Upscale reflection snapshot is not ready");
-        const wgpu::RenderPassColorAttachment mask{.view = images->maskView, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
-        const wgpu::RenderPassDescriptor desc{.label = "Upscale reflection mask", .colorAttachmentCount = 1, .colorAttachments = &mask};
-        auto pass = beginPass(encoder, desc); pass.SetPipeline(shared->reflectionMaskProgram);
-        pass.SetBindGroup(0, images->reflectionMasks[frameIndex]);
-        pass.SetViewport(0, 0, float(images->render.width), float(images->render.height), 0, 1); pass.Draw(3); pass.End();
-    }
-    void reflectionSnapshot(const wgpu::CommandEncoder& encoder, unsigned frameIndex) override {
-        if (!images || !images->snapshotView || frameIndex >= 2 || !images->reflectionCapture[frameIndex])
-            throw std::logic_error("Upscale reflection snapshot is not ready");
-        const wgpu::RenderPassColorAttachment color{.view = images->snapshotView, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
-        const wgpu::RenderPassDescriptor desc{.label = "Upscale reflection snapshot", .colorAttachmentCount = 1, .colorAttachments = &color};
-        auto pass = beginPass(encoder, desc); pass.SetPipeline(shared->reflectionSnapshotProgram);
-        pass.SetBindGroup(0, images->reflectionCapture[frameIndex]);
-        pass.SetViewport(0, 0, float(images->render.width), float(images->render.height), 0, 1); pass.Draw(3); pass.End();
-    }
-    bool prepareClouds(const CloudInputs& in) override {
-        cloudActive = cloudRecorded = false;
-        if (!in.active) return true;
-        if (!images || !images->snapshotView || !images->cloudUniform.buffer || !spatialBindings || !in.sky.buffer || !in.high) return false;
-        for (const auto& view : in.images) if (!view) return false;
-        const auto same = [&] {
-            const auto& [old, picture, mask] = cloudBindings;
-            bool all = picture && old.sky.buffer.Get() == in.sky.buffer.Get() && old.sky.offset == in.sky.offset;
-            for (unsigned i = 0; all && i != in.images.size(); ++i)
-                all = old.images[i].Get() == in.images[i].Get();
-            return all;
-        };
-        if (!same()) std::swap(cloudBindings, cloudSpare);
-        if (!same()) {
-            const wgpu::BindGroupEntry& sky = in.sky,
-                smooth{.binding = 2, .sampler = shared->cloudSmooth};
-            cloudBindings.picture = shared->programs.group(shared->cloudPictureKind, {sky,
-                {.binding = 1, .buffer = images->cloudUniform.buffer, .size = sizeof(gpu::detail::HighFrame)}, smooth,
-                {.binding = 4, .sampler = shared->cloudWrap}, {.binding = 5, .textureView = in.images[CloudInputs::air]},
-                {.binding = 6, .textureView = in.images[CloudInputs::fibres]}, {.binding = 7, .textureView = in.images[CloudInputs::cells]},
-                {.binding = 8, .textureView = in.images[CloudInputs::wide]}, {.binding = 9, .textureView = in.images[CloudInputs::optics]},
-                {.binding = 10, .textureView = images->snapshotView}});
-            cloudBindings.mask = shared->programs.group(shared->cloudMaskKind, {sky,
-                {.binding = 1, .buffer = images->cloudUniform.buffer, .size = sizeof(sr::CloudConstants)}, smooth,
-                {.binding = 5, .textureView = in.images[CloudInputs::picture]}, {.binding = 6, .textureView = images->snapshotView},
-                {.binding = 7, .textureView = spatialBindings->motion}});
-        }
-        cloudBindings.inputs = in;
-        cloudActive = true;
-        return true;
-    }
+    bool take(const CloudInputs& in) override { return around->take(in, images && images->compares()); }
     void clouds(const wgpu::CommandEncoder& encoder, bool cut) override {
-        if (!cloudActive) { cloudPending = {}; cloudRecorded = true; return; }
-        if (!images || !cloudBindings.picture || !cloudBindings.inputs.high) throw std::logic_error("Upscale cloud bindings are not ready");
-        const auto& in = cloudBindings.inputs;
-        const auto values = sr::cloudConstants(*in.high, cloudBefore, in.used, cloudValid && !cut);
-        if (values.mode.x) {
-            device.GetQueue().WriteBuffer(images->cloudUniform.buffer, 0, &values, sizeof(values));
-            auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Upscale preceding cloud drift"});
-            pass.SetPipeline(shared->cloudPictureProgram); pass.SetBindGroup(0, cloudBindings.picture);
-            pass.DispatchWorkgroups((unsigned(in.used.x) + 7) / 8, (unsigned(in.used.y) + 7) / 8); pass.End();
-            const wgpu::RenderPassColorAttachment mask{.view = images->maskView, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
-            const wgpu::RenderPassDescriptor desc{.label = "Upscale cloud masks", .colorAttachmentCount = 1, .colorAttachments = &mask};
-            auto draw = beginPass(encoder, desc); draw.SetPipeline(shared->cloudMaskProgram); draw.SetBindGroup(0, cloudBindings.mask);
-            draw.SetViewport(0, 0, float(images->render.width), float(images->render.height), 0, 1); draw.Draw(3); draw.End();
-        }
-        cloudPending = *in.high; cloudRecorded = true;
+        record(encoder, {}, [&](auto& recorder, const auto& lend) { (void)around->drift(recorder, lend, mask(), area(), cut); });
     }
-    void reactive(const wgpu::CommandEncoder& encoder, std::array<unsigned, 4> r) override {
-        if (!images || !r[2] || !r[3]) return;
-        const wgpu::RenderPassColorAttachment mask{.view = images->maskView, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
-        const wgpu::RenderPassDescriptor desc{.label = "Upscale compositor coverage", .colorAttachmentCount = 1, .colorAttachments = &mask};
-        auto pass = beginPass(encoder, desc); pass.SetPipeline(shared->reactiveProgram);
-        pass.SetBindGroup(0, images->finish[0]);
-        pass.SetViewport(0, 0, float(images->render.width), float(images->render.height), 0, 1);
-        pass.SetScissorRect(r[0], r[1], r[2], r[3]); pass.Draw(3); pass.End();
+    void snapshot(const wgpu::CommandEncoder& encoder, const Source& frame) override {
+        record(encoder, frame, [&](auto& recorder, const auto& lend) { around->snapshot(recorder, lend, area()); });
     }
-    wgpu::TextureView maskView() const override { return images ? images->maskView : wgpu::TextureView{}; }
-    Ticket encode(const wgpu::CommandEncoder& encoder, sr::fsr31::Constants frame, const wgpu::TextureView& target,
-                  bool linear, unsigned frameIndex, const wgpu::BindGroup& exposure) override {
-        if (!images || !fsr || frameIndex >= 2 || !target) throw std::logic_error("Upscale bridge is not ready");
-        if (linear && !exposure) throw std::invalid_argument("Linear upscale finish requires exposure state");
-        constants(images->render, images->output, true);
-        const wgpu::ComputePassDescriptor desc{.label = "Upscale compose"};
-        auto pass = beginPass(encoder, desc); pass.SetPipeline(shared->composeProgram); pass.SetBindGroup(0, images->compose[frameIndex]);
-        const auto grid = gpu::passes::bridge::groups(images->render);
-        pass.DispatchWorkgroups(grid.width, grid.height);
-        pass.End();
-        const auto ticket = fsr->encode(encoder, frame);
-        try { finish(encoder, images->finish[frameIndex], target, linear, exposure); }
+    void composite(const wgpu::CommandEncoder& encoder, const Source& frame) override {
+        record(encoder, frame, [&](auto& recorder, const auto& lend) { around->composite(recorder, lend, mask(), area()); });
+    }
+    void coverage(const wgpu::CommandEncoder& encoder, const Source& frame, const gpu::detail::VolumeFrame& smoke) override {
+        record(encoder, frame, [&](auto& recorder, const auto& lend) { around->coverage(recorder, lend, mask(), area(), smoke); });
+    }
+    void remember(const wgpu::CommandEncoder& encoder) override {
+        record(encoder, {}, [&](auto& recorder, const auto& lend) {
+            around->remember(recorder, lend, {.view = images->view(Picture::before)}, area());
+        });
+    }
+    wgpu::TextureView maskView() const override { return images ? images->view(Picture::mask) : wgpu::TextureView{}; }
+    Ticket encode(const wgpu::CommandEncoder& encoder, sr::fsr31::Constants constants, const wgpu::TextureView& target,
+                  bool linear, const Source& frame, const Source& exposure) override {
+        if (!images || !fsr || !target) throw std::logic_error("Upscale bridge is not ready");
+        if (linear && !exposure.buffer) throw std::invalid_argument("Linear upscale finish requires exposure state");
+        record(encoder, frame, [&](auto& recorder, const auto& lend) { around->compose(recorder, lend, area()); });
+        const auto ticket = fsr->encode(encoder, constants);
+        try { finish(encoder, frame, target, linear, exposure, area()); }
         catch (...) { fsr->discarded(ticket); throw; }
         return ticket;
     }
     bool spatial(const wgpu::CommandEncoder& encoder, Extent render, Extent output, const wgpu::TextureView& target,
-                 bool linear, unsigned frameIndex, const wgpu::BindGroup& exposure) override {
-        if (!programsReady || !spatialBindings || spatialCandidate || !haveInputs || spatialFailed)
+                 bool linear, const Source& frame, const Source& exposure) override {
+        if (!scene.color)
             throw std::logic_error("Upscale spatial finish is not ready");
-        if (!render.width || !render.height || !output.width || !output.height || frameIndex >= 2 || !target ||
-            (linear && !exposure) ||
+        if (!render.width || !render.height || !output.width || !output.height || !target || (linear && !exposure.buffer) ||
             render.width > requestedInputs.color.GetWidth() || render.height > requestedInputs.color.GetHeight())
             throw std::invalid_argument("Upscale spatial extent/target");
-        constants(render, output, false); finish(encoder, spatialBindings->groups[frameIndex], target, linear, exposure); return true;
+        finish(encoder, frame, target, linear, exposure, gpu::passes::bridge::prepare(render, output, false, photometric));
+        return true;
     }
     void submitted(Ticket ticket) override {
         if (fsr) fsr->submitted(ticket);
-        if (cloudRecorded) { cloudBefore = cloudPending; cloudValid = true; cloudRecorded = false; }
+        around->submitted();
     }
-    void discarded(Ticket ticket) override { if (fsr) fsr->discarded(ticket); cloudRecorded = false; }
-    void reset() override { if (fsr) fsr->reset(); cloudValid = cloudRecorded = false; }
+    void discarded(Ticket ticket) override { if (fsr) fsr->discarded(ticket); around->discarded(); }
+    void reset() override { if (fsr) fsr->reset(); around->cut(); }
     void release() override {
         if (fsr) fsr->release();
-        candidate.reset(); images.reset(); forgetClouds();
+        candidate.reset();
+        if (images) draw({});
         requested = false; requestedRender = {}; requestedOutput = {};
         if (!fatal && shared->fsrFailure == Reason::none) { failure = Reason::none; failureDetail.clear(); }
     }
-    wgpu::Texture resultTexture() const override { return images ? images->result.texture : wgpu::Texture{}; }
-    wgpu::TextureView resultView() const override { return images ? images->resultView : wgpu::TextureView{}; }
+    wgpu::Texture resultTexture() const override { return images ? (*images)[Picture::result] : wgpu::Texture{}; }
+    wgpu::TextureView resultView() const override { return images ? images->view(Picture::result) : wgpu::TextureView{}; }
 };
 } // namespace
 } // namespace engine::webgpu

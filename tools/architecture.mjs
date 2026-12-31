@@ -72,6 +72,7 @@ const owners = new Map([
   ['engine/device/passes/fsr31.hpp', 'Reconstruction'],
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
   ['engine/device/passes/resolve.hpp', 'Camera resolve'],
+  ['engine/device/passes/upscale.hpp', 'Upscaling'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
   ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
@@ -378,6 +379,10 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'step and light the smoke with the shared pass');
       if (/\bpsThin\b|"thin-|"(?:temporal-|linear-)*resolve4?(?:-ps)?"/.test(code))
         report('ARC-02', file, 'resolve the camera and lay its thin foreground with the shared pass');
+      // The programs of each upscaler and the vertex program of a full screen stay with their adapter. The loader of a browser
+      // names what a download has to hold.
+      if (/\bupscale-(?:compose|composite|snapshot|reactive|reflection|cloud|finish)\b/.test(code) && file !== device + 'webgpu/upscale-load.cpp')
+        report('ARC-02', file, 'fill the pictures around an upscaler with the shared pass');
       continue;
     }
     let body = code;

@@ -450,9 +450,6 @@ struct Pipeline::Impl final : MapScene {
                                });
     }
     po::DisplayPass<webgpu::EffectContext> mapping; // Quality::outputPass: automatic exposure and the extended-range canvas.
-    // An upscaler that finishes into a linear picture reads the exposure of its view as a second group.
-    wgpu::BindGroupLayout exposureLayout;
-    std::array<wgpu::BindGroup, po::viewSlots> exposures;
     passes::focus::FocusPass<webgpu::EffectContext> focus; // Quality::focusBlur.
     po::OutlinePass<webgpu::EffectContext> outlines;
     tx::SceneCopy<webgpu::EffectContext> sceneCopy; // Quality::lobes, or a host shader that looks behind its surface.
@@ -1115,16 +1112,8 @@ struct Pipeline::Impl final : MapScene {
                 sceneCopy.add(shared(), po::viewSlots, view.samples, quality.lobes && quality.screenReflections, false,
                               !seeing.empty());
             });
-        if (quality.outputPass) {
+        if (quality.outputPass)
             mapping.create(shared(), po::viewSlots, quality.openSky ? "open-sky-output-ps" : "output-ps", quality.bloomPyramid);
-            exposureLayout = layout({storage(0, FRAGMENT)});
-            for (unsigned i = 0; i < po::viewSlots; ++i) {
-                const auto state = mapping.state(shared(), i);
-                auto entry = bind(0, state.buffer);
-                entry.offset = state.offset, entry.size = state.bytes;
-                exposures[i] = group(exposureLayout, {entry});
-            }
-        }
         if (quality.focusBlur)
             focus.create(shared(), po::viewSlots);
         constexpr std::array targets{OUTPUT, HDR};
@@ -1609,8 +1598,8 @@ struct Pipeline::Impl final : MapScene {
                 ? UpscaleFormatTier::narrow : UpscaleFormatTier::wide;
         if (!view.part && webgpu::makeUpscale && !view.policy.refuses(2)) {
             view.part = webgpu::makeUpscale();
-            view.part->create(gpu, [this](const char* name) { return shader(shaderDirectory / "upscaling", name); },
-                              upscaleTier, OUTPUT, photometric, shaderDirectory / "upscaling", upscalePrograms);
+            view.part->create(gpu, shared(), [this](const char* name) { return shader(shaderDirectory / "upscaling", name); },
+                              upscaleTier, photometric, shaderDirectory / "upscaling", upscalePrograms);
             upscalePrograms = view.part->sharedPrograms();
         }
     }
@@ -2614,6 +2603,7 @@ struct Pipeline::Impl final : MapScene {
                 uniforms, viewWidth, viewHeight, !thin.radialCoverage && !effects.continuousLighting);
             queue.WriteBuffer(images.frames[1 - images.write], 0, &foreground, sizeof(foreground));
         }
+        const webgpu::EffectContext::Source resolveFrame{.buffer = images.frames[images.write]};
         const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
         const auto airView = passes::view::air(packet, effects, uniforms,
             opened ? passes::view::Sky{true, openSky->carried(), openSky->lightning(), openSky->cloudy()} : passes::view::Sky{},
@@ -2900,7 +2890,7 @@ struct Pipeline::Impl final : MapScene {
             case fo::sky:
                 openSky->encode(encoder);
                 shade = openSky->shadow();
-                if (fsr && !upPart->prepareClouds(openSky->cloudInputs()))
+                if (fsr && !upPart->take(openSky->cloudInputs()))
                     return false;
                 break;
             case fo::lights: {
@@ -3227,9 +3217,9 @@ struct Pipeline::Impl final : MapScene {
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections));
                 maskPlan->begin(reflectionHistoryValid, opened && pictured,
-                               [&] { upPart->reflectionMask(encoder, images.write); },
+                               [&] { upPart->reflections(encoder, resolveFrame); },
                                [&] { upPart->clouds(encoder, packet.view.reset); },
-                               [&] { upPart->snapshot(encoder, images.write); });
+                               [&] { upPart->snapshot(encoder, resolveFrame); });
                 break;
             case fo::clouds:
                 openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
@@ -3352,11 +3342,8 @@ struct Pipeline::Impl final : MapScene {
                 break;
             }
             case fo::masks:
-                maskPlan->finish([&] { upPart->composite(encoder, images.write); },
-                                [&] { upPart->reflectionSnapshot(encoder, images.write); }, [] {});
-                if (maskPlan->volumes)
-                    passes::bridge::reactive(smoke, viewSize, passes::bridge::Coverage::draw,
-                                             [&](auto rect) { upPart->reactive(encoder, rect); });
+                maskPlan->finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
+                                [&] { upPart->coverage(encoder, resolveFrame, smoke); });
                 break;
             case fo::nextAmbient:
                 drawOcclusion();
@@ -3411,11 +3398,11 @@ struct Pipeline::Impl final : MapScene {
         }
         namespace rs = passes::resolve;
         const auto into = kept ? rs::Into::history : linear ? rs::Into::linear : rs::Into::display;
+        const auto exposure = linear ? mapping.state(*effectContext, outputSlot) : webgpu::EffectContext::Source{};
         const auto lends = [&](unsigned constants, const wgpu::TextureView& picture) {
-            using Source = webgpu::EffectContext::Source;
             return rs::ResolvePass<webgpu::EffectContext>::Inputs{
                 .frame = {.buffer = images.frames[constants]}, .scene = {images.hdr.view}, .motion = {images.motion.view},
-                .picture = {picture}, .atmosphere = {atmosphere.view}, .exposure = linear ? mapping.state(*effectContext, outputSlot) : Source{}};
+                .picture = {picture}, .atmosphere = {atmosphere.view}, .exposure = exposure};
         };
         if (linear) {
             webgpu::EffectContext::Recorder recorder(encoder);
@@ -3429,12 +3416,10 @@ struct Pipeline::Impl final : MapScene {
                                                               packet.view.eyeTime.w, uniforms.reserved[1].x);
                 const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
                     packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-                upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, images.write,
-                                                          linear ? exposures[outputSlot] : wgpu::BindGroup{});
+                upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, resolveFrame, exposure);
             } else if (delivery.resolve == mx::Resolve::spatial) {
                 (void)upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
-                                      linear ? linearTarget : output, linear, images.write,
-                                      linear ? exposures[outputSlot] : wgpu::BindGroup{});
+                                      linear ? linearTarget : output, linear, resolveFrame, exposure);
             } else if (resolvePlan == po::Resolve::stock) {
                 const auto& detail = images.temporal.bytes ? images.temporal.fields : noDetail;
                 auto in = lends(images.write, images.history[1 - images.write].view);
@@ -3705,7 +3690,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 view.foregroundShading = {};
                 p.discardStock(view);
                 if (view.part && p.camera.samples == 1)
-                    view.part->prepareSpatial({images.hdr.texture, images.motion.texture, images.depth.texture, images.frames, images.reflected()});
+                    view.part->prepareSpatial({images.hdr.texture, images.motion.texture, images.depth.texture, images.reflected()});
                 view.inputColor = images.hdr.texture;
                 view.inputReflection = images.reflected();
             }

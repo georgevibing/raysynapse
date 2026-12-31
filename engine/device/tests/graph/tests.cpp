@@ -7,6 +7,7 @@ namespace tests {
 void focusTests(Suite&);
 void displayTests(Suite&);
 void resolveTests(Suite&);
+void upscaleTests(Suite&);
 void scatterTests(Suite&);
 namespace {
 Batch pair() {
@@ -681,6 +682,7 @@ void exercise(Suite& t) {
     run("Focus", focusTests);
     run("Display", displayTests);
     run("Resolve", resolveTests);
+    run("Upscaling", upscaleTests);
     run("Skin light", scatterTests);
     run("Alias scopes", aliasScopes);
     run("Boundary scopes", boundaryScopes);

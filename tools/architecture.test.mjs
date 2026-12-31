@@ -435,6 +435,35 @@ test('ARC-02/07: all three devices resolve the camera with the shared pass', () 
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)), path);
 });
 
+test('ARC-02/07: all three devices fill the pictures around an upscaler with the shared pass', () => {
+  assert.ok(files.has('engine/device/tests/passes/upscale-tests.cpp') && files.has('engine/device/tests/graph/upscale.cpp'));
+  const changed = new Map(files);
+  const expected = [];
+  for (const [file, holder, legacy] of [
+    ['d3d12/upscale/steps.hpp', /passes::upscale::View<EffectContext> view;/, 'const Shader cs(directory / "upscale-compose.dxil");'],
+    ['webgpu/upscale-part.cpp', /up::View<EffectContext>> around;/, 'const auto snapshot = load("upscale-snapshot");'],
+    ['vulkan/upscale-part.cpp', /passes::upscale::View<EffectContext> view;/, 'const auto shown = load("upscale-finish-linear-ps");'],
+  ]) {
+    const path = 'engine/device/' + file;
+    const source = files.get(path);
+    assert.match(source, holder, 'Missing shared steps in ' + file);
+    // The upscaler takes what one step fills, and another one reads its result.
+    if (!file.startsWith('d3d12')) {
+      const fills = source.search(/\.compose\(|->compose\(/), draws = source.search(/fsr->(?:encode|record)\(/), shows = source.search(/(?:\.|->)finish\(/);
+      assert.ok(fills > 0 && draws > fills && shows > 0, 'The shared steps record nothing in ' + file);
+    }
+    changed.set(path, source + '\n' + legacy);
+    expected.push(path);
+  }
+  for (const part of ['d3d12/upscale-part.cpp', 'd3d12/upscale/vendor-part.cpp'])
+    assert.match(files.get('engine/device/' + part), /around(?:\.|->)compose\(/, part);
+  const refusal = 'fill the pictures around an upscaler with the shared pass';
+  assert.ok(!violations(files).some(reason => reason.includes(refusal)));
+  const problems = violations(changed);
+  for (const path of expected)
+    assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)), path);
+});
+
 test('ARC-02/07: all three devices meter and show the picture with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/display-tests.cpp'));
   const changed = new Map(files);

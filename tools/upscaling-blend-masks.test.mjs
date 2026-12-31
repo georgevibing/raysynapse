@@ -57,15 +57,18 @@ test('all mask entries compile without warnings and use the existing host layout
     assert.match(code, /@location\(0\) output_\d+ : vec2<f32>/);
     assert.doesNotMatch(code, /textureStore|texture_storage/);
   }
-  const host = read('engine/device/webgpu/upscale-part.cpp');
-  assert.match(host, /composeKind = programs\.kind\(\{constant\(0, cs, 1024\), texture\(1, cs\), texture\(2, cs\),[\s\S]*?binding = 3[\s\S]*?StorageTextureAccess::WriteOnly,[\s\S]*?TextureFormat::RGBA16Float[\s\S]*?constant\(4, cs, sizeof\(BridgeConstants\)\)/);
-  assert.match(host, /finishKind = programs\.kind\(\{constant\(0, ps, 1024\), texture\(1, ps\), texture\(2, ps\), texture\(3, ps\), constant\(4, ps, sizeof\(BridgeConstants\)\)\}/);
-  assert.match(host, /snapshotProgram, "Upscale composite snapshot", load\("upscale-snapshot"\), composeKind, "snapshot"/);
-  for (const [group, kind] of [['capture', 'composeKind'], ['composite', 'finishKind']])
-    assert.match(host, new RegExp(`next->${group}\\[f\\] = group\\(shared->${kind}, requestedInputs, f, spatialBindings->color, spatialBindings->motion, next->snapshotView\\)`));
-  assert.doesNotMatch(host, /group\([^;]+(?:maskView|masks\.)[^;]+\)/, 'the mask-writing pass never binds its attachment for sampling');
-  assert.match(host, /const wgpu::ColorTargetState mask\{\.format = wgpu::TextureFormat::RG8Unorm, \.blend = &blend\}/);
-  assert.match(host, /const wgpu::BlendComponent maximum\{\.operation = wgpu::BlendOperation::Max/);
+  const host = read('engine/device/passes/upscale.hpp');
+  const slot = (name, number) => assert.match(host, new RegExp(`\\b${name}\\{Resource::${name}, \\{\\.number = ${number}, `), name);
+  [['frame', 0], ['colour', 1], ['motion', 2], ['before', 3]].forEach(([name, number]) => slot(name, number));
+  assert.match(host, /snapshot\{frame, colour, motion, stores\(Resource::before, 3\)\}/);
+  assert.match(host, /composite\{frame, colour, motion, before\}/);
+  assert.match(host, /sizes\{rhi::Slot\{\.number = 4, \.access = uniform,/);
+  assert.match(host, /return \{of, \{\.number = number, \.access = store, \.format = rhi::Format::rgba16f\}\};/);
+  assert.match(host, /Step\{Program::snapshot, "upscale-snapshot", "snapshot", "Upscale composite snapshot", bindings::snapshot, bindings::sizes\}/);
+  for (const [name, table] of [['composite', 'composite'], ['coverage', 'coverage']])
+    assert.match(host, new RegExp(`Step\\{Program::${name}, [^}]*bindings::${table}, [\\s\\S]*?Resource::mask,\\s*rhi::Format::rg8, rhi::Blend::most\\}`));
+  assert.doesNotMatch(host, /Read\{Resource::mask|mask\{Resource::mask/, 'the mask-writing pass never binds its attachment for sampling');
+  assert.match(read('engine/device/webgpu/scene-pass.cpp'), /const BlendState masks\{\.color = \{BlendOperation::Max/);
   assert.match(read('engine/device/upscaling.cmake'), /if\(name STREQUAL "upscale-snapshot"\)\s+set\(flags -DUPSCALE_SNAPSHOT=1\)/);
 });
 

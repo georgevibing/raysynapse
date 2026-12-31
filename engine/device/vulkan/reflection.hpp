@@ -25,7 +25,7 @@ class ReflectionPass {
         [[nodiscard]] bool hasMirror() const noexcept { return radiance.view; }
         bool prepare(ReflectionPass&, const render::Perspective&, const Effects&, detail::Constants&, bool cut, bool accumulating,
                      bool wet, VkExtent2D viewport, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
-        [[nodiscard]] VkImageView reflected() const noexcept { return view.result.view; }
+        [[nodiscard]] EffectContext::Source reflected(const EffectContext& gpu) const { return gpu.source(view.result); }
         [[nodiscard]] bool reusesHistory() const noexcept { return attempt.usable; }
         void beginMirror(const ReflectionPass&, VkCommandBuffer, const detail::Mirror&) const;
         // With the front surfaces and the picture before.

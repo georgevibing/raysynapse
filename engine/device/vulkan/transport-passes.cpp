@@ -48,7 +48,7 @@
 #include "../passes/sky-picture.hpp"
 #include "../passes/ambient-occlusion.hpp"
 #include "../passes/fog-volume.hpp"
-#include "../passes/upscale-bridge.hpp"
+#include "../passes/upscale.hpp"
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
@@ -106,6 +106,7 @@ struct LightSurfaces {
 
 // Before a first resolve, the previous history still needs a defined sampled
 // layout. A monitor material can also be visible before its first renderTo().
+// An upscaler leaves the history clear, which copies of the scene can have drawn.
 void clearSampled(VkCommandBuffer cmd, const Image& image, float alpha) {
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image = image.image;
@@ -113,9 +114,12 @@ void clearSampled(VkCommandBuffer cmd, const Image& image, float alpha) {
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-                         nullptr, 0, nullptr, 1, &barrier);
+    vkCmdPipelineBarrier(cmd,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     const VkClearColorValue black{{0, 0, 0, alpha}};
     vkCmdClearColorImage(cmd, image.image, barrier.newLayout, &black, 1, &barrier.subresourceRange);
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -246,6 +250,7 @@ struct TransportPasses::State {
         std::string vertex, pixel, host;
     };
     std::optional<UpscaleRecipe> upscaleRecipe;
+    UpscalePart::Programs upscaling; // Made for the first view that needs them.
     bool temporalFallback = false;
     std::unique_ptr<UpscaleCamera> scaled;
     ViewProfile profile;
@@ -262,6 +267,7 @@ struct TransportPasses::State {
         std::unique_ptr<HdrOutput> high;
         View monitor;
         std::array<Image, 2> history;
+        std::array<bool, 2> filled{true, true}; // Whether each of them can hold more than zeros.
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
         std::unique_ptr<CopySets> copy;
@@ -1101,9 +1107,21 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
                                                    p.holes ? p.depthPass.value : VK_NULL_HANDLE, p.lobeLayout,
                                                    p.skinPass);
     }
+    // Each group ends with the program that says whether all of them are there.
+    namespace up = passes::upscale;
+    const auto load = [&](std::span<const up::Program> group) { p.upscaling.add(p.shared(), group); };
+    const auto finishes = std::span(up::finishes).first(p.mapping ? 2 : 1);
+    if (!p.upscaling.has(finishes.back()))
+        load(finishes);
+    if (fsr && !p.upscaling.has(up::masks.back())) {
+        if (p.scaled->openSky)
+            load(up::clouds);
+        load(up::masks);
+    }
     camera.upscale = std::make_unique<UpscalePart>(
-        p.context, p.directory, p.constants[0], camera.scene.a, camera.scene.b, camera.scene.depth,
-        slot ? p.feedPass : p.outputPass, p.mapping ? p.mapping->linearPass() : VK_NULL_HANDLE,
+        p.context, p.shared(), p.upscaling, p.directory,
+        UpscalePart::Scene{camera.scene.a, camera.scene.b, camera.scene.depth, camera.color,
+                           slot ? sampled : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
         p.scaled.get(), render, displaySize, tier, snapshot);
     return camera.upscale->bytes();
 }
@@ -1658,9 +1676,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return loans;
     };
     const bool smoke = p.volumes && p.volumes->frame().any();
-    const auto previous = fsr ? upscale->previous() : VK_NULL_HANDLE;
+    const bool previous = fsr && upscale->hasHistory();
     const bool reflectionCut = passes::reflection::cut(
-        packet.effectCut, fsr, packet.view.reset, {.valid = camera.last.color(), .previous = bool(previous),
+        packet.effectCut, fsr, packet.view.reset, {.valid = camera.last.color(), .previous = previous,
                                            .wasEnlarged = camera.enlarged, .enlarged = bool(upscale)});
     const bool reflecting =
         camera.reflection &&
@@ -1693,6 +1711,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                       high ? high->over : camera.overlayFrame},
         resolved = foreground && linear ? p.mapping->over(view) : shown; // For the foreground, which the meter and the lens read.
     p.constants[flight].write(&frame, sizeof(frame));
+    if (upscale)
+        upscale->begin(p.shared().source(p.constants[flight]), reflecting ? camera.reflection->reflected(p.shared()) : EffectContext::Source{});
     const auto shadeThin = foreground && fsr ? p.support.foreground.get() : nullptr;
     if (shadeThin)
         shadeThin->prepare(p.context.device, frame, extent,
@@ -1848,7 +1868,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
     };
     auto maskPlan = passes::bridge::masks(fsr, bool(copy), cloudy, smoke, reflecting);
-    const auto reflected = [&] { return reflecting ? camera.reflection->reflected() : VK_NULL_HANDLE; };
     bool inside = false; // A pass over the scene is open.
     const auto leave = [&] {
         if (std::exchange(inside, false))
@@ -2235,10 +2254,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         case fo::snapshot:
             if (fsr)
                 leave();
-            // The attachment clear and cloud reset also run on cold frames.
-            maskPlan.begin(true, true,
-                           [&] { upscale->masks(cmd, reflected(), reflecting && camera.reflection->reusesHistory()); },
-                           [&] { upscale->clouds(cmd, pictured ? opened : nullptr, packet.view.reset || !camera.last.color()); },
+            // The masks are cleared on cold frames as well.
+            maskPlan.begin(true, opened && pictured, [&] { upscale->reflections(cmd, reflecting && camera.reflection->reusesHistory()); },
+                           [&] { upscale->clouds(cmd, opened->cloudInputs(), packet.view.reset || !camera.last.color()); },
                            [&] { upscale->snapshot(cmd); });
             break;
         case fo::clouds:
@@ -2340,7 +2358,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::masks:
-            maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->save(cmd, reflected()); }, [] {});
+            maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->remember(cmd); }, [] {});
             break;
         case fo::nextAmbient:
             p.timing.pass("Ambient occlusion");
@@ -2396,6 +2414,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
         if (delivery.linear)
             p.mapping->open(cmd, view);
+        if (upscale) {
+            if (delivery.linear)
+                upscale->finish(cmd, p.mapping->alone(view), p.mapping->state(view));
+            else
+                upscale->finish(cmd);
+            if (camera.filled[camera.write] || (copy && camera.copy->paired()))
+                clearSampled(cmd, camera.history[camera.write], 0);
+            return;
+        }
         const EffectContext::Target resolving = delivery.linear
                                                     ? p.mapping->both(view, camera.write)
                                                     : EffectContext::Target{delivery.presents() ? p.outputPass : p.feedPass, camera.frames[camera.write]};
@@ -2412,10 +2439,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                           {extent.width, extent.height});
         } else {
             beginPass(cmd, resolving.pass, resolving.frame, extent, {}, true, -1.f);
-            if (custom)
-                extension->draw(cmd);
-            else
-                upscale->finish(cmd, delivery.linear ? p.mapping->linearState(view) : VK_NULL_HANDLE);
+            extension->draw(cmd);
             vkCmdEndRenderPass(cmd);
         }
     };
@@ -2529,6 +2553,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.nextFlight = (flight + 1) % State::flights;
         // An accepted list owns the write side. A failed presentation
         // still needs a cut because the caller never committed this view.
+        camera.filled[camera.write] = !upscale;
         camera.write ^= 1;
         camera.last = {returned, returned};
     };

@@ -25,7 +25,7 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     void draw(VkCommandBuffer, bool mirrored = false);
     void over(VkCommandBuffer, VkDescriptorSet scene);
     void submitted() noexcept { pending = false; }
-    using CloudInputs = upscaling::CloudInputs<VkImageView, VkDescriptorBufferInfo>;
+    using CloudInputs = upscaling::CloudInputs<EffectContext::Source, EffectContext::Source>;
     [[nodiscard]] CloudInputs cloudInputs() const;
 
   private:

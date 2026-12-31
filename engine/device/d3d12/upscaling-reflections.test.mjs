@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
-const transport = read('./transport.cpp'), bridge = read('./upscale-part.cpp');
+const transport = read('./transport.cpp'), steps = read('./upscale/steps.hpp'), shared = read('../passes/upscale.hpp');
 const reflect = read('../passes/reflection-trace.hpp'), glass = read('../passes/scene-copy.hpp'), effects = read('./effects.hpp');
 const clean = (text) => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 function body(source, signature) {
@@ -23,12 +23,12 @@ const record = body(transport, 'bool record(const Packet&');
 const prepare = body(transport, 'upscaling::Choice Pipeline::prepareUpscale(');
 
 function generations(text) {
-    const binding = body(text, 'if (p.profile.screenReflections && view.reflectionHistory != view.part->result())');
+    const binding = body(text, 'if (p.profile.screenReflections && view.reflectionHistory != view.part->steps().result())');
     const fence = binding.indexOf('!p.context.finished(p.viewFence(slot))');
     const views = binding.indexOf('p.reflectionView(slot).trace.release()');
     assert.ok(fence >= 0 && fence < views, 'shared reflection descriptors wait for all flights');
     assert.match(binding.slice(fence, views), /Status::State::preparing/);
-    assert.match(binding, /view.reflectionHistory = view.part->result\(\)/);
+    assert.match(binding, /view.reflectionHistory = view.part->steps\(\)\.result\(\)/);
     assert.match(body(text, 'void releaseUpscaleInputs()'), /view.reflectionHistory = nullptr/);
     assert.match(text, /view.inputReflection.Get\(\) != reflection.Get\(\)/);
     assert.match(text, /Part::Inputs\{color, motion, depth, reflection\}/);
@@ -51,7 +51,7 @@ test('sharp reflection descriptors are rebound once per generation after the las
 function historyLifetime(text) {
     const compute = text.indexOf('constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;');
     // Lent as it rests. The ordinary pair rests for pixel programs, and give() returns it to them.
-    const previous = text.search(/fsr \? EffectContext::Lent\{\{upPart->result\(\)\}, compute, compute\} : lent\(surface\(\*raster, HISTORY0 \+ 1 - historyWrite, offscreen\)\)/);
+    const previous = text.search(/fsr \? EffectContext::Lent\{\{upPart->steps\(\)\.result\(\)\}, compute, compute\} : lent\(surface\(\*raster, HISTORY0 \+ 1 - historyWrite, offscreen\)\)/);
     assert.match(text, /lent = \[\]\(const Resource& image\) \{ return EffectContext::Lent\{\{image\}, READ, READ \| compute\}; \}/);
     const trace = text.indexOf('reflect.record(');
     const scratch = text.indexOf('const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0');
@@ -59,12 +59,12 @@ function historyLifetime(text) {
     assert.ok(compute >= 0 && compute < previous && previous < trace && trace < scratch && scratch < encode,
               'previous sharp history is consumed before glass scratch and current FSR output');
     const transmission = body(text, 'const auto copyScene =');
-    assert.match(transmission, /if \(sharpMotion && version == tx::Version::opaque\)\s*transition\(list, \*upPart->result\(\), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ\)/);
-    assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->result\(\) : surface/);
-    assert.match(transmission, /fsr \? upPart->resultView\(\) : rtv\(HISTORY0 \+ historyWrite\)/);
+    assert.match(transmission, /if \(sharpMotion && version == tx::Version::opaque\)\s*transition\(list, \*upPart->steps\(\)\.result\(\), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ\)/);
+    assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->steps\(\)\.result\(\) : surface/);
+    assert.match(transmission, /fsr \? upPart->steps\(\)\.resultView\(\) : rtv\(HISTORY0 \+ historyWrite\)/);
     assert.match(transmission, /lent.travel = \{\{travel\}, READ, DRAWN\}/);
     const layers = text.slice(text.indexOf('.layers(mixed,'), encode);
-    assert.match(layers, /if \(sharpMotion\)\s*transition\(list, \*upPart->result\(\), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE\)/);
+    assert.match(layers, /if \(sharpMotion\)\s*transition\(list, \*upPart->steps\(\)\.result\(\), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE\)/);
 }
 
 test('reflection trace and temporary opaque motion close the sharp image state brackets', () => {
@@ -81,48 +81,31 @@ test('reflection trace and temporary opaque motion close the sharp image state b
     assert.match(body(effects, 'void borrow('), /move\(\*lent->source.resource.Get\(\), lent->rest, lent->use\)/);
     assert.match(body(effects, 'void give(std::span'), /move\(\*lent->source.resource.Get\(\), lent->use, lent->rest\)/);
     assert.throws(() => historyLifetime(record.replace('lent.travel = {{travel}, READ, DRAWN}', 'lent.travel = {{travel}, READ, READ}')));
-    assert.throws(() => historyLifetime(record.replace('{{upPart->result()}, compute, compute}', '{{upPart->result()}, READ, compute}')));
+    assert.throws(() => historyLifetime(record.replace('{{upPart->steps().result()}, compute, compute}', '{{upPart->steps().result()}, READ, compute}')));
     assert.throws(() => historyLifetime(record.replace('sharpMotion && version == tx::Version::opaque', 'sharpMotion')));
-    assert.throws(() => historyLifetime(record.replace('fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite)', 'rtv(HISTORY0 + historyWrite)')));
+    assert.throws(() => historyLifetime(record.replace('fsr ? upPart->steps().resultView() : rtv(HISTORY0 + historyWrite)', 'rtv(HISTORY0 + historyWrite)')));
 });
 
-const state = (name) => ({compute: 'NON_PIXEL_SHADER_RESOURCE', pixel: 'PIXEL_SHADER_RESOURCE', writable: 'UNORDERED_ACCESS'}[name] ?? name.replace('D3D12_RESOURCE_STATE_', ''));
-function closedStates(source, initial) {
-    const current = {...initial};
-    for (const [, resource, before, after] of source.matchAll(/transition\(list, \*((?:inputs\.|images->)\w+)\.Get\(\), (\w+), (\w+)\)/g)) {
-        assert.equal(current[resource], state(before), `${resource} before transition`);
-        current[resource] = state(after);
-    }
-    assert.deepEqual(current, initial);
-}
-
 test('reflection masks reuse the composite snapshot and restore native states', () => {
-    const initial = {'inputs.reflection': 'PIXEL_SHADER_RESOURCE', 'inputs.motion': 'RENDER_TARGET', 'images->snapshot': 'NON_PIXEL_SHADER_RESOURCE'};
-    for (const name of ['void reflectionMask(', 'void reflectionSnapshot(']) {
-        const method = body(bridge, name);
-        closedStates(method, initial);
-        assert.doesNotMatch(method, /\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared)\s*\(|\.create\s*\(/);
-    }
-    const shared = body(bridge, 'Shared(Context&');
-    assert.match(shared, /reflectionSnapshotProgram = build\(gpu, draw\)/);
-    assert.match(shared, /D3D12_COLOR_WRITE_ENABLE_RED\s*\|\s*D3D12_COLOR_WRITE_ENABLE_GREEN\s*\|\s*D3D12_COLOR_WRITE_ENABLE_BLUE/);
-    const make = body(bridge, 'void prepare(');
-    assert.equal((make.match(/texture\(next->snapshot,/g) ?? []).length, 1);
-    // Reflections own slots 10 to 15; the clouds of each flight follow them.
-    assert.match(bridge, /CLOUD_BASE = 16,/);
-    assert.match(make, /compositeSnapshot \? CLOUD_BASE \+ FRAME_COUNT \* CLOUD_SLOTS : 6/);
-    assert.match(make, /texture\(next->snapshot, render, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS \| D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET/);
-    for (const [image, slot] of [['inputs.reflection', 10], ['inputs.motion', 11], ['next->snapshot', 12],
-                                 ['inputs.reflection', 13], ['inputs.motion', 14], ['inputs.reflection', 15]])
-        assert.ok(make.includes(`srv(*context->gpu.Get(), ${image}, next->heap, ${slot})`), `missing slot ${slot}`);
-    assert.match(make, /CreateRenderTargetView\(next->snapshot\.Get\(\), nullptr, next->rtvs\.cpu\(2\)\)/);
-    assert.match(body(bridge, 'void reflectionMask('), /maskDraw\(list, shared->reflectionMaskProgram\.Get\(\), 10, frame/);
-    assert.match(body(bridge, 'void reflectionSnapshot('), /maskDraw\(list, shared->reflectionSnapshotProgram\.Get\(\), 13, frame,[^;]+true\)/);
+    const lends = steps.slice(steps.indexOf('void record('), steps.indexOf('EffectContext& effects;'));
+    // The picture of the last frame rests for pixel programs, the kept one for both kinds.
+    assert.match(lends, /case R::reflected: return lent\(\{scene\.reflection\}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, use\);/);
+    assert.match(lends, /case R::before: return lent\(\{own\(Picture::before\)\}, UpscaleImages::KEPT, use\);/);
+    assert.match(body(steps, 'static EffectContext::Lent lent('), /return \{std::move\(source\), rest, \(rest & wanted\) == wanted \? rest : wanted\};/);
+    for (const text of [lends, body(steps, 'void reflections('), body(steps, 'void remember(')])
+        assert.doesNotMatch(text, /\b(?:tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared)\s*\(|\.create\s*\(/);
+    // One image holds the reflected light of the last frame and then the scene, whose depth stays in alpha.
+    const program = name => shared.match(new RegExp(`Step\\{Program::${name},[\\s\\S]*?rhi::Blend::\\w+\\}`))?.[0];
+    assert.match(program('remember'), /Resource::before, rhi::Format::rgba16f, rhi::Blend::light/);
+    assert.match(program('reflections'), /Resource::mask, rhi::Format::rg8, rhi::Blend::most/);
+    assert.match(shared, /reflections\{frame, reflected, motion, before\}/);
+    assert.match(shared, /snapshot\{frame, colour, motion, stores\(Resource::before, 3\)\}/);
+    assert.match(effects, /if \(layer \|\| light\)\s*over\.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED\s*\|\s*D3D12_COLOR_WRITE_ENABLE_GREEN\s*\|\s*D3D12_COLOR_WRITE_ENABLE_BLUE/);
+    assert.match(shared, /Image\{"Upscale composite snapshot", rhi::Format::rgba16f, false, true, true\}/);
     assert.match(record, /maskPlan.emplace\(passes::bridge::masks\(fsr, needColour, cloudy, smoke.any\(\), reflecting,/);
     const masks = read('../passes/upscale-bridge.hpp');
     assert.match(masks, /snapshot\(reconstruct && \(compare \|\| save\)\)/);
     assert.match(masks, /!biasHint && \(copies \|\| cloudy \|\| smoke\), !biasHint && reflecting/);
-    assert.throws(() => closedStates(body(bridge, 'void reflectionSnapshot(').replace('D3D12_RESOURCE_STATE_RENDER_TARGET, compute', 'writable, compute'), initial));
 });
 
 test('cold, cut and renderer-reset frames cannot sample the previous reflection snapshot', () => {
@@ -134,12 +117,12 @@ test('cold, cut and renderer-reset frames cannot sample the previous reflection 
     assert.match(plan, /reflectionConstants\(previous.source, usable,/);
     assert.match(record, /reflectionHistoryValid = trace.usable/);
     assert.match(record, /mirrorConstants\(frame, packet.mirror, kept.trace.past.source, reflectionCut\)/);
-    assert.match(record, /maskPlan->begin\(reflectionHistoryValid, opened && pictured,\s*\[&\] \{ upPart->reflectionMask\(list, base\)/);
-    const mask = record.indexOf('upPart->reflectionMask('), opaque = record.indexOf('solids.end()');
-    const snapshot = record.indexOf('upPart->snapshot('), compare = record.indexOf('upPart->composite(');
-    const store = record.indexOf('upPart->reflectionSnapshot('), encode = record.indexOf('upPart->encode(');
+    assert.match(record, /maskPlan->begin\(reflectionHistoryValid, opened && pictured,\s*\[&\] \{ upPart->steps\(\)\.reflections\(list, \{slot\.upload\}\)/);
+    const mask = record.indexOf('upPart->steps().reflections('), opaque = record.indexOf('solids.end()');
+    const snapshot = record.indexOf('upPart->steps().snapshot('), compare = record.indexOf('upPart->steps().composite(');
+    const store = record.indexOf('upPart->steps().remember('), encode = record.indexOf('upPart->encode(');
     assert.ok(opaque < mask && mask < snapshot && snapshot < compare && compare < store && store < encode);
-    assert.match(record, /maskPlan->finish\([^;]*upPart->composite\(list, base\); \},\s*\[&\] \{ upPart->reflectionSnapshot\(list, base\)/);
+    assert.match(record, /maskPlan->finish\([^;]*upPart->steps\(\)\.composite\(list, \{slot\.upload\}\); \},\s*\[&\] \{ upPart->steps\(\)\.remember\(list, \{slot\.upload\}\)/);
     const submit = record.indexOf('context.submit(list)');
     assert.ok(submit > encode && submit < record.indexOf('reflect.submitted(reflectionView(outputSlot).trace, trace)'));
     assert.match(body(reflect, 'static void submitted('), /attempt.submitted\(view.past\)/);
@@ -149,12 +132,13 @@ test('sharp glass aliases survive scene-table replacement and keep ordinary hist
     const views = body(transport, 'void postViews(');
     assert.match(views, /if \(!surface\(set, HISTORY0, offscreen\)\)/);
     assert.match(views, /view.inputColor.Get\(\) == surface\(set, HDR, offscreen\).Get\(\)/);
-    assert.match(views, /sharp = view.part->result\(\)/);
+    assert.match(views, /sharp = view.part->steps\(\)\.result\(\)/);
     assert.match(views, /slot == 2 && sharp \? sharp : surface\(set, fields\[slot\], offscreen\).Get\(\)/);
-    const make = body(bridge, 'void prepare(');
-    assert.equal((make.match(/texture\(next->result,/g) ?? []).length, 1);
-    assert.match(make, /texture\(next->result, output, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS \| D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET/);
-    assert.match(make, /CreateRenderTargetView\(next->result.Get\(\), nullptr, next->rtvs.cpu\(1\)\)/);
+    assert.match(shared, /Image\{"Upscale sharp result", rhi::Format::rgba16f, true, true, true\}/);
+    const make = body(steps, 'void create(');
+    assert.match(make, /image\.stored \? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS/);
+    assert.match(make, /image\.drawn \? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET/);
+    assert.match(make, /if \(image\.drawn\)\s*gpu\.CreateRenderTargetView\(all\[i\]\.Get\(\), nullptr, targets\.cpu\(i\)\);/);
 });
 
 test('sharp RGB keeps pre-exposure and only previous-history tracing removes its recorded gain', () => {

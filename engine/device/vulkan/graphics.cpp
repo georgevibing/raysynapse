@@ -278,8 +278,6 @@ Program graphics(const Context& context, const Graphics& g) {
         mask.srcColorBlendFactor = mask.dstColorBlendFactor = mask.srcAlphaBlendFactor = mask.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         mask.colorBlendOp = mask.alphaBlendOp = VK_BLEND_OP_MAX;
     }
-    if (g.resolveOnly)
-        colors[1].colorWriteMask = 0;
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = g.depthOnly ? 0 : g.scatterSurface ? 4 : coverage ? 3 : g.dual ? 2 : 1;
     blend.pAttachments = colors.data();

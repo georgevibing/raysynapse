@@ -92,7 +92,6 @@ struct Graphics {
     bool additive = false, cloud = false, cloudMotion = false;
     bool clusterLayer = false; // Vertex specialization 15 for PictureLayer::clusters.
     bool upscale = false; // Biased camera. Blended draws also write an RG8 coverage mask.
-    bool resolveOnly = false; // Leave the stock temporal history clear.
     bool scatterSurface = false; // Also keep incident diffuse light and pigment.
     bool rayShadows = false;     // Colour programs read the ray mask of a supported camera.
     bool dynamicDepthWrite = false; // Opaque camera with an optional full depth prepass.

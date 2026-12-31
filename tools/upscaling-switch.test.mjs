@@ -30,12 +30,11 @@ function assertNoBlockingUpscaling(files) {
   }
   assert.match(files['upscaling.cpp'], /UpscaleAsync::addCompute\(/,
     'FSR compute programs must use async compilation on the shared queue');
-  assert.match(files['upscale-part.cpp'], /UpscaleAsync::addCompute\(/,
-    'bridge compute programs must use async compilation on the shared queue');
-  assert.match(files['upscale-part.cpp'], /UpscaleAsync::addRender\(/,
-    'bridge render programs must use async compilation on the shared queue');
-  assert.doesNotMatch(files['upscale-part.cpp'], /programs\.add\(/,
-    'bridge programs must not call blocking ComputePrograms::add');
+  assert.match(files['upscale-part.cpp'], /around\.add\(effects, some, true\);/,
+    'the programs around the upscaler must compile later');
+  assert.equal(files['upscale-part.cpp'].match(/\.add\(/g).length, 1, 'one call adds every program around the upscaler');
+  assert.equal(files['upscale.hpp'].match(/\.later = later, \.behind = later\}/g)?.length, 2,
+    'both kinds of program must wait on the shared queue, behind the first picture');
   const startCamera = body(files['scene-pass.cpp'], 'const Prepared* ScenePass::startCamera(');
   const prepareCameras = body(files['scene-pass.cpp'], 'ScenePass::UpscaleCameraStatus ScenePass::prepareUpscaleCameras(');
   const cameraReady = body(files['scene-pass.cpp'], 'bool ScenePass::cameraReady(');
@@ -64,6 +63,7 @@ test('no blocking create call remains for browser upscaling (with negative contr
     'upscale-async.hpp': clean(read('engine/device/webgpu/upscale-async.hpp')),
     'scene-pass.cpp': clean(read('engine/device/webgpu/scene-pass.cpp')),
     'transport.cpp': clean(read('engine/device/webgpu/transport.cpp')),
+    'upscale.hpp': clean(read('engine/device/passes/upscale.hpp')),
   };
   assertNoBlockingUpscaling(files);
 
@@ -74,8 +74,16 @@ test('no blocking create call remains for browser upscaling (with negative contr
   }), /blocking pipeline create/);
   assert.throws(() => assertNoBlockingUpscaling({
     ...files,
-    'upscale-part.cpp': files['upscale-part.cpp'] + '\nvoid bad() { programs.add(composeProgram, "x", m, composeKind, "main"); }',
-  }), /must not call blocking ComputePrograms::add/);
+    'upscale-part.cpp': files['upscale-part.cpp'].replace('around.add(effects, some, true)', 'around.add(effects, some)'),
+  }), /must compile later/);
+  assert.throws(() => assertNoBlockingUpscaling({
+    ...files,
+    'upscale-part.cpp': files['upscale-part.cpp'] + '\nvoid bad() { around.add(effects, up::gas); }',
+  }), /one call adds/);
+  assert.throws(() => assertNoBlockingUpscaling({
+    ...files,
+    'upscale.hpp': files['upscale.hpp'].replace('.later = later, .behind = later}', '.later = later}'),
+  }), /behind the first picture/);
   assert.throws(() => assertNoBlockingUpscaling({
     ...files,
     'upscale-part.cpp': files['upscale-part.cpp'] + '\nvoid bad() { device.CreateRenderPipeline(&d); }',
@@ -180,7 +188,8 @@ test('refused browser upscaling programs name the program in their diagnostic', 
   const pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
   assert.match(async, /g\.fault\.assign\(e->name\)/);
   assert.match(fsr, /"FSR program refused: " \+ async->fault/);
-  assert.match(part, /"Upscale bridge program refused: " \+ async->fault/);
+  assert.match(part, /"Upscale bridge program refused: " \+ around\.fault\(effects\)/);
+  assert.match(clean(read('engine/device/passes/upscale.hpp')), /== rhi::Compiled::refused\)\s*return gpu\.fault\(kernel\);/);
   assert.match(pass, /if \(\(refused \|\| optional\) && !state->pipeline\)/);
   assert.match(pass, /"The graphics driver refused " \+ shader\.name/);
   assert.match(pass, /"The graphics driver refused " \+ name \+ ": "/);
@@ -196,7 +205,10 @@ test('Direct3D 12 creates FSR and bridge programs at Pipeline construction, neve
   assert.match(body(transport, 'upscaling::Choice Pipeline::prepareUpscale('), /p\.upscaleShared = d3d12::makeUpscale\(/);
   const shared = body(part, 'Shared(Context& gpu');
   assert.match(shared, /fsr = Fsr31::preparePrograms\(gpu, directory\)/);
-  assert.match(shared, /composeProgram = build\(/);
+  assert.match(part, /const UpscalePrograms around;/);
+  assert.match(part, /photometric\(exposed\), around\(owner, directory\)/);
+  const around = body(clean(read('engine/device/d3d12/upscale/steps.hpp')), 'struct UpscalePrograms');
+  assert.match(around, /add\(\{up::finishes\}\);[\s\S]*add\(\{up::masks, up::gas, up::clouds\}\);/);
   assert.doesNotMatch(body(part, 'void prepare('), /\b(?:build|preparePrograms|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
   assert.match(body(graph, 'Programs(Context& c'), /p\.pipeline = build\(context/);
 });
@@ -223,12 +235,11 @@ test('a new size takes over with its images in one frame, and the old size draws
   assert.throws(() => replacesTogether(fsr.replaceAll('if (!accept) return', 'if (false) return'), part), /before the caller accepts/);
 });
 
-test('the queue keeps what a program may write: a reflection snapshot leaves the fourth channel alone', () => {
-  const queue = clean(read('engine/device/webgpu/upscale-async.hpp')), part = clean(read('engine/device/webgpu/upscale-part.cpp'));
-  assert.match(queue, /\.writes = target\.writeMask/);
-  assert.match(queue, /target\.writeMask = static_cast<WGPUColorWriteMask>\(e->writes\)/);
-  assert.match(part, /reflectedColor\{[^}]*writeMask = wgpu::ColorWriteMask::Red \| wgpu::ColorWriteMask::Green \| wgpu::ColorWriteMask::Blue\}/);
-  assert.match(part, /addRender\(async, reflectionSnapshotProgram,[^;]*reflectedColor\)/);
+test('a reflection snapshot leaves the fourth channel alone', () => {
+  const steps = clean(read('engine/device/passes/upscale.hpp')), pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
+  assert.match(steps, /Step\{Program::remember,[^;]*?Resource::before, rhi::Format::rgba16f, rhi::Blend::light\}/);
+  assert.match(clean(read('engine/device/webgpu/effects.hpp')), /program\.light = desc\.blend == light\b/);
+  assert.match(pass, /if \(program\.layer \|\| program\.light\)\s*colors\[i\]\.writeMask = ColorWriteMask::Red \| ColorWriteMask::Green \| ColorWriteMask::Blue;/);
 });
 
 test('Off leaves the ordinary history to the view until another technique gave it up', () => {

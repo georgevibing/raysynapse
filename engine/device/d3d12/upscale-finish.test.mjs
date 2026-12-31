@@ -6,6 +6,7 @@ import test from 'node:test';
 
 const source = readFileSync(new URL('./transport.cpp', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('./upscale-part.cpp', import.meta.url), 'utf8');
+const steps = readFileSync(new URL('./upscale/steps.hpp', import.meta.url), 'utf8');
 const temporal = readFileSync(new URL('../passes/temporal.hpp', import.meta.url), 'utf8');
 const policy = readFileSync(new URL('../upscaling/policy.cpp', import.meta.url), 'utf8');
 const pipeline = ['../pipeline.hpp', '../view.cpp'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
@@ -32,7 +33,7 @@ function depthConsumers(text) {
     assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
     const select = body(text, 'const auto feedbackImage =');
     assert.match(select, /mx::feedback\(mx::resolve\(fsr, spatial\)/);
-    assert.match(select, /HISTORY0 \+ historyWrite[\s\S]*, HDR,[\s\S]*return upPart->result\(\);/);
+    assert.match(select, /HISTORY0 \+ historyWrite[\s\S]*, HDR,[\s\S]*return upPart->steps\(\)\.result\(\);/);
     assert.match(text, /delivery\.bind\(reinterpret_cast<std::uintptr_t>\(&feedback\)\)/);
     const encoded = text.indexOf('unsent.upscaleTicket = upPart->encode(');
     const readable = text.indexOf('transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);');
@@ -47,12 +48,14 @@ function depthConsumers(text) {
 }
 
 test('native finish consumers read the sharp physical depth with balanced resource states', () => {
-    assert.match(bridge, /finish\(list, images->heap[^;]+;\s*transition\(list, \*images->result.Get\(\), pixel, compute\);/);
+    // The shared finish borrows it from this state and gives it back.
+    assert.match(steps, /case R::result: return lent\(\{own\(Picture::result\)\}, UpscaleImages::REST, use\);/);
+    assert.match(steps, /REST = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
     depthConsumers(record);
     assert.throws(() => depthConsumers(record.replace(
         'transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);', '')));
     assert.throws(() => depthConsumers(record.replace(
-        'return upPart->result();', 'return surface(*raster, HISTORY0 + historyWrite, offscreen).Get();')));
+        'return upPart->steps().result();', 'return surface(*raster, HISTORY0 + historyWrite, offscreen).Get();')));
 });
 
 function foreground(text) {
@@ -127,25 +130,23 @@ test('native borrowed finish inputs release with the provider and retire descrip
 });
 
 test('native linear finishing borrows the previous GPU exposure without a new state buffer', () => {
-    assert.match(bridge, /table\(finishSources\), descriptor\(D3D12_ROOT_PARAMETER_TYPE_SRV, 4\)/);
-    assert.match(body(bridge, 'void finish(List& list, const Descriptors&'),
-        /if \(linear\)\s*list.SetGraphicsRootShaderResourceView\(3, exposure\);/);
-    assert.match(record, /D3D12_GPU_VIRTUAL_ADDRESS gain = 0;\s*if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*exposure = mapping\.state\(\*effectContext, outputSlot\);\s*gain = exposure\.resource->GetGPUVirtualAddress\(\) \+ exposure\.offset;/);
-    assert.match(record, /upPart->encode\([^;]+linear, flightIndex, gain\);/);
-    assert.match(record, /upPart->spatial\([^;]+linear, gain\);/);
+    assert.match(steps, /case R::exposure: return \{exposure, common, common\};/);
+    assert.match(steps, /if \(linear && !exposure\.resource\)\s*throw/);
+    assert.match(record, /if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*exposure = mapping\.state\(\*effectContext, outputSlot\);/);
+    assert.match(record, /upPart->encode\([^;]+linear, flightIndex, exposure\);/);
+    assert.match(record, /upPart->spatial\([^;]+linear, exposure\);/);
     assert.match(body(display, 'Source state(const Gpu& gpu, unsigned slot) const'),
         /return gpu\.part\(gpu\.source\(states\), std::uint64_t\(slot\) \* stateBytes, readingBytes\);/);
-    // The only buffer of a view holds the constants of the cloud comparison (shared with AMD).
-    assert.equal(bridge.match(/[\w>-]+ = context->(?:tryBuffer|buffer)\(\w+/g), null);
-    const cloudMask = readFileSync(new URL('./upscale/cloud-mask.hpp', import.meta.url), 'utf8');
-    assert.deepEqual(cloudMask.match(/[\w>-]+ = context\.(?:tryBuffer|buffer)\(\w+/g), ['upload = context.tryBuffer(uploadBytes']);
+    // The only buffer of a view holds the constants of the cloud comparison.
+    assert.doesNotMatch(bridge + steps, /(?:tryBuffer|buffer)\(\w+/);
+    const view = readFileSync(new URL('../passes/upscale.hpp', import.meta.url), 'utf8');
+    assert.deepEqual(view.match(/gpu\.(?:buffer|block|request)\([^;]*label = "[^"]+"/g)?.map(call => call.match(/"([^"]+)"/)[1]), ['Upscale cloud constants']);
 });
 
 function finishBeforeDrops(text, drawing) {
     const encode = body(text, 'Ticket encode(');
-    assert.match(encode, /if \(linear && !exposure\)/);
     assert.ok(encode.indexOf('fsr->encode(') > 0 &&
-        encode.indexOf('finish(list, images->heap, 3, images->render, images->output, true, frame, target, linear, exposure);') > encode.indexOf('fsr->encode('),
+        encode.indexOf('around.finish(list, frame, target, linear, exposure, both);') > encode.indexOf('fsr->encode('),
         'native encode must finish immediately after FSR');
     assert.doesNotMatch(encode, /CopyResource|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared|\.create\s*\(/);
     const encodeAt = drawing.indexOf('unsent.upscaleTicket = upPart->encode(');
@@ -159,7 +160,7 @@ function finishBeforeDrops(text, drawing) {
 test('native FSR encodes finish before drops on linearTarget, matching temporal resolve', () => {
     finishBeforeDrops(bridge, record);
     assert.throws(() => finishBeforeDrops(bridge.replace(
-        'finish(list, images->heap, 3, images->render, images->output, true, frame, target, linear, exposure);', ''), record));
+        'around.finish(list, frame, target, linear, exposure, both);', ''), record));
     assert.throws(() => finishBeforeDrops(bridge, record.replace(
         /(falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*)\{\.view = linearTarget\}/, '$1{.view = rtv(HDR)}')));
 });

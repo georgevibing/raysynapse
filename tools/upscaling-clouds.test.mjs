@@ -70,11 +70,14 @@ test('high-cloud shaders compile cleanly to WGSL and HLSL with exact host layout
   assert.deepEqual(hlslRegisters(pictureHlsl), ['b0', 'b1', 's0', 's1', 't0', 't1', 't2', 't3', 't4', 'u0']);
   assert.deepEqual(hlslRegisters(maskHlsl), ['b0', 'b1', 's0', 't0', 't1', 't2']);
 
-  const webHost = read('engine/device/webgpu/upscale-part.cpp');
-  assert.match(webHost, /cloudPictureKind = programs\.kind\(\{constant\(0, cs, sizeof\(gpu::detail::SkyFrame\)\), constant\(1, cs, sizeof\(gpu::detail::HighFrame\)\),/);
-  assert.match(webHost, /cloudMaskKind = programs\.kind\(\{constant\(0, ps, sizeof\(gpu::detail::SkyFrame\)\), constant\(1, ps, sizeof\(sr::CloudConstants\)\),/);
-  assert.match(webHost, /addCompute\(async, cloudPictureProgram, "Upscale preceding cloud drift", load\("upscale-cloud-picture"\), cloudPictureKind, "previousClouds"/);
-  assert.match(webHost, /addRender\(async, cloudMaskProgram, cloudMaskKind\.pipeline, vertex, load\("upscale-cloud-mask"\),\s*"upscale-cloud-mask", "cloudMask", mask\)/);
+  // The numbers of the shared table are those above.
+  const host = read('engine/device/passes/upscale.hpp');
+  assert.match(host, /return \{of, \{\.number = 5 \+ place, \.access = sample, \.place = place\}\};/);
+  assert.match(host, /earlier\{sky, drift, cloud\(Resource::air, 0\), cloud\(Resource::fibres, 1\), cloud\(Resource::cells, 2\),\s*cloud\(Resource::wide, 3\), cloud\(Resource::optics, 4\), stores\(Resource::before, 10\)\}/);
+  assert.match(host, /clouds\{sky, drift, cloud\(Resource::high, 0\), cloud\(Resource::before, 1\),\s*Read\{Resource::motion, \{\.number = 7,/);
+  assert.match(host, /smooth\{\.number = 2, \.access = sampler\}, wrap\{\.number = 4, \.access = sampler, \.place = 1, \.repeats = true\}/);
+  assert.match(host, /Step\{Program::drift, "upscale-cloud-picture", "previousClouds", "Upscale preceding cloud drift", bindings::earlier, bindings::filters\}/);
+  assert.match(host, /Step\{Program::clouds, "upscale-cloud-mask", "cloudMask", "Upscale cloud masks", bindings::clouds, std::span\(bindings::filters\)\.first\(1\),/);
 });
 
 test('atmosphere FSR sky compiles cleanly to WGSL and HLSL reusing group 0 and states.mesh without s3', { skip, timeout: 155000 }, () => {
