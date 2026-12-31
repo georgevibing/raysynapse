@@ -621,6 +621,7 @@ class EffectContext {
         auto shape = imageDesc(desc.size.width, desc.size.height, marks ? DXGI_FORMAT_R24G8_TYPELESS : alone ? DXGI_FORMAT_R32_TYPELESS : native(desc.format),
                                marks || alone ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
                                : desc.drawn  ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                               : desc.either ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                : desc.stored ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                              : D3D12_RESOURCE_FLAG_NONE,
                                UINT16(desc.levels), UINT16(desc.depth));
@@ -872,7 +873,7 @@ class EffectContext {
     [[nodiscard]] Image image(const rhi::ImageDesc& desc, decltype(&Context::create) make) {
         const bool alone = desc.format == rhi::Format::depth;
         const D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
-        return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn ? &clear : nullptr),
+        return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn || desc.either ? &clear : nullptr),
                 desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN};
     }
     // Or nothing.
@@ -1026,6 +1027,7 @@ class EffectContext {
         case rhi::Format::rg16fStored: return DXGI_FORMAT_R16G16_FLOAT;
         case rhi::Format::rgb9e5: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
         case rhi::Format::r8: return DXGI_FORMAT_R8_UNORM;
+        case rhi::Format::r16f: return DXGI_FORMAT_R16_FLOAT;
         case rhi::Format::rg8: return DXGI_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return DXGI_FORMAT_R8G8B8A8_UNORM;
         case rhi::Format::r32f: return DXGI_FORMAT_R32_FLOAT;

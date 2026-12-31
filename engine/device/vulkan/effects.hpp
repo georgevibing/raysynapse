@@ -585,9 +585,8 @@ class EffectContext {
             return made;
         }
         const bool volume = desc.shape == rhi::Shape::volume, cube = desc.shape == rhi::Shape::cube;
-        const VkImageUsageFlags written = (desc.drawn    ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-                                           : desc.stored ? VK_IMAGE_USAGE_STORAGE_BIT
-                                                         : 0) |
+        const VkImageUsageFlags written = (desc.drawn || desc.either ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0) |
+                                          (desc.stored && !desc.drawn ? VK_IMAGE_USAGE_STORAGE_BIT : 0) |
                                           (desc.zeroed || desc.copied ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0) |
                                           (desc.copied ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
         Image made{vk::Image(context, size, native(desc.format), written | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -609,7 +608,7 @@ class EffectContext {
             made.array = part(0, desc.levels, cube);
         for (unsigned level = 0; (desc.levels > 1 || cube) && level < desc.levels; ++level)
             made.levels.push_back(part(level, 1));
-        if (!desc.drawn || desc.samples > 1)
+        if (!(desc.drawn || desc.either) || desc.samples > 1)
             return made;
         made.pass = pass(native(desc.format), false);
         if (made.levels.empty())
@@ -1023,6 +1022,7 @@ class EffectContext {
         case rhi::Format::rg16f: return VK_FORMAT_R16G16_SFLOAT;
         case rhi::Format::rgb9e5: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
         case rhi::Format::r8: return VK_FORMAT_R8_UNORM;
+        case rhi::Format::r16f: return VK_FORMAT_R16_SFLOAT;
         case rhi::Format::rg8: return VK_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return VK_FORMAT_R8G8B8A8_UNORM;
         case rhi::Format::r32f: return VK_FORMAT_R32_SFLOAT;

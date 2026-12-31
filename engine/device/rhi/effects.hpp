@@ -25,7 +25,8 @@ enum class Format : std::uint8_t {
     rg16f,
     rg16fStored, // The same for programs that store into it. An adapter says how many bytes it takes.
     rgb9e5,
-    r8, // A picture alone.
+    r8,   // Programs store into it only where the adapter found that they can. The same holds for the next one.
+    r16f,
     rg8, // No program stores into it in a browser.
     rgba8,
     r32f,    // A sampler cannot blend it everywhere, nor the next one.
@@ -60,6 +61,7 @@ enum class Format : std::uint8_t {
     case Format::rg32u:
     case Format::rgba16u:
     case Format::rgba16f: return 8;
+    case Format::r16f:
     case Format::rg8: return 2;
     case Format::r8: return 1;
     case Format::rg16f:
@@ -148,6 +150,7 @@ struct ImageDesc {
     const char* label;
     unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
     bool drawn = false; // Draws write it, not programs that store. A depth image always is.
+    bool either = false; // Instead of that: draws write it at one time and programs that store at another.
     unsigned samples = 1; // Of a depth image, or of a colour that the scene draws.
     Shape shape = Shape::flat; // Only programs that store write the other shapes, and a picture can have layers. One level of a cube is six.
     unsigned depth = 1;        // Their layers or slices. Six of a cube.

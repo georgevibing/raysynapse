@@ -31,7 +31,7 @@ struct Recorded {
     };
     struct Item {
         std::vector<Part> parts{1};
-        bool drawn = false;   // By draws. Otherwise programs store into it.
+        bool drawn = false;   // Draws may write it.
         bool zeroed = false;  // `zero` may fill it.
         bool copied = false;  // A copy may use it.
         bool stored = false;  // Programs may store into it.
@@ -114,6 +114,7 @@ struct Recorded {
         std::uint64_t room = UINT64_MAX; // The largest request that there is memory for.
         std::uint64_t memory = UINT64_MAX; // What everything together can take.
         bool slow = false;               // The answer comes a frame later, as in a browser.
+        bool narrow = false;             // Programs can store into the smaller formats.
         void require(bool ok, const char* message) const {
             if (!ok || !fault.empty())
                 throw std::logic_error(ok ? fault : message);
@@ -778,7 +779,7 @@ struct Recorded {
             }
             auto& item = world.items.at(id);
             world.require(item.alive, "A dispatch uses a resource that is gone");
-            world.require(!writes || !item.drawn, "A program stores into an image that was made for draws");
+            world.require(!writes || !item.drawn || item.stored, "A program stores into an image that was made for draws");
             world.require(!writes || level != rhi::everyLevel || item.parts.size() == 1, "A program stores into several levels at once");
             for (auto& part : item.of(level)) {
                 world.require(part.state == (writes ? rhi::State::write : rhi::State::read) || (!writes && part.state == rhi::State::both), "A resource is in the wrong state");
@@ -840,17 +841,19 @@ struct Recorded {
         const bool marks = rhi::deep(desc.format);
         world->require(marks || desc.samples == 1 || (desc.drawn && desc.levels == 1), "Only an image that the scene draws has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
-        world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
+        world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn && !desc.either), "Only an image that programs store into has layers or slices");
         world->require(desc.shape != rhi::Shape::cube || (desc.depth == 6 && desc.size.width == desc.size.height), "A cube has six equal sides");
         world->require(!(desc.zeroed || desc.copied) || !(marks || desc.drawn), "Only an image that programs store into starts as zeros or is copied");
-        world->require(marks || desc.drawn || (desc.stored ? desc.format != rhi::Format::rg8 && desc.format != rhi::Format::r8 : desc.copied), "Nothing can write such an image");
+        world->require(!desc.either || !(marks || desc.drawn || !desc.stored || desc.samples > 1), "Only an image that programs store into can be for draws as well");
+        const bool small = desc.format == rhi::Format::r8 || desc.format == rhi::Format::r16f;
+        world->require(marks || desc.drawn || (desc.stored ? desc.format != rhi::Format::rg8 && (world->narrow || !small) : desc.copied), "Nothing can write such an image");
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
                            (desc.levels == 1 || !marks), "An image cannot have that many levels");
         Image made(make(bytesOf(desc)), desc.size, world);
         auto& item = world->items.at(made.id);
         item.parts.resize(desc.levels);
-        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.stored = !item.drawn && desc.stored, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
+        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || desc.either || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.stored = desc.stored && !(desc.drawn || marks), item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
     static std::uint64_t bytesOf(const rhi::ImageDesc& desc) {

@@ -408,8 +408,9 @@ class EffectContext {
     [[nodiscard]] Image image(const gpu::rhi::ImageDesc& wanted) {
         const bool marks = wanted.format == gpu::rhi::Format::depthStencil;
         const auto written = gpu::rhi::deep(wanted.format) || wanted.drawn ? wgpu::TextureUsage::RenderAttachment
-                             : wanted.stored       ? wgpu::TextureUsage::StorageBinding
-                                                   : wgpu::TextureUsage::None;
+                             : wanted.either ? wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::StorageBinding
+                             : wanted.stored ? wgpu::TextureUsage::StorageBinding
+                                             : wgpu::TextureUsage::None;
         constexpr auto copies = wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
         const wgpu::TextureDescriptor desc{.label = wanted.label,
                                            .usage = written | wgpu::TextureUsage::TextureBinding | (wanted.copied ? copies : wgpu::TextureUsage::None),
@@ -789,6 +790,7 @@ class EffectContext {
         case gpu::rhi::Format::rg16f: return VELOCITY;
         case gpu::rhi::Format::rgb9e5: return wgpu::TextureFormat::RGB9E5Ufloat;
         case gpu::rhi::Format::r8: return wgpu::TextureFormat::R8Unorm;
+        case gpu::rhi::Format::r16f: return wgpu::TextureFormat::R16Float;
         case gpu::rhi::Format::rg8: return wgpu::TextureFormat::RG8Unorm;
         case gpu::rhi::Format::rgba8: return wgpu::TextureFormat::RGBA8Unorm;
         case gpu::rhi::Format::r32f: return wgpu::TextureFormat::R32Float;
