@@ -653,7 +653,7 @@
     "EffectContext::Recorder::open": "SetViewport",
     "EffectContext::Recorder::patch": "CopyBufferToBuffer",
     "EffectContext::Scene::draw": "Draw*2 SetBindGroup*2 SetPipeline*2",
-    "EffectContext::asks": "PopErrorScope PushErrorScope",
+    "EffectContext::asks": "PopErrorScope PushErrorScope*2 emscripten_log",
     "EffectContext::backdrop": "CreateBindGroup CreateBindGroupLayout CreatePipelineLayout CreateRenderPipeline",
     "EffectContext::constants": "GetQueue WriteBuffer",
     "EffectContext::cover": "CreateRenderPipeline CreateRenderPipelineAsync",

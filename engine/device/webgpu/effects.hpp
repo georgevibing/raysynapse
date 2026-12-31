@@ -6,6 +6,7 @@
 #include "timing.hpp"
 #include <array>
 #include <cstring>
+#include <emscripten.h>
 #include <functional>
 #include <memory>
 #include <string>
@@ -777,22 +778,42 @@ class EffectContext {
         return {std::move(made), std::move(pipeline)};
     }
     // Whether there is memory for what this makes. The answer comes later, also from a lost device, so nobody waits for ever.
+    // Each view of an image that the browser refused is a validation error of its own, which must not reach the game.
     [[nodiscard]] std::shared_ptr<gpu::rhi::Fit> asks(auto make) const {
-        // It ends when `make` throws as well. Otherwise it would keep every later error of this kind to itself.
+        struct Reply {
+            gpu::rhi::Fit fit = gpu::rhi::Fit::later;
+            bool refused = false, wrong = false, half = false;
+            void add(wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView why) {
+                refused |= status != wgpu::PopErrorScopeStatus::Success || type == wgpu::ErrorType::OutOfMemory;
+                if (type != wgpu::ErrorType::NoError && type != wgpu::ErrorType::OutOfMemory)
+                    wrong = true, text = std::string_view(why).substr(0, 500);
+                if (!std::exchange(half, true))
+                    return;
+                if (wrong && !refused) // A mistake, and nothing that the browser has no memory for.
+                    emscripten_log(EM_LOG_CONSOLE | EM_LOG_WARN, "The browser did not make an image or a buffer: %s", text.c_str());
+                fit = refused || wrong ? gpu::rhi::Fit::no : gpu::rhi::Fit::yes;
+            }
+
+          private:
+            std::string text;
+        };
+        // It ends when `make` throws as well. Otherwise it would keep every later error of these kinds to itself.
         struct Scope {
             const wgpu::Device& device;
-            std::shared_ptr<gpu::rhi::Fit> answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later);
-            explicit Scope(const wgpu::Device& of) : device(of) { device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory); }
+            std::shared_ptr<Reply> reply = std::make_shared<Reply>();
+            explicit Scope(const wgpu::Device& of) : device(of) {
+                device.PushErrorScope(wgpu::ErrorFilter::Validation);
+                device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
+            }
             Scope(const Scope&) = delete;
             ~Scope() {
-                device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous, [to = answer](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
-                    const bool fits = status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError;
-                    *to = fits ? gpu::rhi::Fit::yes : gpu::rhi::Fit::no;
-                });
+                for (int i = 0; i < 2; ++i)
+                    device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
+                                         [to = reply](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView why) { to->add(status, type, why); });
             }
         } const scope(device);
         make();
-        return scope.answer;
+        return {scope.reply, &scope.reply->fit};
     }
     [[nodiscard]] Buffer make(const char* label, wgpu::BufferUsage usage, std::uint64_t bytes) const {
         const wgpu::BufferDescriptor desc{.label = label, .usage = usage, .size = bytes};
