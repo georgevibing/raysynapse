@@ -75,8 +75,9 @@ class HostResolve {
         static_assert(sizeof(Frame) == frameBytes);
         if (turn >= histories || !size.width || !size.height)
             throw std::invalid_argument("This resolve was not created");
-        std::array<Source, 4 + ResolveProgram::maxTextures> sources{gpu.write(constants, std::as_bytes(std::span(&frame, 1)), false),
-                                                                    in.scene, in.motion, in.picture};
+        std::array<Source, 4 + ResolveProgram::maxTextures> sources{};
+        sources[0] = gpu.write(constants, std::as_bytes(std::span(&frame, 1)), false);
+        sources[1] = in.scene, sources[2] = in.motion, sources[3] = in.picture;
         auto next = sources.begin() + 4;
         for (const auto& picture : pictures)
             *next++ = gpu.source(picture);

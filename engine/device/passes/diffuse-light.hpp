@@ -72,7 +72,8 @@ class BouncePass {
     std::uint64_t record(Gpu& gpu, typename Gpu::Recorder& recorder, const Loans& in, const Bounce& all) {
         const bool probes = all.scratch() != 0, hardware = !in.scene.empty();
         const auto work = all.traced(hardware);
-        std::array<Bound, 6> bound{in.frame, in.light.source, in.clouds};
+        std::array<Bound, 6> bound{};
+        bound[0] = in.frame, bound[1] = in.light.source, bound[2] = in.clouds;
         std::ranges::copy(in.scene, bound.begin() + 3);
         unsigned plain = 0, rays = 0;
         bool begun = false;
