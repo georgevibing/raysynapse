@@ -564,6 +564,7 @@ struct Camera {
 
     explicit Camera(Rule given) : rule(given) {
         view.submitted = 2;
+        view.reset = false;
         view.state.sceneSamples = 4;
         view.state.historyFrames = 2;
         request({UpscaleMode::quality});
@@ -585,8 +586,7 @@ struct Camera {
             memory.done();
             return true;
         }
-        memory.report(view.state);
-        upscaling::abandoned(view);
+        memory.wait(view);
         return false;
     }
     void refused(unsigned count) {
@@ -595,6 +595,7 @@ struct Camera {
             check(!frame() && tries == count && s.reason == memoryRefused && s.detail == "images" && !s.preparing,
                   "A refused change of the samples is not reported, or every frame tries it again");
             check(s.heldLastPicture && s.sceneSamples == 4 && s.historyFrames == 2, "A refused change of the samples lost the last picture");
+            check(!view.reset, "A refused change of the samples cut a history that it never touched");
         }
     }
     void draws(unsigned count, const std::string& after) {
@@ -646,6 +647,89 @@ void samples() {
     camera.draws(4, "the wait");
     check(!camera.memory.ask(camera.wanted), "The same request is new in the next frame");
 }
+
+// The window of a browser while the images of new render targets are on their way. It shows two frames of history before.
+struct Window {
+    using Wait = void (*)(const SampleSwitch&, upscaling::View&);
+    Wait wait;
+    SampleSwitch images{};
+    SampleSwitch::Wanted wanted{.size = {1920, 1080}};
+    upscaling::View view{};
+    upscaling::Choice choice{.active = UpscaleActive::fsr31, .render = {1280, 720}, .output = hd, .draw = true, .history = true};
+    double time = 0;
+
+    explicit Window(Wait given) : wait(given) {
+        view.requested = {UpscaleMode::quality};
+        images.ask(wanted);
+        draw(), draw();
+        check(view.state.historyFrames == 2 && !view.state.reset, "The window has no history to keep");
+    }
+    void draw() {
+        const auto next = upscaling::stamp(view, choice, time += .016, false, 0);
+        upscaling::completed(view, choice, next, upscaling::needsReset(view.previous, next), 18);
+    }
+    void open() { // setTargets, and two frames in which the answer is out.
+        ++wanted.targets;
+        check(images.ask(wanted), "Other render targets are not another try");
+        for (unsigned i = 0; i < 2; ++i) {
+            images.hold(notPrepared, "on their way");
+            wait(images, view);
+            check(view.state.preparing && view.state.heldLastPicture && view.state.historyFrames == 2, "The window does not say that it waits");
+        }
+    }
+    void goesOn(const char* after) {
+        images.done();
+        draw();
+        check(view.state.historyFrames == 3 && !view.state.reset && !view.state.heldLastPicture, after);
+    }
+};
+
+void targets() {
+    const Window::Wait shared = [](const SampleSwitch& images, upscaling::View& view) { images.wait(view); };
+    const auto opened = [](Window::Wait wait) {
+        Window window(wait);
+        window.open();
+        window.goesOn("A new render target cut the window");
+    };
+    opened(shared);
+    // The rule that the browser had.
+    rejects([&] { opened([](const SampleSwitch& images, upscaling::View& view) { images.report(view.state), upscaling::abandoned(view); }); },
+            "A window that starts again passed");
+    { // The target goes before its images are there.
+        Window window(shared);
+        window.open();
+        window.open();
+        window.goesOn("A render target that was never there cut the window");
+    }
+    { // Refused images stay refused until the game asks for something else.
+        Window window(shared);
+        window.open();
+        window.images.refuse(memoryRefused, "images");
+        for (unsigned i = 0; i < 3; ++i) {
+            check(!window.images.ask(window.wanted) && window.images.rests(), "A refusal is asked again in every frame");
+            window.images.wait(window.view);
+            const auto& state = window.view.state;
+            check(state.reason == memoryRefused && !state.preparing && state.heldLastPicture && state.historyFrames == 2,
+                  "Refused render targets are not reported, or took the picture of the window");
+        }
+        ++window.wanted.targets;
+        check(window.images.ask(window.wanted) && !window.images.rests(), "Without the targets the refusal stays");
+        window.goesOn("Refused render targets cut the window");
+    }
+    // What changes in the window itself still starts its history again.
+    const auto restarts = [&](auto change, const char* what) {
+        Window window(shared);
+        window.open();
+        change(window);
+        window.images.done();
+        window.draw();
+        check(window.view.state.historyFrames == 1 && window.view.state.reset, what);
+    };
+    restarts([](Window& one) { one.view.requested.mode = UpscaleMode::performance, one.choice.render = {960, 540}; }, "Another mode kept the history");
+    restarts([](Window& one) { one.choice.output = {2560, 1440}; }, "Another size kept the history");
+    restarts([](Window& one) { one.choice.active = UpscaleActive::temporal; }, "Another technique kept the history");
+    restarts([](Window& one) { one.view.reset = true; }, "reset() between the frames got lost");
+}
 } // namespace
 
 int main() try {
@@ -661,6 +745,7 @@ int main() try {
     shares();
     unlit();
     samples();
+    targets();
     std::puts("Upscaling policy passed");
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

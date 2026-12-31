@@ -3794,21 +3794,23 @@ bool Pipeline::prepareTargetFrame() {
         for (const auto& view : p.upscales)
             bytes += view.stock.bytes + (view.part ? view.part->status().bytes : 0);
         const auto waiting = [&](upscaling::View& view) {
+            p.sampleSwitch.wait(view);
             auto& state = view.state;
-            p.sampleSwitch.report(state);
             state.sceneSamples = p.camera.samples;
             state.requestedSamples = upscaleRequestedSamples;
             state.gpuBytes = bytes;
-            upscaling::abandoned(view);
         };
         waiting(*direct.upscale);
         for (const auto& view : views) waiting(*view->history.upscale);
         return false;
     }
-    if (previousSamples != p.camera.samples && spareRaster)
+    const bool newCamera = previousSamples != p.camera.samples;
+    if (newCamera && spareRaster)
         std::swap(activeRaster, *spareRaster);
     if (generation != p.targetGeneration) {
-        reset();
+        // Other render targets alone leave the images of the window as they are, and have no history of their own yet.
+        if (newCamera)
+            reset();
         const auto accepted = [](upscaling::View& view) {
             view.state.preparing = false;
             view.state.reason = UpscaleReason::none;

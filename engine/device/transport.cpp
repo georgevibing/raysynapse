@@ -1204,7 +1204,7 @@ bool Pipeline::holdWindow(uint32_t shown) {
     if (!batch.holds(shown))
         return false;
     if (direct.upscale)
-        upscaling::abandoned(*direct.upscale);
+        upscaling::held(*direct.upscale);
     endBatch();
     return true;
 }

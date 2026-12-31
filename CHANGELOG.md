@@ -13,6 +13,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Fixed
 
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) could be too dark where smoke had been in an earlier frame or another view.
+- In a browser with [upscaling](docs/upscaling.md), a new set of [render targets](docs/display.md) no longer restarts the history of the window, which could show as a short flicker when a monitor or a portrait opened.
 - Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
 - On Vulkan the [picture layer](docs/picture-layers.md) `clusters` showed every mesh in grey. It has a colour for each cluster now, as on the other two.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.

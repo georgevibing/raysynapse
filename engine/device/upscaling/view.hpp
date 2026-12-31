@@ -33,8 +33,11 @@ inline void completed(View& view, const Choice& choice, HistoryStamp next, bool 
     view.previous = next; view.phaseCount = phaseCount; ++view.submitted;
     view.reset = view.skipped = false;
 }
+// A frame that nobody began. What the view shows stays, and its history with it.
+inline void held(View& view) noexcept { view.state.heldLastPicture = view.submitted != 0; }
+// A frame that a replacement or a failure took away. The next one starts its history again.
 inline void abandoned(View& view) noexcept {
     view.reset = true;
-    view.state.heldLastPicture = view.submitted != 0;
+    held(view);
 }
 } // namespace engine::gpu::upscaling

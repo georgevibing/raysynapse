@@ -267,8 +267,8 @@ class UpscalePolicy {
     [[nodiscard]] static std::uint64_t historyRoom(const UpscaleHost::Memory&, std::optional<std::uint64_t> headroom);
 };
 
-// A change of the scene samples, four to one for upscaling. It replaces the images of the camera, so a device can
-// refuse it. The last picture then stays, and only something else that the game asks for is another try.
+// A change of the scene samples, four to one for upscaling, or of the render targets in a browser. It needs new images, so a
+// device can refuse it. The last picture then stays, and only something else that the game asks for is another try.
 class SampleSwitch {
   public:
     struct Wanted {
@@ -294,6 +294,8 @@ class SampleSwitch {
     void refuse(UpscaleReason, std::string);
     void done() noexcept;
     void report(UpscaleState&) const;
+    // For every view while the images are on their way or refused. None of its own have changed, so it keeps its history.
+    void wait(upscaling::View&) const;
 };
 
 struct Sample {

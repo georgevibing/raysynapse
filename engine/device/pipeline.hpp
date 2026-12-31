@@ -1142,10 +1142,10 @@ class Pipeline final {
     // Declare the offscreen views, between frames and best while loading: it allocates every image,
     // and D3D12 waits for the GPU once. A target that no frame draws costs only this memory. Each
     // has its own camera, history and exposure. The same list again does nothing. Another list
-    // replaces them all without pictures, and leaves the window's picture and history alone
-    // except with prepared WebGPU upscaling: replacements prepare with the camera before a
-    // new batch, then reset accumulation. Drawing/presenting keeps the last window picture
-    // until ready. upscaleState reports waiting.
+    // replaces them all without pictures, and leaves the window's picture and history alone.
+    // In a browser with Quality::upscale the images of the targets answer in a later frame. Until then
+    // drawing and presenting keep the last window picture, and upscaleState reports waiting.
+    // Its history then goes on. It restarts when the samples of the camera change with the targets.
     void setTargets(std::span<const RenderTarget> targets);
     // Bytes charged for this configured target's images, or zero for an absent index.
     // D3D12 includes allocation padding. WebGPU reports logical texel storage.

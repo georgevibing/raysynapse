@@ -426,5 +426,9 @@ void SampleSwitch::report(UpscaleState& state) const {
     state.reason = reason;
     state.detail = detail;
 }
+void SampleSwitch::wait(upscaling::View& view) const {
+    report(view.state);
+    upscaling::held(view);
+}
 
 } // namespace engine::gpu::passes::temporal

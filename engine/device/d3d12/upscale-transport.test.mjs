@@ -65,7 +65,18 @@ test('Off and back again retries a refusal, also when Off was never drawn', () =
   assert.match(body(policy, 'bool SampleSwitch::ask('), /if \(wanted == next\)\s*return false;\s*wanted = next;\s*done\(\);/);
   const web = read('../webgpu/transport.cpp');
   assert.match(body(web, 'void askRaster('), /edits \+= view->history\.upscale->edits;[\s\S]*sampleSwitch\.ask\(\{\{owner\.width, owner\.height\}, edits, owner\.targetTries, owner\.viewSet\}\)/);
-  assert.match(body(web, 'bool Pipeline::prepareTargetFrame()'), /p\.askRaster\(\*this\);[\s\S]*prepareRasterTargets\(samples\)/);
+  const gate = body(web, 'bool Pipeline::prepareTargetFrame()');
+  assert.match(gate, /p\.askRaster\(\*this\);[\s\S]*prepareRasterTargets\(samples\)/);
+  // New render targets alone leave the images of the window as they are, so its history goes on, also while it waits for them.
+  const keeps = text => {
+    assert.match(text, /p\.sampleSwitch\.wait\(view\);/);
+    assert.doesNotMatch(text, /abandoned\(/);
+    assert.match(text, /newCamera = previousSamples != p\.camera\.samples;[\s\S]*if \(newCamera\)\s*reset\(\);/);
+    assert.equal(text.match(/\breset\(\)/g).length, 1);
+  };
+  keeps(gate);
+  assert.throws(() => keeps(gate.replace(/if \(newCamera\)\s*reset\(\);/, 'reset();')));
+  assert.match(body(requests, 'bool Pipeline::holdWindow('), /upscaling::held\(\*direct\.upscale\);/);
   for (const [adapter, memory, edits] of [['transport.cpp', 'impl_->sampleSwitch', 'direct\\.upscale'], ['../vulkan/transport.cpp', 'memory', 'view']])
     assert.match(body(read(adapter), 'bool Pipeline::switchRaster(bool'),
       new RegExp(`${memory}\\.ask\\(\\{\\{width, height\\}, ${edits}->edits, targetTries, viewSet\\}\\)`), `${adapter} asks the shared memory`);
