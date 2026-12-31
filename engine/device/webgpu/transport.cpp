@@ -2938,62 +2938,13 @@ struct Pipeline::Impl final : MapScene {
             return false;
         };
         if (fsr) upPart->beginMasks(encoder);
-        if (opened) {
-            steps(fo::sky);
-            openSky->encode(encoder);
-            if (fsr && !upPart->prepareClouds(openSky->cloudInputs()))
-                return sendUnseen();
-            if (packet.distantWord) { // Before any pass reads the probes. The rest of the list comes through the queue.
-                steps(fo::lights);
-                const auto at = lightUpload.gridAddress(packet.distantWord, 16);
-                const float scale = uniforms.reserved[0].w;
-                queue.WriteBuffer(localData, lightUpload.gridAddress(packet.distantWord + packet.distantScale), &scale, sizeof(scale));
-                encoder.CopyBufferToBuffer(openSky->shares(), 0, localData, at, 64);
-            }
-        }
-        const auto shade = opened ? openSky->shadow() : wgpu::Buffer{}; // Of clouds on everything.
-        if (noClouds) {
-            if (shade && packet.diffuseOffset) {
-                const auto word = packet.diffuseOffset + packet.bounceFlags;
-                const auto at = lightUpload.gridAddress(word);
-                const std::uint32_t flags = packet.lightWords[word] | packet.bounceClouds;
-                queue.WriteBuffer(localData, at, &flags, sizeof(flags));
-            }
-            cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
-        }
-        // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
-        passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
-                            [&] { return volumes.reserve(queue, smoke, *packet.volumes, packet.lamps.size()); });
-        webgpu::VolumePass::Inputs gas;
-        if (!smoke.jobs.empty()) {
-            gas = {.frame = frame, .lights = localData, .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
-            if (pageTable)
-                gas.pageAtlas = pageArray;
-            if (opened)
-                gas.clouds = openSky->shadow();
-            steps(fo::smoke);
-            volumes.step(queue, encoder, smoke, *packet.volumes, gas, gasWork);
-            if (opened)
-                volumes.around(encoder, smoke, openSky->shares(), webgpu::OpenSkyPart::EVERYWHERE);
-        }
-        steps(fo::bounce);
+        wgpu::Buffer shade; // Of clouds on everything.
         std::uint64_t snapshotBytes = 0;
-        if (packet.diffuseOffset && !packet.diffuseReuse) {
-            webgpu::EffectContext::Recorder recorder(encoder);
-            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
-        }
-        steps(fo::pose);
-        if (skinning.count) {
-            if (poseOwner)
-                (void)poseOwner->encode(queue, encoder, vertices, skin.offset(), skinning, poseView.reset, target != nullptr, packet.pose);
-        } else if (packet.bend.count)
-            bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
-        steps(fo::pages);
-        if (pageTable)
-            updatePages(encoder, packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram, outputSlot, rounds);
-        // Cached shadow pages above always use the original materials. A target
-        // with a material does too and never samples its own attachment.
-        const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
+        if (air.begin(queue, airs, fogged))
+            bindScene(); // The volume grew.
+        // A target with a material shows the original ones and never samples its own attachment.
+        const bool ownFeed = target && target->shape.material == UINT32_MAX;
+        const FeedScope feeds(materials, display.monitor, ownFeed);
         const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
                               const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
                               wgpu::Color clear, bool keepDepth = false, bool drawnDepth = false) {
@@ -3021,52 +2972,6 @@ struct Pipeline::Impl final : MapScene {
             commands.End();
         };
         const bool custom = !hosts.empty();
-        steps(fo::sun);
-        pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
-             [&](auto& cmds) {
-                 detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                     layered(cmds, ids, shader, [&](auto run) {
-                         draw(cmds, run, shader < 0 ? lightStates : hosts[size_t(shader)].light);
-                     });
-                 });
-             },
-             {0, 0, 0, 0});
-        // After the sun map, which the fog samples, and before the scene that reads the volume.
-        steps(fo::air);
-        if (air.begin(queue, airs, fogged))
-            bindScene(); // The volume grew.
-        if (shade) {
-            const auto copy = passes::weather::cloudCopy(airs, shade.GetSize(), air.bytes());
-            encoder.CopyBufferToBuffer(shade, copy.source, air.buffer(), copy.target, copy.bytes);
-        }
-        const auto* const above = airPlan.work.shelter;
-        if (above)
-            falling->shelter(queue, encoder, outputSlot, *above, uniforms.temporal.z, uniforms.eyeTime.w, [&](const wgpu::RenderPassEncoder& cmds) {
-                cmds.SetBindGroup(0, group(pageBindings, {bind(0, falling->constants()), bind(1, instances), bind(2, wrap)}));
-                rounds.leave();
-                drawDepth(cmds, packet, above->draws, effects.disableLobes ? -1 : lobeProgram, above->ranges);
-            });
-        if (const auto strike = opened ? openSky->strike() : detail::FlashHead{}; strike.base.w > 0 && above)
-            falling->shade(queue, encoder, outputSlot, detail::shadeHead(above->place, packet.camera.eye, strike.base, strike.foot));
-        if (airPlan.sharing())
-            falling->share(queue, encoder, outputSlot, air, airs, airPlan.work, opened ? openSky->shares() : wgpu::Buffer{},
-                           webgpu::OpenSkyPart::EVERYWHERE);
-        if (fogged) {
-            decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData}}, .normals = {{.view = sun.normals.view}},
-                                       .volume = {{.buffer = air.buffer()}}};
-            if (pageTable)
-                loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
-            if (opened)
-                loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = webgpu::OpenSkyPart::FOG;
-            steps(fo::fog);
-            webgpu::EffectContext::Recorder recorder(encoder);
-            fog.record(recorder, fog.prepare(*effectContext, outputSlot, passes::view::fogOf(packet, effects, uniforms, airView), loans, fogWork), loans);
-        } else if (fog.ready())
-            fog.disable(outputSlot, fogWork);
-        if (airPlan.clear)
-            openSky->farAir(encoder, air.buffer(), airs);
-        steps(fo::smokeLight);
-        volumes.shine(encoder, smoke, gas);
         const auto drawSky = [&](auto& cmds, bool mirrored) {
             if (opened)
                 openSky->draw(cmds, camera.samples, reverse, mirrored);
@@ -3149,7 +3054,8 @@ struct Pipeline::Impl final : MapScene {
             }, [&](auto ids, const auto& sides, mr::Program) { draw(cmds, ids, sides); });
         };
         const auto& reflection = images.reflect;
-        wgpu::BindGroup shading = sun.shading;
+        const bool mirrored = reflections && packet.mirror.index != UINT32_MAX, joined = mirrored && reflection->frontRow;
+        wgpu::BindGroup shading = shown && !reflections ? cachedGroup(fieldGroups[outputSlot][readIndex], {}, {}) : sun.shading;
         // The depth of a view alone. The programs are those of the camera pass, so it has the colour targets
         // too. It keeps none of them.
         const auto depthPass = [&](bool begin, bool everyHost) {
@@ -3171,6 +3077,148 @@ struct Pipeline::Impl final : MapScene {
             depthDraws(cmds, opaqueDraws, everyHost);
             cmds.End();
         };
+        const auto plain = [&](auto& states, const Sides& general, std::span<const unsigned> ids) -> const Sides& {
+            if (!states.lean) return general;
+            return packet.upscalePrepared
+                ? states.lean->pick(parts, sidesOf(ids), soon, [this](const Prepared& p) { return versionReady(p, repeatable); })
+                : states.lean->pick(parts, sidesOf(ids), soon);
+        };
+        // Asked for only where it draws, so that nothing compiles in vain.
+        const auto solid = [&](std::span<const unsigned> ids) -> const Sides& {
+            return inspect ? layers.value() : plain(camera, camera.solids, ids);
+        };
+        auto* const opaqueStats = stats ? &stats->opaque : nullptr;
+        auto* const transparentStats = stats ? &stats->transparent : nullptr;
+        const auto drawThin = [&](const wgpu::RenderPassEncoder& cmds, bool marked) {
+            if (!marked)
+                return draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, false, thin.background, &splitIndices);
+            cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
+            draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground, &splitIndices);
+        };
+        const auto blendedSurfaces = [&](const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> some) {
+            if (some.empty())
+                return;
+            materialPass.blended(some, std::span(std::as_const(packet.instances)), camera.emitters && !inspect,
+                [&](auto ids) { draw(cmds, ids, *camera.emitters, transparentStats); },
+                [&](auto run, mr::Program program) {
+                    if (program.shader < 0)
+                        return draw(cmds, run, inspect ? solid(run) : camera.blends, transparentStats);
+                    const auto index = size_t(program.shader);
+                    layered(cmds, run, program.shader, [&](auto part) {
+                        draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended, transparentStats, program.lobed);
+                    });
+                });
+            if (alternate)
+                draw(cmds, some, *alternate, transparentStats);
+        };
+        // The program that reads light points may still compile. The whole one draws meanwhile and looks for probes at every pixel.
+        const auto standsIn = [&](bool whole) { lastPoints.probes &= !whole; };
+        const auto drawOcclusion = [&] {
+            const auto lens = occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
+                                                        occlusion.pending().traced() && localData ? localData.GetSize() : 0);
+            webgpu::EffectContext::Recorder recorder(encoder);
+            occlusion.record(*effectContext, recorder, outputSlot,
+                             {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData}},
+                              .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData}}, lens);
+        };
+        if (opened) {
+            steps(fo::sky);
+            openSky->encode(encoder);
+            shade = openSky->shadow();
+            if (fsr && !upPart->prepareClouds(openSky->cloudInputs()))
+                return sendUnseen();
+        }
+        if (opened && packet.distantWord) { // Before any pass reads the probes. The rest of the list comes through the queue.
+            steps(fo::lights);
+            const auto at = lightUpload.gridAddress(packet.distantWord, 16);
+            const float scale = uniforms.reserved[0].w;
+            queue.WriteBuffer(localData, lightUpload.gridAddress(packet.distantWord + packet.distantScale), &scale, sizeof(scale));
+            encoder.CopyBufferToBuffer(openSky->shares(), 0, localData, at, 64);
+        }
+        if (noClouds) {
+            if (shade && packet.diffuseOffset) {
+                const auto word = packet.diffuseOffset + packet.bounceFlags;
+                const auto at = lightUpload.gridAddress(word);
+                const std::uint32_t flags = packet.lightWords[word] | packet.bounceClouds;
+                queue.WriteBuffer(localData, at, &flags, sizeof(flags));
+            }
+            cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
+        }
+        // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
+        passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
+                            [&] { return volumes.reserve(queue, smoke, *packet.volumes, packet.lamps.size()); });
+        webgpu::VolumePass::Inputs gas;
+        if (!smoke.jobs.empty()) {
+            gas = {.frame = frame, .lights = localData, .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
+            if (pageTable)
+                gas.pageAtlas = pageArray;
+            gas.clouds = shade;
+            steps(fo::smoke);
+            volumes.step(queue, encoder, smoke, *packet.volumes, gas, gasWork);
+            if (opened)
+                volumes.around(encoder, smoke, openSky->shares(), webgpu::OpenSkyPart::EVERYWHERE);
+        }
+        steps(fo::bounce);
+        if (packet.diffuseOffset && !packet.diffuseReuse) {
+            webgpu::EffectContext::Recorder recorder(encoder);
+            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
+        }
+        steps(fo::pose);
+        if (skinning.count) {
+            if (poseOwner)
+                (void)poseOwner->encode(queue, encoder, vertices, skin.offset(), skinning, poseView.reset, target != nullptr, packet.pose);
+        } else if (packet.bend.count)
+            bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
+        steps(fo::pages);
+        if (pageTable) {
+            // Shadow pages outlive this view, so they always use the original materials.
+            const FeedScope original(materials, display.monitor, ownFeed);
+            updatePages(encoder, packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram, outputSlot, rounds);
+        }
+        steps(fo::sun);
+        pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
+             [&](auto& cmds) {
+                 detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
+                     layered(cmds, ids, shader, [&](auto run) {
+                         draw(cmds, run, shader < 0 ? lightStates : hosts[size_t(shader)].light);
+                     });
+                 });
+             },
+             {0, 0, 0, 0});
+        // After the sun map, which the fog samples, and before the scene that reads the volume.
+        steps(fo::air);
+        if (shade) {
+            const auto copy = passes::weather::cloudCopy(airs, shade.GetSize(), air.bytes());
+            encoder.CopyBufferToBuffer(shade, copy.source, air.buffer(), copy.target, copy.bytes);
+        }
+        const auto* const above = airPlan.work.shelter;
+        if (above)
+            falling->shelter(queue, encoder, outputSlot, *above, uniforms.temporal.z, uniforms.eyeTime.w, [&](const wgpu::RenderPassEncoder& cmds) {
+                cmds.SetBindGroup(0, group(pageBindings, {bind(0, falling->constants()), bind(1, instances), bind(2, wrap)}));
+                rounds.leave();
+                drawDepth(cmds, packet, above->draws, effects.disableLobes ? -1 : lobeProgram, above->ranges);
+            });
+        if (const auto strike = opened ? openSky->strike() : detail::FlashHead{}; strike.base.w > 0 && above)
+            falling->shade(queue, encoder, outputSlot, detail::shadeHead(above->place, packet.camera.eye, strike.base, strike.foot));
+        if (airPlan.sharing())
+            falling->share(queue, encoder, outputSlot, air, airs, airPlan.work, opened ? openSky->shares() : wgpu::Buffer{},
+                           webgpu::OpenSkyPart::EVERYWHERE);
+        if (fogged) {
+            decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData}}, .normals = {{.view = sun.normals.view}},
+                                       .volume = {{.buffer = air.buffer()}}};
+            if (pageTable)
+                loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
+            if (opened)
+                loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = webgpu::OpenSkyPart::FOG;
+            steps(fo::fog);
+            webgpu::EffectContext::Recorder recorder(encoder);
+            fog.record(recorder, fog.prepare(*effectContext, outputSlot, passes::view::fogOf(packet, effects, uniforms, airView), loans, fogWork), loans);
+        } else if (fog.ready())
+            fog.disable(outputSlot, fogWork);
+        if (airPlan.clear)
+            openSky->farAir(encoder, air.buffer(), airs);
+        steps(fo::smokeLight);
+        volumes.shine(encoder, smoke, gas);
         steps(fo::clusters);
         if (picking)
             picks.pick(encoder, outputSlot, clusters::PICTURE, clusterWalk);
@@ -3211,7 +3259,6 @@ struct Pipeline::Impl final : MapScene {
                     });
                 });
             };
-            const bool active = packet.mirror.index != UINT32_MAX, joined = active && reflection->frontRow;
             steps(fo::surfaces);
             const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                 {.points = points, .split = canDepth, .always = tiled, .covers = canDepth, .joined = joined},
@@ -3239,10 +3286,12 @@ struct Pipeline::Impl final : MapScene {
                 cameraWork.stored(cameraInputs(), made);
                 depthFirst |= cameraWork.hasDepth();
             }
+        }
+        if (reflections) {
             auto c = trace.constants(reflection->trace.past, packet.camera, effects.screenReflections,
                                      {packet.temporal.width, packet.temporal.height},
                                      reflection->trace.before.levels, accumulate, wetted);
-            if (packet.mirror.index != UINT32_MAX)
+            if (mirrored)
                 detail::mirrorTrace(c, packet.mirror, uniforms, effects.reflections);
             steps(fo::reflections);
             {
@@ -3250,53 +3299,14 @@ struct Pipeline::Impl final : MapScene {
                 const auto& past = images.history[1 - images.write];
                 webgpu::ReflectionPass::Loans loans{{joined ? light : hdr}, {joined ? motion : webgpu::EffectContext::Source{images.motion.view}},
                                                     {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}}};
-                if (active)
+                if (mirrored)
                     loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, joined ? std::optional(hdr) : std::nullopt};
                 webgpu::EffectContext::Recorder recorder(encoder);
                 reflect.record(*effectContext, recorder, reflection->trace, loans, c, images.write);
             }
             shading = cachedGroup(reflection->samples[0][readIndex], {}, reflection->trace.result.view,
                                   camera.samples == 1 ? reflection->motion.view : wgpu::TextureView{});
-        } else if (shown)
-            shading = cachedGroup(fieldGroups[outputSlot][readIndex], {}, {});
-        const auto plain = [&](auto& states, const Sides& general, std::span<const unsigned> ids) -> const Sides& {
-            if (!states.lean) return general;
-            return packet.upscalePrepared
-                ? states.lean->pick(parts, sidesOf(ids), soon, [this](const Prepared& p) { return versionReady(p, repeatable); })
-                : states.lean->pick(parts, sidesOf(ids), soon);
-        };
-        // Asked for only where it draws, so that nothing compiles in vain.
-        const auto solid = [&](std::span<const unsigned> ids) -> const Sides& {
-            return inspect ? layers.value() : plain(camera, camera.solids, ids);
-        };
-        auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-        auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        const auto drawThin = [&](const wgpu::RenderPassEncoder& cmds, bool marked) {
-            if (!marked)
-                return draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, false, thin.background, &splitIndices);
-            cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
-            draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground, &splitIndices);
-        };
-        const auto blendedSurfaces = [&](const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> some) {
-            if (some.empty())
-                return;
-            materialPass.blended(some, std::span(std::as_const(packet.instances)), camera.emitters && !inspect,
-                [&](auto ids) { draw(cmds, ids, *camera.emitters, transparentStats); },
-                [&](auto run, mr::Program program) {
-                    if (program.shader < 0)
-                        return draw(cmds, run, inspect ? solid(run) : camera.blends, transparentStats);
-                    const auto index = size_t(program.shader);
-                    layered(cmds, run, program.shader, [&](auto part) {
-                        draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended, transparentStats, program.lobed);
-                    });
-                });
-            if (alternate)
-                draw(cmds, some, *alternate, transparentStats);
-        };
-        lastPoints = atPoints;
-        // The program that reads light points may still compile. The whole one draws meanwhile and looks for probes at every pixel.
-        const auto standsIn = [&](bool whole) { lastPoints.probes &= !whole; };
-        lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
+        }
         // Occlusion and contact shadows need the depth of every surface, also of one that cannot shade after
         // it yet.
         if (cameraWork.needsDepth()) {
@@ -3319,14 +3329,6 @@ struct Pipeline::Impl final : MapScene {
                                                       unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                    passes::lighting::draws(pointWork));
             });
-        const auto drawOcclusion = [&] {
-            const auto lens = occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
-                                                        occlusion.pending().traced() && localData ? localData.GetSize() : 0);
-            webgpu::EffectContext::Recorder recorder(encoder);
-            occlusion.record(*effectContext, recorder, outputSlot,
-                             {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData}},
-                              .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData}}, lens);
-        };
         if (mixed.ambient == mx::Occlusion::current) {
             steps(fo::ambient);
             cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
@@ -3334,6 +3336,8 @@ struct Pipeline::Impl final : MapScene {
         const bool smoky = smoke.any();
         const bool cloudy = opened && pictured && openSky->marched();
         const bool split = needColour || blurs || smoky || cloudy || (fsr && !packet.transparent.empty());
+        lastPoints = atPoints;
+        lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
         const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(), split);
         steps(fo::opaque);
         pass(split ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
