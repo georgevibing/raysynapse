@@ -40,6 +40,7 @@
 #include "reflect.hpp"
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -1854,7 +1855,7 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
 }
 
 // Lobes with GPU skinning: the robot on a Stage, in a pipeline of its own (lobe-skin.hpp).
-int lobeSkinMain(const fs::path& root, const fs::path& out, bool debug) {
+void lobeSkinMain(const fs::path& root, const fs::path& out, bool debug) {
     lobecheck::SkinCheck skin(root, root / "robot.rig", debug);
     for (const auto& step : lobecheck::skinSteps()) {
         std::cout << step.name << std::flush;
@@ -1865,7 +1866,6 @@ int lobeSkinMain(const fs::path& root, const fs::path& out, bool debug) {
     skin.release();
     lobecheck::SkinCheck::paneMask().write(out / "skin-pane.mask.ppm");
     std::ofstream(out / "skin.json") << skin.describe();
-    return 0;
 }
 
 // The clear coats of --lobes alone (--coats), for a quick look while working on them.
@@ -1928,8 +1928,31 @@ void hairMain(const fs::path& root, const fs::path& out, bool debug) {
     hair.release();
     hair.references(out);
 }
+// --part 2/4 draws the second of four parts. The whole set holds the graphics card for minutes. Pictures that the check
+// compares with each other form a group, and the groups are dealt out in turn.
+struct Part {
+    unsigned number = 1, count = 1;
+    bool has(unsigned group) const { return group % count == number - 1; }
+    bool whole() const { return count == 1; }
+    void of(unsigned groups) const {
+        if (count > groups)
+            throw std::invalid_argument("Choose at most " + std::to_string(groups) + " parts, not " + std::to_string(count));
+    }
+};
+Part readPart(std::string_view text) {
+    Part part;
+    const auto* const end = text.data() + text.size();
+    const auto number = std::from_chars(text.data(), end, part.number);
+    const bool slash = number.ec == std::errc{} && number.ptr != end && *number.ptr == '/';
+    const auto count = std::from_chars(slash ? number.ptr + 1 : end, end, part.count);
+    if (count.ec != std::errc{} || count.ptr != end || !part.number || part.number > part.count)
+        throw std::invalid_argument("Name a part as 2/4, not " + std::string(text));
+    return part;
+}
+std::ostream& operator<<(std::ostream& out, Part part) { return out << "part " << part.number << '/' << part.count; }
+
 // Each step's frame, the CPU reference and mask (PPM), the negative controls and refusals.
-int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
+void lobeRowsMain(const fs::path& root, const fs::path& out, bool debug) {
     lobecheck::Check check(root, debug);
     for (const auto& step : lobecheck::steps) {
         std::cout << step.name << std::flush; // A crash in the step still names it.
@@ -1958,31 +1981,32 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     const auto yard = check.yardReference();
     yard.mask.write(out / "yard.mask.ppm");
     std::ofstream(out / "yard.json") << yard.json;
-    // Lobes on a layered terrain, in a pipeline of their own.
-    check.pipeline.reset();
-    check.current.reset();
-    {
-        lobecheck::GroundCheck ground(root, debug);
-        std::unique_ptr<gpu::Pipeline> pipeline;
-        for (const auto& step : lobecheck::groundSteps()) {
-            std::cout << step.name << std::flush;
-            ground.draw(step.flags, pipeline);
-            std::cout << ' ' << pipeline->adapter() << std::endl;
-            pipeline->capture(out / (step.name + ".png"));
-        }
-        pipeline.reset();
-        ground.mask(true).write(out / "ground-terrain-first.mask.ppm");
-        ground.mask(false).write(out / "ground-lobed-first.mask.ppm");
-        ground.mask(true, lobecheck::GroundCheck::overheadView()).write(out / "ground-shadows.mask.ppm");
-        std::ofstream(out / "ground.json") << ground.describe();
-    }
-    lobeSkinMain(root, out, debug);
-    lobeShadeMain(root, out, debug);
-    coatsMain(root, out, debug);
-    scatterMain(root, out, debug);
-    eyesMain(root, out, debug);
-    hairMain(root, out, debug);
     std::ofstream(out / "refused.json") << check.refused();
+}
+// Lobes on a layered terrain, in a pipeline of their own.
+void lobeGroundMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::GroundCheck ground(root, debug);
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    for (const auto& step : lobecheck::groundSteps()) {
+        std::cout << step.name << std::flush;
+        ground.draw(step.flags, pipeline);
+        std::cout << ' ' << pipeline->adapter() << std::endl;
+        pipeline->capture(out / (step.name + ".png"));
+    }
+    pipeline.reset();
+    ground.mask(true).write(out / "ground-terrain-first.mask.ppm");
+    ground.mask(false).write(out / "ground-lobed-first.mask.ppm");
+    ground.mask(true, lobecheck::GroundCheck::overheadView()).write(out / "ground-shadows.mask.ppm");
+    std::ofstream(out / "ground.json") << ground.describe();
+}
+constexpr std::array lobeGroups{lobeRowsMain, lobeGroundMain, lobeSkinMain, lobeShadeMain, coatsMain, scatterMain, eyesMain, hairMain};
+int lobesMain(const fs::path& root, const fs::path& out, bool debug, Part part) {
+    part.of(unsigned(lobeGroups.size()));
+    for (unsigned i = 0; i < lobeGroups.size(); ++i)
+        if (part.has(i))
+            lobeGroups[i](root, out, debug);
+    if (!part.whole())
+        std::cout << "lobes, " << part << '\n';
     return 0;
 }
 
@@ -2237,6 +2261,8 @@ int main(int argc, char** argv) try {
     const bool scroll = std::ranges::find(args, "--scroll") != args.end();
     const bool firstHalf = scroll && std::ranges::find(args, "--first-half") != args.end();
     const bool secondHalf = scroll && std::ranges::find(args, "--second-half") != args.end();
+    const auto found = std::ranges::find(args, "--part");
+    const auto* const partial = found == args.end() ? nullptr : &*found;
     const bool edits = std::ranges::find(args, "--edits") != args.end();
     const bool denseLit = std::ranges::find(args, "--dense-light") != args.end();
     const bool overlay = std::ranges::find(args, "--hud") != args.end();
@@ -2245,12 +2271,13 @@ int main(int argc, char** argv) try {
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     const bool reflections = std::ranges::find(args, "--reflections") != args.end();
-    if (args.empty() || (firstHalf && secondHalf) ||
-        args.size() != 1u + firstHalf + secondHalf + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
+    if (args.empty() || (firstHalf && secondHalf) || (partial && ((!options && !lobes) || partial == &args.back())) ||
+        args.size() != 1u + firstHalf + secondHalf + 2 * bool(partial) + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors + baked + shade + traced + blended + painted + behind + keeps + sky + marks + focus + clusters + clusterLayer + culling + scroll + edits + denseLit + overlay + views ||
         int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + traced + blended + painted + behind + keeps + sky + marks + focus + clusters + clusterLayer + culling + scroll + edits + denseLit + overlay + views > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes [--part <n>/<count>] | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options [--part <n>/<count>] | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --rays | --panes | --painted | --behind | --kept | --sky | --marks | --focus | --clusters | --cluster-layer | --culling | --scroll [--first-half | --second-half] | --edits | --dense-light | --hud | --views] [--debug]");
+    const auto part = partial ? readPart(*std::next(partial)) : Part{};
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -2282,7 +2309,7 @@ int main(int argc, char** argv) try {
     if (exposure)
         return exposureMain(root, out, debug);
     if (lobes)
-        return lobesMain(root, out, debug);
+        return lobesMain(root, out, debug, part);
     if (coats) {
         coatsMain(root, out, debug);
         return 0;
@@ -2307,9 +2334,20 @@ int main(int argc, char** argv) try {
         return occlusionMain(root, out, debug);
     if (options) {
         optioncheck::Check check(root, debug);
+        const auto groups = check.groups();
+        part.of(groups.back() + 1);
+        unsigned drawn = 0;
         for (unsigned i = 0; i < check.pairs.size(); ++i) {
+            if (!part.has(groups[i]))
+                continue;
             check.draw(i);
             check.pipeline->capture(out / (check.pairs[i].name + ".png"));
+            ++drawn;
+        }
+        if (!part.whole()) {
+            std::cout << "options, " << part << ": " << drawn << " of " << check.pairs.size() << " pictures, " << check.refused
+                      << " refused, " << check.pipeline->adapter() << '\n';
+            return 0;
         }
         std::cout << "options " << (check.pairs.size() - 3 - roomcheck::modes.size()) / 3 + 2 << " allowed, " << check.refused << " refused, "
                   << check.pipeline->adapter() << '\n';

@@ -150,6 +150,17 @@ struct Check {
         for (auto mode : roomcheck::modes)
             pairs.push_back({diffuse, host, std::string("diffuse-mode-") + roomcheck::name(mode), count, mode});
     }
+    // The group of each picture, in the order of options.mjs. The check compares the pictures of a group with each other.
+    std::vector<unsigned> groups() const {
+        std::vector<unsigned> out;
+        unsigned next = 0;
+        for (const auto& pair : pairs) {
+            const bool more = pair.off != count || pair.name == "views-alone" || pair.name == "views-stock" || pair.name == "automatic-unshadowed" ||
+                              (pair.name.starts_with("diffuse-mode-") && pair.mode != roomcheck::modes.front());
+            out.push_back(more ? next - 1 : next++);
+        }
+        return out;
+    }
     // Four frames that select other views, then four of the last one. "alone" and "stock" draw the
     // same frames with a pipeline that never held anything else, so the pictures must match.
     void selectViews(const Pair& pair, const gpu::Quality& q, unsigned k) {
