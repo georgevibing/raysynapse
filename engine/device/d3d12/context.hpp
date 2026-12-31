@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,12 +86,20 @@ class Descriptors {
   public:
     void create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count);
     [[nodiscard]] ID3D12DescriptorHeap* get() const { return heap.Get(); }
-    [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT index) const;
-    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT index) const;
+    [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT index) const { return {first.ptr + SIZE_T(within(index)) * stride}; }
+    // Only of a heap that shaders see. Every change of material asks for it.
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT index) const { return {shown.ptr + UINT64(within(index)) * stride}; }
     [[nodiscard]] UINT count() const { return size; }
 
   private:
+    [[nodiscard]] UINT within(UINT index) const {
+        if (index >= size)
+            throw std::out_of_range("Descriptor index");
+        return index;
+    }
     ComPtr<ID3D12DescriptorHeap> heap;
+    D3D12_CPU_DESCRIPTOR_HANDLE first{}; // Where the heap starts. It never moves.
+    D3D12_GPU_DESCRIPTOR_HANDLE shown{};
     UINT stride = 0, size = 0;
 };
 

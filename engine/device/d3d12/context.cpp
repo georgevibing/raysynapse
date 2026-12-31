@@ -197,20 +197,10 @@ void Descriptors::create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, 
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
         desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     check(device.CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)), "Create descriptor heap");
+    first = heap->GetCPUDescriptorHandleForHeapStart();
+    shown = desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE ? heap->GetGPUDescriptorHandleForHeapStart() : D3D12_GPU_DESCRIPTOR_HANDLE{};
     stride = device.GetDescriptorHandleIncrementSize(type);
     size = count;
-}
-
-D3D12_CPU_DESCRIPTOR_HANDLE Descriptors::cpu(UINT index) const {
-    if (index >= size)
-        throw std::out_of_range("CPU descriptor index");
-    return {heap->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(index) * stride};
-}
-
-D3D12_GPU_DESCRIPTOR_HANDLE Descriptors::gpu(UINT index) const {
-    if (index >= size)
-        throw std::out_of_range("GPU descriptor index");
-    return {heap->GetGPUDescriptorHandleForHeapStart().ptr + UINT64(index) * stride};
 }
 
 // Command lists and mapped memory of Context::ahead. An item serves again once `serial` has finished.

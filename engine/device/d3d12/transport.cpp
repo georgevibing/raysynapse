@@ -2271,8 +2271,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             const auto& made = (collected ? set->clusters : set->list)[side];
             const auto& program = layer || !made ? states.layer(context, shaderDirectory, *set, side) : made;
             const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
-            bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), {words.cutDone, words.points | (layer ? 2u : 0u)}},
-                     {bindings.at(geometry.materialOffset[material]), ground ? bindings.at(terrainLayers.first(material)) : beside}};
+            // One by one, because a surface that is built first and then copied is read in larger pieces than it was written, and
+            // the processor waits for that at each of the thousands of changes of material in a frame.
+            bound.program.state = states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get();
+            bound.program.words.cutDone = words.cutDone;
+            bound.program.words.points = words.points | (layer ? 2u : 0u);
+            bound.table.maps = bindings.at(geometry.materialOffset[material]);
+            bound.table.beside = ground ? bindings.at(terrainLayers.first(material)) : beside;
         };
         // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
         using rhi::Look;
