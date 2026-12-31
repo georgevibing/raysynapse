@@ -1882,7 +1882,7 @@ Guide: [Live fire and smoke](../volumes.md).
 
 **Sparks.** A buffer of 1,024 holds them. One pass moves them once a frame with the drag of their size, so ash follows the gas and embers fly out of it. They draw after the join as streaks as long as they fly in a moment, at least a pixel wide with the light of what they are.
 
-**No memory.** Both backends ask for the memory of a new volume and hear if there is none. The plan then goes down to the reduced version, and from there to nothing, and `volumeState()` keeps the reason.
+**No memory.** Every backend asks for the memory of a new volume and hears if there is none. A browser answers after that frame was sent. Until then the volume takes no part in a frame, and its first steps stay to do, because a use of memory that was refused is an error. The other volumes go on. A picture of vents with another size waits as well, while the solids keep the one before it. A test draws its first frame again until `volumeState().waiting` is zero, so no picture depends on when the answer comes. The plan then goes down to the reduced version, and from there to nothing, and `volumeState()` keeps the reason.
 
 ## Fire and smoke
 

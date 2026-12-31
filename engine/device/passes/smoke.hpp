@@ -116,17 +116,33 @@ class SmokePass {
     }
 
     // Makes what the jobs need, before the frame records anything of them. False without memory for it: then nothing is kept,
-    // and the plan has to shrink. Waits for the graphics card when it replaces something.
-    [[nodiscard]] bool reserve(Gpu& gpu, const detail::VolumeFrame& frame, const detail::VolumePlan& plan, std::size_t lamps) {
+    // and the plan has to shrink. Waits for the graphics card when it replaces something. A browser answers some time after it
+    // was asked. Until then the frame goes on without that volume, for a use of what is refused would be an error.
+    [[nodiscard]] bool reserve(Gpu& gpu, detail::VolumeFrame& frame, detail::VolumePlan& plan, std::size_t lamps) {
         schedule.prepare(frame, volumes.size(), lamps);
-        // A browser says no some time after it was asked.
         const auto refused = [](const auto& asked) { return asked && asked->state() == rhi::Fit::no; };
-        bool fits = std::ranges::none_of(volumes, [&](const Volume& s) { return refused(s.held) || refused(s.pattern); });
-        for (std::size_t j = 0; fits && j < frame.jobs.size(); ++j)
-            fits = room(gpu, frame.jobs[j]) && paint(gpu, frame.jobs[j], plan);
-        if (!fits)
+        auto fit = std::ranges::any_of(volumes, [&](const Volume& s) { return refused(s.held) || refused(s.next); }) ? rhi::Fit::no : rhi::Fit::yes;
+        std::uint32_t late = 0;
+        for (std::size_t j = 0; fit != rhi::Fit::no && j < frame.jobs.size(); ++j) {
+            const auto& job = frame.jobs[j];
+            fit = room(gpu, job);
+            if (fit == rhi::Fit::yes) {
+                fit = paint(gpu, job, plan);
+                if (const auto& gas = volumes[job.slot].gas; fit == rhi::Fit::later && !gas.fresh && gas.painted == gas.painting)
+                    continue; // The solids go on with the picture that they have.
+            }
+            if (fit == rhi::Fit::later)
+                late |= 1u << job.slot;
+        }
+        if (fit == rhi::Fit::no) {
             clear(gpu);
-        return fits;
+            return false;
+        }
+        if (late) {
+            plan.wait(frame, late);
+            schedule.prepare(frame, volumes.size(), lamps);
+        }
+        return true;
     }
     // Gives all cells back.
     void clear(Gpu& gpu) {
@@ -245,9 +261,10 @@ class SmokePass {
     static constexpr std::uint64_t VIEW = (sizeof(detail::VolumeView) + 255) / 256 * 256, STEP = (sizeof(detail::VolumeStep) + 255) / 256 * 256,
                                    STRIDE = VIEW + turns * STEP, NOTHING = 64;
     struct Volume {
-        std::optional<typename Gpu::Set> held, pattern; // The second one only for solids with a picture.
+        std::optional<typename Gpu::Set> held, pattern, next; // The second one only for solids with a picture, the third for its size.
         glm::uvec3 cells{0};
-        glm::uvec2 across{0}; // Of the picture.
+        glm::uvec2 across{0}, coming{0}; // Of the picture and the next one.
+        bool bound = false;              // The tables of its steps.
         Gas gas;
         [[nodiscard]] const Image& image(unsigned i) const { return held->images[i]; }
         [[nodiscard]] const Buffer& buffer(unsigned i) const { return held->buffers[i]; }
@@ -260,18 +277,25 @@ class SmokePass {
             followTables.release(own(view, slot)), lightTables.release(own(view, slot));
         volumes[slot] = {};
     }
-    [[nodiscard]] bool room(Gpu& gpu, const detail::VolumeJob& job) {
+    [[nodiscard]] rhi::Fit room(Gpu& gpu, const detail::VolumeJob& job) {
         auto& s = volumes[job.slot];
-        if (s.cells == job.cells)
-            return true;
-        if (s.held)
-            gpu.idle();
-        drop(job.slot);
+        if (s.cells != job.cells) {
+            if (s.held)
+                gpu.idle();
+            drop(job.slot);
+            ask(gpu, s, job.cells);
+        }
+        const auto fit = s.held->state();
+        if (fit == rhi::Fit::yes && !std::exchange(s.bound, true))
+            tables(gpu, job.slot);
+        return fit;
+    }
+    static void ask(Gpu& gpu, Volume& s, glm::uvec3 n) {
         const auto cells = [](glm::uvec3 n, rhi::Format format, const char* label, bool zeroed = false) {
             return rhi::ImageDesc{.size = {n.x, n.y}, .format = format, .label = label, .shape = rhi::Shape::volume, .depth = n.z, .zeroed = zeroed};
         };
         constexpr auto four = rhi::Format::rgba16f, exact = rhi::Format::rg32f;
-        const auto n = job.cells, half = (n + 1u) / 2u;
+        const auto half = (n + 1u) / 2u;
         const std::array images{cells(n, four, "Gas flow", true),      cells(n, four, "Gas flow"),
                                 cells(n, four, "Gas", true),           cells(n, four, "Gas"),
                                 cells(n, exact, "Gas pressure", true), cells(n, exact, "Gas pressure"),
@@ -281,11 +305,7 @@ class SmokePass {
                                  rhi::BufferDesc{.bytes = 10 * 16, .label = "Flame light"},
                                  rhi::BufferDesc{.bytes = detail::volumeSparkBytes, .label = "Sparks", .zeroed = true, .corners = true}};
         s.held.emplace(gpu.request(images, buffers));
-        if (s.held->state() == rhi::Fit::no)
-            return false;
         s.cells = n;
-        tables(gpu, job.slot);
-        return true;
     }
     void tables(Gpu& gpu, unsigned slot) {
         const auto& s = volumes[slot];
@@ -325,29 +345,33 @@ class SmokePass {
     }
 
     // The picture of where solids let gas out. Without one no program looks at it, so all of them share a texel.
-    [[nodiscard]] bool paint(Gpu& gpu, const detail::VolumeJob& job, const detail::VolumePlan& plan) {
+    [[nodiscard]] rhi::Fit paint(Gpu& gpu, const detail::VolumeJob& job, const detail::VolumePlan& plan) {
         auto& s = volumes[job.slot];
         const auto version = plan.patternVersion(job.slot);
         if (!job.voxels || job.steps.empty() || s.gas.painting == version)
-            return true;
-        if (s.gas.painting != Gas::never)
-            gpu.idle();
+            return rhi::Fit::yes;
         const bool pictured = !plan.pattern(job.slot).empty();
-        if (const auto size = pictured ? plan.patternSize(job.slot) : glm::uvec2(0); size != s.across) {
-            s.pattern.reset(), s.across = {};
-            if (pictured) {
+        const auto size = pictured ? plan.patternSize(job.slot) : glm::uvec2(0);
+        if (!pictured || size == s.across) {
+            s.next.reset(); // For a picture that has changed again.
+        } else {
+            if (!s.next || size != s.coming) {
                 const std::array picture{rhi::ImageDesc{.size = {size.x, size.y}, .format = rhi::Format::r8, .label = "Vents of a solid", .zeroed = true,
                                                         .copied = true, .stored = false}};
-                s.pattern.emplace(gpu.request(picture, {}));
-                if (s.pattern->state() == rhi::Fit::no)
-                    return false;
+                s.next.emplace(gpu.request(picture, {}));
+                s.coming = size;
             }
-            s.across = size;
+            if (const auto fit = s.next->state(); fit != rhi::Fit::yes)
+                return fit;
         }
+        if (s.gas.painting != Gas::never)
+            gpu.idle();
+        if (size != s.across)
+            s.pattern = std::exchange(s.next, std::nullopt), s.across = size;
         const std::array sources{stepOf(gpu, job.slot, 0), gpu.source(pictured ? s.pattern->images[0] : plain), gpu.source(s.image(SOLIDS))};
         gpu.fill(stepTables, job.slot * EACH + VOXELS, kernels[unsigned(Pass::voxels)], sources);
         s.gas.painting = version;
-        return true;
+        return rhi::Fit::yes;
     }
 
     // Of all jobs at once. The light from everywhere goes over a part of the view where the smoke is in sight, which nothing else reads.

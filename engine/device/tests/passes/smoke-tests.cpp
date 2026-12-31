@@ -180,23 +180,52 @@ void refusal() {
     require(gpu.requests == asked, "It asks again");
 }
 
-// A browser says no after the frame that uses the cells was sent.
+// A browser answers after the frame that asked was sent. A volume waits for that alone and loses no step.
 void later() {
     Fires fires;
     auto& gpu = fires.gpu;
     gpu.world->slow = true;
-    fires.add(1);
+    const std::array<std::uint8_t, 6> vents{0, 255, 0, 255, 0, 255};
+    fires.add(1, -1);
+    fires.pass_time(0);
+    require(fires.view() && fires.work().empty(), "A use of cells that may still be refused");
+    const auto state = [&] { return fires.plan.state(1, 0); };
+    require(state().waiting == 1 && !state().drawn && !state().steps && state().volumes == 1, "The state of a volume that waits");
+    require(fires.view() && fires.count("volume-advect") == 1 && fires.at("volume-advect").block<VolumeStep>().control.w == 1, "It starts with the answer");
+    require(!state().waiting && state().drawn == 1 && state().steps == 1, "The state after it");
+
+    // Another one comes, and the first goes on.
+    fires.add(2, 1).pattern = {vents, 3, 2};
     fires.pass_time();
-    require(fires.view(), "Nothing waits for the answer");
+    require(fires.view() && fires.count("volume-advect") == 1 && state().waiting == 1 && state().drawn == 1, "One waits and one burns");
+    fires.pass_time(0); // Now it asks for its picture.
+    require(fires.view() && !fires.count("volume-voxels") && state().waiting == 1, "Solids without their picture");
+    fires.pass_time(0);
+    require(fires.view() && fires.count("volume-voxels") == 1 && fires.count("strokes") == 1 && !state().waiting, "It starts with its picture");
+    // A picture of another size. The solids keep the earlier one meanwhile.
+    fires.list[1].pattern = {vents, 2, 3};
     fires.pass_time();
-    require(fires.view() && gpu.alive() == 2 + 9 + 3, "A yes changes nothing");
+    require(fires.view() && fires.count("volume-advect") == 2 && !fires.count("strokes") && !state().waiting, "Nothing waits for another picture");
+    fires.pass_time();
+    require(fires.view() && fires.count("volume-voxels") == 1 && fires.count("strokes") == 1, "The other picture");
+    fires.pass_time();
+    require(fires.view() && !fires.count("volume-voxels"), "Solids that stand still");
+    // One that changes its mind.
+    fires.list[1].pattern = {vents, 6, 1};
+    fires.pass_time(), fires.view();
+    fires.list[1].pattern = {};
+    fires.pass_time();
+    const auto alive = gpu.alive();
+    require(fires.view() && fires.count("volume-voxels") == 1 && gpu.alive() == alive - 2, "Both pictures go");
+
     fires.list[0].upper.y = 3;
     gpu.world->memory = gpu.bytes();
     fires.pass_time();
     gpu.idle();
-    require(fires.view(), "Nothing waits for the answer");
+    require(fires.view() && fires.count("volume-advect") == 1 && !fires.plan.reduced(), "The other one still burns");
     fires.pass_time();
-    require(!fires.view() && gpu.alive() == 2 && fires.plan.reduced(), "A late refusal keeps nothing");
+    require(!fires.view() && fires.work().empty() && gpu.alive() == 2 && fires.plan.reduced(), "A late refusal keeps nothing");
+    require(state().technique == VolumeTechnique::reduced && state().reason == "no memory", "The state after a refusal");
 }
 
 void abandoned() {

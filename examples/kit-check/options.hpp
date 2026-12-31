@@ -46,6 +46,7 @@ struct Check {
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::vector<Pair> pairs;
     unsigned refused = 0, emitter = 0;
+    bool waits = false; // For the answer of a browser. See draw().
     int tint = -1, scalar = -1;
     gpu::Config config;
     gpu::Quality quality(const Pair& pair) const {
@@ -222,11 +223,14 @@ struct Check {
             }
         }
     }
-    void draw(unsigned index) {
-        pipeline.reset();
+    // Whether the page has to call it again, after a browser had time to say whether it has memory for the flame.
+    bool draw(unsigned index) {
+        const bool again = std::exchange(waits, false);
+        if (!again)
+            pipeline.reset();
         const auto& pair = pairs.at(index);
         const bool views = pair.name.starts_with("views-");
-        if (pair.name == "views-stock")
+        if (pair.name == "views-stock" && !again)
             requireHistory(quality(pair));
         if (pair.name.starts_with("automatic-")) {
             const gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
@@ -273,7 +277,7 @@ struct Check {
             if (technique != (pipeline->tracing() ? gpu::ShadowTechnique::rayTraced : gpu::ShadowTechnique::raster))
                 throw std::runtime_error("Wrong automatic shadow technique");
             std::cout << pair.name << ' ' << (pipeline->tracing() ? "rayTraced" : "raster") << '\n';
-            return;
+            return false;
         }
         auto q = quality(pair);
         if (pair.off == cascades)
@@ -330,13 +334,14 @@ struct Check {
         scene.nodes[room.floorNode].visible = !layered;
         for (int id : room.groundShown)
             scene.nodes[id].visible = layered;
-        pipeline = std::make_unique<gpu::Pipeline>(scene, config, q);
-        if (layered) {
+        if (!again)
+            pipeline = std::make_unique<gpu::Pipeline>(scene, config, q);
+        if (layered && !again) {
             render::TerrainLayers layers;
             layers.layers.push_back({{.name = "Grass", .base = {.08f, .45f, .1f, 1}, .roughness = 1}, 2});
             (void)pipeline->setTerrainLayers(room.groundMaterial, layers, *room.ground);
         }
-        if (q.indirectSurfaces) {
+        if (q.indirectSurfaces && !again) {
             const gpu::IndirectSurface panel{{0, 2, -3}, {2, 0, 0}, {0, 2, 0}, {}, {1, .2f, .1f}};
             pipeline->setIndirectSurfaces(std::span(&panel, 1));
         }
@@ -356,9 +361,10 @@ struct Check {
         // A flame between the crease and the camera, half a second old in the last frame.
         const gpu::VolumeSource burner{.a = {-.65f, .15f, -1.5f}, .b = {-.35f, .15f, -1.5f}, .radius = .12f};
         const unsigned lit = 0;
-        const gpu::Volume burning{.lower = {-.9f, 0, -1.9f}, .upper = {-.1f, 1.2f, -1.1f}, .sources = std::span(&burner, 1),
+        gpu::Volume burning{.lower = {-.9f, 0, -1.9f}, .upper = {-.1f, 1.2f, -1.1f}, .sources = std::span(&burner, 1),
                                   .lamps = std::span(&lit, 1), .lampScale = 12};
         for (unsigned k = 0; k < 8; ++k) {
+            burning.reset = k == 0;
             if (q.volumes)
                 pipeline->setVolumes(std::span(&burning, pair.off == fire ? 0 : 1), 1. / 15);
             if (views)
@@ -403,12 +409,15 @@ struct Check {
                 throw std::runtime_error("Palette rejected");
             render::ViewInput view{.camera = occlusion::lens(occlusion::crease, 0), .width = occlusion::width,
                                    .height = occlusion::height, .time = float(k) / 60,
-                                   .sampling = render::Sampling::temporal};
+                                   .sampling = render::Sampling::temporal, .cut = again && k == 0};
 #ifdef KIT_CHECK_TEMPORAL_EFFECTS
             if (q.temporalScale != gpu::TemporalScale::off)
-                view.cut = k == 4;
+                view.cut = view.cut || k == 4;
 #endif
             pipeline->draw(view, {}, fx);
+            waits = k == 0 && pipeline->volumeState().waiting;
+            if (waits)
+                return true;
             if (views)
                 requireViews(pair, view);
             if (const auto state = pipeline->volumeState(); q.volumes && (state.technique != gpu::VolumeTechnique::full ||
@@ -430,6 +439,7 @@ struct Check {
         }
         if (pair.name.starts_with("diffuse-mode-"))
             std::cout << pair.name << ' ' << roomcheck::active(*pipeline) << '\n';
+        return false;
     }
 };
 } // namespace optioncheck

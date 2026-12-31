@@ -136,6 +136,7 @@ struct VolumeState {
     std::string_view reason = "Set Quality::volumes above zero"; // Empty with the full technique.
     unsigned volumes = 0;    // In the last view, whether they were in sight or not.
     unsigned drawn = 0;      // In sight.
+    unsigned waiting = 0;    // Not lit yet. A browser takes some frames to say whether it has memory for them.
     unsigned slowed = 0;     // Far away or out of sight, with fewer steps a second.
     unsigned steps = 0;      // Taken for the last frame, all volumes together.
     glm::uvec3 cells{0};     // Of the largest one.
@@ -360,9 +361,12 @@ class VolumePlan {
     [[nodiscard]] VolumeState state(unsigned layerScale, std::uint64_t bytes) const {
         VolumeState out{.technique = technique, .reason = reason, .volumes = unsigned(order.size()), .drawn = seen, .slowed = slow,
                         .steps = taken, .layerScale = layerScale, .bytes = bytes};
-        for (const auto slot : order)
+        for (const auto slot : order) {
+            if (late >> slot & 1)
+                ++out.waiting, out.steps -= unsigned(slots[slot].steps.size());
             if (const auto n = slots[slot].count; std::uint64_t(n.x) * n.y * n.z > std::uint64_t(out.cells.x) * out.cells.y * out.cells.z)
                 out.cells = n;
+        }
         return out;
     }
     [[nodiscard]] bool reduced() const { return technique != VolumeTechnique::full; }
@@ -399,7 +403,7 @@ class VolumePlan {
                     slots[k].fresh = true;
                     chosen[i] = k;
                 }
-        taken = slow = seen = 0;
+        taken = slow = seen = late = 0;
         if (technique == VolumeTechnique::off) // The device had no room.
             return;
         for (std::size_t i = 0; i < list.size(); ++i) {
@@ -429,7 +433,7 @@ class VolumePlan {
         out.jobs.clear();
         out.layerScale = scene.layerScale;
         out.follows = false;
-        seen = 0;
+        seen = late = 0;
         const Rays rays(scene);
         for (const auto slot : order) {
             auto& s = slots[slot];
@@ -452,20 +456,33 @@ class VolumePlan {
         }
         std::ranges::stable_sort(out.jobs, [&](const auto& a, const auto& b) { return a.distance > b.distance; });
     }
-    // The passes of a frame reached the graphics card.
-    void recorded() noexcept {
-        for (auto& s : slots) {
-            if (!s.steps.empty()) {
-                s.renew = s.voxels = false;
-                s.lattice = s.next;
-            }
+    // Slots, one bit each, whose cells a browser may still refuse. They take no part in this frame, and their steps stay to do.
+    void wait(VolumeFrame& out, std::uint32_t which) {
+        late = which;
+        std::erase_if(out.jobs, [&](const VolumeJob& job) {
+            const bool waits = late >> job.slot & 1;
+            seen -= waits && job.visible;
+            return waits;
+        });
+        out.follows = std::ranges::any_of(out.jobs, [](const VolumeJob& job) { return job.view.follow.x > 0; });
+    }
+    // The passes of a frame reached the graphics card, for the slots that took part. `earlier`: those among them whose solids
+    // still have their earlier pattern.
+    void recorded(std::uint32_t done = ~0u, std::uint32_t earlier = 0) noexcept {
+        for (unsigned i = 0; i < slots.size(); ++i) {
+            auto& s = slots[i];
+            if (!(done >> i & 1) || s.steps.empty())
+                continue;
+            s.renew = false;
+            s.voxels = earlier >> i & 1;
+            s.lattice = s.next;
             s.steps.clear();
         }
     }
     // The device discarded its cells. A view can retry the same list before
     // the next setVolumes, including at the reduced allocation limit.
     void lost() {
-        taken = slow = seen = 0;
+        taken = slow = seen = late = 0;
         for (auto index : order) {
             auto& s = slots[index];
             auto v = s.recipe;
@@ -779,6 +796,7 @@ class VolumePlan {
     VolumeTechnique technique = VolumeTechnique::off;
     std::string_view reason = "Set Quality::volumes above zero";
     unsigned most = 0, taken = 0, slow = 0, seen = 0;
+    std::uint32_t late = 0; // See wait().
     unsigned limit = 0; // Cells of a volume.
     std::vector<Slot> slots;
     std::vector<unsigned> order; // Slots in the order of the caller's list.

@@ -279,7 +279,7 @@ struct Check {
         place->update(1 / 60.f);
         (void)place->sync(*pipeline);
         const gpu::VolumeSource burner{.a = {.7f, .3f, -5}, .b = {1.2f, .3f, -5}, .radius = .12f, .soot = .5f};
-        const gpu::Volume fire{.lower = {.2f, 0, -5.8f}, .upper = {1.8f, 2.4f, -4.2f}, .sources = std::span(&burner, 1)};
+        const gpu::Volume fire{.lower = {.2f, 0, -5.8f}, .upper = {1.8f, 2.4f, -4.2f}, .sources = std::span(&burner, 1), .reset = i == 0};
         if (look.smoke)
             pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
         // Faster by 0.2 m in each frame. A sudden step would count as a cut, and after one nothing is held back.
@@ -427,7 +427,7 @@ struct Check {
     // Draws one frame, as a page must so that answers of the graphics card arrive. False when the shot is done.
     bool draw(std::size_t shot) {
         auto& s = shots.at(shot);
-        if (!drawn)
+        if (!drawn && !std::exchange(asks, false))
             s.begin(), late = 0, drawn = s.from;
         if (drawn && drawn % 10 == 0 && drawn <= 10 * s.look.reloads) {
             for (const auto model : models_)
@@ -438,6 +438,10 @@ struct Check {
         }
         const auto skipped = gpu::clusters::Second::skipped;
         frame(s.look, drawn++);
+        if (s.look.smoke && drawn == 1 && pipeline->volumeState().waiting) { // The same frame again, until a browser has memory for the smoke.
+            drawn = 0, asks = true;
+            return true;
+        }
         rested = gpu::clusters::Second::skipped != skipped;
         // The things come into view in the last three frames of the turn.
         if (drawn <= JUMP + (s.look.plain ? SWING - 3 : s.look.swings ? SWING : 0))
@@ -467,6 +471,7 @@ struct Check {
         return (pieces || images) && (drawn - late < 64 || (drawn - s.frames) % int(render::ViewInput{}.period));
     }
     int drawn = 0, turn = 0;
+    bool asks = false;
     int late = 0; // The last frame of a shot in which something came, went or was still missing.
     std::uint64_t used = 0; // Bytes of pieces and images.
     bool rested = false; // The last frame did not look for hidden pieces.

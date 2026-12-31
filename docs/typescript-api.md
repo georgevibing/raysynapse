@@ -4129,6 +4129,11 @@ export interface VolumeState {
      */
     readonly drawn: number;
     /**
+     * Not lit yet. A browser takes some frames to say whether it has memory for them.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
      * Far away or out of sight, with fewer steps a second.
      * @defaultValue 0
      */

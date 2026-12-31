@@ -2772,6 +2772,11 @@ export interface VolumeState {
    */
   readonly drawn: number;
   /**
+   * Not lit yet. A browser takes some frames to say whether it has memory for them.
+   * @defaultValue 0
+   */
+  readonly waiting: number;
+  /**
    * Far away or out of sight, with fewer steps a second.
    * @defaultValue 0
    */
@@ -4417,6 +4422,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['reason', 'view'],
     ['volumes', 'u32'],
     ['drawn', 'u32'],
+    ['waiting', 'u32'],
     ['slowed', 'u32'],
     ['steps', 'u32'],
     ['layerScale', 'u32'],

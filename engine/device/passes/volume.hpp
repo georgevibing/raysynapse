@@ -89,10 +89,14 @@ class Pending {
     template <class Index>
     void encoded(detail::VolumePlan& input, const detail::VolumeFrame& frame, Index index) {
         plan = &input;
-        count = flips = 0;
+        count = flips = done = earlier = 0;
         for (const auto& job : frame.jobs) {
+            auto& gas = index(job.slot);
+            done |= 1u << job.slot;
+            if (job.voxels && gas.painting != input.patternVersion(job.slot))
+                earlier |= 1u << job.slot;
             flips |= std::uint32_t(job.steps.size() % 2) << count;
-            slots.at(count++) = &index(job.slot);
+            slots.at(count++) = &gas;
         }
     }
 
@@ -105,14 +109,14 @@ class Pending {
             gas.fresh = false;
             gas.painted = gas.painting;
         }
-        plan->recorded();
+        plan->recorded(done, earlier);
         plan = nullptr;
     }
 
   private:
     detail::VolumePlan* plan = nullptr;
     std::array<Gas*, maxVolumes> slots;
-    std::uint32_t flips = 0;
+    std::uint32_t flips = 0, done = 0, earlier = 0;
     unsigned count = 0;
 };
 

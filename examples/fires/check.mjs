@@ -109,7 +109,8 @@ try {
     for (const r of reports) {
       const broken = want.mistake && r.frame > 60 && r.frame < 120;
       if (!broken) assert.equal(r.problem, 'none', `${view} frame ${r.frame}`);
-      if (want.once && r.frame > 0) assert(r.steps <= r.volumes, `${view} frame ${r.frame}: the gas took a step for each view`);
+      // The gas starts with several steps, in a browser one frame or more after it was asked for.
+      if (want.once && r.frame > (web ? 1 : 0)) assert(r.steps <= r.volumes, `${view} frame ${r.frame}: the gas took a step for each view`);
       if (want.paused && r.frame > 125) assert.equal(r.steps, 0, `${view} frame ${r.frame}: a paused gas took a step`);
     }
     assert(existsSync(join(out, `${view.replaceAll(',', '-')}${web ? '-web' : ''}.png`)), `${view}: no picture`);

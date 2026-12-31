@@ -94,6 +94,7 @@ Headers: `engine/device/volume.hpp`
 - `std::string_view reason = "Set Quality::volumes above zero"` — Empty with the full technique.
 - `unsigned volumes = 0` — In the last view, whether they were in sight or not.
 - `unsigned drawn = 0` — In sight.
+- `unsigned waiting = 0` — Not lit yet. A browser takes some frames to say whether it has memory for them.
 - `unsigned slowed = 0` — Far away or out of sight, with fewer steps a second.
 - `unsigned steps = 0` — Taken for the last frame, all volumes together.
 - `glm::uvec3 cells{0}` — Of the largest one.

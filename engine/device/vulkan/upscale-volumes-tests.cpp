@@ -68,7 +68,8 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
             gpu::FrameStats::Totals stats{};
             pipeline.draw(view, light, effects, render::ScenePolicy{}, nullptr, &stats);
             const auto state = pipeline.upscaleState();
-            if (!state.preparing && stats.views) {
+            const bool waits = pipeline.volumeState().waiting; // See test::drawVolumes. "cold" is a cut, so nothing is left of the frames before it.
+            if (!state.preparing && stats.views && !waits) {
                 if (state.heldLastPicture || state.active != gpu::UpscaleActive::fsr31 ||
                     state.requested != request || state.reason != gpu::UpscaleReason::none ||
                     state.width != 2 * view.width / 3 || state.height != 2 * view.height / 3 ||
@@ -77,7 +78,7 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
                     throw std::runtime_error(prefix + name + " wrong FSR path or history");
                 break;
             }
-            if (!state.preparing || std::chrono::steady_clock::now() >= deadline)
+            if ((!state.preparing && !waits) || std::chrono::steady_clock::now() >= deadline)
                 throw std::runtime_error(prefix + name + " could not finish preparation. " + state.detail);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }

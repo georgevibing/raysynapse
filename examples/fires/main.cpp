@@ -199,6 +199,10 @@ class Fires final : public host::Game {
         return {};
     }
     void update(const host::Input& input, float step) override {
+        if (scripted && pipeline->volumeState().waiting) { // A browser has yet to say whether it has memory for the gas. The script starts after that.
+            seconds = 0;
+            return;
+        }
         if (scripted) {
             step = 1.f / 60;
             lit = !has("cut") || time < 3 || time > 5;

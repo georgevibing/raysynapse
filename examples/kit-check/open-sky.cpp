@@ -448,7 +448,7 @@ struct Check {
         if (s("volumes")) {
             const gpu::VolumeSource fire{.radius = .35f, .soot = s("soot", .5f)};
             gpu::Volume v{.sources = {&fire, 1}};
-            v.id = 1;
+            v.id = 1, v.reset = k == 0;
             pipeline->setVolumes({&v, 1}, 1 / 60.);
         }
 #ifdef KIT_CHECK_OPEN_SKY
@@ -494,7 +494,7 @@ struct Check {
         std::ranges::replace_if(reason, [](unsigned char c) { return c < 32 || c == '"' || c == '\\'; }, ' ');
         text << R"({"tier":)" << int(state.tier) << R"(,"reason":")" << reason << R"(","sun":[)" << state.light.direction.x << ',' << state.light.direction.y << ',' << state.light.direction.z
              << R"(],"light":[)" << state.light.radiance.x << ',' << state.light.radiance.y << ',' << state.light.radiance.z << R"(],"moon":)" << (state.light.moon ? "true" : "false")
-             << R"(,"metered":)" << (pipeline->exposure() ? pipeline->exposure()->metered : 0.f) << R"(,"age":)" << state.lightAge << R"(,"history":)" << pipeline->temporalState().historyFrames << R"(,"bytes":)" << state.bytes << R"(,"bounce":)" << int(pipeline->diffuseLight()) << R"(,"rays":)" << (pipeline->rayShadows().drawn ? "true" : "false") << R"(,"coming":)" << (state.cloudsComing ? "true" : "false");
+             << R"(,"metered":)" << (pipeline->exposure() ? pipeline->exposure()->metered : 0.f) << R"(,"age":)" << state.lightAge << R"(,"history":)" << pipeline->temporalState().historyFrames << R"(,"bytes":)" << state.bytes << R"(,"bounce":)" << int(pipeline->diffuseLight()) << R"(,"rays":)" << (pipeline->rayShadows().drawn ? "true" : "false") << R"(,"coming":)" << (state.cloudsComing || pipeline->volumeState().waiting ? "true" : "false");
         const auto pieces = pipeline->virtualGeometry();
         const auto hides = pipeline->occlusionCulling();
         const auto& falls = pipeline->weatherState();

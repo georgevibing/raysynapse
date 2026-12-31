@@ -201,7 +201,7 @@ void underSky(const gpu::Config& config, const fs::path& output) {
     const auto list = std::span(&smoke, 1);
     for (unsigned i = 0; i < 12; ++i) {
         pipeline.setVolumes(list, i ? 1. / 60 : 0);
-        pipeline.draw(view, light, effects);
+        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
     }
     const auto draw = [&](const char* name, const gpu::Effects& now, std::span<const gpu::Volume> gas) {
         pipeline.setVolumes(gas, 0);

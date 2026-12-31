@@ -62,7 +62,7 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples, 
                      .steady = true};
     const auto grid = gpu::detail::volumeCells(fire, reduced ? gpu::detail::reducedCells(cells) : cells);
     const auto draw = [&](const char* name, unsigned count, unsigned steps) {
-        pipeline.draw(view, light, effects);
+        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
         const auto state = pipeline.volumeState();
         std::printf("%s%s technique %u, %u drawn, %u steps, %ux%ux%u, %llu bytes\n", profile.c_str(), name,
                     unsigned(state.technique), state.drawn, state.steps, state.cells.x, state.cells.y,
@@ -166,7 +166,7 @@ void transmission(const gpu::Config& config, const fs::path& output, unsigned sa
     const auto draw = [&](const char* name, std::span<const gpu::Volume> list, bool opaque = false) {
         pipeline.setVolumes(list, 0);
         const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false, .disableLobes = opaque};
-        pipeline.draw(view, light, effects);
+        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
         if (!pipeline.hasLobes() || pipeline.plainLobes() || pipeline.volumeState().drawn != list.size())
             throw std::runtime_error("Missing glass or smoke in transmission test");
         return captureBytes(pipeline, output / (prefix + name + ".png"));
@@ -260,7 +260,7 @@ void mixedTransmission(const gpu::Config& config, const fs::path& output, unsign
         scene.updateWorld();
         pipeline.setVolumes(fire ? std::span(fire, layers) : std::span<const gpu::Volume>{}, 0);
         gpu::FrameStats::Totals stats{};
-        pipeline.draw(view, light, effects, engine::render::ScenePolicy{}, nullptr, &stats);
+        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects, engine::render::ScenePolicy{}, nullptr, &stats); });
         const auto state = pipeline.volumeState();
         const auto count = fire ? layers : 0u;
         const auto blends = unsigned(scene.nodes[1].visible) + unsigned(scene.nodes[4].visible);
@@ -370,7 +370,7 @@ void halves(const gpu::Config& config, const fs::path& output) {
                                 .volumeCells = 16384});
         pipeline.setVolumes(fires, 0);
         gpu::FrameStats::Totals stats{};
-        pipeline.draw(gpu::test::camera(config), light, effects, engine::render::ScenePolicy{}, nullptr, &stats);
+        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(gpu::test::camera(config), light, effects, engine::render::ScenePolicy{}, nullptr, &stats); });
         if (pipeline.volumeState().drawn != 2 || stats.transparent.calls != (separate ? 2u : 1u))
             throw std::runtime_error("Half of the pane's samples or a flame is missing");
         pipeline.capture(output / (std::string("volume-pane-") + (separate ? "halves" : "whole") + ".png"));
@@ -436,7 +436,7 @@ void overlapOffscreen(const gpu::Config& config, const fs::path& output) {
         pipeline.setLights(std::span(&lamp, 1));
         pipeline.setVolumes(list, 0);
         gpu::FrameStats::Totals mainStats{};
-        pipeline.draw(mainView, light, effects, engine::render::ScenePolicy{}, nullptr, &mainStats);
+        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(mainView, light, effects, engine::render::ScenePolicy{}, nullptr, &mainStats); });
         const auto initial = pipeline.volumeState();
         if (mainStats.views != 1 || mainStats.opaque.calls != 2 || initial.technique != Technique::full ||
             initial.volumes != 1 || initial.drawn != 1 || initial.steps != 1 || initial.slowed ||
@@ -544,7 +544,7 @@ void heatAndSparks(gpu::Config config, const fs::path& output, unsigned samples)
         const auto list = std::span<const gpu::Volume>(&fire, burns);
         for (unsigned i = 0; i < (burns ? 10u : 1u); ++i) {
             pipeline.setVolumes(list, i ? 1. / 60 : 0);
-            pipeline.renderTo(0, view, light, effects);
+            gpu::test::drawVolumes(pipeline, [&] { pipeline.renderTo(0, view, light, effects); });
             const auto state = pipeline.volumeState();
             if (state.technique != Technique::full || state.drawn != list.size() ||
                 state.steps != list.size())

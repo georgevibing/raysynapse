@@ -77,11 +77,6 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     effects.reflections = 1;
     effects.screenReflections.quality = Level::low;
     draw("screen", false, Technique::screen, true);
-    effects.screenReflections.quality = Level::high;
-    draw("first", false, Technique::planar, true);
-    draw("hold", false, Technique::planar, false);
-    draw("move", true, Technique::planar, false, true);
-    draw("settled", true, Technique::planar, false);
 
     const gpu::VolumeSource source{.a = {-.18f, .51f, .6f},
                                    .b = {.18f, .51f, .6f},
@@ -98,6 +93,16 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
                            .roll = 0,
                            .flame = {.haze = 0},
                            .steady = true};
+    // The first picture with this fire goes on with the history before it. So its memory is there before the next cut.
+    pipeline.setVolumes(std::span(&fire, 1), 0);
+    gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+    pipeline.setVolumes({}, 0);
+    effects.screenReflections.quality = Level::high;
+    draw("first", false, Technique::planar, true);
+    draw("hold", false, Technique::planar, false);
+    draw("move", true, Technique::planar, false, true);
+    draw("settled", true, Technique::planar, false);
+
     pipeline.setVolumes(std::span(&fire, 1), 0);
     draw("fire", true, Technique::planar, false, false, true);
     pipeline.setVolumes(std::span(&fire, 1), 1. / 60);

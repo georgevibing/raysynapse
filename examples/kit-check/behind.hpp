@@ -150,9 +150,10 @@ struct Check {
     }
     std::optional<Setup> current;
     unsigned lines = 0; // Of the picture that the pipeline draws.
+    bool waits = false; // A browser has yet to say whether it has memory for the flame.
     void render(const Frame& f) {
         const unsigned high = f.lines ? f.lines : height, wide = high * width / height;
-        if (!pipeline || current != f.setup || lines != high || f.setup == burning) { // Every flame starts anew.
+        if (!pipeline || current != f.setup || lines != high || (f.setup == burning && !waits)) { // Every flame starts anew.
             pipeline.reset(); // One pipeline per window.
             for (const auto id : {sheet, lower})
                 scene.materials[scene.draws[id].material].shader = f.setup == bare ? 0 : 1;
@@ -212,7 +213,7 @@ struct Check {
             }
             if (f.setup == burning) {
                 const gpu::VolumeSource burner{.a = {-.6f, -.9f, -1.6f}, .b = {-.2f, -.9f, -1.6f}, .radius = .14f};
-                const gpu::Volume fire{.lower = {-.9f, -1.1f, -2.1f}, .upper = {.1f, -.06f, -1.1f}, .sources = std::span(&burner, 1)};
+                const gpu::Volume fire{.lower = {-.9f, -1.1f, -2.1f}, .upper = {.1f, -.06f, -1.1f}, .sources = std::span(&burner, 1), .reset = i == 0};
                 pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
             }
             const render::ViewInput view{.camera = camera, .width = wide, .height = high, .time = 1 + float(i) / 60,
@@ -224,6 +225,9 @@ struct Check {
                 pipeline->present(hud);
             } else
                 pipeline->draw(view, light, fx, policy);
+            waits = i == 0 && pipeline->volumeState().waiting;
+            if (waits)
+                return;
         }
     }
 
@@ -330,7 +334,11 @@ struct Check {
         look("water-mist", {.setup = foggy, .content = things | post, .look = water, .solid = true, .mist = .1f});
     }
 
-    void draw(std::size_t shot) { shots.at(shot).draw(); }
+    // Whether the page has to call it again, after a browser had time to answer. That happens before the second frame only.
+    bool draw(std::size_t shot) {
+        shots.at(shot).draw();
+        return waits;
+    }
     std::string describe() const {
         std::ostringstream text;
         text << R"({"shots":[)";

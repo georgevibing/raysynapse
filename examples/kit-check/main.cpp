@@ -1313,8 +1313,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* optionNames() {
     return names.c_str();
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int drawOptions(int index) try {
-    optionCheck().draw(unsigned(index));
-    return 1;
+    return optionCheck().draw(unsigned(index)) ? 2 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
@@ -1545,8 +1544,7 @@ std::unique_ptr<behindcheck::Check> sheets;
 extern "C" EMSCRIPTEN_KEEPALIVE int drawBehind(int shot) try {
     if (!sheets)
         sheets = std::make_unique<behindcheck::Check>("/shaders", false);
-    sheets->draw(std::size_t(shot));
-    return 1;
+    return sheets->draw(std::size_t(shot)) ? 2 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
