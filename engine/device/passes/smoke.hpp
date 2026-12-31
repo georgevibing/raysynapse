@@ -73,15 +73,18 @@ class SmokePass {
 
   public:
     using Scene = typename SmokeLayer<Gpu>::Scene;
-    // Lent by the view. The pages only when it has them.
-    struct Loans {
+    // Lent by the view to step().
+    struct StepLoans {
+        Lent lamps;                     // The lights, for programs that write them.
+        std::optional<Source> around{}; // The light from everywhere in 12 bytes, where only the graphics card knows it.
+    };
+    // Lent by the view to shine(). The pages only when it has them.
+    struct LightLoans {
         Source frame; // The constants of the camera.
         Lent lights, normals;
-        Lent lamps; // The lights again, for programs that write them.
         Source pageTable;
         Lent pageDepth;
-        std::optional<Source> clouds; // What they leave of the sun.
-        std::optional<Source> around; // The light from everywhere in 12 bytes, where only the graphics card knows it.
+        std::optional<Source> clouds{}; // What they leave of the sun.
     };
 
     // `prefix` names the programs that know the clouds of the open sky and weather, or is empty.
@@ -159,7 +162,7 @@ class SmokePass {
     }
 
     // The steps of the gas and the lamps that follow it. After the lights are uploaded and before anything reads them.
-    void step(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, detail::VolumePlan& plan, const Loans& loans,
+    void step(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, detail::VolumePlan& plan, const StepLoans& loans,
               Pending& pending) {
         for (const auto& job : frame.jobs) {
             auto& s = volumes[job.slot];
@@ -179,7 +182,7 @@ class SmokePass {
         const auto work = schedule.simulation();
         if (work.empty() && !frame.any()) // Out of sight, or in a view without smoke, while time stands still.
             return;
-        upload(gpu, recorder, frame, loans);
+        upload(gpu, recorder, frame, loans.around);
         if (work.empty())
             return;
         recorder.begin("Fire and smoke");
@@ -211,7 +214,7 @@ class SmokePass {
     }
 
     // Light on the smoke that is in sight. After the shadows and before the scene.
-    void shine(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, const Loans& loans) {
+    void shine(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, const LightLoans& loans) {
         if (!frame.any())
             return;
         const std::array<const Lent*, 3> list{&loans.lights, &loans.normals, &loans.pageDepth};
@@ -388,7 +391,7 @@ class SmokePass {
     }
 
     // Of all jobs at once. The light from everywhere goes over a part of the view where the smoke is in sight, which nothing else reads.
-    void upload(Gpu& gpu, Recorder& recorder, const detail::VolumeFrame& frame, const Loans& loans) {
+    void upload(Gpu& gpu, Recorder& recorder, const detail::VolumeFrame& frame, const std::optional<Source>& around) {
         constexpr std::uint64_t ambient = offsetof(detail::VolumeView, ambient), three = 12;
         std::array<rhi::Piece<Gpu>, 3 * maxVolumes> pieces;
         std::size_t count = 0;
@@ -401,9 +404,9 @@ class SmokePass {
             const auto part = [&](std::uint64_t first, std::uint64_t end) {
                 pieces[count++] = {.at = at + first, .bytes = bytes.subspan(std::size_t(first), std::size_t(end - first))};
             };
-            if (loans.around && job.visible) {
+            if (around && job.visible) {
                 part(0, ambient);
-                pieces[count++] = {.at = at + ambient, .from = &*loans.around, .size = three};
+                pieces[count++] = {.at = at + ambient, .from = &*around, .size = three};
                 part(ambient + three, bytes.size());
             } else {
                 part(0, bytes.size());

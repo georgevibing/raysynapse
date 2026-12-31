@@ -20,23 +20,14 @@ void lights(View& view, Buffer& buffer, const Packet& packet, std::uint64_t room
     buffer.record(view.gpu(), recorder, packet, room, {.sky = given(sky) ? &sky.source : nullptr, .skyScale = skyScale, .clouds = clouds, .pages = pages});
 }
 
-// What fire and smoke read, and the lamps that follow their flames.
-template<class Loans, RunsEffects View>
-[[nodiscard]] Loans smokeLoans(View& view) {
-    Loans loans{.frame = view.frame(), .lights = view.lent(Image::light), .normals = view.lent(Image::sunNormals), .lamps = view.lent(Image::light, true),
-                .pageTable = view.lent(Image::pageTable).source, .pageDepth = view.lent(Image::pages)};
-    if (const auto clouds = view.lent(Image::clouds); given(clouds))
-        loans.clouds = clouds.source;
-    if (const auto sky = view.lent(Image::sky); given(sky))
-        loans.around = view.gpu().part(sky.source, sky::shares::everywhere, 12);
-    return loans;
-}
-// They move on, after the lights are there and before anything reads them.
+// Fire and smoke move on, and lamps follow their flames. After the lights are there and before anything reads them.
 template<RunsEffects View, class Smoke, class Frame, class Plan, class Pending>
 void smoke(View& view, Smoke& volumes, const Frame& frame, Plan* plan, Pending& pending) {
     if (frame.jobs.empty())
         return;
-    const auto loans = smokeLoans<typename Smoke::Loans>(view);
+    typename Smoke::StepLoans loans{.lamps = view.lent(Image::light, true)};
+    if (const auto sky = view.lent(Image::sky); given(sky))
+        loans.around = view.gpu().part(sky.source, sky::shares::everywhere, 12);
     auto recorder = view.recorder();
     volumes.step(view.gpu(), recorder, view.slot(), frame, *plan, loans, pending);
 }
@@ -45,7 +36,10 @@ template<RunsEffects View, class Smoke, class Frame>
 void smokeLight(View& view, Smoke& volumes, const Frame& frame) {
     if (!frame.any())
         return;
-    const auto loans = smokeLoans<typename Smoke::Loans>(view);
+    typename Smoke::LightLoans loans{.frame = view.frame(), .lights = view.lent(Image::light), .normals = view.lent(Image::sunNormals),
+                                     .pageTable = view.lent(Image::pageTable).source, .pageDepth = view.lent(Image::pages)};
+    if (const auto clouds = view.lent(Image::clouds); given(clouds))
+        loans.clouds = clouds.source;
     auto recorder = view.recorder();
     volumes.shine(view.gpu(), recorder, view.slot(), frame, loans);
 }

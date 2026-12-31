@@ -2511,7 +2511,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::pose:
-                (void)passes::scene::pose(sceneView, skins, posed, tail, bends, bending, {.source = {.buffer = vertices}});
+                (void)passes::scene::pose(sceneView, skins, posed, [&]() -> const webgpu::EffectContext::Lent& { return tail; }, bends, bending,
+                                          [&] { return webgpu::EffectContext::Lent{.source = {.buffer = vertices}}; });
                 break;
             case fo::bounce:
                 snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork);

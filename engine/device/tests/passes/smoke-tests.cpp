@@ -35,8 +35,9 @@ struct Fires {
     std::vector<Volume> list;
     std::vector<engine::render::lights::Light> lights{4};
     std::optional<Recorded::Recorder> recorder;
-    Pass::Loans loans{.frame = {-1}, .lights = {{-2}}, .normals = {{.id = -3, .texel = rhi::Texel::exact}}, .lamps = {{-2}, true},
-                      .pageTable = {-4}, .pageDepth = {{.id = -5, .shape = rhi::Shape::layers, .texel = rhi::Texel::depth}}};
+    Pass::StepLoans flames{.lamps = {{-2}, true}};
+    Pass::LightLoans loans{.frame = {-1}, .lights = {{-2}}, .normals = {{.id = -3, .texel = rhi::Texel::exact}},
+                           .pageTable = {-4}, .pageDepth = {{.id = -5, .shape = rhi::Shape::layers, .texel = rhi::Texel::depth}}};
 
     Pass::Scene over{.frame = {-1}, .air = Recorded::Source{-8}, .colour = {{-9}}, .depth = {{.id = -10, .texel = rhi::Texel::exact}},
                      .target = {.id = -9, .format = rhi::Format::rgba16f}};
@@ -72,7 +73,7 @@ struct Fires {
             plan.frame(frame, scene, std::span<const engine::render::lights::Light>(lights));
         const bool fits = pass.reserve(gpu, frame, plan, lights.size(), size);
         if (fits) {
-            pass.step(gpu, *recorder, camera, frame, plan, loans, pending);
+            pass.step(gpu, *recorder, camera, frame, plan, flames, pending);
             pass.shine(gpu, *recorder, camera, frame, loans);
             for (std::size_t i = 0; frame.any() && i + 1 < glass.size(); ++i) {
                 if (i && deep)
@@ -469,7 +470,7 @@ void withoutImages() {
 // The light from everywhere that only the graphics card knows goes into the view of what is in sight.
 void sky() {
     Fires fires;
-    fires.loans.around = Recorded::Source{.id = -6, .at = 64};
+    fires.flames.around = Recorded::Source{.id = -6, .at = 64};
     fires.loans.clouds = Recorded::Source{.id = -7};
     fires.add(1), fires.add(2, 500);
     fires.pass_time();
@@ -498,7 +499,7 @@ void lettingGo() {
         require(test::comesBack(fires.gpu, lit, [&] { fires.pass.unbind(); }) && !fires.gpu.waits, message);
     };
     check(fires.loans.lights.source, "Smoke keeps the old light buffer");
-    check(fires.loans.lamps.source, "The lamps of a fire keep the old light buffer");
+    check(fires.flames.lamps.source, "The lamps of a fire keep the old light buffer");
     check(fires.loans.pageDepth.source, "Smoke keeps the old shadow pages");
     check(fires.over.depth.source, "Smoke keeps the old depth of the scene");
     check(fires.over.colour.source, "Heat keeps the old scene");

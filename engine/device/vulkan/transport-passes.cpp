@@ -202,7 +202,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     detail::PointDepthCoverage depthCoverage;
     detail::ReceiverDraws receivers; // Of the capture for reflections.
     LightPointState lastPoints{};
-    uint64_t lastPointBytes = 0;
+    uint64_t lastDiffuseTail = 0;
     std::unique_ptr<PageMarks> outlineMarks, shelterMarks;
     std::array<std::uint64_t, flights> boundLights{}; // The number of that buffer in each set of the scene.
     Buffer clearSky; // What the solve reads without clouds.
@@ -1124,8 +1124,8 @@ std::optional<ExposureReading> TransportPasses::reading(unsigned view) const {
 LightPointState TransportPasses::points() const {
     return state->lastPoints;
 }
-uint64_t TransportPasses::pointBytes() const {
-    return state->lastPointBytes;
+uint64_t TransportPasses::diffuseTail() const {
+    return state->lastDiffuseTail;
 }
 
 bool TransportPasses::raysReady() const {
@@ -1735,6 +1735,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
     const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaque, p.late.skin}, before); };
     const bool posing = p.skins.posing(), bending = packet.bend.count;
+    uint64_t snapshotBytes = 0;
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
         case fo::sky:
@@ -1752,10 +1753,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             if (p.studio)
                 p.studio->mark(cmd, StudioTimer::light);
 #endif
-            (void)passes::scene::pose(sceneView, p.skins, posing,
-                                      // A scene without skins has no such range, and asking for it is an error.
-                                      posing ? lentTail(p.context, geometry, p.skins.direct()) : EffectContext::Lent{}, p.bends, bending,
-                                      lentVertices(p.context, geometry));
+            (void)passes::scene::pose(sceneView, p.skins, posing, [&] { return lentTail(p.context, geometry, p.skins.direct()); },
+                                      p.bends, bending, [&] { return lentVertices(p.context, geometry); });
             geometry.bindMesh(cmd);
             break;
         case fo::trees:
@@ -1777,7 +1776,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             }
             break;
         case fo::bounce:
-            passes::scene::bounce(sceneView, p.bounce, bounceWork);
+            snapshotBytes = passes::scene::bounce(sceneView, p.bounce, bounceWork);
             break;
         case fo::pages:
             p.timing.pass("Shadow pages");
@@ -2187,7 +2186,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     cameraWork.seal(true);
     p.timing.submitChecked(delivery.presents() ? display().image : VK_NULL_HANDLE, extent, accepted, [] {});
     p.lastPoints = points;
-    p.lastPointBytes = pointBytes;
+    p.lastDiffuseTail = std::max<uint64_t>(pointBytes, snapshotBytes);
     p.lastDetail = camera.locks.bytes();
     p.lastSupersampled = camera.supersampled();
     if (view)

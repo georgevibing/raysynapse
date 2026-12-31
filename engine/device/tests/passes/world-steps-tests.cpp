@@ -53,10 +53,17 @@ void poses() {
     Frame frame;
     Named skins{"Skinning"}, bends{"Bend"};
     const Recorded::Lent tail{{.id = -51}, true}, all{{.id = -52}, true};
-    const auto pose = [&](bool posed, bool bent) { return steps::pose(frame.view, skins, posed, tail, bends, bent, all); };
-    require(!pose(false, false) && frame.labels().empty(), "A pose that stays costs something");
-    require(pose(true, false) && skins.got == std::vector{-51} && bends.got.empty(), "Skins write the vertices from the first skinned one on");
-    require(pose(false, true) && skins.got.size() == 1 && bends.got == std::vector{-52}, "A bend writes the vertices of the scene");
+    unsigned tails = 0, scenes = 0; // How often each of them was asked for.
+    const auto pose = [&](bool posed, bool bent) {
+        tails = scenes = 0;
+        return steps::pose(frame.view, skins, posed, [&] { return ++tails, tail; }, bends, bent, [&] { return ++scenes, all; });
+    };
+    // For a scene without skins the question alone is an error.
+    require(!pose(false, false) && frame.labels().empty() && !tails && !scenes, "A pose that stays costs something, or asks for vertices");
+    require(pose(true, false) && skins.got == std::vector{-51} && bends.got.empty() && tails == 1 && !scenes,
+            "Skins write the vertices from the first skinned one on");
+    require(pose(false, true) && skins.got.size() == 1 && bends.got == std::vector{-52} && !tails && scenes == 1,
+            "A bend writes the vertices of the scene, and asks for no tail");
     require(frame.labels() == Labels{"Skinning", "Bend"}, "A pose runs once");
 }
 

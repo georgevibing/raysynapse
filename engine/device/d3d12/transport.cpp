@@ -2484,7 +2484,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::pose:
-                deformed = passes::scene::pose(sceneView, skins, posed, tail, bends, bending, {{geometry.vertices}, drawn, D3D12_RESOURCE_STATE_COPY_DEST});
+                deformed = passes::scene::pose(sceneView, skins, posed, [&]() -> const EffectContext::Lent& { return tail; }, bends, bending,
+                                               [&] { return EffectContext::Lent{{geometry.vertices}, drawn, D3D12_RESOURCE_STATE_COPY_DEST}; });
                 if (!deformed && !skinning.count) // A skipped still pose keeps the resident tail and the current BLAS.
                     deformed = slot.updateVertices(list, geometry, streams.skin);
 #ifdef ENGINE_STUDIO_BENCHMARK

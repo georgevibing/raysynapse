@@ -77,13 +77,15 @@ void lights() {
 
 void smoke() {
     struct Smoke {
-        using Loans = passes::volume::SmokePass<Recorded>::Loans;
-        std::optional<Loans> stepped, shone;
-        void step(Recorded&, Recorded::Recorder&, unsigned view, const detail::VolumeFrame&, int& plan, const Loans& loans, int& pending) {
+        using StepLoans = passes::volume::SmokePass<Recorded>::StepLoans;
+        using LightLoans = passes::volume::SmokePass<Recorded>::LightLoans;
+        std::optional<StepLoans> stepped;
+        std::optional<LightLoans> shone;
+        void step(Recorded&, Recorded::Recorder&, unsigned view, const detail::VolumeFrame&, int& plan, const StepLoans& loans, int& pending) {
             require(view == 2, "The smoke of another view");
             stepped = loans, pending = plan;
         }
-        void shine(Recorded&, Recorded::Recorder&, unsigned view, const detail::VolumeFrame&, const Loans& loans) {
+        void shine(Recorded&, Recorded::Recorder&, unsigned view, const detail::VolumeFrame&, const LightLoans& loans) {
             require(view == 2, "The light of another view");
             shone = loans;
         }
@@ -110,15 +112,15 @@ void smoke() {
     for (const bool open : {true, false})
         record(open ? std::vector<Image>{} : std::vector{Image::sky, Image::clouds}, [&](const TestView& view, const Smoke& volumes) {
             require(view.recorders == 2, "Two effects share a recorder");
-            for (const auto& loans : {volumes.stepped, volumes.shone}) {
-                require(loans && loans->frame == view.frame() && is(loans->lights.source, Image::light) && !loans->lights.written, "The smoke reads other lights");
-                require(is(loans->lamps.source, Image::light) && loans->lamps.written, "Lamps cannot follow their flames");
-                require(is(loans->normals.source, Image::sunNormals) && is(loans->pageTable, Image::pageTable) && is(loans->pageDepth.source, Image::pages),
-                        "The smoke has other shadows");
-                require(open ? loans->clouds && is(*loans->clouds, Image::clouds) : !loans->clouds, "The smoke has the shadow of other clouds");
-                require(open ? loans->around && loans->around->id == view.shares.id && loans->around->at == 64 && loans->around->bytes == 12 : !loans->around,
-                        "The smoke has the light of another sky");
-            }
+            const auto& step = volumes.stepped;
+            require(step && is(step->lamps.source, Image::light) && step->lamps.written, "Lamps cannot follow their flames");
+            require(open ? step->around && step->around->id == view.shares.id && step->around->at == 64 && step->around->bytes == 12 : !step->around,
+                    "The smoke has the light of another sky");
+            const auto& light = volumes.shone;
+            require(light && light->frame == view.frame() && is(light->lights.source, Image::light) && !light->lights.written, "The smoke reads other lights");
+            require(is(light->normals.source, Image::sunNormals) && is(light->pageTable, Image::pageTable) && is(light->pageDepth.source, Image::pages),
+                    "The smoke has other shadows");
+            require(open ? light->clouds && is(*light->clouds, Image::clouds) : !light->clouds, "The smoke has the shadow of other clouds");
         });
 }
 

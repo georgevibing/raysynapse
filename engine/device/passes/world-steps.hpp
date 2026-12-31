@@ -9,6 +9,7 @@
 #include "view-plan.hpp"
 #include "visibility.hpp"
 #include "weather.hpp"
+#include <concepts>
 #include <functional>
 
 // The steps of frame-order.hpp that bring the world to this frame before the camera looks at it.
@@ -28,18 +29,19 @@ void farAir(View& view, Sky& sky, const detail::AirTable& table) {
 }
 
 // What follows joints takes the pose of this frame, before anything draws it or traces rays to it. A scene has either skins or a
-// bend, and only the first view of a frame poses. `tail` are the vertices from the first skinned one on, and `all` those of the
-// scene. An adapter lends them so that earlier frames have done with them, and everything can read them afterwards. False when
-// the last pose stays.
-template<RunsEffects View, class Skins, class Bends>
-bool pose(View& view, Skins& skins, bool posed, const typename View::Gpu::Lent& tail, Bends& bends, bool bent, const typename View::Gpu::Lent& all) {
+// bend. `posed` and `bent` say whether this view has a new pose for them, because views of one frame share it, see deform::View.
+// `tail` lends the vertices from the first skinned one on, and `all` those of the scene. They are asked only for a pose, because a
+// scene without skins has no such tail. What they lend waits for the readers of earlier frames before the pose and lets every
+// reader see it afterwards. False when the last pose stays.
+template<RunsEffects View, class Skins, class Bends, std::invocable Tail, std::invocable All>
+bool pose(View& view, Skins& skins, bool posed, Tail&& tail, Bends& bends, bool bent, All&& all) {
     if (!posed && !bent)
         return false;
     auto recorder = view.recorder();
     if (posed)
-        skins.record(view.gpu(), recorder, tail);
+        skins.record(view.gpu(), recorder, tail());
     else
-        bends.record(view.gpu(), recorder, all);
+        bends.record(view.gpu(), recorder, all());
     return true;
 }
 

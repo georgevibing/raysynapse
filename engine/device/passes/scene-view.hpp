@@ -76,7 +76,7 @@ concept RunsEffects = rhi::EffectDevice<typename View::Gpu> && requires(View& vi
     { view.gpu() } -> std::same_as<typename View::Gpu&>;
     // One for each effect, which names its pass itself. An effect has passes of its own, so this ends the open place.
     { view.recorder() } -> std::same_as<typename View::Gpu::Recorder>;
-    // `written`: the effect adds to the light buffer. The others are only read.
+    // `written`: the effect stores into the image, as it can into the light, the volume of the air and the samples of the fog.
     { view.lent(image, written) } -> std::same_as<typename View::Gpu::Lent>;
     { view.frame() } -> std::same_as<const typename View::Gpu::Source&>; // The constants of the camera.
     { view.slot() } -> std::same_as<unsigned>;                           // Of the window or the target.

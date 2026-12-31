@@ -513,11 +513,8 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     if (effects.rayShadows.enabled && !impl_->quality.rayShadows)
         rays.reason = "Quality::rayShadows is off";
     const auto* sky = impl_->passes->sky();
-    const auto probeBytes = packet.diffuseOffset && packet.diffuseField && !packet.diffuseReuse
-                                ? detail::probeSnapshotBytes(packet.diffuseCells)
-                                : 0;
     return passes::Submission::Picture{
-        .diffuseBytes = std::max<std::uint64_t>(probeBytes, impl_->passes->pointBytes()),
+        .diffuseBytes = impl_->passes->diffuseTail(),
         .points = impl_->passes->points(),
         .contact = impl_->passes->contactShadows(),
         .lamps = impl_->passes->contactLamps(),

@@ -63,7 +63,7 @@ class TransportPasses {
     float beginExposure(unsigned view, float gain, bool cut, const Effects&);
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned view) const;
     [[nodiscard]] LightPointState points() const;
-    [[nodiscard]] uint64_t pointBytes() const;
+    [[nodiscard]] uint64_t diffuseTail() const; // Bytes behind the grid that points or probes of the last view used.
     [[nodiscard]] ScatterMode scatterMode() const noexcept;
     [[nodiscard]] unsigned volumeLayer() const noexcept;
     [[nodiscard]] const OpenSkyPass* sky() const noexcept;
