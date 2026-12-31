@@ -1224,13 +1224,14 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         gpu.replace(numbers, std::move(next.numbers));
     updates.vertices.each([&](auto r, gpu::rhi::CopyRegion region) {
         queue.WriteBuffer(vertices, region.destination, scene.vertices.data() + r.first, size_t(region.bytes));
-        if (baked)
-            render::detail::writeBaked(scene, r.first, r.count, [&](size_t first, std::span<const render::BakedLight> data) {
-                queue.WriteBuffer(baked, uint64_t(first) * sizeof(render::BakedLight), data.data(), data.size_bytes());
-            });
     });
     updates.indices.each([&](auto r, gpu::rhi::CopyRegion region) {
         queue.WriteBuffer(indices, region.destination, scene.indices.data() + r.first, size_t(region.bytes));
+    });
+    updates.baked.each([&](auto r, gpu::rhi::CopyRegion) {
+        render::detail::writeBaked(scene, r.first, r.count, [&](size_t first, std::span<const render::BakedLight> data) {
+            queue.WriteBuffer(baked, uint64_t(first) * sizeof(render::BakedLight), data.data(), data.size_bytes());
+        });
     });
     result.uploaded += updates.bytes;
 
