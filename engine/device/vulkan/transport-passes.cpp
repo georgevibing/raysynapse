@@ -2302,11 +2302,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                   lent.travel ? picture.size : rhi::Extent{}),
                       lent, measured);
         copied = true;
-        enter(false);
         if (version == tx::Version::opaque && p.late.writesDepth())
             p.timing.pass("Transmission");
     };
     const auto transmit = [&](tx::Draws ids, tx::Version) {
+        enter(false);
         draw(ids, p.sceneLayout, fsr ? p.scaled->solids : p.solids, stats ? &stats->opaque : nullptr);
     };
     const bool layered = inspect && !smoke; // solids() has drawn the blended surfaces.
@@ -2318,8 +2318,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         [&](auto ids) { enter(fsr), transparent(ids); },
         [&](size_t from, size_t to) { leave(), drawGas(from, to); }, [&] { p.volumes->depthChanged(); },
         [&] {
+            if (p.split) // Its other subpasses follow.
+                enter(false);
             if (!fsr)
-                return enter(false);
+                return;
             leave();
             upscale->beginMasks(cmd);
             if (maskPlan.volumes)
