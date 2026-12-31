@@ -1781,29 +1781,16 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         case fo::air:
             if (p.openSky || p.falling.ready())
-                p.timing.pass("Weather");
-            if (p.air.ready()) {
-                auto& effect = p.shared();
-                EffectContext::Recorder recorder(cmd);
-                if (media.shadow)
-                    p.air.clouds(airView.table, effect.source(*media.shadow));
-                decltype(p.falling)::Mapped roof;
-                if (const auto* const above = airPlan.work.shelter)
-                    roof = p.falling.roof(effect, recorder, view, *above, media.strike, packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
-                                          [&](auto&, const EffectContext::Source& page) {
-                                              const auto& marks = *p.shelterMarks;
-                                              marks.bind(p.context.device, cmd, flight, page, activeInstances);
-                                              auto casters = marks.view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()}, {.draws = ranges, .runs = geometry.runs}, !effects.disableLobes);
-                                              Recorder to(p.context, cmd, drawSources);
-                                              passes::scene::casters(casters, to, shaders, above->draws, above->ranges);
-                                          });
-                if (airPlan.sharing()) {
-                    const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
-                    const auto everywhere = effect.part(shares, passes::sky::shares::everywhere, 16);
-                    p.falling.share(effect, p.air, view, airView.table, airPlan.work, media.shares ? &everywhere : nullptr, roof);
-                }
-                p.air.record(effect, recorder);
-            }
+                p.timing.pass("Weather"); // The copies have no pass of their own.
+            if (p.air.ready())
+                passes::scene::air(sceneView, shaders, p.air, &p.falling, airView, rounds, media.strike, packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
+                                   [&](const auto&, const EffectContext::Source& page, auto&& draw) {
+                                       p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
+                                       auto casters = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
+                                                                           {.draws = ranges, .runs = geometry.runs}, !effects.disableLobes);
+                                       Recorder to(p.context, cmd, drawSources);
+                                       draw(casters, to);
+                                   });
             break;
         case fo::fog:
             if (fogged)

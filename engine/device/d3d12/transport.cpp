@@ -2537,27 +2537,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::air:
                 if (states.fogVolume) {
-                    EffectContext::Recorder recorder(list, *effectContext);
-                    const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, passes::sky::shares::everywhere};
                     if (air.begin(*effectContext, airs, fogged)) // A table would hold on to the old volume.
                         fog.unbind(), openSky.unbindAir(), falling.unbind(), volumes.unbind();
                     bindings.view(states.fogVolume, airAddress());
-                    if (shade)
-                        air.clouds(airs, {shade});
-                    decltype(falling)::Mapped roof;
-                    if (const auto* const above = airPlan.work.shelter) // Its draws are those of a shadow page.
-                        roof = falling.roof(*effectContext, recorder, outputSlot, *above, opened ? openSky.strike() : detail::FlashHead{},
-                                            packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
-                                            [&](auto&, const EffectContext::Source& page) {
-                                                bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
-                                                rounds.leave();
-                                                auto casters = pageView();
-                                                Recorder to(list, drawSources, bindings.carried);
-                                                passes::scene::casters(casters, to, shaders, above->draws, above->ranges);
-                                            });
-                    if (airPlan.sharing())
-                        falling.share(*effectContext, air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
-                    air.record(*effectContext, recorder);
+                    passes::scene::air(sceneView, shaders, air, &falling, airView, rounds, opened ? openSky.strike() : detail::FlashHead{}, packet.camera.eye,
+                                       {frame.temporal.z, frame.eyeTime.w}, [&](const auto&, const EffectContext::Source& page, auto&& draw) {
+                                           bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
+                                           auto casters = pageView();
+                                           Recorder to(list, drawSources, bindings.carried);
+                                           draw(casters, to);
+                                       });
                     if (fogged || airPlan.clear)
                         transition(list, *air.buffer().resource.Get(), EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                 }

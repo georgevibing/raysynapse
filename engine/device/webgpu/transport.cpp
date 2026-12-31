@@ -2527,28 +2527,15 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 passes::scene::sun(sceneView, shaders, packet.shadows[0]);
                 break;
             case fo::air: // After the sun map, which the fog samples, and before the scene that reads the volume.
-                if (air.ready()) {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    if (shade)
-                        air.clouds(airs, {.buffer = shade});
-                    webgpu::WeatherPart::Shared::Mapped roof;
-                    if (const auto* const above = airPlan.work.shelter) {
-                        const auto draws = [&](const webgpu::EffectContext::Marks& marks, const webgpu::EffectContext::Source& page) {
-                            marks.pass.SetBindGroup(0, depthGroup(page.buffer));
-                            rounds.leave();
-                            const auto from = sources();
-                            SceneRecorder to(marks.pass, from);
-                            passes::scene::casters(pageView, to, shaders, above->draws, above->ranges);
-                        };
-                        roof = falling->roof(shared(), recorder, outputSlot, *above, opened ? openSky->strike() : detail::FlashHead{}, packet.camera.eye,
-                                             {uniforms.temporal.z, uniforms.eyeTime.w}, std::cref(draws));
-                    }
-                    if (airPlan.sharing()) {
-                        const webgpu::EffectContext::Source light{.buffer = opened ? openSky->shares() : wgpu::Buffer{}, .offset = passes::sky::shares::everywhere};
-                        falling->share(shared(), air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
-                    }
-                    air.record(shared(), recorder);
-                }
+                if (air.ready())
+                    passes::scene::air(sceneView, shaders, air, falling.get(), airView, rounds, opened ? openSky->strike() : detail::FlashHead{},
+                                       packet.camera.eye, {uniforms.temporal.z, uniforms.eyeTime.w},
+                                       [&](const EffectContext::Marks& marks, const EffectContext::Source& page, auto&& draw) {
+                                           marks.pass.SetBindGroup(0, depthGroup(page.buffer));
+                                           const auto from = sources();
+                                           SceneRecorder to(marks.pass, from);
+                                           draw(pageView, to);
+                                       });
                 break;
             case fo::fog:
                 if (fogged)
