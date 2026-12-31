@@ -9,6 +9,7 @@
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
+#include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/scene-table.hpp"
@@ -898,29 +899,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             std::fprintf(stderr, "%s\n", e.what());
         }
     }
-    d3d12::Resource makeDepth(unsigned w, unsigned h, UINT samples, bool sceneDepth, bool optional = false) {
-        using namespace d3d12;
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = DEPTH_FORMAT;
-        clear.DepthStencil = {sceneDepth && reverse ? 0.f : 1.f, 0};
-        auto desc = imageDesc(w, h, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-        desc.SampleDesc.Count = samples;
-        if (sceneDepth && readableDepth)
-            desc.Format = DXGI_FORMAT_R32_TYPELESS;
-        return optional
-            ? context.tryCreate(desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Upscale raster depth", &clear)
-            : context.create(desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Depth", &clear);
-    }
-    d3d12::Resource makeColor(unsigned w, unsigned h, UINT samples, bool optional = false) {
-        using namespace d3d12;
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = HDR_FORMAT;
-        auto desc = imageDesc(w, h, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        desc.SampleDesc.Count = samples;
-        return optional
-            ? context.tryCreate(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Upscale raster lighting and history", &clear)
-            : context.create(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Lighting and history", &clear);
-    }
     void colorViews(const Raster& set, UINT index) {
         auto* image = surface(set, index, nullptr).Get();
         context.gpu->CreateRenderTargetView(image, nullptr, rtvs.cpu(set.rtv + index));
@@ -930,10 +908,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         using namespace d3d12;
         const auto size = set.profile.shadowResolution;
         const bool shared = &set != &primary && size == primary.profile.shadowResolution;
-        set.lightDepth = shared ? primary.lightDepth : makeDepth(size, size, 1, false);
+        auto list = passes::view::pictures({size, size}, 1); // The light keeps the same three.
+        for (auto& image : list)
+            image.label = "Sun map";
+        set.lightDepth = shared ? primary.lightDepth : drawnImage(context, list[passes::view::Picture::depth], {});
         context.gpu->CreateDepthStencilView(set.lightDepth.Get(), nullptr, dsv.cpu(set.dsv + 1));
         for (UINT i = NORMALS; i <= FLUX; ++i) {
-            set.light[i] = shared ? primary.light[i] : makeColor(size, size, 1);
+            set.light[i] = shared ? primary.light[i] : drawnImage(context, list[i - NORMALS], {});
             colorViews(set, i);
         }
     }
@@ -1123,26 +1104,26 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto room = info.Budget - std::min(info.CurrentUsage, info.Budget);
         return room - std::min(room, reserved);
     }
-    // The window's pair. A failed DXGI query cannot establish headroom for the larger tier.
+    // What the views ask for. Every committed buffer is rounded up, and a binding holds at most 128 MiB. Without an answer
+    // about free memory there may be none for the larger history.
+    passes::view::Room viewRoom(std::optional<UINT64> free) const {
+        return {.samples = primary.profile.sceneSamples,
+                .reflections = profile.screenReflections,
+                .mirrors = mirrors,
+                .blends = temporalMirror,
+                .finer = profile.temporalScale != TemporalScale::off,
+                .history = free ? profile.temporalHistory : TemporalHistory::output,
+                .limit = UINT64(1) << 27,
+                .unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+                .free = free};
+    }
+    d3d12::CardSizes cardSizes() const { return d3d12::CardSizes(*context.gpu.Get()); }
+    // The window's pair, or none when nothing fits. The view then draws the stock resolve.
     d3d12::TemporalPair prepareHistory(unsigned w, unsigned h, UINT64 reserved = 0) const {
-        using namespace d3d12;
-        TemporalPair pair;
-        const auto headroom = localHeadroom(reserved);
-        auto budget = std::min(passes::temporal::windowBudget, headroom.value_or(passes::temporal::windowBudget));
-        // A separate committed allocation is rounded up for each member.
-        const auto alignment = UINT64(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
-        budget -= budget % (2 * alignment);
-        if (profile.temporalScale == TemporalScale::off)
-            return pair;
-        const auto bytes = detail::temporalBytes(headroom ? profile.temporalHistory : TemporalHistory::output, w, h,
-                                                 UINT64(1) << 27, budget);
-        if (!bytes) // Nothing fits. The view draws the stock resolve.
-            return pair;
-        const auto desc = bufferDesc(bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        const auto size = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-        if (size > budget)
-            return pair;
-        pair = historyPair(bytes, upscalePrepared);
+        const auto bytes = passes::view::windowHistory({w, h}, viewRoom(localHeadroom(reserved)));
+        if (!bytes)
+            return {};
+        auto pair = historyPair(bytes, upscalePrepared);
         pair.enhanced = pair.bytes && bytes == UINT64(w) * h * 40;
         return pair;
     }
@@ -1165,60 +1146,43 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (!profile.screenReflections)
             return {};
         d3d12::ReflectionView next(shared(), reflect, w, h);
-        if (mirrors)
-            next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse,
-                           localHeadroom(reserved).value_or(passes::temporal::targetBudget), temporalMirror);
+        if (passes::view::windowMirror({w, h}, viewRoom(localHeadroom(reserved)), cardSizes()).mirror)
+            next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse);
         return next;
     }
-    // Every committed buffer is rounded up, and a binding holds at most 128 MiB.
-    static std::vector<std::uint64_t> shareHistory(std::span<const RenderTarget> shapes, std::uint64_t room, TemporalHistory tier) {
-        return passes::temporal::shareTargets(shapes, room, tier, UINT64(1) << 27, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
-    }
-    // Give prospective targets what the view profile keeps. imageBytes holds the images' charge.
-    // A profile edit passes which existing views still keep stock colour history;
-    // an absent pair also defers detail storage until the off/fallback path asks.
-    void furnish(std::vector<d3d12::TargetView>& next, std::span<const uint8_t> stock = {}) {
+    // Give prospective targets what the view profile keeps. Their pictures are charged already and resident, unless only the
+    // profile changes. The card may have less room than the budget leaves.
+    void furnish(std::vector<d3d12::TargetView>& next, std::span<passes::view::Share> shares) {
         using namespace d3d12;
         if (profile.screenReflections)
             for (auto& view : next)
                 view.reflection = ReflectionView(shared(), reflect, view.shape.width, view.shape.height);
-        UINT64 remaining = passes::temporal::targetBudget;
+        std::vector<RenderTarget> shapes;
         for (const auto& view : next)
-            remaining -= std::min(view.imageBytes, remaining);
-        // Attachments are already resident. The card may have less room than the cap leaves.
-        // A failed DXGI query cannot establish headroom for the larger tier.
-        const auto headroom = localHeadroom();
-        remaining = std::min(remaining, headroom.value_or(remaining));
-        if (profile.temporalScale != TemporalScale::off) {
-            std::vector<RenderTarget> shapes(next.size());
-            for (std::size_t i = 0; i != next.size(); ++i)
-                if (stock.empty() || stock[i]) shapes[i] = next[i].shape;
-            const auto shares = shareHistory(shapes, remaining, headroom ? profile.temporalHistory : TemporalHistory::output);
-            for (std::size_t i = 0; i != next.size(); ++i) {
-                if (!shares[i]) continue;
-                auto& pair = next[i].temporal;
-                // Provider fallback checks resident pairs before prepareDetail.
-                // Keep those eager. All others wait for their first temporal view.
-                if (upscalePrepared) {
-                    pair = historyPair(shares[i], true);
-                    pair.enhanced = pair.bytes && shares[i] == UINT64(shapes[i].width) * shapes[i].height * 40;
-                } else {
-                    pair.plan = {shares[i], passes::temporal::pairBytes(shares[i], D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)};
-                }
-                const auto charge = pair.plan.charge + pair.allocationBytes;
-                next[i].imageBytes += charge;
-                remaining -= charge;
+            shapes.push_back(view.shape);
+        passes::view::divide(shapes, shares, viewRoom(localHeadroom()), cardSizes());
+        for (std::size_t i = 0; i != next.size(); ++i) {
+            const auto& shape = shapes[i];
+            const auto& share = shares[i];
+            auto& pair = next[i].temporal;
+            // Provider fallback checks resident pairs before prepareDetail.
+            // Keep those eager. All others wait for their first temporal view.
+            if (share.history && upscalePrepared) {
+                pair = historyPair(share.history, true);
+                pair.enhanced = pair.bytes && share.history == UINT64(shape.width) * shape.height * 40;
+            } else if (share.history) {
+                pair.plan = {share.history, passes::temporal::pairBytes(share.history, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)};
             }
+            if (share.mirror)
+                next[i].reflection.addMirror(context, shared(), reflect, shape.width, shape.height, primary.profile.sceneSamples, reverse);
+            next[i].imageBytes = share.pictures + pair.plan.charge + pair.allocationBytes + share.mirror;
         }
-        // Earlier views get first choice of the remaining room for optional mirror attachments.
-        if (mirrors && profile.screenReflections)
-            for (auto& view : next) {
-                const auto used = view.reflection.addMirror(context, shared(), reflect, view.shape.width, view.shape.height,
-                                                            primary.profile.sceneSamples, reverse, remaining, temporalMirror);
-                view.imageBytes += used;
-                remaining -= used;
-            }
     }
+    struct ViewParts {
+        d3d12::TemporalPair history;
+        d3d12::ReflectionView reflection;
+        std::vector<d3d12::TargetView> targets;
+    };
     // Replace what `next` keeps differently. The images and pictures of every view stay. Everything
     // new exists before the queue is drained, so a failure keeps the old profile drawing.
     bool configureViews(const ViewProfile& next) {
@@ -1226,55 +1190,52 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         requireUsable();
         const auto old = std::exchange(profile, next);
         try {
-            // Save the new profile while SR owns this view. Do not silently
-            // reconstruct stock histories that releaseStock() deliberately freed.
-            TemporalPair history;
-            if (!upscalePrepared || (stockImage(0, 0) && stockImage(0, 1)))
-                history = prepareHistory(width, height);
-            auto reflection = reflectWindow(width, height);
-            std::vector<TargetView> parts;
-            if (views) {
+            const auto make = [&] {
+                std::optional<ViewParts> made(std::in_place);
+                // Save the new profile while SR owns this view. Do not silently
+                // reconstruct stock histories that releaseStock() deliberately freed.
+                if (!upscalePrepared || (stockImage(0, 0) && stockImage(0, 1)))
+                    made->history = prepareHistory(width, height);
+                made->reflection = reflectWindow(width, height);
+                if (!views)
+                    return made;
+                auto& parts = made->targets;
                 std::vector<RenderTarget> shapes;
                 for (const auto& target : views->targets)
                     shapes.push_back(target.shape);
-                const auto bytes =
-                    checkTargetMemory(context, shapes, primary.profile.sceneSamples, profile.screenReflections,
-                                      passes::temporal::targetBudget);
+                auto shares = passes::view::charge(shapes, viewRoom({}), cardSizes());
                 parts.resize(shapes.size());
-                std::vector<uint8_t> stock;
-                if (upscalePrepared) stock.resize(shapes.size());
                 for (size_t i = 0; i < parts.size(); ++i) {
                     parts[i].shape = shapes[i];
-                    parts[i].imageBytes = bytes[i];
-                    if (upscalePrepared) {
-                        const auto& images = views->targets[i].images;
-                        stock[i] = images[TargetView::HISTORY0] && images[TargetView::HISTORY1];
-                        for (const UINT image : {TargetView::HISTORY0, TargetView::HISTORY1})
-                            if (!images[image]) {
-                                const auto desc = targetDesc(shapes[i], image, primary.profile.sceneSamples);
-                                const auto absent = context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-                                parts[i].imageBytes -= std::min(parts[i].imageBytes, absent);
-                            }
-                    }
+                    // An upscaler gave these pictures up.
+                    const auto list = passes::view::pictures({shapes[i].width, shapes[i].height}, primary.profile.sceneSamples);
+                    for (const UINT image : {TargetView::HISTORY0, TargetView::HISTORY1})
+                        if (upscalePrepared && !views->targets[i].images[image])
+                            shares[i].bare = true, shares[i].pictures -= cardSizes().of(list[image]);
                 }
-                furnish(parts, stock);
-            }
-            context.drain();
-            for (UINT i = 0; i < po::viewSlots; ++i)
-                unbindResolve(i);
-            falling.unbind();
-            temporal = std::move(history);
-            windowReflection = std::move(reflection);
-            postViews(lazyRaster() ? *raster : primary, heap);
-            if (sets && sets->budget.active())
-                postViews(lazyRaster() ? *raster : primary, sets->budget.active()->heap);
-            for (size_t i = 0; i < parts.size(); ++i) {
-                auto& target = views->targets[i];
-                target.temporal = std::move(parts[i].temporal);
-                target.reflection = std::move(parts[i].reflection);
-                target.imageBytes = parts[i].imageBytes;
-                postViews(primary, target.heap, &target);
-            }
+                furnish(parts, shares);
+                return made;
+            };
+            const auto forget = [&] {
+                for (UINT i = 0; i < po::viewSlots; ++i)
+                    unbindResolve(i);
+                falling.unbind();
+            };
+            const auto take = [&](std::optional<ViewParts> made) {
+                temporal = std::move(made->history);
+                windowReflection = std::move(made->reflection);
+                postViews(lazyRaster() ? *raster : primary, heap);
+                if (sets && sets->budget.active())
+                    postViews(lazyRaster() ? *raster : primary, sets->budget.active()->heap);
+                for (size_t i = 0; i < made->targets.size(); ++i) {
+                    auto& target = views->targets[i];
+                    target.temporal = std::move(made->targets[i].temporal);
+                    target.reflection = std::move(made->targets[i].reflection);
+                    target.imageBytes = made->targets[i].imageBytes;
+                    postViews(primary, target.heap, &target);
+                }
+            };
+            passes::view::replace(make, [&] { context.drain(); }, forget, take);
         } catch (...) {
             profile = old;
             throw;
@@ -1430,13 +1391,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     bool windowImages(WindowImages& next, unsigned w, unsigned h, UINT samples, bool optional = false) {
         using namespace d3d12;
         next.stockColorBytes = 0;
-        next.depth = makeDepth(w, h, samples, true, optional);
+        const auto list = passes::view::pictures({w, h}, samples);
+        const Drawn how{.reverse = reverse, .readableDepth = readableDepth, .optional = optional};
+        next.depth = drawnImage(context, list[passes::view::Picture::depth], how);
         if (!next.depth) {
             if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The graphics card refused Upscale raster depth; the previous picture is retained");
             return false;
         }
         for (UINT i = HDR; i < COUNT; ++i) {
-            next.color[i - HDR] = makeColor(w, h, i == HDR || i == MOTION ? samples : 1, optional);
+            next.color[i - HDR] = drawnImage(context, list[i - HDR], how);
             if (!next.color[i - HDR]) {
                 if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The graphics card refused Upscale raster lighting and history; the previous picture is retained");
                 return false;
@@ -1444,8 +1407,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         mx::checkAttachments({w, h}, samples, attachmentShape(next.depth), attachmentShape(next.color[0]),
                              attachmentShape(next.color[MOTION - HDR]));
-        const auto history = next.color[HISTORY0 - HDR]->GetDesc();
-        next.stockColorBytes = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &history).SizeInBytes;
+        next.stockColorBytes = 2 * CardSizes(*context.gpu.Get()).of(list[passes::view::Picture::history]);
         return true;
     }
     // Called between frames. Descriptors change only after every old user has
@@ -1664,7 +1626,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (descriptors > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / list.size())
             throw std::length_error("Too many materials for this number of pipeline render targets");
         const auto samples = primary.profile.sceneSamples;
-        const auto bytes = checkTargetMemory(context, list, samples, profile.screenReflections, passes::temporal::targetBudget);
+        auto shares = passes::view::charge(list, viewRoom({}), cardSizes());
         ensureHud(); // It shows them. A set that the checks refuse leaves nothing behind.
         if (sceneUsesColour()) {
             unsigned maxW = 0, maxH = 0;
@@ -1675,49 +1637,55 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             growColour(maxW, maxH);
         }
 
-        // Build the whole replacement first. A failure here leaves the current set intact.
+        // The commands clear the new images.
         std::vector<UINT> feeds(offsets.size(), UINT32_MAX);
         for (UINT i = 0; i < list.size(); ++i)
             if (list[i].material != UINT32_MAX)
                 feeds[list[i].material] = i;
-        std::vector<TargetView> next;
-        next.reserve(list.size());
-        for (size_t i = 0; i < list.size(); ++i) {
-            next.push_back(createTarget(context, list[i], samples, reverse, descriptors, readableDepth));
-            const auto& images = next.back().images;
-            mx::checkAttachments({list[i].width, list[i].height}, samples, attachmentShape(images[TargetView::DEPTH]),
-                                 attachmentShape(images[TargetView::HDR]), attachmentShape(images[TargetView::MOTION]));
-            next.back().imageBytes = bytes[i];
-        }
-        furnish(next);
-        const auto albedo = feedView(true);
-        for (auto& target : next) {
-            reservedViews(target.heap, &target);
-            // A monitor's own view keeps the scene textures, so it never samples its attachment.
-            const bool monitors = target.shape.material == UINT32_MAX;
-            for (UINT m = 0; m < offsets.size(); ++m)
-                for (UINT j = 0; j < geometry.stride; ++j) {
-                    const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
-                    const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
-                    auto* source = feed ? next[feeds[m]].images[TargetView::COLOR].Get()
-                                        : geometry.textures.at(image).Get();
-                    context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
-                                                          target.heap.cpu(offsets[m] + j));
-                }
-        }
-        std::vector<uint8_t> drawn(next.size(), 0);
-        const auto allocator = context.allocator();
-        const auto commands = context.commandList(*allocator.Get());
-        for (const auto& target : next)
-            clearTarget(*commands.Get(), target);
-
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<List> commands;
+        std::vector<uint8_t> drawn(list.size(), 0);
+        const auto make = [&] {
+            std::optional<std::vector<TargetView>> next(std::in_place);
+            next->reserve(list.size());
+            for (size_t i = 0; i < list.size(); ++i) {
+                next->push_back(createTarget(context, list[i], samples, reverse, descriptors, readableDepth));
+                const auto& images = next->back().images;
+                mx::checkAttachments({list[i].width, list[i].height}, samples, attachmentShape(images[TargetView::DEPTH]),
+                                     attachmentShape(images[TargetView::HDR]), attachmentShape(images[TargetView::MOTION]));
+            }
+            furnish(*next, shares);
+            const auto albedo = feedView(true);
+            for (auto& target : *next) {
+                reservedViews(target.heap, &target);
+                // A monitor's own view keeps the scene textures, so it never samples its attachment.
+                const bool monitors = target.shape.material == UINT32_MAX;
+                for (UINT m = 0; m < offsets.size(); ++m)
+                    for (UINT j = 0; j < geometry.stride; ++j) {
+                        const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
+                        const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
+                        auto* source = feed ? (*next)[feeds[m]].images[TargetView::COLOR].Get()
+                                            : geometry.textures.at(image).Get();
+                        context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
+                                                              target.heap.cpu(offsets[m] + j));
+                    }
+            }
+            allocator = context.allocator();
+            commands = context.commandList(*allocator.Get());
+            for (const auto& target : *next)
+                clearTarget(*commands.Get(), target);
+            return next;
+        };
         // Like resize, retire every frame that can read the old set. This also finishes the clears.
-        v.failed = true;
-        (void)context.submit(*commands.Get());
-        context.drain();
-        releaseTargets();
-        v.targets = std::move(next);
-        v.drawn = std::move(drawn);
+        const auto settle = [&] {
+            v.failed = true;
+            (void)context.submit(*commands.Get());
+            context.drain();
+        };
+        passes::view::replace(make, settle, [&] { releaseTargets(); }, [&](std::optional<std::vector<TargetView>> next) {
+            v.targets = std::move(*next);
+            v.drawn = std::move(drawn);
+        });
         context.diagnostics();
         v.failed = false;
     }
@@ -3806,8 +3774,10 @@ bool Pipeline::prepareDetail(unsigned target) {
     std::vector<RenderTarget> waiting(configured->targets.size());
     for (std::size_t i = 0; i != waiting.size(); ++i)
         if (configured->targets[i].temporal.plan.perBuffer) waiting[i] = configured->targets[i].shape;
-    const auto shares = Impl::shareHistory(waiting, std::min(pending, impl_->localHeadroom().value_or(pending)),
-                                           impl_->profile.temporalHistory);
+    const auto free = impl_->localHeadroom();
+    const auto room = impl_->viewRoom(free);
+    auto left = std::min(pending, free.value_or(pending));
+    const auto shares = passes::temporal::shareTargets(waiting, left, impl_->profile.temporalHistory, room.limit, room.unit);
     return view.prepareDetail(passes::temporal::pairBytes(shares[target], D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT),
                               [&](UINT64 bytes) { return impl_->historyPair(bytes, true); });
 }

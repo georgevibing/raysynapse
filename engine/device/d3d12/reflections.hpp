@@ -5,6 +5,7 @@
 #include "../passes/reflection-trace.hpp"
 #include "../transport.hpp"
 #include "effects.hpp"
+#include "view-image.hpp"
 
 namespace engine::gpu::d3d12 {
 
@@ -21,38 +22,21 @@ struct ReflectionView {
     ReflectionView(EffectContext& gpu, const ReflectionPass& pass, UINT width, UINT height)
         : trace(pass.view(gpu, {width, height})), surfaces(gpu.block({sizeof(detail::Constants), "Reflection surfaces"})) {}
 
-    // Returns what the mirrored camera takes, or zero when it does not fit.
-    UINT64 addMirror(Context& context, EffectContext& effects, const ReflectionPass& pass, UINT width, UINT height, UINT samples,
-                     bool reverse, UINT64 budget, bool temporal) {
-        if (!detail::canMirror(width, height, samples, temporal))
-            return 0;
+    void addMirror(Context& context, EffectContext& effects, const ReflectionPass& pass, UINT width, UINT height, UINT samples, bool reverse) {
+        using passes::view::Reflected;
         auto& gpu = *context.gpu.Get();
         const auto size = detail::mirrorExtent(width, height);
-        auto color = imageDesc(size.x, size.y, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        auto z = imageDesc(size.x, size.y, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-        color.SampleDesc.Count = z.SampleDesc.Count = samples;
-        const auto cost = [&](const D3D12_RESOURCE_DESC& desc) { return gpu.GetResourceAllocationInfo(0, 1, &desc).SizeInBytes; };
-        UINT64 bytes = 2 * cost(color) + cost(z);
-        for (const auto& image : passes::reflection::mirrorImages({size.x, size.y}, samples, temporal))
-            bytes += cost(EffectContext::described(image));
-        if (bytes > budget)
-            return 0;
+        const auto list = passes::view::mirrored({size.x, size.y}, samples);
         pass.addMirror(effects, trace, {size.x, size.y});
         mirrored = effects.block({sizeof(detail::Constants), "Reflection mirror"});
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = HDR_FORMAT;
-        radiance = context.create(color, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_HEAP_TYPE_DEFAULT,
-                                  L"Mirror lighting and distance", &clear);
-        motion = context.create(color, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_HEAP_TYPE_DEFAULT, L"Mirror motion", &clear);
-        clear.Format = DEPTH_FORMAT;
-        clear.DepthStencil = {reverse ? 0.f : 1.f, 0};
-        depth = context.create(z, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Mirror depth", &clear);
+        radiance = drawnImage(context, list[Reflected::light], {.state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE});
+        motion = drawnImage(context, list[Reflected::motion], {.state = D3D12_RESOURCE_STATE_RENDER_TARGET});
+        depth = drawnImage(context, list[Reflected::depth], {.reverse = reverse});
         rtvs.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2);
         dsv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
         gpu.CreateRenderTargetView(radiance.Get(), nullptr, rtvs.cpu(0));
         gpu.CreateRenderTargetView(motion.Get(), nullptr, rtvs.cpu(1));
         gpu.CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
-        return bytes;
     }
 
     void begin(List& list, bool reverse) const {

@@ -29,7 +29,7 @@
     "tests": ["engine/device/tests/passes/frame-order-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/view-plan-tests.cpp", "engine/device/tests/passes/view-images-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/vulkan/pipeline-tests.cpp", "engine/device/vulkan/material-tests.cpp", "engine/device/vulkan/state-tests.cpp"],
     "review": "A new pass, attachment or copy inside a camera, or a decision that two of these files would both make.",
     "files": [
-      "d3d12/transport.cpp", "d3d12/targets.hpp", "d3d12/lobes.hpp",
+      "d3d12/transport.cpp", "d3d12/targets.hpp", "d3d12/view-image.hpp", "d3d12/lobes.hpp",
       "vulkan/transport.cpp", "vulkan/transport-passes.cpp", "vulkan/depth-pass.cpp", "vulkan/lobes.cpp", "vulkan/thin.cpp", "vulkan/thin.hpp",
       "webgpu/transport.cpp", "webgpu/targets.hpp", "webgpu/next-window.hpp"
     ]

@@ -107,7 +107,7 @@ test('history charges are cached at creation and cleared with their images', () 
     [transport, 'd3d12::TemporalPair historyPair(', 'allocationBytes'],
     [transport, 'bool windowImages(', 'stockColorBytes'],
     [targets, 'inline TargetView createTarget(', 'stockColorBytes'],
-  ]) assert.match(body(source, signature), new RegExp(`${field} = .*GetResourceAllocationInfo`));
+  ]) assert.match(body(source, signature), new RegExp(`${field} = .*(?:GetResourceAllocationInfo|CardSizes)`));
   const release = body(transport, 'bool releaseStock(');
   assert.match(release, /stockColorBytes\(slot\) = 0/);
   assert.match(release, /spare\.window\.stockColorBytes = 0/);
@@ -121,15 +121,17 @@ test('ordinary targets defer their budgeted pair until a temporal view while pro
   assert.match(pipeline, /const bool temporal = input\.sampling == render::Sampling::temporal;/);
   assert.match(pipeline, /temporal && prepareDetail\(target\) \? activeViews\.temporalScale : TemporalScale::off/);
   const furnish = body(transport, 'void furnish(');
-  assert.match(furnish, /shareHistory\(shapes, remaining, headroom \? profile\.temporalHistory : TemporalHistory::output\);/);
-  assert.match(furnish, /if \(upscalePrepared\) \{\s*pair = historyPair\(shares\[i\], true\);[^}]*\} else \{\s*pair\.plan = \{shares\[i\], [^}]*\};\s*\}/);
-  assert.match(furnish, /charge = pair\.plan\.charge \+ pair\.allocationBytes;\s*next\[i\]\.imageBytes \+= charge;\s*remaining -= charge;/);
-  assert.match(body(transport, 'shareHistory('), /passes::temporal::shareTargets\([^;]*D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT\)/);
+  assert.match(furnish, /passes::view::divide\(shapes, shares, viewRoom\(localHeadroom\(\)\), cardSizes\(\)\);/);
+  assert.match(furnish, /if \(share\.history && upscalePrepared\) \{\s*pair = historyPair\(share\.history, true\);[^}]*\} else if \(share\.history\) \{\s*pair\.plan = \{share\.history, [^}]*\};\s*\}/);
+  assert.match(furnish, /imageBytes = share\.pictures \+ pair\.plan\.charge \+ pair\.allocationBytes \+ share\.mirror;/);
+  const room = body(transport, 'passes::view::Room viewRoom(');
+  assert.match(room, /\.history = free \? profile\.temporalHistory : TemporalHistory::output,/);
+  assert.match(room, /\.unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,/);
   const prepare = body(transport, 'bool Pipeline::prepareDetail(');
-  assert.match(prepare, /shareHistory\(waiting, std::min\(pending, impl_->localHeadroom\(\)\.value_or\(pending\)\)/);
+  assert.match(prepare, /auto left = std::min\(pending, free\.value_or\(pending\)\);\s*const auto shares = passes::temporal::shareTargets\(waiting, left, [^;]*room\.limit, room\.unit\);/);
   assert.match(prepare, /view\.prepareDetail\(passes::temporal::pairBytes\(shares\[target\],[^;]+historyPair\(bytes, true\)/);
   assert.match(body(transport, 'std::uint64_t Pipeline::targetStorage('), /targets\[index\]\.residentBytes\(\)/);
-  assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(parts\[i\]\.temporal\)/);
+  assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(made->targets\[i\]\.temporal\)/);
   assert.match(transport, /const auto& fields = \(detailPair\.bytes \? detailPair : noDetail\)\.data;\s*in\.prior\.resource = fields\[1 - historyWrite\], next\.source\.resource = fields\[historyWrite\];/);
 });
 
@@ -166,7 +168,7 @@ test('restoring temporal fallback waits for the view fence instead of drawing sp
   assert.match(body(policy, 'Choice UpscalePolicy::prepare('), /if \(answer\.state == State::hold\)\s*return hold\(choice, answer\.detail\.empty\(\)/);
   assert.match(body(transport, 'std::optional<UINT64> localHeadroom('), /\|\|\s*!info\.Budget/);
   const refusals = read('../../../examples/kit-check/refusals.cpp');
-  assert.match(refusals, /use\.name=="Lighting and history"\s*&&\s*use\.count!=4/);
+  assert.match(refusals, /use\.name=="Upscale fallback history" \|\| use\.name=="Picture history"/);
   assert.ok(refusals.indexOf('without a refusal:') < refusals.indexOf('no upscaling allocation was observed'),
     'control frame errors report before downstream allocation checks');
 });

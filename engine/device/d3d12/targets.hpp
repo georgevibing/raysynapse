@@ -7,6 +7,7 @@
 #include "overlay.hpp"
 #include "reflections.hpp"
 #include "slot.hpp"
+#include "view-image.hpp"
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -33,8 +34,10 @@ struct TemporalPair {
 };
 
 struct TargetView {
-    // The first five entries are also RTV slots. HDR and MOTION must stay adjacent.
-    enum Image : UINT { HDR, MOTION, HISTORY0, HISTORY1, COLOR, DEPTH, IMAGES };
+    // The first five entries are also RTV slots.
+    using Picture = passes::view::Picture;
+    enum Image : UINT { HDR = Picture::light, MOTION = Picture::motion, HISTORY0 = Picture::history, HISTORY1, COLOR = Picture::shown, DEPTH = Picture::depth, IMAGES = Picture::count };
+    static_assert(MOTION == HDR + 1 && DEPTH == IMAGES - 1);
     struct Flight {
         Slot slot;
         Resource shadows; // Transforms of the pages. Created on first use with a page pool.
@@ -88,46 +91,6 @@ struct TargetSet {
     }
 };
 
-inline D3D12_RESOURCE_DESC targetDesc(const RenderTarget& shape, UINT image, UINT samples) {
-    const bool z = image == TargetView::DEPTH;
-    const auto format = z                            ? DEPTH_FORMAT
-                        : image == TargetView::COLOR ? DXGI_FORMAT_R8G8B8A8_TYPELESS
-                                                     : HDR_FORMAT;
-    auto desc = imageDesc(shape.width, shape.height, format,
-                          z ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    if (z || image == TargetView::HDR || image == TargetView::MOTION)
-        desc.SampleDesc.Count = samples;
-    return desc;
-}
-
-// Uses the adapter's own allocation sizes. Call before creating anything.
-// The limit covers one complete set. Replacing a set briefly holds both.
-inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::span<const RenderTarget> list,
-                                                       UINT samples, bool reflections, UINT64 limit) {
-    std::array<UINT64, maxTargets> bytes{};
-    UINT64 total = 0;
-    for (size_t t = 0; t < list.size(); ++t) {
-        const auto charge = [&](const D3D12_RESOURCE_DESC& desc, UINT count) {
-            const auto info = context.gpu->GetResourceAllocationInfo(0, 1, &desc);
-            if (info.SizeInBytes > (limit - total) / count)
-                throw std::length_error("Pipeline render targets exceed 768 MiB. Use fewer or smaller targets, "
-                                        "or one scene sample");
-            total += info.SizeInBytes * count;
-            bytes[t] += info.SizeInBytes * count;
-        };
-        for (UINT i = 0; i < TargetView::IMAGES; ++i)
-            charge(targetDesc(list[t], i, samples), 1);
-        if (reflections) {
-            const rhi::Extent size{list[t].width, list[t].height};
-            for (const auto& image : passes::reflection::images(size))
-                charge(EffectContext::described(image), 1);
-            for (const auto& buffer : passes::reflection::buffers(size))
-                charge(EffectContext::described(buffer), 1);
-        }
-    }
-    return bytes;
-}
-
 // A typeless depth image, which ambient occlusion reads, needs an explicit view format.
 inline void depthStencilView(ID3D12Device& gpu, ID3D12Resource& depth, D3D12_CPU_DESCRIPTOR_HANDLE at) {
     const auto desc = depth.GetDesc();
@@ -153,30 +116,16 @@ inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT
     D3D12_RENDER_TARGET_VIEW_DESC encoded{};
     encoded.Format = OUTPUT_FORMAT;
     encoded.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-    for (UINT i = 0; i < TargetView::DEPTH; ++i) {
-        const bool display = i == TargetView::COLOR;
-        // Match clearTarget and the scene pass clears. The resolve covers every display
-        // pixel, so RenderTarget::clearHint has nothing to speed up here.
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = display ? OUTPUT_FORMAT : HDR_FORMAT;
-        clear.Color[3] = display ? 1.f : 0.f;
-        result.images[i] =
-            context.create(targetDesc(shape, i, samples), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                           D3D12_HEAP_TYPE_DEFAULT, L"Pipeline target", &clear);
-        gpu.CreateRenderTargetView(result.images[i].Get(), display ? &encoded : nullptr, result.rtvs.cpu(i));
+    const auto list = passes::view::pictures({shape.width, shape.height}, samples);
+    // The clear values match clearTarget and the scene pass. The resolve covers every display
+    // pixel, so RenderTarget::clearHint has nothing to speed up here.
+    for (UINT i = 0; i < TargetView::IMAGES; ++i) {
+        result.images[i] = drawnImage(context, list[i], {.reverse = reverse, .readableDepth = readableDepth});
+        if (i != TargetView::DEPTH)
+            gpu.CreateRenderTargetView(result.images[i].Get(), i == TargetView::COLOR ? &encoded : nullptr, result.rtvs.cpu(i));
     }
-    D3D12_CLEAR_VALUE farthest{};
-    farthest.Format = DEPTH_FORMAT;
-    farthest.DepthStencil = {reverse ? 0.f : 1.f, 0};
-    auto& z = result.images[TargetView::DEPTH];
-    auto depthDesc = targetDesc(shape, TargetView::DEPTH, samples);
-    if (readableDepth)
-        depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-    z = context.create(depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Pipeline target depth",
-                       &farthest);
-    depthStencilView(gpu, *z.Get(), result.dsv.cpu(0));
-    const auto history = targetDesc(shape, TargetView::HISTORY0, samples);
-    result.stockColorBytes = 2 * gpu.GetResourceAllocationInfo(0, 1, &history).SizeInBytes;
+    depthStencilView(gpu, *result.images[TargetView::DEPTH].Get(), result.dsv.cpu(0));
+    result.stockColorBytes = 2 * CardSizes(gpu).of(list[TargetView::HISTORY0]);
     return result;
 }
 

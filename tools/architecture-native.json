@@ -188,7 +188,7 @@
     "Rays::indexAddress": "GetGPUVirtualAddress"
   },
   "engine/device/d3d12/reflections.hpp": {
-    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2 GetResourceAllocationInfo",
+    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2",
     "ReflectionView::begin": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets"
   },
   "engine/device/d3d12/scene-view.hpp": {
@@ -200,9 +200,8 @@
     "Slot::updateVertices": "CopyBufferRegion"
   },
   "engine/device/d3d12/targets.hpp": {
-    "checkTargetMemory": "GetResourceAllocationInfo",
     "clearTarget": "ClearRenderTargetView",
-    "createTarget": "CreateRenderTargetView GetResourceAllocationInfo",
+    "createTarget": "CreateRenderTargetView",
     "depthStencilView": "CreateDepthStencilView*2 GetDesc",
     "openCommands": "Reset*2"
   },
@@ -221,7 +220,6 @@
     "Pipeline::Impl::attachmentShape": "GetDesc",
     "Pipeline::Impl::colorViews": "CreateRenderTargetView CreateShaderResourceView",
     "Pipeline::Impl::configureTargets": "CreateShaderResourceView",
-    "Pipeline::Impl::configureViews": "GetResourceAllocationInfo",
     "Pipeline::Impl::edit": "CreateShaderResourceView",
     "Pipeline::Impl::giveUp": "Close",
     "Pipeline::Impl::historyPair": "GetDesc GetResourceAllocationInfo",
@@ -232,7 +230,6 @@
     "Pipeline::Impl::pageSlices": "CreateDepthStencilView",
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
-    "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::record": "ClearDepthStencilView*2 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*6 SetDescriptorHeaps",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -240,7 +237,6 @@
     "Pipeline::Impl::scene": "CreateShaderResourceView*2 GetGPUVirtualAddress*2",
     "Pipeline::Impl::stockPicture": "GetResourceAllocationInfo",
     "Pipeline::Impl::targetTables": "CreateShaderResourceView",
-    "Pipeline::Impl::windowImages": "GetDesc GetResourceAllocationInfo",
     "Pipeline::prepareUpscale": "Reset",
     "StudioTimestamps::create": "CreateQueryHeap",
     "StudioTimestamps::mark": "EndQuery*2 ResolveQueryData"
@@ -292,6 +288,9 @@
     "Part::evaluateVendor": "Close*3 Dispatch GetDeviceRemovedReason Reset*3 SetComputeRoot32BitConstants SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::prepareVendor": "Close CreateShaderResourceView CreateUnorderedAccessView Dispatch GetDeviceRemovedReason GetResourceAllocationInfo Reset SetComputeRootDescriptorTable SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::~Part": "GetDeviceRemovedReason"
+  },
+  "engine/device/d3d12/view-image.hpp": {
+    "CardSizes::size": "GetResourceAllocationInfo"
   },
   "engine/device/d3d12/visibility.hpp": {
     "VisibilityPass::bind": "IASetVertexBuffers",

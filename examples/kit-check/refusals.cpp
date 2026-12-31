@@ -413,9 +413,7 @@ struct Run {
                     dummy->count==2 && dummy->bytes==2ull*D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
                 if(upscaleFinal.active!=gpu::UpscaleActive::fsr31 || !dummyPair ||
                    std::ranges::any_of(memory.uses,[](const auto& use) {
-                       return use.name=="Upscale fallback history" ||
-                           // Light map pair (NORMALS, FLUX) plus window HDR and MOTION remain; HISTORY0/1 were released.
-                           (use.name=="Lighting and history" && use.count!=4);
+                       return use.name=="Upscale fallback history" || use.name=="Picture history"; // The window's own pair.
                    })) text="Temporal-refusal setup did not establish FSR and release stock histories";
             }
             if (text.empty() && (scene.traced || (scene.bounce && !scene.contact)) && !pipeline.tracing() && pipeline.diffuseLight() != gpu::DiffuseTechnique::rayTraced)
