@@ -49,18 +49,4 @@ Pass scatterPass(VkDevice device, VkFormat depth, VkSampleCountFlagBits samples)
     info.pDependencies = dependencies;
     return Pass::make(device, "Create Vulkan scattering pass", vkCreateRenderPass, &info);
 }
-
-void beginScatter(VkCommandBuffer cmd, VkRenderPass pass, VkFramebuffer frame, VkExtent2D extent) {
-    const VkClearValue zeros[4]{};
-    VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    info.renderPass = pass;
-    info.framebuffer = frame;
-    info.renderArea.extent = extent;
-    info.clearValueCount = 4;
-    info.pClearValues = zeros;
-    vkCmdBeginRenderPass(cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
-    const VkViewport viewport{0, float(extent.height), float(extent.width), -float(extent.height), 0, 1};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &info.renderArea);
-}
 } // namespace engine::gpu::vk

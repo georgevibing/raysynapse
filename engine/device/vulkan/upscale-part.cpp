@@ -248,15 +248,10 @@ void UpscalePart::snapshot(VkCommandBuffer cmd) {
     p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.snapshot(recorder, lend, p.area()); });
 }
 
-void UpscalePart::beginMasks(VkCommandBuffer cmd, bool resume) const {
+std::pair<VkRenderPass, VkFramebuffer> UpscalePart::masks(bool resume) const {
+    // What blends keeps the larger number, so it goes on with what the masks have.
     const auto& p = *state;
-    if (p.compares() || resume) {
-        // The transparency pass MAX-blends over earlier mask contributions.
-        beginPass(cmd, p.masks->keep, p.blended, viewport(), {}, true, -1.f);
-        return;
-    }
-    // The third clear value is all zeros. The fourth attachment loads depth.
-    beginPass(cmd, p.masks->clear, p.blended, viewport(), {}, true, 0.f);
+    return {p.compares() || resume ? p.masks->keep : p.masks->clear, p.blended};
 }
 
 void UpscalePart::composite(VkCommandBuffer cmd) {

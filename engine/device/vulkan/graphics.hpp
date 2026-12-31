@@ -139,6 +139,8 @@ Pass overlayPass(VkDevice, VkFormat, VkImageLayout layout = VK_IMAGE_LAYOUT_SHAD
 Framebuffer framebuffer(VkDevice, VkRenderPass, VkExtent2D, std::span<const VkImageView>);
 void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, const glm::vec4& clear,
                bool dual = false, float clearDepth = 1);
+// One value for each attachment that the pass clears, and those before it. Draws cover `part`, from the upper left corner.
+void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, std::span<const VkClearValue>, VkExtent2D part);
 
 // Stack-local graphics bind tracker scoped strictly to a single render pass or
 // draw loop. Never persist across render passes, external callbacks,

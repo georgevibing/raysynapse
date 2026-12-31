@@ -55,7 +55,8 @@ class UpscalePart {
     void reflections(VkCommandBuffer, bool compare);
     void clouds(VkCommandBuffer, const CloudInputs&, bool cut);
     void snapshot(VkCommandBuffer);
-    void beginMasks(VkCommandBuffer, bool resume = false) const;
+    // The pass that draws into the camera and the masks. Without `resume` it can begin with empty masks.
+    [[nodiscard]] std::pair<VkRenderPass, VkFramebuffer> masks(bool resume) const;
     void composite(VkCommandBuffer);
     void remember(VkCommandBuffer);
     [[nodiscard]] bool hasHistory() const noexcept;

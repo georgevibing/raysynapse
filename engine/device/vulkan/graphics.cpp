@@ -377,16 +377,21 @@ void beginPass(VkCommandBuffer cmd, VkRenderPass pass, VkFramebuffer frame, VkEx
     const uint32_t colors = dual ? 2 : 1;
     if (clearDepth >= 0)
         values[colors].depthStencil = {clearDepth, 0};
+    beginPass(cmd, pass, frame, extent, std::span(values, colors + (clearDepth >= 0)), extent);
+}
+void beginPass(VkCommandBuffer cmd, VkRenderPass pass, VkFramebuffer frame, VkExtent2D extent, std::span<const VkClearValue> clears,
+               VkExtent2D part) {
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     info.renderPass = pass;
     info.framebuffer = frame;
     info.renderArea.extent = extent;
-    info.clearValueCount = colors + (clearDepth >= 0);
-    info.pClearValues = values;
+    info.clearValueCount = uint32_t(clears.size());
+    info.pClearValues = clears.data();
     vkCmdBeginRenderPass(cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
     // Vulkan 1.1 negative height preserves the engine's Y-up clip space.
-    const VkViewport viewport{0, float(extent.height), float(extent.width), -float(extent.height), 0, 1};
+    const VkViewport viewport{0, float(part.height), float(part.width), -float(part.height), 0, 1};
+    const VkRect2D bounds{{0, 0}, part};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &info.renderArea);
+    vkCmdSetScissor(cmd, 0, 1, &bounds);
 }
 } // namespace engine::gpu::vk

@@ -45,8 +45,8 @@ test('smoke asks for its cells after the clouds have their images', () => {
 test('the Vulkan camera depth holds skin beside the solid surfaces', () => {
   const source = read('vulkan/transport-passes.cpp');
   function check(text) {
-    const start = text.indexOf('const auto drawDepth =');
-    const body = text.slice(start, text.indexOf('vkCmdEndRenderPass(cmd);', start));
+    const start = text.indexOf('const auto firstDepth =');
+    const body = text.slice(start, text.indexOf('sceneView.close();', start));
     assert.match(body, /for \([^)]*\{opaque, std::span<const unsigned>\(p\.late\.skin\)\}\)\s*materialPass\.depth\(meshBinding\(\), surfaces,/);
   }
   check(source);

@@ -82,17 +82,6 @@ void ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspec
                            pass.copies[flight].data());
 }
 
-void ReflectionPass::Camera::beginMirror(const ReflectionPass& pass, VkCommandBuffer cmd,
-                                         const detail::Mirror& plane) const {
-    // Clear the whole reserved area. Lower quality tiers or reconstruction
-    // use only its top left, but the mip reductions still span the reservation.
-    beginPass(cmd, pass.scenePass, drawn->frame, drawn->a.extent, {}, true, pass.reversed ? 0.f : 1.f);
-    const VkViewport viewport{0, float(plane.size.y), float(plane.size.x), -float(plane.size.y), 0, 1};
-    const VkRect2D bounds{{0, 0}, {plane.size.x, plane.size.y}};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &bounds);
-}
-
 void ReflectionPass::Camera::encode(EffectContext& effects, const ReflectionPass& pass, VkCommandBuffer cmd, Trace::Loans loans,
                                     unsigned write) {
     if (planar)

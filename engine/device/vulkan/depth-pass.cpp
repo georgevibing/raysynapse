@@ -44,22 +44,6 @@ Pass depthOnlyPass(VkDevice device, VkFormat depth, VkSampleCountFlagBits sample
                       vkCreateRenderPass, &info);
 }
 
-void beginDepth(VkCommandBuffer cmd, VkRenderPass depthPass, VkFramebuffer frame, VkExtent2D extent,
-                bool reverse, bool load) {
-    VkClearValue clearDepth{};
-    clearDepth.depthStencil.depth = reverse ? 0.f : 1.f;
-    VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    pass.renderPass = depthPass;
-    pass.framebuffer = frame;
-    pass.renderArea.extent = extent;
-    pass.clearValueCount = load ? 0u : 1u;
-    pass.pClearValues = load ? nullptr : &clearDepth;
-    vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    const VkViewport viewport{0, float(extent.height), float(extent.width), -float(extent.height), 0, 1};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &pass.renderArea);
-}
-
 void restoreDepth(VkCommandBuffer cmd, const Image& depth) {
     // Reuse prepass depth in the camera pass after the last compute read or depth load pass.
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};

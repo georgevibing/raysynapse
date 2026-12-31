@@ -326,7 +326,6 @@
     "Context": "PFN_vkCmdBindVertexBuffers2EXT PFN_vkCmdSetDepthWriteEnableEXT"
   },
   "engine/device/vulkan/depth-pass.cpp": {
-    "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "depthOnlyPass": "ref.vkCreateRenderPass",
     "restoreDepth": "vkCmdPipelineBarrier"
   },
@@ -481,7 +480,6 @@
     "obstacle": "vkGetDescriptorSetLayoutSupport"
   },
   "engine/device/vulkan/reflection.cpp": {
-    "ReflectionPass::Camera::beginMirror": "vkCmdSetScissor vkCmdSetViewport",
     "ReflectionPass::Camera::encode": "vkCmdPipelineBarrier",
     "ReflectionPass::Camera::prepare": "vkUpdateDescriptorSets"
   },
@@ -504,7 +502,6 @@
     "transfer": "vkCmdCopyBufferToImage vkCmdPipelineBarrier*2"
   },
   "engine/device/vulkan/scatter.cpp": {
-    "beginScatter": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "scatterPass": "ref.vkCreateRenderPass"
   },
   "engine/device/vulkan/scene-view.hpp": {
@@ -530,7 +527,7 @@
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::Camera": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*4 vkCmdEndRenderPass*7 vkCmdPipelineBarrier*5",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets vkCmdEndRenderPass*2 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },

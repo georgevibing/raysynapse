@@ -7,6 +7,7 @@
 #include "../transport.hpp"
 #include "effects.hpp"
 #include "light-surfaces.hpp"
+#include "scene-view.hpp"
 #include <optional>
 
 namespace engine::gpu::vk {
@@ -34,7 +35,11 @@ class ReflectionPass {
         [[nodiscard]] const passes::reflection::History& before() const { return view.past; }
         [[nodiscard]] EffectContext::Source reflected(const EffectContext& gpu) const { return gpu.source(view.result); }
         [[nodiscard]] bool reusesHistory() const noexcept { return attempt.usable; }
-        void beginMirror(const ReflectionPass&, VkCommandBuffer, const detail::Mirror&) const;
+        // The mirrored view, for draws with this layout. A lower quality or an upscaler uses the upper left of the images
+        // alone, but all of them are cleared, because the smaller levels span the whole.
+        [[nodiscard]] ScenePlace mirror(const ReflectionPass& pass, VkPipelineLayout layout, unsigned flight, const detail::Mirror& plane) const {
+            return {pass.scenePass, drawn->frame, drawn->a.extent, layout, pass.mirrorSets[flight], 2, pass.reversed ? 0.f : 1.f, {plane.size.x, plane.size.y}};
+        }
         // With the front surfaces and the picture before.
         void encode(EffectContext&, const ReflectionPass&, VkCommandBuffer, Trace::Loans, unsigned write);
         void submitted() noexcept { Trace::submitted(view, attempt); }

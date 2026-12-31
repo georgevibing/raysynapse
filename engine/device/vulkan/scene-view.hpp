@@ -16,8 +16,10 @@ struct ScenePlace {
     VkExtent2D size{};
     VkPipelineLayout layout{};
     VkDescriptorSet set{};
+    uint32_t colours = 2; // Before the depth, among the attachments of the pass.
+    float empty = 1;      // What a cleared depth holds.
+    VkExtent2D part{};    // What draws cover of a size that is not used up.
     glm::vec4 clear{0};
-    float empty = 1; // What a cleared depth holds.
 };
 
 // passes::scene::SceneView. `Places` gives the ScenePlace of an opening and `Looks` the SceneLook of a look for this view.
@@ -40,14 +42,26 @@ class SceneView {
         : from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
 
     Recorder& open(const rhi::Opening& opening) {
-        from.timing.passNamed(opening.label);
-        const ScenePlace place = places(opening);
-        const VkExtent2D size = opening.size.width ? VkExtent2D{opening.size.width, opening.size.height} : place.size;
-        beginPass(from.commands, place.pass, place.frame, size, place.clear, true, place.empty);
+        const bool on = now && rhi::goesOn(*now, opening);
+        if (!on)
+            close();
+        if (!on || std::string_view(now->label) != opening.label)
+            from.timing.passNamed(opening.label);
+        now = opening;
+        if (!on) {
+            place = places(opening);
+            const auto part = opening.size.width ? VkExtent2D{opening.size.width, opening.size.height} : place.part.width ? place.part : place.size;
+            std::array<VkClearValue, 5> clears{};
+            clears[0].color = {{place.clear.x, place.clear.y, place.clear.z, place.clear.w}};
+            clears.at(place.colours).depthStencil = {place.empty, 0};
+            beginPass(from.commands, place.pass, place.frame, place.size, std::span(clears).first(place.colours + 1), part);
+        }
         vkCmdBindDescriptorSets(from.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, place.layout, 0, 1, &place.set, 0, nullptr);
         return recorder.emplace(from.context, from.commands, from.sources);
     }
     void close() {
+        if (!std::exchange(now, {}))
+            return;
         recorder.reset();
         vkCmdEndRenderPass(from.commands);
     }
@@ -66,6 +80,8 @@ class SceneView {
     const Places places;
     const Looks looks;
     std::array<SceneLook, rhi::looks.size()> asked{};
+    ScenePlace place;
+    std::optional<rhi::Opening> now;
     std::optional<Recorder> recorder;
 };
 
