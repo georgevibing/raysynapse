@@ -223,7 +223,13 @@ void checkBeside(const gpu::Config& config, const fs::path& output, unsigned sam
     const auto show = [&](const char* name) { pipeline.capture(output / (prefix + name + ".png")); };
     // What the wall hides, once the counts of these frames are back.
     const auto settle = [&](const char* name) {
-        for (unsigned i = 0; i < 600 && gpu::test::clustersComing(pipeline); ++i)
+        // A browser answers later whether there is memory for either.
+        const auto coming = [&] {
+            const bool waits = !effects.finish.debug && pipeline.occlusionCulling().technique != gpu::CullingTechnique::occlusion;
+            return waits || gpu::test::clustersComing(pipeline);
+        };
+        frame();
+        for (unsigned i = 0; i < 600 && coming(); ++i)
             frame();
         for (unsigned i = 0; i < 8; ++i)
             frame();
