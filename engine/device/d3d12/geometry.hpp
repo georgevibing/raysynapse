@@ -2,6 +2,7 @@
 
 #include "context.hpp"
 #include "map-cost.hpp"
+#include <ranges>
 
 namespace engine::gpu::d3d12 {
 
@@ -146,6 +147,7 @@ struct Geometry {
     bool instanceRuns = false;
 
     [[nodiscard]] std::span<const render::Format> sourceFormats() const noexcept { return sourceFormatList; }
+    [[nodiscard]] auto formats() const noexcept { return textureInfo | std::views::transform(&TextureSlot::gpuFormat); } // As uploaded.
 
     [[nodiscard]] TextureStats textureStats() const noexcept {
         TextureStats out;

@@ -18,14 +18,16 @@ struct HudQuad {
 };
 struct HudFrame {
     float2 inverseSize;
-    uint base; // D3D12 batch offset. WebGPU passes it as the first instance.
-    uint reserved;
+    uint base;    // The first quad of the draw on Direct3D 12. Elsewhere it is the first instance, and this is zero.
+    float white;  // Of an scRGB window that takes linear light. Otherwise zero.
+    uint mode;    // As the bits of a quad, for all quads with this source.
+    uint spare0, spare1, spare2;
 };
 
 [[vk::binding(0,0)]] ConstantBuffer<HudFrame> hud : register(b0);
 [[vk::binding(1,0)]] StructuredBuffer<HudQuad> quads : register(t0);
 [[vk::binding(2,0)]] SamplerState linearClamp : register(s0);
-[[vk::binding(0,1)]] Texture2D<float4> source : register(t1);
+[[vk::binding(3,0)]] Texture2D<float4> source : register(t1);
 
 static const uint shapedQuad = 16u;
 
@@ -102,7 +104,7 @@ float4 psHud(HudVarying i) : SV_Target0 {
         uv = i.area.xy + clamp(i.local / (2 * i.shape.xy) + .5, float2(0, 0), float2(1, 1)) * i.area.zw;
     }
     float4 texel = source.SampleGrad(linearClamp, uv, across, down);
-    if ((i.mode & 2u) != 0u)
+    if ((hud.mode & 2u) != 0u)
         texel.rgb = linearToSrgb(texel.rgb); // sRGB view decoded the stored bytes
     if ((i.mode & 4u) != 0u)
         texel.a = 1; // render target feeds are opaque
@@ -113,9 +115,9 @@ float4 psHud(HudVarying i) : SV_Target0 {
     float4 shown = saturate(i.color * texel);
 #if !defined(WEB) || defined(ENGINE_EXPERIMENTAL_VULKAN)
     // An scRGB window takes linear light. Paper white is the scale's value. The branch is uniform
-    // and an SDR window never takes it (reserved is 0), so its pixels are those of before.
-    if (hud.reserved != 0u)
-        shown.rgb = float3(srgbDecode(shown.r), srgbDecode(shown.g), srgbDecode(shown.b)) * asfloat(hud.reserved);
+    // and an SDR window never takes it, so its pixels are those of before.
+    if (hud.white != 0)
+        shown.rgb = float3(srgbDecode(shown.r), srgbDecode(shown.g), srgbDecode(shown.b)) * hud.white;
 #endif
     float alpha = shown.a * covered;
     return float4(shown.rgb * alpha, alpha * (1 - i.add));

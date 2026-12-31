@@ -29,7 +29,7 @@ endif()
 if(ENGINE_VULKAN)
     find_package(Vulkan 1.1 REQUIRED)
     target_sources(engine-device PRIVATE vulkan/context.cpp vulkan/pipeline-cache.cpp vulkan/resources.cpp vulkan/graphics.cpp
-        vulkan/geometry.cpp vulkan/clusters.cpp vulkan/cull.cpp vulkan/hud.cpp vulkan/capture.cpp vulkan/device.cpp
+        vulkan/geometry.cpp vulkan/clusters.cpp vulkan/cull.cpp vulkan/capture.cpp vulkan/device.cpp
         vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp
         vulkan/depth-pass.cpp vulkan/debug-draw.cpp vulkan/page-marks.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp

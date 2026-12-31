@@ -147,25 +147,15 @@ void testPaths() {
               "HUD marks sRGB UNORM/block format as hudSrgb");
         Hud hud;
         hud.sprite(0, {0, 0, 16, 16}).sprite(1, {16, 0, 16, 16});
-        const std::vector<std::uint8_t> modes{engine::gpu::detail::hudMode(linearFmt),
-                                              engine::gpu::detail::hudMode(srgbFmt)};
-        const std::vector<Format> formats{linearFmt, srgbFmt};
-        engine::gpu::detail::checkHud(hud.quads(), modes, {}, formats);
-        std::vector<engine::gpu::HudQuad> encoded(hud.size());
-        engine::gpu::detail::encodeHud(hud.quads(), encoded.data(), modes);
-        check(!(encoded[0].mode & engine::gpu::HudQuad::encoded) &&
-                  (encoded[1].mode & engine::gpu::HudQuad::encoded),
-              "HUD sRGB compressed sprite re-encodes linear sample to sRGB");
+        engine::gpu::detail::checkHud(hud.quads(), std::array{linearFmt, srgbFmt}, {});
     }
     for (const auto fmt : {Format::rgba16f, Format::uastc, Format::uastcsrgb}) {
         check(engine::gpu::detail::hudMode(fmt) == engine::gpu::detail::hudUnsupported,
               "HUD marks HDR float / unresolved UASTC unsupported");
         Hud hud;
         hud.sprite(0, {0, 0, 16, 16});
-        const std::vector<std::uint8_t> modes{engine::gpu::detail::hudMode(fmt)};
-        const std::vector<Format> formats{fmt};
         rejectsContaining<std::invalid_argument>(
-            [&] { engine::gpu::detail::checkHud(hud.quads(), modes, {}, formats); }, "HUD sprite", formatName(fmt),
+            [&] { engine::gpu::detail::checkHud(hud.quads(), std::array{fmt}, {}); }, "HUD sprite", formatName(fmt),
             "HUD rejects unsupported format by name");
     }
 

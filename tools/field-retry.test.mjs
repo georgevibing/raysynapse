@@ -18,7 +18,7 @@ const calls = [...record.matchAll(/\b(field->(?:confirm|prepare|record)|ScenePas
 function handsOver(text, ...lists) {
   const found = [...text.matchAll(/passes::submitted\(([^;]+)\);/g)].map(match => match[1].split(/,\s*/).slice(1));
   assert.deepEqual(found, lists);
-  const names = lists.flat().map(effect => effect.split(' ').at(effect.includes('?') ? 2 : 0));
+  const names = lists.flat().map(effect => effect.split(' ').at(effect.includes('?') ? 2 : 0).replace('&', ''));
   assert.equal(new Set(names).size, names.length, 'An effect is in two lists');
   for (const name of names)
     assert.doesNotMatch(text, new RegExp(`(?<![\\w.>])${name.replace('.', '\\.')}(?:->|\\.)submitted\\(`), `${name} is published twice`);
@@ -29,9 +29,9 @@ test('Direct3D 12 and a browser hand the effects of a view over in one list', ()
   const cut = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
   const adapters = {
     d3d12:[cut(read('d3d12/transport.cpp'), 'bool record(const Packet&', 'Pipeline::Pipeline('),
-      ['gasWork', 'fogWork'], ['mapping', 'effectContext', 'pictures', 'terrainLayers', 'field']],
+      ['gasWork', 'fogWork'], ['mapping', 'effectContext', 'pictures', 'terrainLayers', 'overlays.hud ? &hudPass : nullptr', 'field']],
     webgpu:[record.replace(/\/\/[^\n]*/g, ''),
-      ['gasWork', 'fogWork', 'weatherRecording'], ['mapping', 'effectContext', 'terrainLayers', 'field']],
+      ['gasWork', 'fogWork', 'weatherRecording'], ['mapping', 'effectContext', 'terrainLayers', 'overlays.hud ? &hudPass : nullptr', 'field']],
   };
   for (const [text, scene, picture] of Object.values(adapters)) {
     handsOver(text, scene, picture);
@@ -40,6 +40,36 @@ test('Direct3D 12 and a browser hand the effects of a view over in one list', ()
     assert.ok(accepted > 0 && accepted < text.lastIndexOf('passes::submitted('), 'The queue accepts the view first');
     for (const [from, to] of [['mapping, effectContext, ', 'mapping, '], ['gasWork, ', 'gasWork, gasWork, '], ['submittedScene();', 'submittedScene(); mapping.submitted();']])
       assert.throws(() => handsOver(text.replace(from, to), scene, picture), `${from} -> ${to}`);
+  }
+});
+
+test('A present without a view gives its HUD a turn first and hands it over last', () => {
+  // The turn comes before the quads, which go where an earlier frame may still read. Without the last step the rows of new
+  // glyphs come again and again, and what a larger HUD replaced never goes away.
+  const presents = {
+    'd3d12/transport.cpp': ['void presentTargets(', 'openCommands(context, slot)', '.begin(UINT(v.cursor))', 'hudPass.prepare(', 'hudPass.record(', 'context.submit(list)', 'passes::submitted(slot.serial, effectContext, hudPass);'],
+    'd3d12/device.cpp': ['void present(', 'open(v, ', 'v.hud.prepare(', 'v.hud.record(', 'context.submit(list)', 'passes::submitted(v.slots[v.cursor].serial, v.effects, v.hud);'],
+    'vulkan/transport-passes.cpp': ['void TransportPasses::present(', 'p.context.wait()', 'effects.begin(0)', 'p.prepareHud(', 'p.hud.record(', 'submitChecked(', 'passes::submitted(serial, effects, '],
+    'vulkan/device.cpp': ['void present(', 'context.wait()', 'effects.begin(0)', 'hud.prepare(', 'hud.record(', 'submit(window->color.image', 'passes::submitted(context.submittedSerial(), effects, hud);'],
+    'webgpu/transport.cpp': ['void presentTargets(', 'begin(hudTurn)', 'prepareHud(1, ', 'hudPass.record(', 'ScenePass::submit(', 'passes::submitted(0, effectContext, hudPass);', 'hudTurn ^= 1u'],
+    'webgpu/device.cpp': ['void present(', '.begin(v.turn)', 'v.hud.prepare(', 'v.hud.record(', 'send(encoder)', 'passes::submitted(0, v.effects, v.hud);', 'v.turn ^= 1u'],
+  };
+  for (const [file, steps] of Object.entries(presents)) {
+    const text = readFileSync(new URL(`../engine/device/${file}`, import.meta.url), 'utf8').replace(/\/\/[^\n]*/g, '');
+    const check = code => {
+      let at = code.indexOf(steps[0]);
+      for (const step of steps) {
+        const next = code.indexOf(step, at);
+        assert.ok(next >= at && next - at < 4000, `${file}: ${step}`);
+        at = next + step.length;
+      }
+    };
+    check(text);
+    const [first, ...rest] = steps, from = text.indexOf(first);
+    for (const step of rest) {
+      const place = text.indexOf(step, from);
+      assert.throws(() => check(text.slice(0, place) + text.slice(place + step.length, place + 4000)), `${file} without ${step}`);
+    }
   }
 });
 
@@ -95,7 +125,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
     }
     // The effects of the view in one list, each once.
-    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
+    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlays.hud ? &p.hud : nullptr', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
       'opened', 'geometry.pictures', 'geometry.terrain', 'camera.reflection']);
     assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.

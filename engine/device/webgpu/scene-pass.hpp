@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -284,9 +285,7 @@ class ScenePass {
         }
         return out;
     }
-    [[nodiscard]] render::Format uploadedFormat(size_t index) const noexcept {
-        return index < textureInfo.size() ? textureInfo[index].gpuFormat : render::Format::rgba8;
-    }
+    [[nodiscard]] auto formats() const noexcept { return textureInfo | std::views::transform(&TextureSlot::gpuFormat); } // As uploaded.
     [[nodiscard]] render::CompressionSupport compressionSupport() const noexcept { return compression; }
     std::string adapterName() const {
         wgpu::AdapterInfo info;

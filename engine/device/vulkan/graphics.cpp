@@ -341,15 +341,15 @@ VkFormat depthFormat(const Context& context, DepthProfile request) {
     }
     return selected;
 }
-Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout, VkSampleCountFlagBits samples) {
+Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout, VkSampleCountFlagBits samples, bool clears) {
     const VkAttachmentDescription color{0,
                                         format,
                                         samples,
-                                        VK_ATTACHMENT_LOAD_OP_LOAD,
+                                        clears ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
                                         VK_ATTACHMENT_STORE_OP_STORE,
                                         VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                         VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                                        layout,
+                                        clears ? VK_IMAGE_LAYOUT_UNDEFINED : layout,
                                         layout};
     const VkAttachmentReference target{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass{};

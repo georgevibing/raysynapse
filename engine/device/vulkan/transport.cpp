@@ -61,13 +61,6 @@ bool tracePrograms(const Quality& q, const std::filesystem::path& directory) {
                                               "engine_stage_ray_transport for the target");
 }
 
-std::vector<uint8_t> hudModes(const vk::TextureSet& textures) {
-    std::vector<uint8_t> modes;
-    modes.reserve(textures.formats.size());
-    for (const auto format : textures.formats)
-        modes.push_back(detail::hudMode(format));
-    return modes;
-}
 } // namespace
 
 struct Pipeline::Impl {
@@ -94,7 +87,6 @@ struct Pipeline::Impl {
     std::unique_ptr<vk::Pages> pages;
     std::unique_ptr<vk::HostResolve> extension;
     std::unique_ptr<vk::TransportPasses> passes;
-    std::vector<uint8_t> modes;
     Hud hud;
     std::uint64_t lastPicture = 0;
     vk::DeviceWatch<vk::Context> watch{context};
@@ -206,7 +198,6 @@ struct Pipeline::Impl {
             extension = std::make_unique<vk::HostResolve>(context, effects, config, quality);
             quality.resolve = nullptr;
         }
-        modes = hudModes(geometry->textures);
         if (quality.shadowPages)
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
         passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, hiding, bends, skins, config, quality, *geometry, thin, pages.get(),
@@ -377,9 +368,6 @@ SceneStorage Pipeline::store(const render::SceneEdit& edit) try {
     vk::SceneUpdate update(impl_->context, *impl_->geometry, impl_->scene, edit, impl_->quality,
                            impl_->config);
     const auto summary = update.summary();
-    std::vector<uint8_t> modes;
-    if (summary.texturesChanged)
-        modes = hudModes(update.textures());
     impl_->passes->edit(*impl_->geometry, summary, [&](bool waited) { update.commit(waited); });
     if (summary.instancesGrew && impl_->pages)
         impl_->pages->rebind(*impl_->geometry);
@@ -389,8 +377,6 @@ SceneStorage Pipeline::store(const render::SceneEdit& edit) try {
     if (!edit.levelsOnly)
         impl_->skins.edited();
     update.storage.skinning = impl_->skins.reserved();
-    if (summary.texturesChanged)
-        impl_->modes = std::move(modes);
     return update.storage;
 } catch (const DeviceLost& e) {
     impl_->watch.stop(e);
@@ -421,7 +407,7 @@ bool Pipeline::selectResidentMaps(bool enabled) {
 }
 
 void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
-    detail::checkHud(hud.quads(), impl_->modes, declared, impl_->geometry->textures.formats);
+    detail::checkHud(hud.quads(), impl_->geometry->textures.formats, declared);
     impl_->hud = hud;
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) try {

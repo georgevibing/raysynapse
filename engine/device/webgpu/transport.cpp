@@ -28,6 +28,7 @@
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
+#include "../passes/hud.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/scatter.hpp"
 #include "../passes/frame-order.hpp"
@@ -42,7 +43,6 @@
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
 #include "submission-check.hpp"
-#include "overlay.hpp"
 #include "debug-draw.hpp"
 #include "volumes.hpp"
 #include "parts.hpp"
@@ -351,15 +351,13 @@ struct Pipeline::Impl final : MapScene {
     };
     Camera camera;
     bool lazyRaster = false;
-    struct Overlay;
     struct RasterCandidate {
         ViewImages images;
         DisplayTargets targets;
-        std::unique_ptr<Overlay> overlay;
         wgpu::CommandBuffer clear;
         std::shared_ptr<std::atomic<int>> checked;
         unsigned samples = 0;
-        bool replaceTargets = false, ownsOverlay = false;
+        bool replaceTargets = false;
         UpscaleReason failure = UpscaleReason::memoryRefused;
         std::string fault;
     } rasterCandidate;
@@ -407,14 +405,20 @@ struct Pipeline::Impl final : MapScene {
     std::optional<Camera> spareCamera;
     const render::Scene& scene;
 
-    // Optional post-resolve HUD, created by the first nonempty setHud,
-    // render target set or present. The window's draw keeps its quads here. A present brings its own.
-    struct Overlay {
-        HudPass pass;
-        std::vector<HudQuad> quads;
-        std::shared_ptr<const render::GlyphSheet> sheet;
-    };
-    std::unique_ptr<Overlay> overlay;
+    // Optional, created by the first nonempty setHud, render target set or present. A window frame and a present take turns
+    // of their own.
+    Hud hud; // Of the window's draw. A present brings its own.
+    po::HudPass<webgpu::EffectContext> hudPass;
+    unsigned hudTurn = 0; // Of a present.
+    void ensureHud() {
+        if (!hudPass.ready())
+            hudPass.create(shared(), 2);
+    }
+    void prepareHud(unsigned view, const Hud& quads) {
+        hudPass.prepare(shared(), view, quads, {size.width, size.height}, hdrActive, 0, formats(), [&](std::uint32_t key) {
+            return webgpu::EffectContext::Source{.view = key & HudQuad::feed ? display.items.at(key & ~HudQuad::feed).view : sceneViews.at(key)};
+        });
+    }
     std::filesystem::path shaderDirectory;
     // Only the camera fragment program reads the diffuse grid. Keep the
     // original programs for vertex, light, shadow and supplied-panel passes.
@@ -428,8 +432,6 @@ struct Pipeline::Impl final : MapScene {
     }
 
     std::vector<wgpu::TextureView> sceneViews;
-    std::vector<uint8_t> modes;
-    std::vector<render::Format> formats;
     std::vector<MaterialMaps> bound;
     DisplayTargets display;
     passes::deform::Frame posing;
@@ -699,19 +701,11 @@ struct Pipeline::Impl final : MapScene {
         const auto views = uploadScene(scene, maps, {}, directPose ? quality.skinning->vertices() * sizeof(render::Vertex) : 0);
         if (quality.materialMaps)
             enableMaps(maps, views);
-        // HUD sources are the initial scene textures, unaffected by map overlays.
         shaderDirectory = cfg.shaderDirectory;
         sceneViews = views;
         bound = maps;
         mapsEnabled = quality.materialMaps;
         bent = quality.computeBend;
-        modes.reserve(scene.textures.size());
-        formats.reserve(scene.textures.size());
-        for (size_t i = 0; i < scene.textures.size(); ++i) {
-            const auto fmt = uploadedFormat(i);
-            formats.push_back(fmt);
-            modes.push_back(detail::hudMode(fmt));
-        }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
             bends.create(shared(), pose, pose.size(), {.slots = po::viewSlots, .binding = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension});
@@ -1187,11 +1181,8 @@ struct Pipeline::Impl final : MapScene {
                               state, mapping.ready(),
                               {"rgba16float extended sRGB (1 = system SDR white)", "bgra8unorm sRGB"});
         if (next.hdr != hdrSurface) {
-            if (next.hdr) {
+            if (next.hdr)
                 mapping.enableHdr(shared());
-                if (overlay)
-                    overlay->pass.enableHdr();
-            }
             encodeSurface(next.hdr);
         }
         hdrActive = next.hdr;
@@ -1289,8 +1280,6 @@ struct Pipeline::Impl final : MapScene {
         // Reserve host tables before replacing any native allocation. A synchronous
         // refusal in ScenePass still leaves the last published set available.
         bound.reserve(maps.size());
-        modes.reserve(scene.textures.size());
-        formats.reserve(scene.textures.size());
         const auto result = ScenePass::edit(scene, change, bound, maps, sceneViews);
         incompleteEdit = true;
         if (!change.levelsOnly) {
@@ -1301,28 +1290,15 @@ struct Pipeline::Impl final : MapScene {
             picks.retry(farthest);
         askCulling();
         bound = maps;
-        modes.resize(scene.textures.size());
-        formats.resize(scene.textures.size());
-        for (const auto id : change.textures) {
-            const auto fmt = uploadedFormat(id);
-            formats[id] = fmt;
-            modes[id] = detail::hudMode(fmt);
-        }
         if (result.instances)
             bindScene();
-        if (overlay && !change.textures.empty())
-            overlay->pass.forget();
+        if (!change.textures.empty())
+            hudPass.forget();
         bindLobes(!change.textures.empty());
         if (!display.monitor.empty())
             display.monitor = monitorMaterials(display.items);
         incompleteEdit = false;
         return {result.uploaded, reserved(), result.retiring, skins.reserved(), result.grew};
-    }
-
-    void createOverlay() {
-        auto next = std::make_unique<Overlay>();
-        next->pass.create(gpu, queue, shader(shaderDirectory, "hud-vs"), shader(shaderDirectory, "hud-ps"));
-        overlay = std::move(next);
     }
 
     unsigned pageSide = 0;
@@ -1782,7 +1758,6 @@ struct Pipeline::Impl final : MapScene {
             if (rasterCandidate.replaceTargets && target.texture)
                 bytes += std::uint64_t(target.shape.width) * target.shape.height * 4;
         }
-        if (rasterCandidate.ownsOverlay && rasterCandidate.overlay) bytes += rasterCandidate.overlay->pass.bytes();
         return bytes;
     }
     void retireRasterImages(ViewImages& images) {
@@ -1799,7 +1774,6 @@ struct Pipeline::Impl final : MapScene {
         window.retire(gpu, false);
         for (const auto& target : rasterCandidate.targets.items)
             target.retire(gpu, rasterCandidate.replaceTargets);
-        if (rasterCandidate.ownsOverlay && rasterCandidate.overlay) rasterCandidate.overlay->pass.retire();
         rasterCandidate = {};
     }
     void retryRaster() {
@@ -2270,6 +2244,7 @@ struct Pipeline::Impl final : MapScene {
                 spareCamera->post.release(i);
         }
         std::swap(display, next);
+        hudPass.forget();
         // A new scene-image generation never inherits another generation's history.
         for (unsigned i = 1; i < upscales.size(); ++i) {
             discardStock(upscales[i]);
@@ -2295,6 +2270,8 @@ struct Pipeline::Impl final : MapScene {
         const auto budgets = shareBudget(list, lazyRaster ? 1 : camera.samples);
         if (!list.empty() && bent)
             throw std::logic_error("Display targets require Quality::computeBend = false");
+        if (!list.empty())
+            ensureHud();
         if (lazyRaster) {
             // The shared caller commits its logical views after this returns.
             // Their requests select the sample count at the next frame gate.
@@ -2305,13 +2282,7 @@ struct Pipeline::Impl final : MapScene {
         }
         if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape)) return;
         DisplayTargets next;
-        if (!list.empty() && !overlay) createOverlay();
         (void)buildTargets(list, camera, budgets, next, false, true);
-        if (overlay) {
-            std::vector<wgpu::TextureView> feeds;
-            for (const auto& target : next.items) feeds.push_back(target.view);
-            overlay->pass.setFeeds(feeds);
-        }
         acceptTargets(next, true);
     }
 
@@ -2351,15 +2322,6 @@ struct Pipeline::Impl final : MapScene {
                 }
                 candidate.clear = buildTargets(list, nextCamera, budgets, candidate.targets,
                                                !candidate.replaceTargets, false);
-                if (candidate.replaceTargets && (overlay || !list.empty())) {
-                    candidate.ownsOverlay = !overlay;
-                    candidate.overlay = overlay ? std::make_unique<Overlay>(*overlay) : std::make_unique<Overlay>();
-                    if (!overlay)
-                        candidate.overlay->pass.create(gpu, queue, shader(shaderDirectory, "hud-vs"), shader(shaderDirectory, "hud-ps"));
-                    std::vector<wgpu::TextureView> feeds;
-                    for (const auto& target : candidate.targets.items) feeds.push_back(target.view);
-                    candidate.overlay->pass.setFeeds(feeds);
-                }
             } catch (const std::exception& error) {
                 candidate.checked->store(-1);
                 candidate.failure = UpscaleReason::evaluationFailed;
@@ -2393,18 +2355,6 @@ struct Pipeline::Impl final : MapScene {
             depth = camera.window.depth;
             retireRasterImages(spareCamera->window);
         }
-        if (candidate.overlay) {
-            if (overlay) {
-                // setHud is legal while the replacement waits for its scope.
-                candidate.overlay->quads = std::move(overlay->quads);
-                candidate.overlay->sheet = std::move(overlay->sheet);
-                if (candidate.ownsOverlay) {
-                    retireUpscaleBytes(overlay->pass.bytes());
-                    overlay->pass.retire();
-                }
-            }
-            overlay = std::move(candidate.overlay);
-        }
         acceptTargets(candidate.targets, candidate.replaceTargets);
         candidate = {};
         targetRequest.reset();
@@ -2421,14 +2371,13 @@ struct Pipeline::Impl final : MapScene {
         }
     }
 
-    void presentTargets(const Hud& hud, glm::vec4 clear) {
+    void presentTargets(const Hud& overlay, glm::vec4 clear) {
         checkEdits();
         validateLighting({.clear = clear});
         requireFixedMaps();
-        if (!overlay)
-            createOverlay();
+        ensureHud();
         // A rejected HUD leaves the recorded views ready for another present.
-        detail::checkHud(hud.quads(), modes, display.rendered, formats);
+        detail::checkHud(overlay.quads(), formats(), display.rendered);
         checkDisplay();
         posing.presented();
         const auto output = acquire();
@@ -2442,13 +2391,15 @@ struct Pipeline::Impl final : MapScene {
         const po::Surface picture{reinterpret_cast<std::uintptr_t>(view.Get()), {size.width, size.height},
                                   std::uint32_t(hdrActive ? HDR : OUTPUT), hdrActive};
         clear = picture.clear(clear);
-        const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
-        if (picture.hdr)
-            overlay->pass.enableHdr();
-        overlay->pass.encode(queue, encoder, view, size, hud.quads(), modes, sceneViews,
-                             &background, hud.glyphSheet(), hdrActive);
+        effectContext->begin(hudTurn);
+        effectContext->open();
+        prepareHud(1, overlay);
+        webgpu::EffectContext::Recorder recorder(encoder);
+        hudPass.record(*effectContext, recorder, {.view = view, .keeps = false, .background = {clear.r, clear.g, clear.b, clear.a}});
         timed.seal(encoder);
         ScenePass::submit(encoder);
+        passes::submitted(0, effectContext, hudPass);
+        hudTurn ^= 1u;
         timed.sent();
         display.recorded = 0;
     }
@@ -2513,7 +2464,7 @@ struct Pipeline::Impl final : MapScene {
         const po::Mapping finishing(effects, outputSlot, hdrActive, falling && packet.weather.drops.count > 0,
                                     focus.ready());
         const po::Overlays overlays(outputSlot, packet.outline.active() && !outlinesComing(), packet.debug.active(),
-                                    overlay && !overlay->quads.empty(), effects.lastPass != nullptr);
+                                    !hud.empty(), effects.lastPass != nullptr);
         const bool defocused = finishing.defocused, raining = finishing.rain;
         const bool linear = finishing.linear(mapping.ready());
         auto* const upscale = packet.upscalePrepared && outputSlot < upscales.size() ? &upscales[outputSlot] : nullptr;
@@ -2719,6 +2670,8 @@ struct Pipeline::Impl final : MapScene {
         const bool bending = packet.bend.count;
         if (bending)
             bends.prepare(shared(), outputSlot, packet.bend, skin.offset(), vertices.GetSize());
+        if (overlays.hud)
+            prepareHud(0, hud);
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         if (effectContext)
@@ -3566,10 +3519,8 @@ struct Pipeline::Impl final : MapScene {
             },
             [&] { debugShapes.encode(queue, encoder, packet.debug, feedback, output, finishing.hdr); },
             [&] {
-                if (finishing.hdr)
-                    overlay->pass.enableHdr();
-                overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr,
-                                     overlay->sheet, finishing.hdr);
+                webgpu::EffectContext::Recorder recorder(encoder);
+                hudPass.record(shared(), recorder, {.view = output});
             },
             [&] {
                 const auto color = attachment(output, true);
@@ -3599,7 +3550,7 @@ struct Pipeline::Impl final : MapScene {
             // Every full submission publishes a new history, including
             // manual exposure and offscreen views without any effects.
             historySubmission.submit(gpu, send);
-        passes::submitted(0, mapping, effectContext, terrainLayers, field);
+        passes::submitted(0, mapping, effectContext, terrainLayers, overlays.hud ? &hudPass : nullptr, field);
         if (upscaleSubmission.ticket.value) {
             upPart->submitted(upscaleSubmission.ticket);
             upscaleSubmission.ticket = {};
@@ -3947,17 +3898,11 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
     return impl_->terrainLayers.paint(slot, {column, row, columns, rows}, rgba);
 }
 void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
-    auto& impl = *impl_;
-    if (hud.empty()) {
-        if (impl.overlay)
-            impl.overlay->quads.clear();
-        return;
+    if (!hud.empty()) {
+        detail::checkHud(hud.quads(), impl_->formats(), declared);
+        impl_->ensureHud();
     }
-    detail::checkHud(hud.quads(), impl.modes, declared, impl.formats);
-    if (!impl.overlay)
-        impl.createOverlay();
-    impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
-    impl.overlay->sheet = hud.glyphSheet();
+    impl_->hud = hud;
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);

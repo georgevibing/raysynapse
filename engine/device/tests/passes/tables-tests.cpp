@@ -15,6 +15,7 @@
 #include "../../passes/fog-volume.hpp"
 #include "../../passes/fsr31.hpp"
 #include "../../passes/hidden-objects.hpp"
+#include "../../passes/hud.hpp"
 #include "../../passes/light-points.hpp"
 #include "../../passes/open-sky.hpp"
 #include "../../passes/outline.hpp"
@@ -165,6 +166,14 @@ int main() {
             passes::visibility::HiddenObjects<Recorded> pass;
             pass.add(gpu, cameras, false);
         }, false);
+        count("HUD", [](auto& gpu) { // With 200 different pictures at once.
+            passes::output::HudPass<Recorded> pass;
+            pass.create(gpu, 2);
+            Hud hud;
+            for (unsigned i = 0; i < 200; ++i)
+                hud.sprite(i, {0, 0, 8, 8});
+            pass.prepare(gpu, 0, hud, large, false, 0, std::vector(200, render::Format::rgba8), [](unsigned key) { return Recorded::Source{.id = -1 - int(key)}; });
+        });
         count("Light points", [](auto& gpu) {
             passes::lighting::PointPass<Recorded> pass;
             pass.add(gpu, cameras, 1, true, true), pass.add(gpu, cameras, 4, true, true);

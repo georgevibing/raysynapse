@@ -522,7 +522,7 @@ concept EffectDevice =
         // memory for the bytes belongs to the device. A browser writes them through its queue, so nothing is copied twice.
         // Many pieces cost least in ascending order.
         recorder.load(gpu, buffer, pieces);
-        // Likewise, strokes over the finest level of a flat picture that the frame has not used yet.
+        // Likewise, strokes over the finest level of a flat picture that the frame has not used yet, but for its zeros.
         recorder.load(gpu, image, strokes);
         recorder.begin(label);
         recorder.part(label); // Names what comes next, up to the end, for the report on a lost device. A literal.

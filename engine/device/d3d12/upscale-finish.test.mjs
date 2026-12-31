@@ -43,7 +43,7 @@ function depthConsumers(text) {
         assert.ok(readable < at && at < restored, `${consumer} must be inside the sharp depth state bracket`);
     }
     assert.ok(text.indexOf('mapping.record(') < text.indexOf('outlines.record('), 'outlines must follow output mapping');
-    assert.ok(text.indexOf('debugShapes.draw(') < text.indexOf('overlay->pass.draw('), 'HUD must follow debug drawing');
+    assert.ok(text.indexOf('debugShapes.draw(') < text.indexOf('hudPass.record('), 'HUD must follow debug drawing');
 }
 
 test('native finish consumers read the sharp physical depth with balanced resource states', () => {

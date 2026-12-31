@@ -10,7 +10,7 @@
 #include "volumes.hpp"
 #include "../passes/weather.hpp"
 #include "open-sky.hpp"
-#include "hud.hpp"
+#include "../passes/hud.hpp"
 #include "depth-pass.hpp"
 #include "ray-shadow-pass.hpp"
 #include "../passes/rays.hpp"
@@ -260,7 +260,6 @@ struct TransportPasses::State {
         Framebuffer prepass;
         Image color;
         std::unique_ptr<HdrOutput> high;
-        std::unique_ptr<HudPass> hdrHud;
         View monitor;
         std::array<Image, 2> history;
         DetailPair locks;
@@ -322,7 +321,6 @@ struct TransportPasses::State {
     std::unique_ptr<Camera> window;
     struct Feeds {
         std::vector<std::unique_ptr<Camera>> cameras;
-        std::vector<VkImageView> sources;
         std::vector<uint8_t> drawn;
         Geometry::Bindings monitors;
 
@@ -364,7 +362,7 @@ struct TransportPasses::State {
     Bends& bends;           // Likewise, for Quality::computeBend.
     Skins& skins;           // And for Quality::skinning.
     std::unique_ptr<OutputPass> mapping;
-    std::unique_ptr<HudPass> hud;
+    po::HudPass<EffectContext> hud;
 
     State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, Bends& bent, Skins& poses,
           const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
@@ -817,18 +815,14 @@ struct TransportPasses::State {
         bounce.add(shared(), false), bounce.add(shared(), true);
     }
 
-    HudPass* prepareHud(const Hud& overlay, const Geometry& geometry) {
-        if (const auto& high = window->high) {
-            auto& pass = window->hdrHud;
-            if (!pass)
-                pass = std::make_unique<HudPass>(context, directory, geometry.textures, high->overlay);
-            pass->prepare(overlay, window->color.extent, feeds.sources, feeds.drawn, high->white, true);
-            return pass.get();
-        }
-        if (!hud)
-            hud = std::make_unique<HudPass>(context, directory, geometry.textures, windowOverlay);
-        hud->prepare(overlay, window->color.extent, feeds.sources, feeds.drawn, 0.f, true);
-        return hud.get();
+    void prepareHud(const Hud& overlay, const Geometry& geometry) {
+        if (!hud.ready())
+            hud.create(shared(), 1);
+        const auto& high = window->high;
+        const auto size = window->color.extent;
+        hud.prepare(shared(), 0, overlay, {size.width, size.height}, bool(high), high ? high->white : 0.f, geometry.textures.formats, [&](std::uint32_t key) {
+            return shared().source(key & HudQuad::feed ? feeds.cameras.at(key & ~HudQuad::feed)->color : *geometry.textures.images.at(key).texture);
+        });
     }
 };
 
@@ -885,7 +879,6 @@ void TransportPasses::configureOutput(const OutputState& display) {
     auto& p = *state;
     auto& window = *p.window;
     if (!display.hdr) {
-        window.hdrHud.reset();
         window.high.reset();
         return;
     }
@@ -944,11 +937,8 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
     p.context.wait();
     State::Feeds next;
     next.drawn.resize(targets.size());
-    for (size_t i = 0; i < targets.size(); ++i) {
-        auto& camera = next.cameras.emplace_back(
-            std::make_unique<State::Camera>(p, targets[i], false, budget[i].locks, budget[i].mirror));
-        next.sources.push_back(camera->color.view);
-    }
+    for (size_t i = 0; i < targets.size(); ++i)
+        next.cameras.push_back(std::make_unique<State::Camera>(p, targets[i], false, budget[i].locks, budget[i].mirror));
     next.monitors = next.bind(p.context, geometry);
     if (!next.cameras.empty()) {
         const auto cmd = p.context.begin();
@@ -1694,6 +1684,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             largest = glm::max(largest, glm::uvec2(feed->shape.width, feed->shape.height));
         p.outlines.prepare(p.shared(), view, packet.outline, {extent.width, extent.height}, largest, high != nullptr);
     }
+    if (overlays.hud)
+        p.prepareHud(*hud, geometry);
     const bool last = overlays.last;
     const VkRenderPass overLinear = drops ? p.shared().over(hdr) : VK_NULL_HANDLE;
     const VkFramebuffer mapped = drops ? p.mapping->foreground(view, overLinear) : VK_NULL_HANDLE;
@@ -1701,7 +1693,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const EffectContext::Target shown{high ? high->overlay : view ? p.feedOverlay : p.windowOverlay,
                                       high ? high->over : camera.overlayFrame},
         resolved = foreground && linear ? p.mapping->over(view) : shown; // For the foreground, which the meter and the lens read.
-    auto* overlay = overlays.hud ? p.prepareHud(*hud, geometry) : nullptr;
     p.constants[flight].write(&frame, sizeof(frame));
     const auto shadeThin = foreground && fsr ? p.support.foreground.get() : nullptr;
     if (shadeThin)
@@ -1726,8 +1717,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         geometry.pictures->upload(p.context, cmd, flight);
     if (geometry.terrain)
         geometry.terrain->record(p.shared(), EffectContext::Recorder(cmd));
-    if (overlay)
-        overlay->upload(cmd);
     if (pool) {
         EffectContext::Recorder recorder(cmd);
         pool->record(p.shared(), recorder, pool->store, p.shared().source(activeInstances));
@@ -2475,22 +2464,20 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             [&](auto&, const EffectContext::Source& page) { marks.bind(p.context.device, cmd, flight, page, activeInstances); },
             [&](auto&, auto ids) { drawWith(to, ids, marks.layout, marks.programs, nullptr); });
     }
-    const bool overlaid = overlays.debug || overlays.hud || overlays.last;
-    if (overlaid)
+    // Each in a pass of its own. A host that fails leaves none of them open.
+    const auto over = [&](render::ProfileName name, auto&& draw) {
+        p.timing.pass(name);
         beginPass(cmd, shown.pass, shown.frame, extent, {}, false, -1.f);
-    po::borrowedPass([&] {
-        overlays.record(
-            [] {},
-            [&] {
-                p.timing.pass("Debug shapes");
-                p.debug->draw(cmd);
-            },
-            [&] {
-                p.timing.pass("HUD");
-                overlay->draw(cmd, *hud);
-            },
-            [&] {
-                p.timing.pass("Last pass");
+        po::borrowedPass(draw, [&] { vkCmdEndRenderPass(cmd); });
+    };
+    overlays.record([] {}, [&] { over("Debug shapes", [&] { p.debug->draw(cmd); }); },
+        [&] {
+            p.timing.pass("HUD");
+            EffectContext::Recorder recorder(cmd);
+            p.hud.record(p.shared(), recorder, shown);
+        },
+        [&] {
+            over("Last pass", [&] {
                 effects.lastPass->draw(composition.target.host(
                     LastPass::Frame{.instance = p.context.instanceHandle(),
                                     .physical = p.context.physical,
@@ -2500,10 +2487,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                     .commands = cmd,
                                     .pass = shown.pass}));
             });
-    }, [&] {
-        if (overlaid)
-            vkCmdEndRenderPass(cmd);
-    });
+        });
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
         p.studio->mark(cmd, StudioTimer::end);
@@ -2520,14 +2504,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
-        passes::submitted(serial, upscale, p.trace, p.rays, overlay, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
+        passes::submitted(serial, upscale, p.trace, p.rays, overlays.hud ? &p.hud : nullptr, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
                           opened, geometry.pictures, geometry.terrain, camera.reflection);
         if (pool)
             pool->submitted(p.shared(), pool->store);
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;
-        if (overlay)
+        if (overlays.hud)
             p.hudSerial = serial;
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (p.studio)
@@ -2568,16 +2552,19 @@ void TransportPasses::present(const Hud& hud, glm::vec4 clear, const Geometry& g
     if (p.studio)
         throw std::logic_error("Vulkan studio timing measures a camera draw. Disable Quality::benchmark for HUD-only composition");
 #endif
+    detail::checkHud(hud.quads(), geometry.textures.formats, p.feeds.drawn);
     p.context.wait();
-    auto* overlay = hud.empty() ? nullptr : p.prepareHud(hud, geometry);
+    auto& effects = p.shared();
+    effects.begin(0);
+    if (!hud.empty())
+        p.prepareHud(hud, geometry);
     const auto& picture = display();
     const po::Surface target{std::bit_cast<std::uint64_t>(picture.image),
                              {picture.extent.width, picture.extent.height}, std::uint32_t(picture.format),
                              bool(window.high), window.high ? window.high->white : 0.f};
     clear = target.clear(clear);
     const auto cmd = p.timing.begin();
-    if (overlay)
-        overlay->upload(cmd);
+    effects.open();
     p.timing.pass(hud.empty() ? render::ProfileName("Clear") : render::ProfileName("HUD"));
     if (const auto& high = window.high) {
         beginPass(cmd, high->pass, high->frame, high->color.extent, clear, false, -1.f);
@@ -2587,21 +2574,19 @@ void TransportPasses::present(const Hud& hud, glm::vec4 clear, const Geometry& g
         beginPass(cmd, p.outputPass, window.frames[window.write], window.color.extent, clear, true, -1.f);
     }
     vkCmdEndRenderPass(cmd);
-    if (overlay) {
+    if (!hud.empty()) {
         const auto& high = window.high;
-        beginPass(cmd, high ? high->overlay : p.windowOverlay, high ? high->over : window.overlayFrame, window.color.extent, {}, false, -1.f);
-        overlay->draw(cmd, hud);
-        vkCmdEndRenderPass(cmd);
+        EffectContext::Recorder recorder(cmd);
+        p.hud.record(effects, recorder, {high ? high->overlay : p.windowOverlay, high ? high->over : window.overlayFrame});
     }
     // Presentation may fail after the queue has started reading the HUD.
     p.timing.submitChecked(display().image, window.color.extent,
         [&](std::uint64_t serial, bool) {
             window.lastSerial = serial;
             p.posing.presented();
-            if (overlay) {
-                overlay->submitted();
+            passes::submitted(serial, effects, hud.empty() ? nullptr : &p.hud);
+            if (!hud.empty())
                 p.hudSerial = serial;
-            }
             p.nextFlight = 1 % State::flights;
         },
         [] {});

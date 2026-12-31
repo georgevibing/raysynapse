@@ -106,6 +106,7 @@ class EffectContext {
         VkImageView view{};
         VkFormat format{};
         std::uint64_t serial = 0;
+        const glm::vec4* background = nullptr; // Of one that is lent with a pass that clears it.
     };
     [[nodiscard]] static Target second(const vk::Image& image) {
         return {.view = image.view, .format = image.format, .serial = image.serial};
@@ -346,11 +347,11 @@ class EffectContext {
             vkCmdDispatchIndirect(cmd, counts.buffer, counts.offset + offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
-            open(target.pass, target.frame, area, kernel.clears ? target.whole : VkExtent2D{}, target.alpha);
+            open(target.pass, target.frame, area, kernel.clears ? target.whole : VkExtent2D{}, start(target));
             draw(kernel, tables, index, rhi::Vertices{}, area);
             close(target);
         }
-        void open(const Target& target, rhi::Extent size) { open(target.pass, target.frame, {0, 0, size.width, size.height}, target.whole, target.alpha); }
+        void open(const Target& target, rhi::Extent size) { open(target.pass, target.frame, {0, 0, size.width, size.height}, target.whole, start(target)); }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, const rhi::Area& part) {
             cut(part);
             if (std::exchange(program, VkPipeline(kernel.program)) != kernel.program)
@@ -369,8 +370,9 @@ class EffectContext {
 
       private:
         // Vulkan's Y points down, so the height is negative.
-        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole, float alpha = 0) {
-            const std::array<VkClearValue, 2> clear{VkClearValue{.color = {{0, 0, 0, alpha}}}};
+        [[nodiscard]] static glm::vec4 start(const Target& target) { return target.background ? *target.background : glm::vec4(0, 0, 0, target.alpha); }
+        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole, glm::vec4 from = {}) {
+            const std::array<VkClearValue, 2> clear{VkClearValue{.color = {{from.r, from.g, from.b, from.a}}}};
             VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             pass.renderPass = target;
             pass.framebuffer = frame;

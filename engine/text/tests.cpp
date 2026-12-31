@@ -143,16 +143,16 @@ void sheets() {
     check(inside(*first, uv) == 255, "rasterized coverage");
 
     gpu::detail::GlyphUploads uploads;
-    check(uploads.resized(*first), "first upload needs a texture");
     auto rows = uploads.take(first);
-    check(rows.first == 0 && rows.count == 16 && rows.pixels == first->coverage.data(), "first rows");
-    check(!uploads.resized(*first) && uploads.take(first).count == 0, "unchanged sheet uploads nothing");
+    check(rows.first == 0 && rows.count == 256 && rows.pixels == first->coverage.data(), "a new sheet comes whole");
+    check(uploads.take(first).count == 0, "unchanged sheet uploads nothing");
+    const auto lost = uploads;
     (void)fonts.layout(id, "A", {.size = 100});
     rows = uploads.take(first);
     check(rows.first == 16 && rows.count == 72, "only new rows");
-    uploads.again();
+    uploads = lost;
     rows = uploads.take(first);
-    check(rows.first == 0 && rows.count == 88, "rows of a lost frame come again");
+    check(rows.first == 16 && rows.count == 72, "rows of a lost frame come again");
 
     // One frame with more sizes than a small sheet can hold. Nothing is overwritten,
     // the rest is reported, and the next frames grow the sheet until all of it fits.
@@ -166,11 +166,11 @@ void sheets() {
     }
     check(!deferred && frames <= 8 && fonts.sheet() != first && fonts.sheet()->size > 256, "sheet grows");
     check(kept.glyphSheet() == first && inside(*kept.glyphSheet(), uv) == 255, "a kept HUD retains its sheet");
-    check(uploads.resized(*fonts.sheet()) && uploads.take(fonts.sheet()).count > 72, "new sheet uploads fully");
+    check(uploads.take(fonts.sheet()).count == fonts.sheet()->size, "new sheet uploads fully");
     rejects<std::invalid_argument>([&] { (void)text::draw(kept, fonts, id, "A", {0, 0}); }, "two sheets in one HUD");
     check(kept.size() == 1, "rejected text leaves the HUD unchanged");
 
-    const std::array<uint8_t, 1> textures{gpu::detail::hudLinear};
+    const std::array textures{render::Format::rgba8};
     gpu::detail::checkHud(kept.quads(), textures, {});
     hud.rect({0, 0, 1, 1}, glm::vec4(1));
     (void)text::draw(hud, fonts, id, u8"AA", {0, 0});

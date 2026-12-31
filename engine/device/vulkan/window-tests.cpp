@@ -12,7 +12,8 @@
 #endif
 
 #include "capture.hpp"
-#include "hud.hpp"
+#include "effects.hpp"
+#include "../passes/hud.hpp"
 #include "surface.hpp"
 #include <algorithm>
 #include <array>
@@ -89,16 +90,21 @@ void exercise(HWND window, const fs::path& shaders, const fs::path& output, bool
     vk::Context context(config);
     if (context.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
         throw std::runtime_error("The window test must run on hardware");
-    const auto depth = vk::depthFormat(context);
-    const auto pass = vk::colorPass(context.device, depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    const vk::TextureSet textures;
-    vk::HudPass overlay(context, shaders, textures, pass);
+    const auto pass = vk::overlayPass(context.device, vk::output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_SAMPLE_COUNT_1_BIT, true);
+    vk::EffectContext effects(context, shaders);
+    gpu::passes::output::HudPass<vk::EffectContext> overlay;
+    overlay.create(effects, 1);
+    const auto prepare = [&](const gpu::Hud& quads, VkExtent2D extent) {
+        effects.begin(0);
+        overlay.prepare(effects, 0, quads, {extent.width, extent.height}, false, 0, std::span<const engine::render::Format>(),
+                        [](std::uint32_t) -> vk::EffectContext::Source { throw std::invalid_argument("No such picture"); });
+    };
     gpu::Hud hud;
     hud.rect({8, 8, 72, 32}, {1, .2f, .05f, 1}).rect({20, 24, 72, 32}, {.1f, 1, .8f, .6f});
     // A bad feed must fail before acquisition. Correct it on the same device.
     bool rejected = false;
     try {
-        overlay.prepare(gpu::Hud{}.target(0, {0, 0, 8, 8}), original, {}, {});
+        prepare(gpu::Hud{}.target(0, {0, 0, 8, 8}), original);
     } catch (const std::invalid_argument&) {
         rejected = true;
     }
@@ -109,16 +115,17 @@ void exercise(HWND window, const fs::path& shaders, const fs::path& output, bool
         reshape(window, extent);
         context.resize(extent.width, extent.height);
         const vk::Image color(context, extent, vk::output, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-        const vk::Image z(context, extent, depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-        const auto frame = vk::framebuffer(context.device, pass, extent, std::array{color.view, z.view});
-        overlay.prepare(hud, extent, {}, {});
+        const auto frame = vk::framebuffer(context.device, pass, extent, std::array{color.view});
         const auto render = [&] {
+            prepare(hud, extent);
             const auto cmd = context.begin();
-            vk::beginPass(cmd, pass, frame, extent, {.04f, .08f, .16f, 1});
-            overlay.draw(cmd, hud);
-            vkCmdEndRenderPass(cmd);
+            effects.open();
+            vk::EffectContext::Recorder recorder(cmd);
+            constexpr glm::vec4 background{.04f, .08f, .16f, 1};
+            overlay.record(effects, recorder, {.pass = pass, .frame = frame, .background = &background});
             context.present(color.image, extent);
             context.submit();
+            effects.submitted(context.submittedSerial()), overlay.submitted();
             context.wait();
         };
 

@@ -74,7 +74,6 @@ struct TargetView {
 
 struct TargetSet {
     std::array<Slot, FRAME_COUNT> slots; // Window composition only.
-    std::array<UploadRing, FRAME_COUNT> rings;
     std::vector<TargetView> targets;
     std::vector<uint8_t> drawn;
     size_t cursor = 0;

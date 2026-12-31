@@ -3,7 +3,9 @@
 #include "capture.hpp"
 #include "../passes/forward-draw.hpp"
 #include "cull.hpp"
-#include "hud.hpp"
+#include "effects.hpp"
+#include "../passes/hud.hpp"
+#include "../passes/submission.hpp"
 #include "pass-timing.hpp"
 #include <algorithm>
 #include <bit>
@@ -43,7 +45,6 @@ struct Target {
 };
 struct Views {
     std::vector<Target> feeds;
-    std::vector<VkImageView> sources;
     Geometry::Bindings monitors;
 };
 } // namespace
@@ -67,17 +68,21 @@ struct Device::Impl {
     std::unique_ptr<vk::CullPass> culling;
     std::unique_ptr<vk::Target> window;
     vk::Views views;
-    std::unique_ptr<vk::HudPass> hud;
+    vk::Pass composite; // Of a present, with its background.
+    vk::Framebuffer canvas;
+    vk::EffectContext effects; // Of the HUD.
+    passes::output::HudPass<vk::EffectContext> hud;
     fw::Display forward;
     fw::Lease flight;
 
     Impl(render::Scene& scene, const Config& cfg)
         : context(cfg), geometry(context, scene, cfg), config(cfg), offscreen(!cfg.window && !cfg.vulkanSurface),
-          depth(vk::depthFormat(context)) {
+          depth(vk::depthFormat(context)), effects(context, cfg.shaderDirectory) {
         config.vulkanSurface = nullptr;
         const auto d = context.device;
         display = vk::colorPass(d, depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         sample = vk::colorPass(d, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        composite = vk::overlayPass(d, vk::output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_SAMPLE_COUNT_1_BIT, true);
         frameLayout =
             vk::descriptorLayout(d, {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
                                      {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -131,8 +136,9 @@ struct Device::Impl {
             return;
         context.wait();
         auto next = std::make_unique<vk::Target>(context, display, depth, RenderTarget{w, h}, true);
+        auto shown = vk::framebuffer(context.device, composite, {w, h}, std::array{next->color.view});
         context.resize(w, h);
-        window = std::move(next);
+        window = std::move(next), canvas = std::move(shown);
         config.offscreenClear = clear;
         forward.resized();
     }
@@ -143,13 +149,11 @@ struct Device::Impl {
         context.wait();
         vk::Views next;
         next.feeds.reserve(targets.size());
-        next.sources.reserve(targets.size());
         std::vector<VkImageView> monitors(plan.monitors ? geometry.maps.size() : 0);
         for (size_t i = 0; i < targets.size(); ++i) {
             const auto& shape = targets[i];
             auto& target = next.feeds.emplace_back(context, sample, depth, shape, false);
             target.identity = plan.images[i];
-            next.sources.push_back(target.color.view);
             if (shape.material != UINT32_MAX)
                 monitors[shape.material] = target.albedo;
         }
@@ -264,21 +268,22 @@ struct Device::Impl {
         if (config.materialMaps)
             throw std::logic_error("Display targets require Config::materialMaps = false");
         validateLighting({.clear = clear});
+        detail::checkHud(overlay.quads(), geometry.textures.formats, forward.drawn());
         context.wait();
         const auto size = window->color.extent;
-        if (!overlay.empty()) {
-            if (!hud)
-                hud = std::make_unique<vk::HudPass>(context, config.shaderDirectory, geometry.textures,
-                                                    display);
-            hud->prepare(overlay, size, views.sources, forward.drawn());
-        }
+        effects.begin(0);
+        if (!overlay.empty() && !hud.ready())
+            hud.create(effects, 1);
+        hud.prepare(effects, 0, overlay, {size.width, size.height}, false, 0, geometry.textures.formats, [&](std::uint32_t key) {
+            return effects.source(key & HudQuad::feed ? views.feeds.at(key & ~HudQuad::feed).color : *geometry.textures.images.at(key).texture);
+        });
         const auto cmd = timing.begin();
+        effects.open();
         timing.pass(overlay.empty() ? render::ProfileName("Clear") : render::ProfileName("HUD"));
-        vk::beginPass(cmd, display, window->frame, size, clear);
-        if (!overlay.empty())
-            hud->draw(cmd, overlay);
-        vkCmdEndRenderPass(cmd);
+        vk::EffectContext::Recorder recorder(cmd);
+        hud.record(effects, recorder, {.pass = composite, .frame = canvas, .background = &clear});
         const bool shown = submit(window->color.image, size, [&](bool delivered) {
+            passes::submitted(context.submittedSerial(), effects, hud);
             const auto token = forward.submitted(overlay);
             if (delivered)
                 forward.presented(token);

@@ -80,7 +80,6 @@ struct SceneEditSummary {
     bool waitRequired = false;
     bool instancesGrew = false;
     bool materialsGrew = false;
-    bool texturesChanged = false;
     bool levelsOnly = false;
     size_t drawCount = 0;
     std::span<const unsigned> dirtyMaterials;
@@ -128,7 +127,6 @@ class SceneUpdate {
         return {.waitRequired = waitRequired,
                 .instancesGrew = instancesGrew(),
                 .materialsGrew = materialsGrew,
-                .texturesChanged = texturesChanged(),
                 .levelsOnly = levelsOnly,
                 .drawCount = scene.draws.size(),
                 .dirtyMaterials = dirtyMaterials,

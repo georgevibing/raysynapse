@@ -4,7 +4,9 @@
 #include "map-scene.hpp"
 #include "submission-check.hpp"
 #include "cull.hpp"
-#include "overlay.hpp"
+#include "effects.hpp"
+#include "../passes/hud.hpp"
+#include "../passes/submission.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -33,8 +35,6 @@ struct Device::Impl : MapScene {
     std::filesystem::path shaderDirectory;
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<render::MaterialMaps> bound;
-    std::vector<uint8_t> modes;
-    std::vector<render::Format> formats;
     bool mapsEnabled = false;
 
     // Optional multi-view display. Absent until setTargets or present.
@@ -45,7 +45,9 @@ struct Device::Impl : MapScene {
         rhi::Image identity;
     };
     struct Outputs {
-        HudPass hud;
+        webgpu::EffectContext effects; // Of the HUD.
+        passes::output::HudPass<webgpu::EffectContext> hud;
+        unsigned turn = 0;
         std::vector<Feed> feeds;
         std::vector<SurfaceMaterial> monitor;
     };
@@ -77,13 +79,6 @@ struct Device::Impl : MapScene {
         sceneViews = views;
         bound = maps;
         mapsEnabled = config.materialMaps;
-        modes.reserve(scene.textures.size());
-        formats.reserve(scene.textures.size());
-        for (size_t i = 0; i < scene.textures.size(); ++i) {
-            const auto fmt = uploadedFormat(i);
-            formats.push_back(fmt);
-            modes.push_back(detail::hudMode(fmt));
-        }
     }
 
     [[nodiscard]] fw::Commands commands() const {
@@ -94,9 +89,10 @@ struct Device::Impl : MapScene {
         if (mapsEnabled)
             throw std::logic_error("Display targets require Config::materialMaps = false");
         if (!outputs) {
-            auto next = std::make_unique<Outputs>();
-            next->hud.create(gpu, queue, shader(shaderDirectory, "hud-vs"),
-                             shader(shaderDirectory, "hud-ps"));
+            auto next = std::make_unique<Outputs>(webgpu::EffectContext(
+                gpu, [this](const char* file) { return shader(shaderDirectory, file); },
+                [this](const Program& program, bool over, bool later) { return pipeline(program, over, false, later, nullptr, later); }));
+            next->hud.create(next->effects, 1);
             outputs = std::move(next);
         }
         return *outputs;
@@ -119,7 +115,7 @@ struct Device::Impl : MapScene {
             if (outputs) {
                 retire(std::exchange(outputs->feeds, {}));
                 outputs->monitor.clear();
-                outputs->hud.setFeeds({});
+                outputs->hud.forget();
             }
             forward.install(replacement);
             return;
@@ -165,10 +161,7 @@ struct Device::Impl : MapScene {
                                            bind(2, sceneViews[bound[m][2]])});
             }
         }
-        std::vector<wgpu::TextureView> unorm;
-        for (const auto& feed : next)
-            unorm.push_back(feed.view);
-        v.hud.setFeeds(unorm);
+        v.hud.forget();
         retire(std::exchange(v.feeds, std::move(next)));
         v.monitor = std::move(monitor);
         forward.install(replacement);
@@ -253,17 +246,23 @@ struct Device::Impl : MapScene {
     void present(const Hud& hud, glm::vec4 clear) {
         validateLighting({.clear = clear});
         auto& v = ensureOutputs();
-        detail::checkHud(hud.quads(), modes, forward.drawn(), formats);
+        detail::checkHud(hud.quads(), formats(), forward.drawn());
         const auto output = acquire();
         if (!output) {
             forward.missed();
             return;
         }
         auto encoder = gpu.CreateCommandEncoder();
-        const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
-        v.hud.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews, &background,
-                     hud.glyphSheet());
+        v.effects.begin(v.turn);
+        v.effects.open();
+        v.hud.prepare(v.effects, 0, hud, {size.width, size.height}, false, 0, formats(), [&](std::uint32_t key) {
+            return webgpu::EffectContext::Source{.view = key & HudQuad::feed ? v.feeds.at(key & ~HudQuad::feed).view : sceneViews.at(key)};
+        });
+        webgpu::EffectContext::Recorder recorder(encoder);
+        v.hud.record(v.effects, recorder, {.view = output.CreateView(), .keeps = false, .background = {clear.r, clear.g, clear.b, clear.a}});
         send(encoder);
+        passes::submitted(0, v.effects, v.hud);
+        v.turn ^= 1u;
         forward.presented(forward.submitted(hud));
     }
 

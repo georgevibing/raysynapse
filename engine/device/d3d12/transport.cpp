@@ -29,6 +29,7 @@
 #include "../passes/outline.hpp"
 #include "../passes/display.hpp"
 #include "../passes/output.hpp"
+#include "../passes/hud.hpp"
 #include "../passes/field-simulation.hpp"
 #include "../passes/frame-order.hpp"
 #include "../../materials/sky.hpp"
@@ -1154,24 +1155,18 @@ struct Pipeline::Impl {
     passes::deform::Skins<d3d12::EffectContext> skins;
     std::unique_ptr<d3d12::Rays> rays;
     d3d12::DiffusePass diffuse;
-    // Optional post-resolve HUD, created by the first nonempty setHud, render target set or present.
-    // The window's draw keeps its quads and uploads here. A present brings its own.
-    struct Overlay {
-        d3d12::HudPass pass;
-        std::array<d3d12::UploadRing, d3d12::FRAME_COUNT> rings;
-        std::vector<HudQuad> quads;
-        std::shared_ptr<const render::GlyphSheet> sheet;
-    };
-    std::unique_ptr<Overlay> overlay;
-    Overlay& ensureOverlay() {
-        if (!overlay) {
-            auto next = std::make_unique<Overlay>();
-            next->pass.create(context, shaderDirectory, geometry.textures);
-            if (hdrActive)
-                next->pass.enableHdr(context);
-            overlay = std::move(next);
-        }
-        return *overlay;
+    // Optional, created by the first nonempty setHud, render target set or present. A window frame and a present keep quads
+    // of their own, since each has frames in flight of its own.
+    Hud hud; // Of the window's draw. A present brings its own.
+    po::HudPass<d3d12::EffectContext> hudPass;
+    void ensureHud() {
+        if (!hudPass.ready())
+            hudPass.create(shared(), 2);
+    }
+    [[nodiscard]] d3d12::EffectContext::Source hudSource(std::uint32_t key) const {
+        if (key & HudQuad::feed)
+            return {views->targets.at(key & ~HudQuad::feed).images[d3d12::TargetView::COLOR], DXGI_FORMAT_R8G8B8A8_UNORM};
+        return {geometry.textures.at(key)};
     }
     // Optional offscreen views, created by the first configureTargets or presentTargets.
     std::unique_ptr<d3d12::TargetSet> views;
@@ -1576,8 +1571,6 @@ struct Pipeline::Impl {
             rendered = false;
         }
         hdrActive = next.hdr;
-        if (hdrActive && overlay)
-            overlay->pass.enableHdr(context);
         state = std::move(next);
         context.diagnostics();
     }
@@ -1887,8 +1880,8 @@ struct Pipeline::Impl {
                 targetTables(target, all);
             }
         }
-        if (overlay)
-            overlay->pass.refresh(context, geometry.textures, change.textures);
+        if (!change.textures.empty())
+            hudPass.forget();
         context.diagnostics();
         UINT64 retiring = geometry.spareImages.held();
         for (const auto& item : geometry.retired)
@@ -2420,7 +2413,7 @@ struct Pipeline::Impl {
         if (bent)
             throw std::logic_error("Pipeline render targets require Quality::computeBend = false");
         auto next = std::make_unique<d3d12::TargetSet>();
-        (void)ensureOverlay();
+        ensureHud();
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (timestamps[0].queries)
             targetTimer.create(context);
@@ -2441,6 +2434,7 @@ struct Pipeline::Impl {
             if (colour)
                 colour->copy.release(i);
         }
+        hudPass.forget();
     }
 
     void configureTargets(std::span<const RenderTarget> list) {
@@ -2451,8 +2445,6 @@ struct Pipeline::Impl {
             if (views && !views->targets.empty()) {
                 context.drain();
                 releaseTargets();
-                for (UINT i = 0; i < maxTargets; ++i)
-                    overlay->pass.setFeed(context, i, nullptr);
                 views->targets.clear();
                 views->drawn.clear();
             }
@@ -2519,9 +2511,6 @@ struct Pipeline::Impl {
         releaseTargets();
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
-        for (UINT i = 0; i < maxTargets; ++i)
-            overlay->pass.setFeed(context, i,
-                                  i < v.targets.size() ? v.targets[i].images[TargetView::COLOR].Get() : nullptr);
         context.diagnostics();
         v.failed = false;
     }
@@ -2534,24 +2523,22 @@ struct Pipeline::Impl {
         }
     }
 
-    void presentTargets(const Hud& hud, glm::vec4 clear) {
+    void presentTargets(const Hud& overlay, glm::vec4 clear) {
         using namespace d3d12;
         requireUsable();
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        auto& pass = overlay->pass;
-        detail::checkHud(hud.quads(), pass.modes(), v.drawn, pass.formats());
+        detail::checkHud(overlay.quads(), geometry.formats(), v.drawn);
         checkDisplay();
         v.failed = true;
         auto& slot = v.slots[v.cursor];
         PassTimer::Submission timed(timing, context);
         auto& list = openCommands(context, slot);
-        auto& ring = v.rings[v.cursor];
-        ring.reset();
+        shared().begin(UINT(v.cursor));
+        shared().open();
         const auto index = display.acquire();
         auto& window = display.surface(index);
-        const auto output = rtvs.cpu(index);
 #ifdef ENGINE_STUDIO_BENCHMARK
         // The composite has no light or scene draw. Populate all five slots
         // for the shared readback validator and charge it entirely to resolve.
@@ -2565,19 +2552,16 @@ struct Pipeline::Impl {
         const po::Surface picture{reinterpret_cast<std::uintptr_t>(&window), {width, height},
                                   std::uint32_t(hdrActive ? HDR_FORMAT : OUTPUT_FORMAT), hdrActive, scale};
         clear = picture.clear(clear);
-        if (picture.hdr)
-            pass.enableHdr(context);
-        {
-            const TimedPass hudPass(list, "HUD");
-            list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
-            pass.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
-        }
+        hudPass.prepare(shared(), 1, overlay, {width, height}, picture.hdr, scale, geometry.formats(), [&](auto key) { return hudSource(key); });
+        EffectContext::Recorder recorder(list, shared());
+        hudPass.record(shared(), recorder, {.view = rtvs.cpu(index), .background = &clear});
         transition(list, window, DRAWING, PRESENTING);
 #ifdef ENGINE_STUDIO_BENCHMARK
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
 #endif
         timed.close(list);
         slot.serial = context.submit(list);
+        passes::submitted(slot.serial, effectContext, hudPass);
         timed.sent(slot.serial);
 #ifdef ENGINE_STUDIO_BENCHMARK
         measureTarget(slot.serial, true);
@@ -2705,8 +2689,6 @@ struct Pipeline::Impl {
             context.drain(); // Frames on their way may read what this one replaced.
         } catch (const std::exception&) { // It has stopped, and the next call says so. A mistake is in the log.
         }
-        if (overlay)
-            overlay->pass.lost();
         passes::lost(rays, diffuse, rayShadows.scene, volumes, air, falling);
         if (frame.opened)
             openSky.lost();
@@ -2747,7 +2729,7 @@ struct Pipeline::Impl {
         const po::Mapping finishing(effects, outputSlot, hdrActive, falling.ready() && packet.weather.drops.count > 0,
                                     focus.ready());
         const po::Overlays overlays(outputSlot, packet.outline.active(), packet.debug.active(),
-                                    overlay && !overlay->quads.empty(), effects.lastPass != nullptr);
+                                    !hud.empty(), effects.lastPass != nullptr);
         const bool automatic = finishing.automatic;
         const bool defocused = finishing.defocused, raining = finishing.rain;
         auto* const upscale = packet.upscalePrepared && outputSlot < upscales.size() ? &upscales[outputSlot] : nullptr;
@@ -2991,8 +2973,10 @@ struct Pipeline::Impl {
         auto* const feed = picking ? packet.store : packet.feed;
         bool culling = packet.hidden.active();
         pyramid::Seen seen;
-        if (feed || hiding.ready() || poseOwner)
+        if (feed || hiding.ready() || poseOwner || overlays.hud)
             context.wait(slot.serial);
+        if (overlays.hud)
+            hudPass.prepare(shared(), 0, hud, {width, height}, finishing.hdr, hdrScale(), geometry.formats(), [&](auto key) { return hudSource(key); });
         // The barrier after the pose also follows its copies or dispatches into this.
         const auto posedState = skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST;
         const EffectContext::Lent tail{{geometry.vertices, DXGI_FORMAT_UNKNOWN, skin.offset()}, posedState, posedState};
@@ -4207,14 +4191,8 @@ struct Pipeline::Impl {
                 debugShapes.draw(context, list, outputSlot, flightIndex, packet.debug, feedback, shown, composition.target.scale);
             },
             [&] {
-                // After display mapping, before presentation. Slot::begin retired this ring.
-                const TimedPass pass(list, "HUD");
-                auto& ring = overlay->rings[cursor];
-                ring.reset();
-                if (finishing.hdr)
-                    overlay->pass.enableHdr(context);
-                overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads,
-                                   overlay->sheet, hdrScale());
+                EffectContext::Recorder recorder(list, shared());
+                hudPass.record(shared(), recorder, {.view = rtvs.cpu(index)});
             },
             [&] {
                 const TimedPass pass(list, "Last pass");
@@ -4245,7 +4223,7 @@ struct Pipeline::Impl {
             // A vendor prefix alone does not advance this camera or its motion.
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
-            passes::submitted(slot.serial, mapping, effectContext, pictures, terrainLayers, field);
+            passes::submitted(slot.serial, mapping, effectContext, pictures, terrainLayers, overlays.hud ? &hudPass : nullptr, field);
             if (unsent.upscaleTicket.value) {
                 upPart->submitted(unsent.upscaleTicket, slot.serial);
                 unsent.upscaleTicket = {};
@@ -4714,16 +4692,11 @@ SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }
 void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
-    auto& impl = *impl_;
-    if (hud.empty()) {
-        if (impl.overlay)
-            impl.overlay->quads.clear();
-        return;
+    if (!hud.empty()) {
+        detail::checkHud(hud.quads(), impl_->geometry.formats(), declared);
+        impl_->ensureHud();
     }
-    const auto& pass = impl.ensureOverlay().pass;
-    detail::checkHud(hud.quads(), pass.modes(), declared, pass.formats());
-    impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
-    impl.overlay->sheet = hud.glyphSheet();
+    impl_->hud = hud;
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     auto& p = *impl_;

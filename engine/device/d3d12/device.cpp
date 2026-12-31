@@ -1,9 +1,12 @@
 #include "../device.hpp"
 #include "../passes/forward-draw.hpp"
+#include "../passes/hud.hpp"
+#include "../passes/submission.hpp"
 #include "slot.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
 #include "overlay.hpp"
+#include "effects.hpp"
 #include "cull.hpp"
 #include "../passes/stream.hpp"
 #include <algorithm>
@@ -86,7 +89,8 @@ struct Device::Impl {
         bool defined = false; // Drawn, or cleared to black for a view that samples it.
     };
     struct Views {
-        d3d12::HudPass hud;
+        d3d12::EffectContext effects; // Of the HUD.
+        passes::output::HudPass<d3d12::EffectContext> hud;
         std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
         std::array<d3d12::UploadRing, d3d12::FRAME_COUNT> rings;
         std::vector<Feed> feeds;
@@ -96,6 +100,7 @@ struct Device::Impl {
         unsigned recordings = 0;
         bool open = false;
         size_t cursor = 0;
+        Views(d3d12::Context& context, const std::filesystem::path& shaders) : effects(context, shaders) { hud.create(effects, 1); }
     };
     std::unique_ptr<Views> views;
 
@@ -284,11 +289,8 @@ struct Device::Impl {
     Views& ensureViews() {
         if (!originals.empty())
             throw std::logic_error("Display targets require Config::materialMaps = false");
-        if (!views) {
-            auto next = std::make_unique<Views>();
-            next->hud.create(context, shaderDirectory, geometry.textures);
-            views = std::move(next);
-        }
+        if (!views)
+            views = std::make_unique<Views>(context, shaderDirectory);
         return *views;
     }
 
@@ -301,6 +303,7 @@ struct Device::Impl {
         const auto completed = context.finished(slot.serial) ? slot.serial : 0;
         for (auto& flight : v.flights[v.cursor])
             fw::retire(flight, completed);
+        v.effects.begin(UINT(v.cursor));
         slot.stageVertices(context, skin, changes);
         if (!slot.allocator) {
             auto next = context.allocator();
@@ -312,6 +315,7 @@ struct Device::Impl {
         }
         v.recordings = 0;
         v.rings[v.cursor].reset();
+        v.effects.open();
         v.open = true;
         // All views in this list read the first recorded tail.
         if (slot.updateVertices(*slot.list.Get(), geometry, changes))
@@ -322,8 +326,7 @@ struct Device::Impl {
     void release(Views& v) {
         v.feeds.clear();
         v.monitor = {};
-        for (UINT i = 0; i < maxTargets; ++i)
-            v.hud.setFeed(context, i, nullptr);
+        v.hud.forget();
     }
 
     void setTargets(std::span<const RenderTarget> list) {
@@ -397,8 +400,7 @@ struct Device::Impl {
         v.rtv = std::move(rtv);
         v.dsv = std::move(newDsv);
         v.monitor = std::move(monitor);
-        for (UINT i = 0; i < maxTargets; ++i)
-            v.hud.setFeed(context, i, i < n ? v.feeds[i].color.Get() : nullptr);
+        v.hud.forget();
         forward.install(replacement);
         context.diagnostics();
     }
@@ -448,22 +450,27 @@ struct Device::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), forward.drawn(), v.hud.formats());
+        detail::checkHud(hud.quads(), geometry.formats(), forward.drawn());
         // Past this point a failure can leave partial commands or work without a fence value.
         try {
             auto& list = open(v, uploads({}, 0, v.open).skin);
+            v.hud.prepare(v.effects, 0, hud, {width, height}, false, 0, geometry.formats(), [&](std::uint32_t key) -> EffectContext::Source {
+                if (key & HudQuad::feed)
+                    return {v.feeds.at(key & ~HudQuad::feed).color, DXGI_FORMAT_R8G8B8A8_UNORM};
+                return {geometry.textures.at(key)};
+            });
             const auto index = display.acquire();
             auto& target = display.surface(index);
-            const auto color = rtvs.cpu(index);
             transition(list, target, PRESENT, RENDER);
-            list.ClearRenderTargetView(color, &clear.x, 0, nullptr);
-            v.hud.draw(context, list, v.rings[v.cursor], color, width, height, hud.quads(), hud.glyphSheet());
+            EffectContext::Recorder recorder(list, v.effects);
+            v.hud.record(v.effects, recorder, {.view = rtvs.cpu(index), .background = &clear});
             transition(list, target, RENDER, PRESENT);
             v.open = false;
             const auto imports = std::span(v.flights[v.cursor]).first(v.recordings);
             fw::Submission submission(imports);
             v.slots[v.cursor].serial = context.submit(list);
             submission.accepted(v.slots[v.cursor].serial);
+            passes::submitted(v.slots[v.cursor].serial, v.effects, v.hud);
             if (v.stagedSkin) {
                 skin.committed(*v.stagedSkin);
                 v.stagedSkin.reset();

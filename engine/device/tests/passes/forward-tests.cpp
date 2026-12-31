@@ -421,7 +421,7 @@ void views() {
     require(display.drawn()[0] && !display.drawn()[1], "Monitor write contaminated another view");
     reject<std::logic_error>([&] { (void)make(); });
     reject<std::logic_error>([&] { (void)display.window(packet(), {}, {97, 63}, 4, false); });
-    auto check = [&](const gpu::Hud& hud) { gpu::detail::checkHud(hud.quads(), {}, display.drawn()); };
+    auto check = [&](const gpu::Hud& hud) { gpu::detail::checkHud(hud.quads(), std::span<const engine::render::Format>(), display.drawn()); };
     reject<std::logic_error>([&] { check(gpu::Hud{}.target(1, {0, 0, 12, 12})); });
 
     record(1);

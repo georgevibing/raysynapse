@@ -1,8 +1,11 @@
 // CPU contract for display targets and HUD composition. No device required.
-#include "d3d12/hud-slots.hpp"
 #include "device.hpp"
 #include "hud.hpp"
+#include "passes/hud.hpp"
+#include "tests/passes/recorded.hpp"
+#include <array>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <typeinfo>
@@ -286,33 +289,18 @@ void sources() {
               hudMode(render::Format::rgba16f) == hudUnsupported &&
               hudMode(render::Format::uastc) == hudUnsupported,
           "format modes");
-    const std::vector<uint8_t> textures{hudLinear, hudSrgb, hudUnsupported};
+    const std::vector<render::Format> textures{render::Format::rgba8, render::Format::srgb8, render::Format::rgba16f};
     const glm::vec4 box{0, 0, 4, 4};
-    Hud hud;
-    hud.sprite(0, box).sprite(1, box);
-    checkHud(hud.quads(), textures, {});
-    std::vector<HudQuad> upload(hud.size());
-    encodeHud(hud.quads(), upload.data(), textures);
-    check(!(upload[0].mode & HudQuad::encoded) && (upload[1].mode & HudQuad::encoded),
-          "sRGB sources re-encode");
     const auto draw = [&](auto&& add, std::span<const uint8_t> targets) {
         Hud next;
         add(next);
         checkHud(next.quads(), textures, targets);
     };
-    const std::vector<render::Format> formats{render::Format::rgba8, render::Format::srgb8, render::Format::rgba16f};
+    draw([&](Hud& h) { h.sprite(0, box).sprite(1, box); }, {});
     rejectsWith<std::invalid_argument>(
         [&] { draw([&](Hud& h) { h.sprite(2, box); }, {}); },
-        "HUD sprites need an 8-bit UNORM or block-compressed scene texture", "Stage::sync",
+        "HUD sprite cannot sample texture format rgba16f; HUD sprites need an 8-bit UNORM or block-compressed scene texture", "Stage::sync",
         "unsupported format message");
-    rejectsWith<std::invalid_argument>(
-        [&] {
-            Hud next;
-            next.sprite(2, box);
-            checkHud(next.quads(), textures, {}, formats);
-        },
-        "HUD sprite cannot sample texture format rgba16f", "Stage::sync",
-        "unsupported format named message");
     rejectsWith<std::invalid_argument>(
         [&] { draw([&](Hud& h) { h.sprite(3, box); }, {}); },
         "HUD sprite references texture 3, which this pipeline has not received yet; call Stage::sync before setHud",
@@ -396,98 +384,212 @@ void frames() {
     check(batch.end() == 1u << (gpu::maxTargets - 1), "the last target");
 }
 
-void slotHazards() {
-    using gpu::d3d12::hud_slots::batchSlot;
-    using gpu::d3d12::hud_slots::HazardTracker;
+// What the pass asks of a graphics card, on a device that only records it.
+struct Screen {
+    using Gpu = gpu::test::Recorded;
+    using Work = Gpu::Recorder::Work;
+    Gpu card;
+    gpu::passes::output::HudPass<Gpu> pass;
+    std::vector<render::Format> formats = std::vector<render::Format>(100, render::Format::rgba8);
+    int generation = 0; // Of the pictures that the adapter lends.
+    unsigned asked = 0;
+    static constexpr int window = -1;
 
-    // Disjoint descriptor ranges and strict bounds for batch keys.
-    const auto none0 = batchSlot(HudQuad::none, 0);
-    const auto feed0 = batchSlot(HudQuad::feed | 0u, 0);
-    const auto glyphs0 = batchSlot(HudQuad::glyphs, 0);
-    check(none0.descriptor == 0 && !none0.sceneTexture, "empty table null slot");
-    check(feed0.descriptor == 1 && !feed0.sceneTexture, "empty table feed slot");
-    check(glyphs0.descriptor == 1 + gpu::maxTargets && !glyphs0.sceneTexture, "empty table glyph slot");
-    rejects<std::out_of_range>([&] { (void)batchSlot(0u, 0); }, "scene key rejected when count is zero");
-
-    constexpr uint32_t count = 130;
-    const auto firstTex = batchSlot(0u, count), lastTex = batchSlot(count - 1, count);
-    const auto firstFeed = batchSlot(HudQuad::feed | 0u, count);
-    const auto lastFeed = batchSlot(HudQuad::feed | uint32_t(gpu::maxTargets - 1), count);
-    const auto glyphSlot = batchSlot(HudQuad::glyphs, count);
-    check(firstTex.descriptor == 1 && firstTex.sceneTexture, "first scene slot");
-    check(lastTex.descriptor == count && lastTex.sceneTexture, "last scene slot");
-    check(firstFeed.descriptor == 1 + count && !firstFeed.sceneTexture, "first feed slot");
-    check(lastFeed.descriptor == count + gpu::maxTargets && !lastFeed.sceneTexture, "last feed slot");
-    check(glyphSlot.descriptor == 1 + count + gpu::maxTargets && !glyphSlot.sceneTexture, "glyph slot");
-    rejects<std::out_of_range>([&] { (void)batchSlot(count, count); }, "scene key at count rejected");
-    rejects<std::out_of_range>([&] { (void)batchSlot(HudQuad::glyphs - 1, count); }, "large scene key rejected");
-    rejects<std::out_of_range>([&] { (void)batchSlot(HudQuad::feed | uint32_t(gpu::maxTargets), count); },
-                               "feed key at maxTargets rejected");
-    rejects<std::out_of_range>([&] { (void)batchSlot(HudQuad::glyphs, UINT32_MAX); }, "overflow texture count rejected");
-
-    // Zero-slot tracker is inert and safe on out-of-range inputs.
-    HazardTracker empty(0);
-    unsigned drains = 0;
-    empty.mark(0);
-    const uint32_t zeroId[] = {0u};
-    check(empty.size() == 0 && !empty.any() && !empty.used(0) && !empty.drainIfUsed(zeroId, [&] { ++drains; }) &&
-              drains == 0,
-          "zero-slot tracker ignores out-of-range slots");
-
-    // Monotonic accumulation across frames with mixed feeds/rects/glyphs and word boundaries.
-    HazardTracker tracker(count);
-    const glm::vec4 box{0, 0, 8, 8};
-    const auto recordFrame = [&](const Hud& hud) {
-        Hud::forEachBatch(hud.quads(), [&](size_t, size_t, uint32_t key) {
-            const auto slot = batchSlot(key, tracker.size());
-            if (slot.sceneTexture)
-                tracker.mark(key);
+    Screen() {
+        pass.create(card, 2);
+        formats[1] = render::Format::srgb8;
+        check(frame({}, 0, 0, true)[0].kernel == "zero" && frame({})[0].kernel == "zero" && frame({}).size() == 1, "the empty picture holds zeros once");
+    }
+    [[nodiscard]] int picture(uint32_t key) const { return -1000 - 1000 * generation - int(key & HudQuad::feed ? 500 + (key & 31) : key); }
+    void prepare(const Hud& hud, unsigned view, float white) {
+        pass.prepare(card, view, hud, {200, 100}, white > 0, white, formats, [&](uint32_t key) {
+            ++asked;
+            if (key == 99)
+                throw std::runtime_error("No such picture");
+            return Gpu::Source{.id = picture(key)};
         });
-    };
-    Hud feedOnly;
-    feedOnly.rect(box, glm::vec4(1)).target(0, box).target(3, box);
-    recordFrame(feedOnly);
-    check(!tracker.any(), "rects and feeds mark no scene slots");
+    }
+    std::vector<Work> frame(const Hud& hud, unsigned view = 0, float white = 0, bool lost = false) {
+        prepare(hud, view, white);
+        Gpu::Recorder recorder(card);
+        pass.record(card, recorder, {.id = window, .format = white > 0 ? gpu::rhi::Format::rgba16f : gpu::rhi::Format::display});
+        recorder.done();
+        if (lost)
+            card.abandon();
+        else
+            pass.submitted(), card.next();
+        return recorder.work;
+    }
+    [[nodiscard]] static gpu::passes::output::HudFrame constants(const Work& work) {
+        gpu::passes::output::HudFrame out{};
+        std::memcpy(&out, work.constants.data(), sizeof(out));
+        return out;
+    }
+};
+std::shared_ptr<render::GlyphSheet> glyphSheet(unsigned size) {
+    auto sheet = std::make_shared<render::GlyphSheet>();
+    sheet->size = size;
+    sheet->coverage.assign(size_t(size) * size, 7);
+    sheet->writes.push_back({0, 0, 8, 8});
+    return sheet;
+}
 
-    Hud frame1;
-    frame1.rect(box, glm::vec4(1)).sprite(0, box).target(1, box).sprite(63, box);
-    recordFrame(frame1);
-    Hud frame2;
-    frame2.target(0, box).sprite(64, box).text(127, "A", {0, 0}, {4, 4});
-    recordFrame(frame2);
-    recordFrame(feedOnly);
-    check(tracker.used(0) && tracker.used(63) && tracker.used(64) && tracker.used(127), "multi-frame accumulation");
-    check(!tracker.used(1) && !tracker.used(62) && !tracker.used(65) && !tracker.used(128), "unused neighbours clear");
+void draws() {
+    const glm::vec4 box{0, 0, 4, 4};
+    const std::array letter{render::GlyphQuad{{0, 0, 8, 8}, {0, 0, .1f, .1f}}};
+    Screen screen;
+    auto& card = screen.card;
+    const auto sheet = glyphSheet(256);
+    Hud hud;
+    hud.rect(box, glm::vec4(1)).sprite(0, box).sprite(0, box).sprite(1, box).target(2, box).glyphs(sheet, letter, {0, 0}).sprite(0, box);
+    const auto first = screen.frame(hud);
+    check(first.size() == 8 && first[0].kernel == "zero" && first[1].kernel == "strokes" && first[2].kernel == "open" &&
+              first[2].writes == std::vector{Screen::window} && !first[2].cleared, "the glyphs arrive before the one pass opens");
+    check(first[1].areas.size() == 1 && first[1].areas[0] == gpu::rhi::Area{0, 0, 256, 256}, "a new sheet comes whole");
+    const std::array<unsigned, 5> starts{0, 3, 4, 5, 6}, counts{3, 1, 1, 1, 1};
+    const std::array<int, 5> pictures{screen.picture(0), screen.picture(1), screen.picture(HudQuad::feed | 2), first[1].writes[0], screen.picture(0)};
+    for (unsigned i = 0; i < 5 && first.size() == 8; ++i) {
+        const auto& work = first[3 + i];
+        const auto seen = Screen::constants(work);
+        check(work.kernel == "hud-ps" && work.vertices.each == 6 && work.vertices.first == starts[i] && work.vertices.many == counts[i] &&
+                  work.reads.size() == 2 && work.reads[1] == pictures[i], "one draw takes the quads with one source");
+        check(seen.inverseSize == glm::vec2(1.f / 200, 1.f / 100) && seen.first == 0 && seen.white == 0 &&
+                  seen.mode == (i == 1 ? HudQuad::encoded : 0), "only sRGB textures are encoded again");
+    }
+    const auto& held = card.world->items.at(first[3].reads[0]).constants;
+    check(held.size() >= hud.quads().size_bytes() && std::ranges::equal(std::span(held).first(hud.quads().size_bytes()), std::as_bytes(hud.quads())),
+          "the quads go there as they are");
 
-    // Unrelated refresh (including appended out-of-range IDs) skips drain and retains prior marks.
-    const uint32_t unrelated[] = {1u, 62u, 65u, 128u, count, count + 5u};
-    check(!tracker.drainIfUsed(unrelated, [&] { ++drains; }) && drains == 0, "unrelated refresh skips drain");
-    check(tracker.used(0) && tracker.used(63) && tracker.used(64) && tracker.used(127), "unrelated refresh keeps marks");
+    // A steady HUD costs its quads and draws alone, and each source is looked up once.
+    for (unsigned i = 0; i < Screen::Gpu::flights; ++i)
+        (void)screen.frame(hud);
+    const auto fills = card.fills, alive = int(card.alive());
+    screen.asked = 0;
+    const auto steady = screen.frame(hud);
+    check(steady.size() == 6 && steady[0].kernel == "open" && card.fills == fills && int(card.alive()) == alive && screen.asked == 3, "a steady HUD fills nothing");
+    // Another order of the same sources, and a rectangle alone.
+    Hud turned;
+    turned.target(2, box).sprite(0, box);
+    check(screen.frame(turned).size() == 3 && card.fills == fills, "a source keeps its place");
+    Hud plain;
+    plain.rect(box, glm::vec4(1));
+    const auto lone = screen.frame(plain);
+    check(lone.size() == 2 && lone[1].reads[1] != first[1].writes[0] && lone[1].reads[1] > 0, "quads without a picture need no sheet");
 
-    // Exception during drain preserves every tracked hazard bit.
-    const uint32_t hit64[] = {2u, 64u, count};
-    rejects<std::runtime_error>(
-        [&] {
-            (void)tracker.drainIfUsed(hit64, [&]() -> void {
-                ++drains;
-                throw std::runtime_error("drain failed");
-            });
-        },
-        "failed drain propagates");
-    check(drains == 1 && tracker.used(0) && tracker.used(63) && tracker.used(64) && tracker.used(127),
-          "failed drain preserves hazard bits");
+    // An HDR window gets linear light. Another place that shows a HUD has quads and tables of its own.
+    const auto bright = screen.frame(plain, 1, 2.5f);
+    check(bright.size() == 2 && Screen::constants(bright[1]).white == 2.5f && bright[1].reads[0] != lone[1].reads[0], "an HDR window has its white");
+    check(!card.waits, "a HUD waits for the graphics card");
+}
 
-    // Successful drain clears all previously accumulated slots; follow-up refreshes skip draining.
-    check(tracker.drainIfUsed(hit64, [&] { ++drains; }) && drains == 2 && !tracker.any(),
-          "successful drain clears accumulated slots");
-    const uint32_t oldUsed[] = {0u, 63u, 64u, 127u};
-    check(!tracker.drainIfUsed(oldUsed, [&] { ++drains; }) && drains == 2, "post-drain refresh does not re-drain");
+void glyphRows() {
+    const std::array letter{render::GlyphQuad{{0, 0, 8, 8}, {0, 0, .1f, .1f}}};
+    Screen screen;
+    auto& card = screen.card;
+    const auto sheet = glyphSheet(256);
+    Hud hud;
+    hud.glyphs(sheet, letter, {0, 0});
+    // Nothing of a list that never ran has arrived, not even the picture.
+    check(screen.frame(hud, 0, 0, true)[0].kernel == "zero" && screen.frame(hud)[0].kernel == "zero", "a lost first frame comes again");
+    check(screen.frame(hud).size() == 2, "a steady sheet sends nothing");
+    sheet->writes.push_back({0, 40, 8, 8});
+    const auto rows = [&](const std::vector<Screen::Work>& work) { return work[0].kernel == "strokes" ? work[0].areas.at(0) : gpu::rhi::Area{}; };
+    check(rows(screen.frame(hud, 0, 0, true)) == gpu::rhi::Area{0, 39, 256, 10}, "only new rows arrive");
+    sheet->writes.push_back({0, 60, 8, 8});
+    check(rows(screen.frame(hud)) == gpu::rhi::Area{0, 39, 256, 30}, "the rows of a lost frame come again with the next ones");
+    check(screen.frame(hud).size() == 2, "rows arrive once");
 
-    // Move leaves moved-from tracker safely empty.
-    tracker.mark(129);
-    HazardTracker moved(std::move(tracker));
-    check(moved.size() == count && moved.used(129) && tracker.size() == 0 && !tracker.any() && !tracker.used(129),
-          "move resets source tracker");
+    const auto old = card.alive();
+    const auto larger = glyphSheet(512);
+    Hud grown;
+    grown.glyphs(larger, letter, {0, 0});
+    const auto work = screen.frame(grown, 1);
+    check(work.size() == 4 && work[0].kernel == "zero" && work[1].areas.at(0) == gpu::rhi::Area{0, 0, 512, 512}, "a larger sheet has a picture of its own");
+    // The first sheet again: its picture is gone, so all of it comes once more.
+    check(screen.frame(hud)[1].areas.at(0) == gpu::rhi::Area{0, 0, 256, 256}, "a sheet that returns comes whole");
+    const auto other = glyphSheet(256);
+    Hud same;
+    same.glyphs(other, letter, {0, 0});
+    check(rows(screen.frame(same)) == gpu::rhi::Area{0, 0, 256, 256}, "another sheet of the same size comes whole");
+    screen.pass.forget();
+    for (unsigned i = 0; i <= Screen::Gpu::flights; ++i)
+        card.next();
+    check(card.alive() == old + 1 && !card.waits, "the pictures of older sheets stay"); // The second place has its quads.
+}
+
+void growth() {
+    const glm::vec4 box{0, 0, 4, 4};
+    Screen screen;
+    auto& card = screen.card;
+    Hud hud;
+    hud.sprite(0, box);
+    const auto small = screen.frame(hud).back().reads[0];
+    for (unsigned i = 0; i < 90; ++i) // More sources than one part of the tables takes, and more quads than the first buffer.
+        hud.sprite(i, box);
+    const auto many = screen.frame(hud);
+    check(many.size() == 91 && many.back().reads[0] != small && many.back().reads[1] == screen.picture(89), "many sources and quads");
+    check(!card.waits && screen.frame(hud).size() == 91, "a larger HUD waits for the graphics card");
+    // Sources that come and go share the tables that are there.
+    const auto made = card.places;
+    for (unsigned i = 0; i < 300; ++i) {
+        Hud one;
+        one.sprite(i % 98, box).sprite((i + 1) % 98, box);
+        const auto work = screen.frame(one);
+        check(work.size() == 3 && work[1].reads[1] == screen.picture(i % 98) && work[2].reads[1] == screen.picture((i + 1) % 98), "a source gets the table of another");
+    }
+    check(card.places == made, "tables grow with all that a HUD ever showed");
+    // Other pictures, as after an edit of the scene. Nothing holds the old ones.
+    ++screen.generation;
+    screen.pass.forget();
+    check(screen.frame(hud).back().reads[1] == screen.picture(89), "a HUD shows pictures that are gone");
+    check(gpu::test::comesBack(card, [&](Screen::Gpu::Source lent) {
+        lent.id = -7;
+        Hud one;
+        one.sprite(3, box);
+        screen.pass.prepare(card, 0, one, {200, 100}, false, 0.f, screen.formats, [&](uint32_t) { return lent; });
+    }, [&] { screen.pass.forget(); }), "a HUD holds a picture that its owner gave up");
+
+    // Nothing to show costs nothing. A present without a HUD still opens its target, for the background, and needs no program.
+    Screen::Gpu bare;
+    gpu::passes::output::HudPass<Screen::Gpu> none;
+    none.prepare(bare, 0, Hud{}, {200, 100}, false, 0.f, screen.formats, [](uint32_t) { return Screen::Gpu::Source{}; });
+    Screen::Gpu::Recorder recorder(bare);
+    none.record(bare, recorder, {.id = Screen::window, .format = gpu::rhi::Format::display});
+    none.submitted();
+    check(!none.ready() && recorder.work.size() == 1 && recorder.work[0].kernel == "open" && !bare.kernels && !bare.alive(), "an empty HUD makes something");
+}
+
+// A frame can fail while it prepares or records its HUD. The next one draws all of it.
+void refusals() {
+    const glm::vec4 box{0, 0, 4, 4};
+    const std::array letter{render::GlyphQuad{{0, 0, 8, 8}, {0, 0, .1f, .1f}}};
+    Screen screen;
+    auto& card = screen.card;
+    const auto sheet = glyphSheet(256);
+    Hud hud, broken;
+    hud.sprite(0, box).glyphs(sheet, letter, {0, 0});
+    broken.sprite(4, box).glyphs(sheet, letter, {0, 0}).sprite(99, box);
+    rejects<std::runtime_error>([&] { screen.prepare(broken, 0, 0); }, "a missing picture");
+    card.abandon();
+    const auto whole = screen.frame(hud);
+    check(whole.size() == 5 && whole[1].areas.at(0) == gpu::rhi::Area{0, 0, 256, 256} && whole[3].reads[1] == screen.picture(0), "the glyphs of a frame that failed come again");
+
+    for (unsigned i = 5; i < 98; ++i)
+        hud.sprite(i, box);
+    card.refuse = 1;
+    rejects<std::runtime_error>([&] { screen.prepare(hud, 0, 0); }, "no memory for the quads");
+    card.abandon();
+    card.full = true;
+    rejects<std::length_error>([&] { screen.prepare(hud, 0, 0); }, "no room for the tables");
+    card.full = false;
+    card.abandon();
+    const auto after = screen.frame(hud);
+    check(after.size() == 1 + 2 + 93 && after.back().reads[1] == screen.picture(97), "a HUD recovers from every refusal");
+
+    // The list itself fails between the pass and its submission, for example in a panel of the game.
+    sheet->writes.push_back({0, 100, 8, 8});
+    (void)screen.frame(hud, 0, 0, true);
+    check(screen.frame(hud)[0].areas.at(0) == gpu::rhi::Area{0, 99, 256, 10}, "the rows of an abandoned list come again");
 }
 } // namespace
 
@@ -503,7 +605,14 @@ int main() {
     clearHints();
     sources();
     frames();
-    slotHazards();
+    try {
+        draws();
+        glyphRows();
+        growth();
+        refusals();
+    } catch (const std::exception& e) {
+        check(false, e.what());
+    }
     if (failures)
         std::fprintf(stderr, "%d HUD checks failed\n", failures);
     else

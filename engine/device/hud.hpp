@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -56,7 +57,7 @@ struct HudQuad {
     float sweep, corner;
     uint32_t reserved0, reserved1;
     static constexpr uint32_t textured = 1; // Multiply by the source texel.
-    static constexpr uint32_t encoded = 2;  // Backend flag: re-encode an sRGB-decoded texel.
+    static constexpr uint32_t encoded = 2;  // Of all quads with one source: re-encode an sRGB-decoded texel. See passes/hud.hpp.
     static constexpr uint32_t opaque = 4;   // Ignore source alpha. Used for render targets.
     static constexpr uint32_t coverage = 8; // Use the red channel as alpha.
     static constexpr uint32_t shaped = 16;  // Turned, swept or rounded. The shader smooths its edges and clips it.
@@ -381,13 +382,12 @@ class Batch {
     uint64_t turn = 0;
 };
 
-// textures: hudMode per scene texture. targets: nonzero once rendered.
-// formats: uploaded GPU formats (optional).
+// textures: the uploaded format of each scene texture. targets: nonzero once rendered.
 // Resolved 8-bit UNORM and block-compressed textures (rgba8, srgb8, bc7, astc4x4, etc2) are
-// sampled natively by the HUD pass on both D3D12 and WebGPU; HDR float (rgba16f) and unresolved
+// sampled natively by the HUD pass; HDR float (rgba16f) and unresolved
 // universal formats are rejected naming the format and "HUD sprite".
-inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> textures,
-                     std::span<const uint8_t> targets, std::span<const render::Format> formats = {}) {
+template<std::ranges::random_access_range Formats>
+void checkHud(std::span<const HudQuad> quads, const Formats& textures, std::span<const uint8_t> targets) {
     Hud::forEachBatch(quads, [&](size_t, size_t, uint32_t source) {
         if (source == HudQuad::none || source == HudQuad::glyphs)
             return; // Hud::glyphs accepts only a valid sheet.
@@ -398,22 +398,18 @@ inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> te
             if (!targets[id])
                 emptyTarget(id);
         } else {
-            if (source >= textures.size()) {
+            if (source >= std::ranges::size(textures)) {
                 throw std::invalid_argument("HUD sprite references texture " + std::to_string(source) +
                                             ", which this pipeline has not received yet; call Stage::sync before setHud");
             }
-            if (textures[source] == hudUnsupported) {
-                if (source < formats.size())
-                    throw std::invalid_argument("HUD sprite cannot sample texture format " +
-                                                render::formatName(formats[source]) +
-                                                "; HUD sprites need an 8-bit UNORM or block-compressed scene texture");
-                throw std::invalid_argument("HUD sprites need an 8-bit UNORM or block-compressed scene texture");
-            }
+            if (hudMode(textures[source]) == hudUnsupported)
+                throw std::invalid_argument("HUD sprite cannot sample texture format " + render::formatName(textures[source]) +
+                                            "; HUD sprites need an 8-bit UNORM or block-compressed scene texture");
         }
     });
 }
 
-// Tracks which rows of a glyph sheet a backend still has to copy. Sheets only grow,
+// Which rows of a glyph sheet the graphics card still needs. Sheets only grow,
 // so rows copied earlier stay correct for frames in flight.
 class GlyphUploads {
   public:
@@ -421,13 +417,13 @@ class GlyphUploads {
         unsigned first = 0, count = 0;
         const uint8_t* pixels = nullptr; // Full rows of sheet->size bytes.
     };
-    // True when the backend needs a texture of a different size.
-    [[nodiscard]] bool resized(const render::GlyphSheet& sheet) const noexcept { return size != sheet.size; }
+    // Another sheet comes with all its rows, since that of a host may not list what it wrote.
     Rows take(const std::shared_ptr<const render::GlyphSheet>& sheet) {
+        const auto size = sheet->size;
         if (sheet != current) {
             current = sheet;
-            size = sheet->size;
-            copied = 0;
+            copied = sheet->writes.size();
+            return {0, size, sheet->coverage.data()};
         }
         unsigned first = size, last = 0;
         for (; copied < sheet->writes.size(); ++copied) {
@@ -441,24 +437,9 @@ class GlyphUploads {
         return {first, last - first, sheet->coverage.data() + size_t(first) * size};
     }
 
-    // The rows that were taken did not arrive.
-    void again() noexcept { copied = 0; }
-
   private:
     std::shared_ptr<const render::GlyphSheet> current;
-    unsigned size = 0;
     size_t copied = 0;
 };
-
-// Copy for upload and mark sRGB sources, which the GPU reads as linear.
-inline void encodeHud(std::span<const HudQuad> quads, HudQuad* out, std::span<const uint8_t> textures) {
-    for (size_t i = 0; i < quads.size(); ++i) {
-        auto q = quads[i];
-        if ((q.mode & HudQuad::textured) && !(q.source & HudQuad::feed) && q.source < textures.size() &&
-            textures[q.source] == hudSrgb)
-            q.mode |= HudQuad::encoded;
-        out[i] = q;
-    }
-}
 } // namespace detail
 } // namespace engine::gpu

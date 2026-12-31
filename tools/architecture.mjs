@@ -77,6 +77,7 @@ const owners = new Map([
   ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
   ['engine/device/passes/output.hpp', 'Output'],
   ['engine/device/passes/display.hpp', 'Output'],
+  ['engine/device/passes/hud.hpp', 'Output'],
   ['engine/device/passes/bloom.hpp', 'Bloom'],
   ['engine/device/passes/light-points.hpp', 'PointPass'],
   ['engine/device/passes/contact-shadows.hpp', 'Contact shadows'],

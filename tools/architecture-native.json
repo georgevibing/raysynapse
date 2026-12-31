@@ -57,7 +57,6 @@
     "Device::Impl::bind": "GetDesc",
     "Device::Impl::draw": "ClearDepthStencilView ClearRenderTargetView DrawIndexedInstanced ExecuteIndirect OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
     "Device::Impl::open": "Reset*2",
-    "Device::Impl::present": "ClearRenderTargetView",
     "Device::Impl::renderTo": "ClearRenderTargetView",
     "Device::Impl::resize": "CreateDepthStencilView",
     "Device::Impl::setTargets": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
@@ -141,11 +140,6 @@
     "OpenSkyPass::views": "CreateShaderResourceView"
   },
   "engine/device/d3d12/overlay.hpp": {
-    "HudPass::copyGlyphs": "CopyTextureRegion CreateShaderResourceView",
-    "HudPass::draw": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant*2 SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
-    "HudPass::nullView": "CreateShaderResourceView",
-    "HudPass::setFeed": "CreateShaderResourceView",
-    "HudPass::source": "CreateShaderResourceView GetDesc",
     "UploadRing::allocate": "GetGPUVirtualAddress Map"
   },
   "engine/device/d3d12/particles.cpp": {
@@ -257,7 +251,6 @@
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
-    "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
     "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -391,7 +384,6 @@
   },
   "engine/device/vulkan/device.cpp": {
     "Device::Impl::draw": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline vkCmdDrawIndexed vkCmdDrawIndexedIndirect vkCmdEndRenderPass",
-    "Device::Impl::present": "vkCmdEndRenderPass",
     "Device::Impl::targets": "vkCmdEndRenderPass",
     "Target::Target": "ref.vkCreateImageView"
   },
@@ -467,10 +459,6 @@
     "DrawBindings::bindSet0": "vkCmdBindDescriptorSets",
     "DrawBindings::bindSet1": "vkCmdBindDescriptorSets",
     "DrawBindings::bindSet2": "vkCmdBindDescriptorSets"
-  },
-  "engine/device/vulkan/hud.cpp": {
-    "HudPass::draw": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline vkCmdDraw",
-    "recordGlyphUpload": "vkCmdCopyBufferToImage vkCmdPipelineBarrier*2"
   },
   "engine/device/vulkan/lobes.cpp": {
     "CopySets::prepare": "vkUpdateDescriptorSets"
@@ -625,7 +613,7 @@
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
-    "TransportPasses::present": "vkCmdEndRenderPass*2",
+    "TransportPasses::present": "vkCmdEndRenderPass",
     "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*8 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
@@ -737,15 +725,6 @@
   },
   "engine/device/webgpu/open-sky.hpp": {
     "OpenSkyPass::over": "End SetBindGroup SetViewport"
-  },
-  "engine/device/webgpu/overlay.hpp": {
-    "HudPass::bytes": "GetHeight GetSize GetWidth",
-    "HudPass::copyGlyphs": "CreateTexture CreateView WriteTexture",
-    "HudPass::create": "CreateBuffer CreatePipelineLayout CreateSampler CreateTexture CreateView WriteTexture",
-    "HudPass::encode": "CreateBuffer Draw End SetBindGroup*2 SetPipeline WriteBuffer*2",
-    "HudPass::makeGroup": "CreateBindGroup",
-    "HudPass::makeLayout": "CreateBindGroupLayout",
-    "HudPass::makeState": "CreateRenderPipeline"
   },
   "engine/device/webgpu/particles.mjs": {
     "createParticleBatch": "beginComputePass createBindGroup createBindGroupLayout createBuffer createCommandEncoder createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups*2 drawIndirect end finish popErrorScope*2 pushErrorScope*2 setBindGroup*2 setPipeline*2 submit writeBuffer*7"
