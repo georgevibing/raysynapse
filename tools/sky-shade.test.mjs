@@ -328,5 +328,13 @@ test('Depth-only pages use the same transform and keep the original coverage pat
   assert.match(listed, /case Look::depth:\s+case Look::solidPage:\s+return \{\};/);
   assert.match(host, /solidPageInputs = quality.shadowPages && !quality.materialMaps && !quality.skinning && !quality.computeBend &&\s+std::ranges::none_of\(scene.textures,[^;]*rgba16f; \}\) &&\s+std::ranges::all_of\(scene.vertices,[^;]*vertex.color.a >= 0;/);
   assert.match(host, /if \(!change.vertices.empty\(\) \|\| !change.textures.empty\(\)\)\s+solidPageInputs = false;/);
-  assert.match(host, /if \(shader < 0 && states.solidCaster && solidPageInputs && !standing.any\(\) &&\s+std::ranges::all_of\(ids,[^;]*packet.instances\[id\].base.a >= 0; \}\)\) \{\s+detail::drawOpaque\(ids, detail::Holes\(packet.instances\), states.caster,/);
+  // A run in which each object is known to be whole or cut names its holes. The step uses the program without coverage for no other run.
+  assert.match(host, /if \(program\.shader < 0 && states\.solidCaster && solidPageInputs && !standing\.any\(\) &&\s+std::ranges::all_of\(run,[^;]*packet\.instances\[id\]\.base\.a >= 0; \}\)\)\s+return &casterHoles;\s+#endif\s+return nullptr;/);
+  assert.match(host, /const detail::Holes casterHoles\(packet\.instances\);/);
+  assert.match(host, /if \(look == rhi::Look::solidPage\)\s+return &\*states\.solidCaster;/);
+  assert.equal(host.split('casterHoles;').length, 2);
+  assert.equal(host.split('*states.solidCaster').length, 2);
+  const step = read('passes/page-steps.hpp');
+  assert.match(step, /if \(const auto\* const holes = view\.holes\(shader, run\)\) \{\s+static constexpr auto solid = rhi::Look::solidPage;\s+return detail::splitCoverage\(run, \*holes, rhi::Look::page, \{\}, [^;]*;\s+\}, nullptr, &solid\);\s+\}\s+draw\(view, to, rhi::Look::page, shader, run, list\);/);
+  assert.equal(step.split('= rhi::Look::solidPage').length, 2);
 });
