@@ -1644,7 +1644,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     detail::OcclusionFrame lens;
     if (p.occlusion.ready()) {
         frame.occlusion = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), occlude, occluder, pointsBegin);
-        const auto* const field = p.occlusion.field(view);
+        const Buffer* const field = p.occlusion.field(view);
         bindBuffer(p.context.device, sceneSet, 13, storage, field ? *field : p.noOcclusion);
         if (p.occlusion.running())
             lens = p.occlusion.pending().lens(frame, p.reversed, bounce.lampMoved, pointsBegin, lights->size);

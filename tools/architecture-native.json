@@ -914,7 +914,7 @@
     "EffectContext::make": "CreateBuffer",
     "EffectContext::picture": "CreateTexture CreateView GetQueue WriteTexture",
     "EffectContext::request": "PopErrorScope PushErrorScope",
-    "EffectContext::write": "GetQueue GetSize WriteBuffer",
+    "EffectContext::write": "GetQueue*2 GetSize WriteBuffer*2",
     "sampler": "CreateSampler"
   },
   "engine/device/webgpu/field-copies.hpp": {

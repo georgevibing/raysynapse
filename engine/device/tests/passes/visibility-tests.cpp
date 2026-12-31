@@ -550,6 +550,54 @@ void kept() {
         frame({{.buffer = &buffer, .from = read, .to = read}, {.buffer = &buffer, .from = read, .to = read}});
     });
 }
+// The processor writes what a frame reads until the frame is submitted.
+void written() {
+    using test::Recorded;
+    const auto refused = [](const char* what, auto&& call) {
+        try {
+            call();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(what);
+    };
+    constexpr rhi::Slot slots[]{{.number = 0, .access = rhi::BindingAccess::storageRead}, {.number = 1, .access = rhi::BindingAccess::storageWrite}};
+    Recorded gpu;
+    rhi::Asked<Recorded> list({.indirect = true, .written = true});
+    require(rhi::fits(gpu, "Lists", {{list, 64}}) == rhi::Fit::yes && gpu.held<unsigned>(list.buffer()).size() == 16, "A list needs its size");
+    auto sum = gpu.buffer({64, "Sum"});
+    const auto kernel = gpu.kernel({.file = "sum", .entry = "sum", .label = "Sum", .slots = slots});
+    rhi::LiveTables<Recorded> tables;
+    tables.create(gpu, 1, 1, slots, 0);
+    const std::array one{1u, 1u, 1u}, two{2u, 1u, 1u};
+    const auto frame = [&](bool wrote) {
+        if (wrote)
+            gpu.write(list.buffer(), 0, std::as_bytes(std::span(one)));
+        Recorded::Recorder recorder(gpu);
+        const std::array begin{rhi::Change<Recorded>{.buffer = &sum, .from = rhi::State::none, .to = rhi::State::write}},
+            end{rhi::Change<Recorded>{.buffer = &sum, .from = rhi::State::write, .to = rhi::State::read}},
+            wrong{rhi::Change<Recorded>{.buffer = &list.buffer(), .from = rhi::State::none, .to = rhi::State::write}};
+        recorder.begin("Sum");
+        recorder.order(begin);
+        const auto table = tables.bind(gpu, 0, 0, kernel, {}, std::array{gpu.source(list.buffer()), gpu.source(sum)});
+        recorder.dispatch(kernel, tables.tables, table, {1, 1, 1});
+        recorder.order(end);
+        recorder.end();
+        recorder.done();
+        refused("A list was ordered", [&] { recorder.order(wrong); });
+        if (wrote)
+            gpu.write(list.buffer(), 0, std::as_bytes(std::span(two))); // After it was recorded.
+    };
+    frame(true);
+    gpu.next();
+    require(gpu.held<unsigned>(list.buffer())[0] == 2, "The last bytes count");
+    refused("Bytes past the end", [&] { gpu.write(list.buffer(), 56, std::as_bytes(std::span(one))); });
+    refused("Bytes between two steps", [&] { gpu.write(list.buffer(), 2, std::as_bytes(std::span(one))); });
+    refused("A buffer of the graphics card", [&] { gpu.write(sum, 0, std::as_bytes(std::span(one))); });
+    frame(false);
+    refused("Bytes of an earlier frame", [&] { gpu.next(); });
+}
+
 // One pyramid for each view, from the depth image to its last level.
 void pyramids() {
     using test::Recorded;
@@ -664,6 +712,7 @@ int main() try {
     levels();
     asked();
     kept();
+    written();
     pyramids();
     memory();
     fullCard();

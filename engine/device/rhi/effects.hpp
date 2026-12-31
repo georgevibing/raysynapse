@@ -116,12 +116,6 @@ struct Copy {
     // What a row takes in a buffer. The slices follow each other without a gap.
     [[nodiscard]] static constexpr std::uint64_t row(unsigned width, unsigned texel) { return (std::uint64_t(width) * texel + 255) / 256 * 256; }
 };
-struct BufferDesc {
-    std::uint64_t bytes;
-    const char* label;
-    bool zeroed = false;   // As an image.
-    bool indirect = false; // A program writes counts there that a dispatch or a draw then takes.
-};
 
 // A program that draws a triangle over a rectangle of one target. It has no depth.
 // `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target.
@@ -203,6 +197,9 @@ concept EffectDevice =
         gpu.retire(std::move(request.buffer));
         gpu.retire(gpu.image(ImageDesc{}));
         gpu.retire(gpu.block(BufferDesc{}));
+        // Into this frame's bytes of a buffer that was made `written`, in steps of four. The frame reads what they hold when
+        // it is submitted, so its last draw can still change them. Nothing orders them, and they start as anything.
+        gpu.write(request.buffer, std::uint64_t(0), bytes);
         // What a table binds. Two of them are equal only while they name the same living resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;

@@ -41,6 +41,8 @@ struct Recorded {
         std::vector<std::byte> constants; // Of a block.
         bool buffer = false;              // Not of a block.
         bool indirect = false;            // One that can hold the counts of a dispatch.
+        bool fed = false;                 // One that the processor writes.
+        long wrote = never;               // The last frame in which it did.
         long opened = never;              // The last frame that ordered this buffer.
         long cleared = never;             // The last frame that cleared it, until something uses it. A clear does not open it.
         [[nodiscard]] bool fresh(long frame) const { return used != frame || cleared == frame; }
@@ -285,6 +287,7 @@ struct Recorded {
                 auto& item = world.items.at(change.image ? change.image->id : change.buffer->id);
                 world.require(change.level == rhi::everyLevel || (change.image && change.level < item.parts.size()), "A change of a level that is not there");
                 world.require(item.alive && change.to != rhi::State::none, "A change leads nowhere");
+                world.require(!item.fed, "Nothing orders what the processor writes");
                 world.require(change.to != rhi::State::arguments || item.indirect, "Only a buffer that was made for it holds counts");
                 const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
                 if (item.buffer && opens)
@@ -326,7 +329,7 @@ struct Recorded {
             auto& item = world.items.at(counts.id);
             world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
             world.require(!std::ranges::contains(tables.tables.at(index).bound, counts.id), "A dispatch binds the buffer that counts its groups");
-            world.require(item.alive && item.indirect && item.parts[0].state == rhi::State::arguments, "A dispatch counts its groups in a buffer without that state");
+            world.require(item.alive && item.indirect && (item.fed || item.parts[0].state == rhi::State::arguments), "A dispatch counts its groups in a buffer without that state");
             world.require(item.parts[0].written && offset % 4 == 0 && offset + 12 <= std::min(counts.bytes, item.bytes - counts.at), "A dispatch reads counts that are not there");
             item.used = world.frame;
             step(kernel, tables, index).counts = counts.id;
@@ -544,11 +547,27 @@ struct Recorded {
         Buffer made(make(desc.bytes), {}, world);
         auto& item = world->items.at(made.id);
         item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect;
+        world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
+        if (item.fed = desc.written; desc.written) // What it writes last counts, so `next` looks whether it did.
+            item.constants.resize(desc.bytes), item.write(true), item.keep();
         return made;
     }
     Request request(const rhi::BufferDesc& desc) {
         ++requests;
         return {desc.bytes <= world->room ? buffer(desc) : Buffer(), world, world->frame};
+    }
+    void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
+        auto& item = world->items.at(buffer.id);
+        world->require(item.alive && item.fed, "The processor writes into a buffer that is not made for it");
+        world->require(at % 4 == 0 && bytes.size() % 4 == 0 && at + bytes.size() <= item.bytes, "The processor writes past its buffer, or between two steps");
+        std::ranges::copy(bytes, item.constants.begin() + std::ptrdiff_t(at));
+        item.wrote = world->frame;
+    }
+    // What the graphics card finds there in this frame.
+    template<class T>
+    std::span<const T> held(const Buffer& buffer) const {
+        const auto& bytes = world->items.at(buffer.id).constants;
+        return {reinterpret_cast<const T*>(bytes.data()), bytes.size() / sizeof(T)};
     }
     void retire(Own&& old) {
         world->require(old.id && world->items.at(old.id).used != world->frame, "A buffer gave way after its frame used it");
@@ -639,8 +658,10 @@ struct Recorded {
     }
     // Submit the frame and start the next one.
     void next() {
-        for (auto& [id, item] : world->items)
+        for (auto& [id, item] : world->items) {
+            world->require(!item.fed || item.used != world->frame || item.wrote == world->frame, "A frame reads bytes that the processor did not write");
             item.keep();
+        }
         turn();
     }
     // Give up its list, with all that the graphics card would have written.

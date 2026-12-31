@@ -46,7 +46,10 @@ class EffectContext {
         mutable unsigned oldest = 0;
         bool volume = false;
     };
-    using Buffer = vk::Buffer;
+    struct Buffer : vk::Buffer {
+        VkDeviceSize stride = 0; // Of one frame in flight, where the processor writes.
+        using vk::Buffer::Buffer;
+    };
     struct Request {
         Buffer buffer;
         [[nodiscard]] rhi::Fit state() const { return buffer.buffer ? rhi::Fit::yes : rhi::Fit::no; }
@@ -457,9 +460,15 @@ class EffectContext {
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
-        const VkBufferUsageFlags counts = desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0;
-        return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | counts,
-                      Buffer::Placement::local);
+        const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                       (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0);
+        if (!desc.written)
+            return Buffer(context, desc.bytes, use, Buffer::Placement::local);
+        const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
+        const auto stride = (desc.bytes + step - 1) / step * step;
+        Buffer made(context, flights * stride, use);
+        made.stride = stride;
+        return made;
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
         if (desc.bytes > context.properties.limits.maxStorageBufferRange)
@@ -481,6 +490,11 @@ class EffectContext {
     void retire(Buffer&& old) { retired.push_back({.buffer = std::move(old), .serial = context.submittedSerial()}); }
     void retire(Image&& old) { retired.push_back({.image = std::move(old), .serial = context.submittedSerial()}); }
     void retire(Block&& old) { retire(std::move(old.buffer)); }
+    void write(Buffer& buffer, VkDeviceSize at, std::span<const std::byte> bytes) {
+        if (at + bytes.size() > buffer.stride)
+            throw std::invalid_argument("The processor writes past its buffer");
+        buffer.write(bytes.data(), bytes.size(), std::size_t(current * buffer.stride + at));
+    }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // Rows of texels fit it as well.
         const auto stride = (desc.bytes + step - 1) / step * step;
@@ -507,8 +521,9 @@ class EffectContext {
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
         return {.view = image.planes[unsigned(plane)], .serial = image.serial};
     }
+    [[nodiscard]] Source source(const vk::Buffer& buffer) const { return {.buffer = buffer.buffer, .bytes = buffer.size, .serial = buffer.serial}; }
     [[nodiscard]] Source source(const Buffer& buffer) const {
-        return {.buffer = buffer.buffer, .bytes = buffer.size, .serial = buffer.serial};
+        return {.buffer = buffer.buffer, .offset = current * buffer.stride, .bytes = buffer.stride ? buffer.stride : buffer.size, .serial = buffer.serial};
     }
     [[nodiscard]] Tables tables(const rhi::TableBudget& budget) {
         Tables made;

@@ -14,6 +14,14 @@ namespace engine::gpu::rhi {
 // Whether there is memory for something. The largest of several answers is that of all of them.
 enum class Fit : std::uint8_t { yes, later, no };
 
+struct BufferDesc {
+    std::uint64_t bytes;
+    const char* label;
+    bool zeroed = false;   // As an image.
+    bool indirect = false; // A program writes counts there that a dispatch or a draw then takes.
+    bool written = false;  // The processor writes it, and nothing else. Each frame in flight has its own bytes.
+};
+
 template<class Gpu>
 class Asked;
 
@@ -24,11 +32,15 @@ struct Wish {
     std::uint64_t more = 0; // To ask for instead, so that it lasts.
 };
 
-// A buffer that starts empty and gets longer when `fits` says yes. Its content does not move along.
+// A buffer that starts empty and gets longer when `fits` says yes. Its content does not move along. What it is for comes
+// from `like`, with neither a size nor a label.
 template<class Gpu>
 class Asked {
   public:
+    Asked() = default;
+    explicit Asked(const BufferDesc& like) : desc(like) {}
     // The one in use, as long as there are bytes().
+    [[nodiscard]] typename Gpu::Buffer& buffer() { return held; }
     [[nodiscard]] const typename Gpu::Buffer& buffer() const { return held; }
     [[nodiscard]] std::uint64_t bytes() const { return size; }
     explicit operator bool() const { return size; }
@@ -46,7 +58,8 @@ class Asked {
                 asked = more < bytes || refuses(more) ? bytes : more;
                 if (refuses(asked))
                     return Fit::no;
-                next.emplace(gpu.request({asked, label}));
+                desc.bytes = asked, desc.label = label;
+                next.emplace(gpu.request(desc));
             }
             const auto answer = next->state();
             if (answer == Fit::no)
@@ -65,6 +78,7 @@ class Asked {
         next.reset();
     }
 
+    BufferDesc desc{};
     typename Gpu::Buffer held;
     std::optional<typename Gpu::Request> next;
     std::uint64_t size = 0, asked = 0, refused = 0;

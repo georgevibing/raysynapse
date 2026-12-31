@@ -76,6 +76,7 @@ class EffectContext {
     };
     struct Buffer {
         Resource resource;
+        UINT64 stride = 0; // Of one frame in flight, where the processor writes.
     };
     struct Request {
         Buffer buffer;
@@ -516,21 +517,25 @@ class EffectContext {
         context.gpu->CreateShaderResourceView(nullptr, &none, at);
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
-        return {context.buffer(desc.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
-                               D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)};
+        const auto of = kind(desc);
+        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride};
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
-        const auto make = [&] {
-            return context.tryBuffer(desc.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
-                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        };
+        const auto of = kind(desc);
+        const auto make = [&] { return context.tryBuffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags); };
         auto made = make();
         if (!made && !retired.empty()) { // Those still take memory.
             idle();
             collect();
             made = make();
         }
-        return {{std::move(made)}};
+        return {{std::move(made), of.stride}};
+    }
+    void write(Buffer& buffer, UINT64 at, std::span<const std::byte> bytes) {
+        if (at + bytes.size() > buffer.stride)
+            throw std::invalid_argument("The processor writes past its buffer");
+        const Mapping mapped(*buffer.resource.Get());
+        std::memcpy(mapped.data() + current * buffer.stride + at, bytes.data(), bytes.size());
     }
     void retire(Buffer&& old) { retire(std::move(old.resource)); }
     void retire(Image&& old) { retire(std::move(old.resource)); }
@@ -563,7 +568,7 @@ class EffectContext {
     }
     [[nodiscard]] Source source(const Image& image) const { return {image.resource}; }
     [[nodiscard]] Source source(const Image& image, UINT level) const { return {image.resource, DXGI_FORMAT_UNKNOWN, 0, level}; }
-    [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource}; }
+    [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource, DXGI_FORMAT_UNKNOWN, current * buffer.stride}; }
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
         return {image.resource, plane == rhi::Plane::stencil ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS};
     }
@@ -618,6 +623,18 @@ class EffectContext {
     void retire(Resource&& old) {
         if (old)
             retired.emplace_back(std::move(old), context.latest());
+    }
+    struct Kind {
+        UINT64 bytes, stride;
+        D3D12_RESOURCE_STATES state;
+        D3D12_HEAP_TYPE heap;
+        D3D12_RESOURCE_FLAGS flags;
+    };
+    [[nodiscard]] static Kind kind(const rhi::BufferDesc& desc) {
+        const UINT64 stride = (desc.bytes + 255) & ~UINT64(255);
+        if (desc.written)
+            return {flights * stride, stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE};
+        return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
     }
     void collect() {
         std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });

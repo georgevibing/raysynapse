@@ -393,6 +393,10 @@ class EffectContext {
                              });
         return made;
     }
+    // The queue writes ahead of the next submission, so frames in flight can share the bytes.
+    void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
+        device.GetQueue().WriteBuffer(buffer.buffer, at, bytes.data(), bytes.size());
+    }
     // The browser itself lets submitted work finish.
     static void retire(auto&& old) { old = {}; }
     [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
