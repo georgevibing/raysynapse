@@ -187,6 +187,7 @@ struct QueueWatch {
     static inline Trace* trace = nullptr;
     static inline void** slot = nullptr;
     static inline ID3D12CommandQueue* nativeQueue = nullptr;
+    static inline bool waits = false; // For the graphics card after each list, so that whatever is written too late shows every time.
     static void STDMETHODCALLTYPE execute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists) {
         nativeQueue = queue;
         if (trace && trace->inside) {
@@ -194,6 +195,11 @@ struct QueueWatch {
             for (UINT i = 0; i < count; ++i) trace->add("execute", false, 0, 0, lists[i]);
         }
         real(queue, count, lists);
+        if (!waits) return;
+        ComPtr<ID3D12Device> device; ComPtr<ID3D12Fence> fence;
+        if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device))) || FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence))) ||
+            FAILED(queue->Signal(fence.Get(),1)) || FAILED(fence->SetEventOnCompletion(1,nullptr)))
+            std::fputs("FAIL: cannot wait for the queue\n",stderr), TerminateProcess(GetCurrentProcess(),1);
     }
     static void install(ID3D12Device& device, Trace& log) {
         trace = &log;
@@ -493,7 +499,7 @@ struct Player {
     unsigned frame = 0, targets = 0, viewWidth = width, viewHeight = height;
     bool effectsScene = false;
     Player(Fixture& f, const fs::path& root, bool debug, bool shaders, bool software, bool absent = false, bool off = false,
-           bool nvidiaEnabled = true, bool withEffects = false, unsigned w = width, unsigned h = height) : fixture(f),
+           bool nvidiaEnabled = true, bool withEffects = false, unsigned w = width, unsigned h = height, bool culled = true) : fixture(f),
         light(materials::bakeEnvironment(64,32,std::vector<glm::vec3>(64*32,{.42f,.48f,.58f}),32,64)),
         viewWidth(w), viewHeight(h), effectsScene(withEffects) {
         for (const char* name : {"plate.pack","star.rig"}) {
@@ -522,7 +528,7 @@ struct Player {
         }
         gpu::Quality quality{.shadowResolution=128,.photometric=true,.environment=&light};
         quality.temporalScale=gpu::TemporalScale::native; quality.sunCascades=3; quality.pageSize=512; quality.sunDistance=40;
-        quality.outputPass=true; quality.skinning=place.skinning();
+        quality.outputPass=true; quality.skinning=place.skinning(); quality.occlusionCulling=culled;
         if (effectsScene) { quality.screenReflections=true; quality.weather=true; quality.openSky=true; }
         if (!absent) quality.upscale=gpu::Upscale{.mode=off ? gpu::UpscaleMode::off : gpu::UpscaleMode::quality};
         gpu::Config config{.width=viewWidth,.height=viewHeight,.shaderDirectory=root/"shaders",.window=absent || off ? nullptr : fixture.window.handle,
@@ -708,7 +714,7 @@ void requireNoGrowth(const render::MemoryReport& before, const render::MemoryRep
 
 int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view scene, bool debug, bool shaders, bool software) {
     require(debug || shaders,"Vendor transport checks require --debug");
-    constexpr std::array scenes{"vendor-startup","vendor-amd","vendor-prepare","vendor-encode","vendor-lost","vendor-views","vendor-mode","vendor-targets","vendor-off","vendor-missing-file","vendor-wrong-file","vendor-foreign-card","vendor-memory-refused","vendor-effects"};
+    constexpr std::array scenes{"vendor-startup","vendor-amd","vendor-prepare","vendor-encode","vendor-lost","vendor-views","vendor-mode","vendor-targets","vendor-hidden","vendor-off","vendor-missing-file","vendor-wrong-file","vendor-foreign-card","vendor-memory-refused","vendor-effects"};
     require(std::ranges::find(scenes,scene,[](const char* s){ return std::string_view(s); })!=scenes.end(),"Unknown vendor scene");
     Bounds bounds(scene=="vendor-effects", software);
     if (scene=="vendor-missing-file") return upscale_fallbacks::runOne(root/"shaders",out,"missing-file",debug || shaders,software);
@@ -800,6 +806,32 @@ int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view s
         };
         runEffects(true);
         runEffects(false);
+        return 0;
+    }
+    if (scene=="vendor-hidden") {
+        // In the first frames nobody knows yet what shows, so every tested object waits for the commands of the graphics card.
+        const auto draw=[&](bool culled) {
+            Fixture fixture;
+            fixture.trace.disableAmd=true;
+            std::vector<std::vector<char>> pictures;
+            {
+                Player player(fixture,root,debug,shaders,software,false,false,true,false,width,height,culled);
+                QueueWatch::waits=true;
+                for(unsigned i=0;i<6;++i) {
+                    require(player.draw(i==0).active==gpu::UpscaleActive::dlss,"The requested transport provider did not draw");
+                    pictures.push_back(player.capture(out/((culled ? "tested-" : "all-")+std::to_string(i)+".png")));
+                }
+                QueueWatch::waits=false;
+                require(!culled || player.pipeline->occlusionCulling().tested,"The occlusion test looked at nothing");
+                require(fixture.trace.errors==0,"D3D12 debug layer reported a transport error or warning");
+            }
+            order(fixture.trace); lifetime(fixture.trace);
+            return pictures;
+        };
+        const auto all=draw(false), tested=draw(true);
+        for(std::size_t i=0;i<all.size();++i)
+            if(tested[i]!=all[i]) throw std::runtime_error("With a vendor the occlusion test changes the picture of frame "+std::to_string(i));
+        std::cout<<"PASS vendor-hidden pictures="<<all.size()<<'\n';
         return 0;
     }
     {

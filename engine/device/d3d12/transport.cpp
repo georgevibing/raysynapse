@@ -2689,7 +2689,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             EffectContext::Recorder recorder(list, shared());
             field->record(shared(), recorder);
         }
+        // The graphics card reads what the draws ask of the occlusion test as soon as it has their list, so it comes before that. What
+        // draws afterwards has no test, and all of it draws.
+        const auto closeTest = [&] {
+            if (std::exchange(culling, false))
+                hiding.close(shared(), packet.hidden);
+            rounds.untested();
+        };
         if (vendor) {
+            closeTest(); // The scene is sent ahead of the library's list. A thin foreground draws after both.
             d3d12::upscale::vendor::Frame input;
             input.presentedFrame = context.vendors()->presentedFrame();
             std::memcpy(input.viewProjection.data(), &frame.vp[0][0], sizeof(float) * 16);
@@ -2868,8 +2876,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         timed.close(list);
         cameraWork.seal(true);
         try {
-            if (culling)
-                hiding.close(shared(), packet.hidden);
+            closeTest();
             unsent.sent = true; // Whether the card gets it is no longer sure, so a failure from here on ends the pipeline.
             if (transfer) {
                 slot.serial = context.submit(*transfer);

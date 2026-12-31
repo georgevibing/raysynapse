@@ -41,6 +41,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- In a Windows build with [DLSS or AMD's runtime](docs/upscaling.md#package-a-finished-windows-game), objects that had just come into view could be missing for a moment while their shadows were there. This happened while one of the two drew, with [`Quality::occlusionCulling`](docs/culling.md) on, which is the default.
 - In a Windows build with [DLSS or AMD's runtime](docs/upscaling.md#package-a-finished-windows-game), the built-in FSR keeps its history when it draws instead, for example after DLSS was refused. It lost the history and made all its images anew in every frame before.
 - On Vulkan and in a browser the renderer took more memory in the middle of play when the detail of a [skinned character](docs/skinning.md) changed. Each view that draws such characters now has room for 64 separate pieces of them from the start, which takes 32 KB.
 - Direct3D 12 and Vulkan give back the upload memory of a large load after 300 submissions without a use, and a part above 16 MB after 68. They kept it until the program ended.

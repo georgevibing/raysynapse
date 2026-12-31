@@ -430,6 +430,9 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.match(refusals, /ResourceWatch::steady = true;\s*for \(unsigned i=0;i<\(software \? softwareSteadyFrames : steadyFrames\);\+\+i\) state = player\.draw\(\);/);
   assert.match(refusals, /if \(ResourceWatch::allocations\.load\(\)!=allocsBefore\)\s*throw std::runtime_error\("Steady vendor-effects frame allocated GPU resources: " \+ made\);/);
   assert.match(refusals, /The built-in FSR starts again in a steady frame/);
+  // The library's step sends the scene, so what the scene reads of the occlusion test is written before it.
+  assert.match(transport, /if \(vendor\) \{\s*closeTest\(\);[\s\S]*?upPart->evaluateVendor\(/);
+  assert.match(refusals, /With a vendor the occlusion test changes the picture of frame /);
   assert.match(refusals, /if \(use\.bytes > bytes\)\s*throw std::runtime_error\("Steady vendor-effects frame grew GPU memory: "/);
   assert.match(refusals, /DLSS unexpectedly received AMD mask planes/);
   assert.match(refusals, /sky\.highClouds\.cirrus = \.7f;/);
@@ -444,7 +447,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert(!workflow.includes('Check vendor upscaling transport with WARP'),
     'vendor scenes belong in the refusals matrix, not a separate step inside direct3d12');
   for (const scene of ['vendor-startup', 'vendor-amd', 'vendor-prepare', 'vendor-encode', 'vendor-lost',
-                       'vendor-views', 'vendor-mode', 'vendor-targets', 'vendor-off',
+                       'vendor-views', 'vendor-mode', 'vendor-targets', 'vendor-hidden', 'vendor-off',
                        'vendor-missing-file', 'vendor-wrong-file', 'vendor-foreign-card', 'vendor-memory-refused',
                        'vendor-effects']) {
     assert(workflow.includes(scene), `upscaling.yml missing ${scene}`);

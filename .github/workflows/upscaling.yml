@@ -382,7 +382,7 @@ jobs:
         run: |
           mkdir -p out/drawn
           case "${{ matrix.scene }}" in
-            vendor-transport) scenes=(vendor-startup vendor-amd vendor-prepare vendor-encode vendor-lost vendor-views vendor-mode vendor-targets vendor-off vendor-missing-file vendor-wrong-file vendor-foreign-card vendor-memory-refused) ;;
+            vendor-transport) scenes=(vendor-startup vendor-amd vendor-prepare vendor-encode vendor-lost vendor-views vendor-mode vendor-targets vendor-hidden vendor-off vendor-missing-file vendor-wrong-file vendor-foreign-card vendor-memory-refused) ;;
             *) scenes=("${{ matrix.scene }}") ;;
           esac
           failed=0
