@@ -41,7 +41,7 @@ template<class Places, class Looks, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = const SceneLook; // Of every shader. The one of a material is found with its surface.
+    using Programs = const SceneLook; // Of every shader. A material with a program of its own finds it with its surface.
 
     SceneView(const SceneFrame& frame, const passes::SceneDraws& draws, Places at, Looks of, const Lends& lends = {})
         : Lends(lends), from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
@@ -75,7 +75,10 @@ class SceneView : public Lends {
     // That one waits for the copy of the scene, and a view without the copy draws no depth first.
     Programs* programs(rhi::Look look, const passes::material::Program&, std::span<const unsigned>) {
         auto& with = asked[std::size_t(look)] = looks(look);
-        return with.from->has(with.look) ? &with : nullptr;
+        if (!with.from->has(with.look))
+            return nullptr;
+        with.stock = with.from->stock(with.look, with.version);
+        return &with;
     }
     void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         vk::surface(bound, programs, from.geometry, from.materials, material, gathered);

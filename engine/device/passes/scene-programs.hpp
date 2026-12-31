@@ -163,7 +163,7 @@ class Table {
     std::vector<std::uint16_t> places; // One more than the index in `made`, and zero for none.
     // The three properties that have a place of their own, as bits.
     static unsigned bits(Version v) { return unsigned(v.points) | unsigned(v.bare) << 1 | unsigned(v.plain) << 2; }
-    static std::size_t key(Look look, Surface s, unsigned version) {
+    static std::size_t key(Look look, const Surface& s, unsigned version) {
         return ((std::size_t(s.shader + 1) * 3 + std::size_t(s.lobes)) * looks + std::size_t(look)) * versions + version;
     }
 
@@ -190,7 +190,7 @@ class Table {
     // The shortest program that can draw it: the one with all that is asked for, or else with as much of that as there is.
     // A surface can have a program for one property and none for another, so this tries every part of `v`. None has one with
     // `plain` and another with the other two, so the order between those does not matter.
-    [[nodiscard]] const Made* pick(Look look, Surface s, Version v) const {
+    [[nodiscard]] const Made* pick(Look look, const Surface& s, Version v) const {
         const auto asked = bits(v);
         for (auto some = asked; some; some = (some - 1) & asked)
             if (const auto* one = stored(key(look, s, some)))

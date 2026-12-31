@@ -227,6 +227,21 @@ const ScenePrograms::Form& ScenePrograms::find(Look look, const render::Material
     return found->of(version);
 }
 
+const ScenePrograms::Form* ScenePrograms::stock(Look look, Version version) const {
+    version.corners = Corners::list;
+    const Forms* const found = table.pick(look, {}, version);
+    return found ? &found->of(version) : nullptr;
+}
+
+const ScenePrograms::Form& SceneLook::form(const render::Material& material, bool packed, bool collected) const {
+    if (stock && !collected && material.shader < 0 && !(lobes && material.lobes.active()))
+        return *stock;
+    auto asked = version;
+    if (!collected)
+        asked.corners = Corners::list;
+    return from->find(look, material, lobes, packed, asked);
+}
+
 void ScenePrograms::warm(const render::Scene& scene, bool packed, bool captured) const {
     // Match the browser's startup set. A placeholder triangle reveals
     // nothing about the shader or sidedness of the model coming later.
@@ -260,10 +275,7 @@ void surface(rhi::Surface<SceneRecorder<>>& bound, const SceneLook& with, const 
              unsigned material, bool collected) {
     using DepthWrite = SceneRecorder<>::DepthWrite;
     const auto& m = geometry.source.materials.at(material);
-    auto version = with.version;
-    if (!collected)
-        version.corners = Corners::list;
-    const auto& form = with.from->find(with.look, m, with.lobes, geometry.lobes && geometry.lobes->plan.packed, version);
+    const auto& form = with.form(m, geometry.lobes && geometry.lobes->plan.packed, collected);
     auto& [program, table] = bound;
     program.pipeline = form.get(m.doubleSided);
     program.layout = form.place.sets;

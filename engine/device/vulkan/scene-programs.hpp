@@ -77,6 +77,8 @@ class ScenePrograms {
     [[nodiscard]] bool gathers(Look look) const { return looks[unsigned(look)] & 2; }
     // Of a material. A step that ignores its lobes says so. `packed` is how the scene keeps the lobe maps.
     [[nodiscard]] const Form& find(Look, const render::Material&, bool lobes, bool packed, Version) const;
+    // That of every material without a host shader and without lobes, for draws that have a list. Null without one.
+    [[nodiscard]] const Form* stock(Look, Version) const;
 
   private:
     struct Forms {
@@ -100,6 +102,10 @@ struct SceneLook {
     bool lobes = false;               // Materials keep their lobes.
     bool prepassed = false;           // Their depth is there, so they do not write it again.
     VkDescriptorSet scene{};          // Set 0, where it is not that of the place.
+    // ScenePrograms::stock, where a view asks for it ahead of a list. The draws of a large scene change the material
+    // thousands of times, and nearly all of those materials draw with this one.
+    const ScenePrograms::Form* stock{};
+    [[nodiscard]] const ScenePrograms::Form& form(const render::Material&, bool packed, bool collected) const;
 };
 // Fills in what a pass binds for a material. `maps` holds set 1 of each. `collected`: clusters stand in for the draws.
 void surface(rhi::Surface<SceneRecorder<>>&, const SceneLook&, const Geometry&, std::span<const VkDescriptorSet> maps, unsigned material,

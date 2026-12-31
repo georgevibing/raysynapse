@@ -101,6 +101,49 @@ void depthAndColourFollowTheEntry() {
     require(light.parts.colours[1].colorWriteMask == 0, "An emitter leaves the motion behind it to an upscaler");
     require(scaled.parts.colours.size() == 3 && scaled.parts.colours[2].colorBlendOp == VK_BLEND_OP_MAX && scaled.parts.colours[2].colorWriteMask == 3, "The larger mark of an upscaler stays");
 }
+
+// A view asks once for the program that most materials of a list have. Each material has to end up where it would without that.
+void aListKnowsTheProgramOfMostMaterials() {
+    Fixture f;
+    f.quality.lobes = f.quality.diffuseGrid = f.quality.fixedMaterials = f.settings.clusters = true;
+    f.quality.shaders = {"host"};
+    f.quality.upscale = Upscale{UpscaleMode::quality};
+    auto entries = pr::list(f.settings, [](const std::string&) { return false; });
+    for (auto& one : entries)
+        one.vertex.clear(), one.pixel.clear(); // Without a file nothing asks the device, so there is none.
+    alignas(vk::Context) static std::byte none[sizeof(vk::Context)];
+    vk::ScenePrograms programs(reinterpret_cast<const vk::Context&>(none), {}, f.quality);
+    programs.add(entries, [](const auto&) { return vk::ScenePrograms::Place{.pass = reinterpret_cast<VkRenderPass>(std::uint64_t(1))}; });
+
+    std::array<render::Material, 4> materials;
+    materials[1].lobes.sheenColour = glm::vec3(1);
+    materials[2].shader = 0;
+    materials[3] = materials[1], materials[3].shader = 0;
+    using Form = vk::ScenePrograms::Form;
+    const auto of = [](const vk::SceneLook& look, const render::Material& material, bool packed, bool collected) -> const Form* {
+        try {
+            return &look.form(material, packed, collected);
+        } catch (const std::logic_error&) {
+            return nullptr;
+        }
+    };
+    unsigned shared = 0, own = 0;
+    for (std::size_t number = 0; number < rhi::looks.size(); ++number)
+        for (unsigned some = 0; some < 96; ++some) {
+            const auto look = Look(number);
+            const bool lobes = some & 1, packed = some & 2, collected = some & 4;
+            const vk::SceneLook alone{&programs, look, {.points = (some & 8) != 0, .scaled = (some & 16) != 0, .corners = pr::Corners(some / 32)}, lobes};
+            auto asked = alone;
+            asked.stock = programs.stock(look, alone.version);
+            for (const auto& material : materials) {
+                const auto* const form = of(asked, material, packed, collected);
+                require(form == of(alone, material, packed, collected), "A list draws a material with the program of another");
+                if (form && asked.stock)
+                    ++(form == asked.stock ? shared : own);
+            }
+        }
+    require(shared && own, "Some materials share the program of their list, and others have their own");
+}
 } // namespace
 
 int main() {
@@ -108,6 +151,7 @@ int main() {
         streamsStandWhereProgramsReadThem();
         constantsTellWhatAProgramHolds();
         depthAndColourFollowTheEntry();
+        aListKnowsTheProgramOfMostMaterials();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
