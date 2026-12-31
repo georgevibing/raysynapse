@@ -1,5 +1,6 @@
 #pragma once
 #include "pipeline.hpp"
+#include "page-frame.hpp"
 #include "material-route.hpp"
 #include "../render/thin.hpp"
 #include <algorithm>
@@ -775,14 +776,6 @@ void drawOpaque(std::span<const unsigned> ids, const Holes& masked,
                 const std::type_identity_t<States>* uncut = nullptr) {
     splitCoverage(ids, masked, ordinary, cutouts, std::forward<Emit>(emit), integrated, uncut);
 }
-
-// One offset-aligned uniform per resident depth layer in the current submission.
-struct alignas(16) PageFrame {
-    glm::mat4 matrix;
-    glm::vec4 motion;
-    std::byte padding[176]{};
-};
-static_assert(sizeof(PageFrame) == 256 && offsetof(PageFrame, motion) == 64);
 
 // The topology stays fixed. Each backend uploads only changed vertices in the declared tail.
 class SkinUpload {

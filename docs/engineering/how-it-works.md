@@ -476,7 +476,7 @@ This is a two-pixel local glow. The separately integrated atmospheric sky contri
 
 Guide: [Outlines around objects](../outlines.md).
 
-**Sources.** [Settings and maths](../../engine/device/outline.hpp) · [Shader](../../engine/device/shaders/outline.slang) · [D3D12](../../engine/device/d3d12/outline.hpp) · [WebGPU](../../engine/device/webgpu/outline.hpp) · [Hardware check](../../examples/kit-check/marks.hpp) · [Grader](../../examples/kit-check/marks.mjs)
+**Sources.** [Settings and maths](../../engine/device/outline.hpp) · [Shader](../../engine/device/shaders/outline.slang) · [Passes on every API](../../engine/device/passes/outline.hpp) · [Hardware check](../../examples/kit-check/marks.hpp) · [Grader](../../examples/kit-check/marks.mjs)
 
 Three ways are common. A hull that is drawn larger costs no image but breaks at hard edges and changes its width with distance. An edge filter over depth finds every edge in the picture, not those of one object. A mask with a distance search draws a line of any width around chosen objects only, and Unreal Engine's [custom depth and stencil](https://dev.epicgames.com/documentation/en-us/unreal-engine/post-process-materials-in-unreal-engine) is used that way. This version is the third.
 

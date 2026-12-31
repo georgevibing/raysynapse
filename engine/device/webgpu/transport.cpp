@@ -18,6 +18,7 @@
 #include "../passes/sky-picture.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
+#include "../passes/outline.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
@@ -40,7 +41,6 @@
 #include "skinning.hpp"
 #include "overlay.hpp"
 #include "focus.hpp"
-#include "outline.hpp"
 #include "debug-draw.hpp"
 #include "output.hpp"
 #include "volumes.hpp"
@@ -487,7 +487,7 @@ struct Pipeline::Impl final : MapScene {
     }
     webgpu::OutputPass mapping;
     webgpu::FocusPass focus; // Quality::focusBlur.
-    webgpu::OutlinePass outlines;
+    po::OutlinePass<webgpu::EffectContext> outlines;
     webgpu::PassTimer timing{gpu};
     webgpu::Watch watch;
     webgpu::DebugPass debugShapes;
@@ -1548,21 +1548,9 @@ struct Pipeline::Impl final : MapScene {
     }
     void makeOutlines(const Config& cfg, unsigned samples) {
         bindPages();
-        outlines.create(gpu, samples);
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
         outlined = pipelines(outlineProgram(pageLayout, vs, ps, samples));
-        const auto cover = shader(cfg.shaderDirectory, "outline-vs");
-        const auto screen = [&](const char* name, const char* entry, const wgpu::BindGroupLayout& inputs,
-                                wgpu::TextureFormat format, bool blend, bool begin = true) {
-            return pipeline({pipelineLayout({inputs}), cover, shader(cfg.shaderDirectory, name), {&format, 1}, "vsOutline",
-                             entry, true}, blend, false, false, begin, nullptr, begin);
-        };
-        using Pass = webgpu::OutlinePass;
-        outlines.programs = {
-            screen(samples == 4 ? "outline-find4-ps" : "outline-find-ps", "psFind", outlines.findLayout, Pass::SHAPES, false),
-            screen("outline-spread-ps", "psSpread", outlines.spreadLayout, Pass::DISTANCES, false),
-            screen("outline-show-ps", "psShow", outlines.showLayout, OUTPUT, true),
-            screen("outline-show-ps", "psShow", outlines.showLayout, HDR, true, false)};
+        outlines.create(shared(), webgpu::OutputPass::SLOTS, samples);
     }
     void makeDebugShapes(const Config& cfg) {
         debugShapes.create(gpu);
@@ -2537,7 +2525,7 @@ struct Pipeline::Impl final : MapScene {
     void acceptTargets(DisplayTargets& next, bool replacement) {
         for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -3825,23 +3813,22 @@ struct Pipeline::Impl final : MapScene {
         overlays.record(
             [&] {
                 leave(); // A shape shows through what hides its object.
-                const auto draws = [&](const wgpu::RenderPassEncoder& cmds, const wgpu::Buffer& page) {
-                    cmds.SetBindGroup(0, group(pageBindings, {bind(0, page), bind(1, instances), bind(2, wrap)}));
-                    po::marks(packet.outline, [&](unsigned stencil, auto shapes) {
-                        cmds.SetStencilReference(stencil);
+                outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
+                webgpu::EffectContext::Recorder recorder(encoder);
+                outlines.record(
+                    shared(), recorder, outputSlot, packet.outline, {uniforms.temporal.z, uniforms.eyeTime.w},
+                    {.view = feedback}, {.view = output}, finishing.hdr ? 1.f : 0.f,
+                    [&](const auto& marks, const webgpu::EffectContext::Source& page) {
+                        marks.pass.SetBindGroup(0, group(pageBindings, {bind(0, page.buffer), bind(1, instances), bind(2, wrap)}));
+                    },
+                    [&](const auto& marks, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.
                         detail::splitShaders(shapes, scene, !hosts.empty(),
                                              [&](auto ids, int shader) {
-                                                 bindPictures(cmds, shader);
-                                                 draw(cmds, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined);
+                                                 bindPictures(marks.pass, shader);
+                                                 draw(marks.pass, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined);
                                              });
                     });
-                };
-                outlines.encode(queue, encoder, packet.outline, uniforms.temporal.z, uniforms.eyeTime.w, {viewWidth, viewHeight},
-                                largestView(), feedback, output, finishing.hdr,
-                                [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned samples) {
-                                    return image(extent, format, ATTACH, "Outline", 1, samples);
-                                }, draws);
             },
             [&] { debugShapes.encode(queue, encoder, packet.debug, feedback, output, finishing.hdr); },
             [&] {

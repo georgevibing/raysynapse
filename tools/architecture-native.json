@@ -204,12 +204,6 @@
     "OpenSkyPass::views": "CreateShaderResourceView",
     "OpenSkyPass::writeBuffer": "CreateUnorderedAccessView"
   },
-  "engine/device/d3d12/outline.hpp": {
-    "OutlinePass::begin": "ClearDepthStencilView GetGPUVirtualAddress OMSetRenderTargets",
-    "OutlinePass::create": "Map",
-    "OutlinePass::finish": "CreateShaderResourceView DrawInstanced*2 GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets*2 RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState*2",
-    "OutlinePass::reserve": "CreateDepthStencilView CreateRenderTargetView"
-  },
   "engine/device/d3d12/output.hpp": {
     "OutputPass::create": "CheckFeatureSupport",
     "OutputPass::imageBytes": "GetDesc*2 GetResourceAllocationInfo*2",
@@ -375,7 +369,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*18 IASetIndexBuffer*4 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 OMSetStencilRef SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*6 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*14 SetGraphicsRootDescriptorTable*50 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*4",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*19 IASetIndexBuffer*4 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*6 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*14 SetGraphicsRootDescriptorTable*50 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*4",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -649,15 +643,7 @@
     "share": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/outline.cpp": {
-    "OutlinePass::Screen::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "OutlinePass::Screen::encode": "vkCmdEndRenderPass",
-    "OutlinePass::begin": "vkCmdBeginRenderPass vkCmdBindDescriptorSets",
-    "OutlinePass::reserve": "ref.vkCreateImageView",
-    "markPass": "ref.vkCreateRenderPass",
-    "region": "vkCmdSetScissor vkCmdSetViewport"
-  },
-  "engine/device/vulkan/outline.hpp": {
-    "OutlinePass::encode": "vkCmdEndRenderPass vkCmdSetStencilReference"
+    "OutlineMarks::bind": "vkCmdBindDescriptorSets"
   },
   "engine/device/vulkan/output.cpp": {
     "OutputPass::map": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
@@ -824,7 +810,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*11 vkCmdBindPipeline vkCmdDraw vkCmdDrawIndexed vkCmdEndRenderPass*15 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*11 vkCmdBindPipeline vkCmdDraw vkCmdDrawIndexed vkCmdEndRenderPass*16 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -1020,12 +1006,6 @@
     "OpenSkyPass::seen": "CreateBindGroup",
     "OpenSkyPass::texture": "CreateTexture"
   },
-  "engine/device/webgpu/outline.hpp": {
-    "OutlinePass::create": "CreateBindGroupLayout CreateBuffer*2",
-    "OutlinePass::encode": "Draw End*2 SetBindGroup SetPipeline SetScissorRect*2 SetViewport*2 WriteBuffer*2",
-    "OutlinePass::group": "CreateBindGroup",
-    "OutlinePass::reserve": "CreateView*2"
-  },
   "engine/device/webgpu/output.hpp": {
     "OutputPass::create": "CreateBindGroupLayout*2 CreateBuffer*3 CreateComputePipeline*2 CreatePipelineLayout CreateTexture CreateView",
     "OutputPass::encode": "CopyBufferToBuffer DispatchWorkgroups*2 Draw End*2 SetBindGroup*3 SetPipeline*3 WriteBuffer",
@@ -1180,7 +1160,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*3 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer*2 CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetStencilReference SetVertexBuffer*2 SetViewport*3 Submit WriteBuffer*9",
+    "Pipeline::Impl::record": "CopyBufferToBuffer*2 CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer*2 SetViewport*3 Submit WriteBuffer*9",
     "Pipeline::Impl::reserveLight": "CopyBufferToBuffer CreateCommandEncoder GetSize*2",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",

@@ -16,6 +16,7 @@
 #include "visibility.hpp"
 #include "clusters.hpp"
 #include "outline.hpp"
+#include "../passes/outline.hpp"
 #include "output.hpp"
 #include "pages.hpp"
 #include "instance-upload.hpp"
@@ -197,7 +198,6 @@ struct TransportPasses::State {
     uint64_t hudSerial = 0;
     uint64_t skySerial = 0;
     uint64_t weatherSerial = 0;
-    uint64_t outlineSerial = 0;
     using Sides = MaterialPass;
     Sides light, solids, blends;
     ClusterDraw gathered, gatheredDepth, gatheredCut, gatheredPoints, gatheredScatter;
@@ -214,7 +214,8 @@ struct TransportPasses::State {
     LightPointState lastPoints{};
     uint64_t lastPointBytes = 0;
     std::unique_ptr<DebugPass> debug;
-    std::unique_ptr<OutlinePass> outlines;
+    po::OutlinePass<EffectContext> outlines;
+    std::unique_ptr<OutlineMarks> outlineMarks;
     std::unique_ptr<DiffusePass> diffuse;
     std::unique_ptr<OpenSkyPass> openSky;
     std::unique_ptr<WeatherPass> weather;
@@ -583,8 +584,11 @@ struct TransportPasses::State {
             feedOverlay = overlayPass(d, output);
             if (quality.debugDraw)
                 debug = std::make_unique<DebugPass>(ctx, directory, windowOverlay);
-            if (quality.outlineSamples)
-                outlines = std::make_unique<OutlinePass>(ctx, config, quality, geometry, wrap, windowOverlay);
+            if (quality.outlineSamples) {
+                outlines.create(shared(), 1 + unsigned(maxTargets), unsigned(quality.outlineSamples));
+                outlineMarks = std::make_unique<OutlineMarks>(ctx, config, quality, geometry, wrap,
+                                                              shared().marks(unsigned(quality.outlineSamples)));
+            }
         }
         if (thin.enabled && quality.upscale)
             support.foreground = std::make_unique<ThinForeground>(ctx, sceneBindings, sceneSets[0], sceneSlots,
@@ -954,8 +958,8 @@ void TransportPasses::configureOutput(const OutputState& display) {
         p.mapping->enableHdr(p.directory, next->pass);
         if (p.debug)
             p.debug->enableHdr(p.context, p.directory, next->overlay);
-        if (p.outlines)
-            p.outlines->enableHdr(p.context, p.directory, next->overlay);
+        if (p.outlines.ready())
+            p.outlines.enableHdr(p.shared());
         window.high = std::move(next);
     }
     window.high->white = display.paperWhite / detail::scRgbWhite;
@@ -1022,7 +1026,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.points, p.contacts);
+        passes::released(i, p.openSky, p.fog, p.points, p.contacts, p.outlines);
     }
     p.feeds = std::move(next);
 }
@@ -1226,8 +1230,7 @@ void TransportPasses::chargeViewStorage(RasterStorage& totals) const noexcept {
                (eye.scatter ? eye.scatter->bytes() : 0);
     };
     totals.window += extra(*state->window);
-    if (state->outlines)
-        totals.window += state->outlines->bytes();
+    totals.window += state->outlines.bytes();
     for (const auto& camera : state->feeds.cameras)
         totals.targets += camera->locks.bytes() + extra(*camera);
 }
@@ -1438,8 +1441,6 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         p.context.wait(p.skySerial);
     if (p.weather && p.weather->activeWeather() && req.hasShelter)
         p.context.wait(p.weatherSerial);
-    if (p.outlines && req.hasOutline)
-        p.context.wait(p.outlineSerial);
 
     if (!p.context.inFlight())
         return drainedPlan();
@@ -1745,12 +1746,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.debug->prepare(p.context, packet.debug, feedback.view, white);
     }
     if (overlays.outline) {
-        if (!p.outlines)
+        if (!p.outlines.ready())
             throw std::invalid_argument("Effects::outlines requires Quality::outlineSamples");
         glm::uvec2 largest(p.window->shape.width, p.window->shape.height);
         for (const auto& feed : p.feeds.cameras)
             largest = glm::max(largest, glm::uvec2(feed->shape.width, feed->shape.height));
-        p.outlines->prepare(p.context, packet.outline, frame, activeInstances, feedback, largest, white);
+        p.outlines.prepare(p.shared(), view, packet.outline, {extent.width, extent.height}, largest, high != nullptr);
     }
     const bool last = overlays.last;
     // The host gets one colour target, including when ordinary resolve
@@ -2450,25 +2451,43 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (shapes)
             vkCmdEndRenderPass(cmd);
     });
+    bool overlaid = true; // The pass of what lies over the picture is open.
     if (shapes) {
         // Sample distance from the finished resolve while blending only
         // into display colour so history stays clean.
-        if (overlays.outline) {
+        const EffectContext::Target shown{overlayTarget, high ? high->over : camera.overlayFrame};
+        const auto open = [&] {
+            beginPass(cmd, shown.pass, shown.frame, extent, {}, false, -1.f);
+        };
+        bool composed = !foreground || linear;
+        const auto compose = [&] {
+            if (!std::exchange(composed, true))
+                p.support.composite(cmd, p.resolveLayout, thinResolve, false);
+        };
+        if (overlays.outline) { // It has passes of its own, and lies over the foreground.
+            if (!composed) {
+                open();
+                compose();
+                vkCmdEndRenderPass(cmd);
+            }
             p.timing.pass("Outlines");
+            auto& effect = *p.effectContext;
+            EffectContext::Recorder recorder(cmd);
             DrawBindings outlineBound;
-            p.outlines->encode(cmd, packet.outline,
-                               [&](auto ids, VkPipelineLayout layout, const auto& programs,
-                                   FrameStats::Pass* counts) {
-                                   draw(ids, layout, programs, counts, {}, &outlineBound);
-                               });
+            const auto& marks = *p.outlineMarks;
+            p.outlines.record(
+                effect, recorder, view, packet.outline, {frame.temporal.z, frame.eyeTime.w}, effect.source(feedback), shown, white,
+                [&](auto&, const EffectContext::Source& page) { marks.bind(p.context.device, cmd, flight, page, activeInstances); },
+                [&](auto&, auto ids) { draw(ids, marks.layout, marks.programs, nullptr, {}, &outlineBound); });
         }
-        beginPass(cmd, overlayTarget, high ? high->over : camera.overlayFrame, extent, {}, false, -1.f);
-        if (foreground && !linear)
-            p.support.composite(cmd, p.resolveLayout, thinResolve, false);
+        overlaid = !composed || overlays.debug || overlays.hud || overlays.last;
+        if (overlaid)
+            open();
+        compose();
     }
     po::borrowedPass([&] {
         overlays.record(
-            [&] { p.outlines->draw(cmd, packet.outline.area, extent); },
+            [] {},
             [&] {
                 p.timing.pass("Debug shapes");
                 p.debug->draw(cmd);
@@ -2488,7 +2507,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                     .commands = cmd,
                                     .pass = overlayTarget}));
             });
-    }, [&] { vkCmdEndRenderPass(cmd); });
+    }, [&] {
+        if (overlaid)
+            vkCmdEndRenderPass(cmd);
+    });
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
         p.studio->mark(cmd, StudioTimer::end);
@@ -2509,8 +2531,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;
-        if (overlays.outline)
-            p.outlineSerial = serial;
         if (overlay)
             p.hudSerial = serial;
 #ifdef ENGINE_STUDIO_BENCHMARK

@@ -170,8 +170,8 @@ struct OutlineWork {
     }
 };
 // Bytes of the images behind an area of this size: depth and stencil at each sample, and two small ones.
-[[nodiscard]] constexpr std::uint64_t outlineBytes(glm::uvec2 image, unsigned samples) {
-    return std::uint64_t(image.x) * image.y * (4 * samples + 2 + 4);
+[[nodiscard]] constexpr std::uint64_t outlineBytes(glm::uvec2 image, unsigned samples, unsigned depthBytes = 4) {
+    return std::uint64_t(image.x) * image.y * (depthBytes * samples + 2 + 4);
 }
 
 // Sides of the images that hold an area. They grow in steps, so that a figure that comes closer does

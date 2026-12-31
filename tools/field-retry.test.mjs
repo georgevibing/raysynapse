@@ -57,7 +57,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted,\s*\[&\] \{ flightImports\.rejected\(\);/);
     for (const statement of [
       'flightImports.submitted(serial);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
-      'p.outlineSerial = serial;', 'p.mapping->submitted(view, serial);', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
+      'p.mapping->submitted(view, serial);', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
     ]) {
       assert.ok(accept.includes(statement), statement);

@@ -199,24 +199,24 @@
   },
   {
     "name": "Effects that are written once",
-    "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp"],
+    "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
+    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/outline.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"
     ]
   },
   {
-    "name": "Scattering and outlines",
-    "native": "Viewports, scissors and image states of the small full-screen passes are native.",
-    "owner": ["engine/device/passes/output.hpp", "engine/device/outline.hpp"],
+    "name": "Scattering and marks of outlines",
+    "native": "Image states of the scattering steps, and the programs and bindings that draw the shapes of outlines.",
+    "owner": ["engine/device/passes/output.hpp", "engine/device/passes/outline.hpp", "engine/device/outline.hpp"],
     "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/vulkan/scatter-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp"],
     "review": "Another level, copy or full-screen pass.",
     "files": [
-      "d3d12/scatter.hpp", "d3d12/outline.hpp",
-      "vulkan/scatter.cpp", "vulkan/outline.cpp", "vulkan/outline.hpp",
-      "webgpu/scatter.hpp", "webgpu/outline.hpp"
+      "d3d12/scatter.hpp",
+      "vulkan/scatter.cpp", "vulkan/outline.cpp",
+      "webgpu/scatter.hpp"
     ]
   },
   {

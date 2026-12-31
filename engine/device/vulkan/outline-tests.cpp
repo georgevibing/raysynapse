@@ -200,7 +200,7 @@ std::vector<std::uint8_t> captureBytes(const gpu::Pipeline& pipeline, const fs::
 
 // Consecutive unmarked offscreen + marked main frames with moving instances
 // between views, plus consecutive outlined main views. Catches flight-0
-// instance aliasing in OutlinePass::prepare and outline serialization races.
+// instance aliasing in the marks of outlines, and frames that overwrite shared outline images too early.
 void overlapOutline(const gpu::Config& config, const fs::path& output) {
     const TempCapture temp{output / ".overlap-outline-tmp.png"};
     const auto run = [&](bool serialize) {
@@ -276,7 +276,7 @@ void overlapOutline(const gpu::Config& config, const fs::path& output) {
                 pipeline.capture(temp.path);
         }
 
-        // Consecutive outlined main draws with moved instances exercise outlineSerial ordering.
+        // Consecutive outlined main draws with moved instances share the images of the outlines.
         card[3].x = .55f;
         scene.updateWorld();
         mainView.time = 5.f / 60.f;

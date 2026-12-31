@@ -93,7 +93,6 @@ class TransportPasses {
         bool hasDrops = false;
         bool hasShelter = false;
         bool hasDebug = false;
-        bool hasOutline = false;
         bool hasExtension = false;
         bool hasLastPass = false;
         bool openSkyEnabled = false;

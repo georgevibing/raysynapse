@@ -17,6 +17,7 @@
 #include "../passes/sky-picture.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
+#include "../passes/outline.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
@@ -1223,7 +1224,8 @@ struct Pipeline::Impl {
     d3d12::OutputPass mapping;
     std::array<std::array<passes::FrameImports, d3d12::FRAME_COUNT>, d3d12::OutputPass::SLOTS> imports;
     d3d12::FocusPass focus; // Quality::focusBlur.
-    d3d12::OutlinePass outlines;
+    passes::output::OutlinePass<d3d12::EffectContext> outlines;
+    d3d12::OutlineMarks outlineMarks;
     d3d12::DebugPass debugShapes;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
@@ -1582,8 +1584,10 @@ struct Pipeline::Impl {
             mapping.create(context, config.shaderDirectory, quality.bloomPyramid ? &shared() : nullptr, quality.openSky ? "open-sky-output-ps.dxil" : "output-ps.dxil");
         if (quality.focusBlur)
             focus.create(context, config.shaderDirectory, d3d12::OutputPass::SLOTS);
-        if (quality.outlineSamples)
-            outlines.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
+        if (quality.outlineSamples) {
+            outlines.create(shared(), d3d12::OutputPass::SLOTS, quality.outlineSamples);
+            outlineMarks.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
+        }
         if (quality.debugDraw)
             debugShapes.create(context, config.shaderDirectory);
         if (primary.states.fogVolume)
@@ -2446,9 +2450,7 @@ struct Pipeline::Impl {
         // Adopt after display.resize; retain the explicit drain because Display::resize only drains
         // when images[0] is live (not on first resize or after an earlier failed display resize).
         adoptColour(std::move(nextColour));
-        scatter.release(0); // It also reads the old motion image.
-        lightPoints.release(0);
-        contacts.release(0);
+        passes::released(0, scatter, lightPoints, contacts, outlines); // They also read the old images.
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -2488,7 +2490,7 @@ struct Pipeline::Impl {
     void releaseTargets() {
         for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
         }
     }
 
@@ -2846,11 +2848,8 @@ struct Pipeline::Impl {
         };
         if (defocused)
             focus.prepare(context, outputSlot, historyWrite, mapping.image(outputSlot), *feedbackImage(), viewWidth, viewHeight);
-        if (overlays.outline) {
-            outlines.reserve(context, packet.outline.area, {viewWidth, viewHeight}, largestView());
-            if (finishing.hdr)
-                outlines.enableHdr(context);
-        }
+        if (overlays.outline)
+            outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
         if (overlays.debug && finishing.hdr)
             debugShapes.enableHdr(context);
         const bool opened = openSky.ready() && effects.openSky.enabled();
@@ -4350,20 +4349,21 @@ struct Pipeline::Impl {
         });
         overlays.record(
             [&] {
-                const TimedPass pass(list, "Outlines");
-                list.SetDescriptorHeaps(1, heaps);
-                bindMesh();
-                list.SetGraphicsRootConstantBufferView(
-                    FRAME, outlines.begin(list, outputSlot, flightIndex, packet.outline, frame.temporal.z, frame.eyeTime.w));
-                leave(); // A shape shows through what hides its object.
-                po::marks(packet.outline, [&](unsigned stencil, auto shapes) {
-                    list.OMSetStencilRef(stencil);
-                    // Lobes change nothing in a shape, so their draws keep the stock program.
-                    detail::splitShaders(shapes, scene, custom,
-                                         [&](auto ids, int shader) { draw(ids, outlines.program(shader)); });
-                });
-                outlines.finish(context, list, outputSlot, flightIndex, packet.outline, feedback, shown,
-                                composition.target.scale);
+                d3d12::EffectContext::Recorder recorder(list, *effectContext);
+                outlines.record(
+                    *effectContext, recorder, outputSlot, packet.outline, {frame.temporal.z, frame.eyeTime.w},
+                    {&feedback}, {.view = shown}, composition.target.scale,
+                    [&](auto&, const d3d12::EffectContext::Source& page) {
+                        list.SetDescriptorHeaps(1, heaps);
+                        bindMesh();
+                        list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
+                        leave(); // A shape shows through what hides its object.
+                    },
+                    [&](auto&, auto shapes) {
+                        // Lobes change nothing in a shape, so their draws keep the stock program.
+                        detail::splitShaders(shapes, scene, custom,
+                                             [&](auto ids, int shader) { draw(ids, outlineMarks.program(shader)); });
+                    });
             },
             [&] {
                 const TimedPass pass(list, "Debug shapes");

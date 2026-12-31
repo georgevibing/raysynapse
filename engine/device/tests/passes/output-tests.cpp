@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/bloom.hpp"
+#include "../../passes/outline.hpp"
 #include "../../passes/output.hpp"
 #include "../../passes/submission.hpp"
 #include "../../transport.hpp"
@@ -113,6 +114,87 @@ void screenDraws() {
     }
     throw std::runtime_error("A stencil was read as a depth");
 }
+
+void outlineEffect() {
+    Recorded gpu;
+    po::OutlinePass<Recorded> outlines;
+    require(!outlines.ready() && !outlines.bytes(), "Outlines exist before they were asked for");
+    outlines.create(gpu, 2, 4);
+    require(outlines.ready() && gpu.kernels == 3 && !gpu.alive() && !outlines.bytes(),
+            "A pipeline without an outlined draw made images");
+    for (auto& [file, state] : gpu.world->later)
+        state = rhi::Compiled::ready;
+
+    detail::OutlineWork work;
+    work.area = {40, 30, 200, 100};
+    work.draws = {5, 6, 9};
+    work.runs = {{2, 0, 2}, {7, 2, 1}};
+    work.frame.other = {3, .5f, 0, 0};
+    const glm::uvec2 full{640, 360};
+    std::vector<unsigned> drawn;
+    const auto show = [&](unsigned view, int scene, float white, bool finish = true) {
+        outlines.prepare(gpu, view, work, full, full, white > 0);
+        Recorded::Recorder recorder(gpu);
+        drawn.clear();
+        int page = 0;
+        const Recorded::Target shown{-9, white > 0 ? rhi::Format::rgba16f : rhi::Format::display};
+        outlines.record(gpu, recorder, view, work, {6.f, 1.5f}, {scene}, shown, white,
+                        [&](Recorded::Marks&, Recorded::Source constants) { page = constants.id; },
+                        [&](Recorded::Marks&, auto shapes) { drawn.insert(drawn.end(), shapes.begin(), shapes.end()); });
+        if (finish)
+            recorder.done();
+        const auto held = gpu.world->items.at(page).constants;
+        detail::PageFrame constants;
+        require(held.size() == sizeof(constants), "The marked draws have other constants");
+        std::memcpy(&constants, held.data(), sizeof(constants));
+        require(constants.motion.x == 6 && constants.motion.y == 1.5f, "The marked draws lost the time or the packed positions");
+        return recorder.work;
+    };
+    const auto first = show(1, -1, 0);
+    require(first.size() == 4 && first[0].kernel == "mark" && first[1].kernel == "outline-find4-ps" && first[2].kernel == "outline-spread-ps" &&
+                first[3].kernel == "outline-show-ps", "The steps of an outline are out of order");
+    require(first[0].numbers == std::vector<unsigned>{2, 7} && drawn == std::vector<unsigned>{5, 6, 9}, "A shape lost its number");
+    const int marked = first[0].writes[0], found = first[1].writes[0], nearest = first[2].writes[0], block = first[1].reads[0];
+    require(first[1].reads == std::vector<int>{block, marked, marked, -1} && first[2].reads == std::vector<int>{block, found} &&
+                first[3].reads == std::vector<int>{block, found, nearest} && first[3].writes == std::vector<int>{-9}, "A step reads something else");
+    require(first[1].area.left == 0 && first[1].area.width == 200 && first[3].area.left == 40 && first[3].area.top == 30 &&
+                first[3].area.height == 100, "The outline is shown in another place");
+    // 200 by 100 pixels stand in images of 288 by 128: four samples, a shape and a distance.
+    require(outlines.bytes() == 288ull * 128 * (4 * 8 + 2 + 4), "Wrong memory of the images");
+
+    // The other view reads another history and shares the images. A steady view binds nothing again.
+    for (unsigned i = 0; i < 2 * Recorded::flights; ++i) {
+        gpu.next();
+        (void)show(0, -2, 0);
+        (void)show(1, -1, 0);
+    }
+    const int steady = gpu.fills;
+    const long alive = gpu.alive();
+    gpu.next();
+    require(show(0, -2, 0)[1].reads[3] == -2 && gpu.fills == steady && gpu.alive() == alive && !gpu.waits, "A steady view makes something or waits");
+
+    // HDR has a program of its own, and its white reaches the constants of that frame.
+    gpu.next();
+    const auto bright = show(1, -1, 2.5f);
+    require(gpu.kernels == 4 && bright[3].block<detail::OutlineFrame>().other.z == 2.5f && bright[3].block<detail::OutlineFrame>().other.x == 3 &&
+                first[3].block<detail::OutlineFrame>().other.z == 0, "An HDR window has the wrong white");
+
+    // A larger shape needs other images.
+    work.area = {0, 0, 600, 300};
+    gpu.next();
+    const auto large = show(1, -1, 0);
+    require(gpu.waits == 1 && gpu.alive() == alive && large[1].reads[1] != marked && outlines.bytes() == 640ull * 360 * (4 * 8 + 2 + 4),
+            "Larger outlines did not replace the images");
+    gpu.idle();
+    outlines.release(1);
+    require(gpu.alive() == alive - 2 * int(Recorded::flights), "A released view kept its constants");
+
+    // A broken list of shapes leaves the picture alone.
+    work.runs.back().count = UINT32_MAX;
+    gpu.next();
+    rejects([&] { (void)show(0, -2, 0, false); });
+}
+
 void bloomEffect() {
     Recorded gpu;
     po::BloomPyramid<Recorded> bloom;
@@ -476,6 +558,7 @@ int main() try {
     bloomEffect();
     programsLater();
     screenDraws();
+    outlineEffect();
         displayState();
     bloomSchedule();
     mapping();
