@@ -44,6 +44,7 @@
 #include "../passes/upscale.hpp"
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
+#include "../passes/depth-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../../materials/sky.hpp"
@@ -1646,13 +1647,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.sky.draw(behind, p.reversed);
         }
     };
-    const auto drawOcclusion = [&] {
-        auto& effect = *p.effectContext;
-        EffectContext::Recorder recorder(cmd);
-        p.occlusion.record(effect, recorder, view, {.depth = {effect.source(camera.scene.depth)}, .motion = {effect.source(camera.scene.b)},
-                                                    .light = {effect.source(*lights)},
-                                                    .clouds = effect.source(media.shadow ? *media.shadow : p.noOcclusion)}, lens);
-    };
     const auto drawThin = [&](bool marked) {
         p.thin.draw(cmd, geometry, marked, [&](auto ids, auto splitRanges) {
             draw(ids, marked ? Look::thin : Look::whole, stats ? &stats->opaque : nullptr, splitRanges);
@@ -1688,7 +1682,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return {effect.source(previous ? upscale->feedback() : camera.history[1 - camera.write])};
     };
     const auto cameraConstants = p.shared().source(p.constants[flight]);
-    // The steps of passes/scene-steps.hpp record through this.
+    // The steps of passes/scene-steps.hpp and passes/depth-steps.hpp record through this.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
                         {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr},
@@ -1946,28 +1940,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::visibility:
-            rounds.recover([&] {
-                if (test)
+            passes::scene::visibleParts(sceneView, cameraWork, rounds, p.farthest, picks, p.hiding, [&](bool before) {
+                if (test && !before)
                     drawSources.numbers = p.numbers.buffer;
-                firstDepth(false);
-            }, [&] {
-                p.timing.pass("Depth pyramid");
-                auto& effect = *p.effectContext;
-                EffectContext::Recorder recorder(cmd);
-                p.farthest.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)});
-            }, [&] {
-                p.timing.pass("Recover clusters");
-                EffectContext::Recorder recorder(cmd);
-                picks->pickAgain(p.shared(), recorder);
-            }, [&] {
-                p.timing.pass("Occlusion culling");
-                EffectContext::Recorder recorder(cmd);
-                p.hiding.record(*p.effectContext, recorder, p.farthest.texels(view));
-            }, [&](bool missing) {
-                if (missing)
-                    firstDepth(true);
-                if (recovery.reload)
-                    cameraWork.stored(cameraInputs(), mx::Producer::visibility);
+                firstDepth(before);
             });
             break;
         case fo::depth:
@@ -1975,13 +1951,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         case fo::contacts:
             shading(false);
-            cameraWork.shade(contactBinding(), [&](const auto& work) {
-                p.timing.pass("Contact shadows");
-                auto& effect = *p.effectContext;
-                EffectContext::Recorder recorder(cmd);
-                p.contacts.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)},
-                                  {effect.source(*lights), true}, work);
-            });
+            passes::scene::contactShadows(sceneView, cameraWork, p.contacts);
             shading(true);
             break;
         case fo::rays:
@@ -1991,18 +1961,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             shading(true);
             break;
         case fo::points:
-            p.timing.pass("Light points");
-            cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
-                auto& effect = *p.effectContext;
-                const auto& z = camera.scene.depth;
-                EffectContext::Recorder recorder(cmd);
-                p.lightPoints.record(effect, recorder, view, unsigned(p.samples), {effect.source(z)}, {effect.source(*lights), true},
-                                pointFrame, passes::lighting::draws(pointPlan));
-            });
+            passes::scene::lightPoints(sceneView, cameraWork, p.lightPoints, pointFrame, pointPlan);
             break;
         case fo::ambient:
-            p.timing.pass("Ambient occlusion");
-            cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
+        case fo::nextAmbient:
+            passes::scene::ambientOcclusion(sceneView, cameraWork, p.occlusion, lens, sceneView.gpu().source(media.shadow ? *media.shadow : p.noOcclusion));
             break;
         case fo::opaque: {
             const auto kept = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
@@ -2147,10 +2110,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
         case fo::masks:
             maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->remember(cmd); }, [] {});
-            break;
-        case fo::nextAmbient:
-            p.timing.pass("Ambient occlusion");
-            drawOcclusion();
             break;
         }
         return true;

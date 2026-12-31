@@ -12,6 +12,7 @@
 #include "../passes/view-constants.hpp"
 #include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
+#include "../passes/depth-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/scene-table.hpp"
 #include "../passes/sky.hpp"
@@ -2357,31 +2358,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 sky.draw(behind, reverse);
             }
         };
-        const d3d12::EffectContext::Lent lentDepth{d3d12::EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-        const d3d12::EffectContext::Lent lentLight{{localData()}, d3d12::EffectContext::RESTS,
-                                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
-        const auto drawOcclusion = [&] {
-            auto lens = occlusion.pending().lens(frame, reverse, packet.lampMoved, pointsBegin,
-                                                  occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0);
-#ifdef RAYSYNAPSE_EXPERIMENTAL_CONTACT_REUSE
-            if (occlusion.pending().traced()) {
-                // Only a completed probe pass fills the directional point rows. Traced contact
-                // never needs the horizon slice count. Reserve a negative value for this draw.
-                if (queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0 &&
-                    frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) &&
-                    packet.temporal.width < viewWidth && packet.temporal.height < viewHeight)
-                    lens.control.x = -1.f;
-            }
-#endif
-            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, both = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            const auto hits = queryContact ? diffuse.contactScene(geometry) : std::array<d3d12::Resource, 3>{};
-            const std::array<d3d12::EffectContext::Source, 3> trees{{{hits[0]}, {hits[1]}, {hits[2]}}};
-            d3d12::EffectContext::Recorder recorder(list, *effectContext);
-            occlusion.record(*effectContext, recorder, outputSlot,
-                             {.depth = lentDepth, .motion = {{surface(*raster, MOTION, offscreen)}, pixel, both}, .light = {{localData()}, d3d12::EffectContext::RESTS, d3d12::EffectContext::RESTS},
-                              .clouds = {cloudsOnBounce() ? cloudsOnBounce() : localData().Get()}, .scene = std::span(trees).first(queryContact ? 3 : 0)}, lens);
-        };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
         const auto drawThin = [&](bool marked) {
@@ -2423,7 +2399,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             // FSR writes its picture only after the reflections have read the one before.
             return fsr ? EffectContext::Lent{{upPart->steps().result()}, compute, compute} : picture(HISTORY0 + 1 - historyWrite, READ);
         };
-        // The steps of passes/scene-steps.hpp record through this.
+        // The steps of passes/scene-steps.hpp and passes/depth-steps.hpp record through this.
         const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
         d3d12::SceneView sceneView(
             {list, drawSources, bindings, geometry}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered},
@@ -2658,22 +2634,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             }
             case fo::visibility:
-                rounds.recover([&] { firstDepth(false); }, [&] {
-                    auto& image = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    farthest.record(*effectContext, recorder, outputSlot, samples,
-                                    {d3d12::EffectContext::depth(image), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE});
-                }, [&] {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    picks.pickAgain(*effectContext, recorder);
-                }, [&] {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
-                }, [&](bool missing) {
-                    if (missing)
-                        firstDepth(true);
-                    cameraWork.stored(cameraInputs(), mx::Producer::visibility);
-                });
+                passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
                 break;
             case fo::surfaces: {
                 auto& kept = reflectionView(outputSlot);
@@ -2744,10 +2705,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::contacts:
                 shading(false);
-                cameraWork.shade(contactBinding(), [&](const auto& work) {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, lentDepth, lentLight, work);
-                });
+                passes::scene::contactShadows(sceneView, cameraWork, contacts);
                 shading(true);
                 break;
             case fo::rays:
@@ -2771,19 +2729,32 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     frame.reserved[0].w == 0 && !reflecting)
                     constants.view.temporal.z = 1;
 #endif
-                cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    lightPoints.record(*effectContext, recorder, outputSlot, samples, lentDepth, lentLight, constants,
-                                       passes::lighting::draws(pointWork));
-                });
+                passes::scene::lightPoints(sceneView, cameraWork, lightPoints, constants, pointWork);
                 break;
             }
             case fo::ambient:
-                cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
+            case fo::nextAmbient: {
+                auto lens = occlusion.pending().lens(frame, reverse, packet.lampMoved, pointsBegin,
+                                                     occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_CONTACT_REUSE
+                if (occlusion.pending().traced()) {
+                    // Only a completed probe pass fills the directional point rows. Traced contact
+                    // never needs the horizon slice count. Reserve a negative value for this draw.
+                    if (queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0 &&
+                        frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) &&
+                        packet.temporal.width < viewWidth && packet.temporal.height < viewHeight)
+                        lens.control.x = -1.f;
+                }
+#endif
+                const auto hits = queryContact ? diffuse.contactScene(geometry) : std::array<d3d12::Resource, 3>{};
+                const std::array<EffectContext::Source, 3> trees{{{hits[0]}, {hits[1]}, {hits[2]}}};
+                passes::scene::ambientOcclusion(sceneView, cameraWork, occlusion, lens, {cloudsOnBounce() ? cloudsOnBounce() : localData().Get()},
+                                                std::span(trees).first(queryContact ? 3 : 0));
                 // Keep the new field out of earlier passes, including the depth prepass.
-                if (states.occlusionField)
+                if (step == fo::ambient && states.occlusionField)
                     bindings.view(states.occlusionField, occlusion.field(outputSlot)->resource->GetGPUVirtualAddress());
                 break;
+            }
             case fo::opaque: {
                 const auto work = cameraWork.opaque(cameraInputs(), contactBinding(), true);
                 pointsDrawn = atPoints.probes;
@@ -2946,9 +2917,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 turnCamera(false);
                 if (packet.mirror.moving)
                     transition(list, *reflectionView(outputSlot).motion.Get(), READ, DRAWING);
-                break;
-            case fo::nextAmbient:
-                drawOcclusion();
                 break;
             }
             return true;

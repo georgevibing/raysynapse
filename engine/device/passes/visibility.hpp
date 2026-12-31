@@ -107,6 +107,9 @@ class Rounds {
         tested.enter(round == Round::first ? hidden::FIRST : round == Round::second ? hidden::SECOND : hidden::BOTH);
     }
 
+    // Whether a pass can go on with the depth of the first round.
+    [[nodiscard]] bool reloads() const { return recovery.reload; }
+
     // `predict` draws the depth of what should stand in front, and `pick` and `test` find in it what does. `finish` gets
     // whether the depth of the rest still has to draw. After that the camera draws both rounds, also without a recovery.
     template<class Predict, class Pyramid, class Pick, class Test, class Finish>

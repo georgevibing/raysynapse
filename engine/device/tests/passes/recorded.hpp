@@ -112,6 +112,7 @@ struct Recorded {
         std::string fault;            // Of a destructor, which cannot throw.
         std::map<std::string, rhi::Compiled> later{}; // Programs that compile in the background, by file. A test says what comes of them.
         bool recording = false;          // This frame has a command.
+        std::vector<std::string> labels{}; // Of all scopes of all recorders, in their order.
         int reopened = 0; // Buffers that went on from `none` in the frame that had opened them. In one list Direct3D 12 takes that for a wrong state.
         std::uint64_t room = UINT64_MAX; // The largest request that there is memory for.
         std::uint64_t memory = UINT64_MAX; // What everything together can take.
@@ -503,7 +504,7 @@ struct Recorded {
         }
         void begin(const char* name) {
             world.require(!inside, "A scope opened inside another");
-            labels.emplace_back(name), inside = world.recording = true;
+            labels.emplace_back(name), world.labels.emplace_back(name), inside = world.recording = true;
         }
         void part(const char* name) {
             world.require(inside && !drawing(), "A part outside of a scope");

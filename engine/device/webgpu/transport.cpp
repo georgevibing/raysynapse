@@ -33,6 +33,7 @@
 #include "submission-check.hpp"
 #include "next-window.hpp"
 #include "scene-programs.hpp"
+#include "../passes/depth-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
@@ -2389,14 +2390,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (const auto* const other = sides(Look::coverage))
                 draw(cmds, some, *other, transparentStats);
         };
-        const auto drawOcclusion = [&] {
-            const auto lens = occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
-                                                        occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0);
-            webgpu::EffectContext::Recorder recorder(encoder);
-            occlusion.record(*effectContext, recorder, outputSlot,
-                             {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData()}},
-                              .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData()}}, lens);
-        };
         decltype(volumes)::Loans smokeLoans;
         const bool cloudy = opened && pictured && openSky->marched();
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
@@ -2414,7 +2407,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}};
         };
         const EffectContext::Source cameraConstants{.buffer = frame};
-        // The steps of passes/scene-steps.hpp record through this.
+        // The steps of passes/scene-steps.hpp and passes/depth-steps.hpp record through this.
         const auto gathered = gathering();
         SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered},
                             [&](const rhi::Opening& opening) -> ScenePlace {
@@ -2602,20 +2595,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 break;
             }
             case fo::visibility:
-                rounds.recover([&] { firstDepth(false); }, [&] {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    farthest.record(*effectContext, recorder, outputSlot, camera.samples, {{.view = images.depth.view}});
-                }, [&] {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    picks.pickAgain(shared(), recorder);
-                }, [&] {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
-                }, [&](bool missing) {
-                    if (missing)
-                        firstDepth(true);
-                    cameraWork.stored(cameraInputs(), mx::Producer::visibility);
-                });
+                passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
                 break;
             case fo::surfaces: {
                 const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
@@ -2689,23 +2669,20 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaqueDraws}, early, {packet.temporal.width, packet.temporal.height});
                 break;
             case fo::contacts:
-                cameraWork.shade(contactBinding(), [&](const auto& work) {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, {{.view = images.depth.view}}, {{.buffer = localData()}}, work);
-                });
+                passes::scene::contactShadows(sceneView, cameraWork, contacts);
                 break;
             case fo::points:
-                cameraWork.sample(cameraInputs(), mx::Reader::points, [&] {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    lightPoints.record(*effectContext, recorder, outputSlot, camera.samples, {{.view = images.depth.view}}, {{.buffer = localData()}},
-                                       detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
-                                                          packet.temporal.height, reverse, atPoints.probes ? packet.diffuseBegin() / 4 : 0,
-                                                          unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
-                                       passes::lighting::draws(pointWork));
-                });
+                passes::scene::lightPoints(sceneView, cameraWork, lightPoints,
+                                           detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width, packet.temporal.height,
+                                                              reverse, atPoints.probes ? packet.diffuseBegin() / 4 : 0, unsigned(pointsBegin / 4),
+                                                              occlude, packet.shadeOffset), pointWork);
                 break;
             case fo::ambient:
-                cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
+            case fo::nextAmbient:
+                passes::scene::ambientOcclusion(sceneView, cameraWork, occlusion,
+                                                occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
+                                                                         occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0),
+                                                {.buffer = cloudsOnBounce ? cloudsOnBounce : localData()});
                 break;
             case fo::opaque: {
                 split = needColour || blurs || smoke.any() || cloudy || (fsr && !packet.transparent.empty());
@@ -2835,9 +2812,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case fo::masks:
                 maskPlan->finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
                                 [&] { upPart->coverage(encoder, resolveFrame, smoke); });
-                break;
-            case fo::nextAmbient:
-                drawOcclusion();
                 break;
             case fo::edits: // Copied before the view. A browser traces no rays.
             case fo::trees:
