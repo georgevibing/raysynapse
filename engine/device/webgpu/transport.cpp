@@ -43,6 +43,7 @@
 #include "../../render/atmosphere.hpp"
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
+#include "draws.hpp"
 #include "submission-check.hpp"
 #include "next-window.hpp"
 #include "../passes/debug-draw.hpp"
@@ -306,28 +307,16 @@ struct Pipeline::Impl final : MapScene {
     wgpu::Buffer widths, splitIndices;
     tx::Lists late;
     detail::ReceiverDraws receivers; // Of the reflection pass.
-    PictureSet pictures; // Quality::hostPictures, group 2 of every other host shader.
-    void bindPictures(const wgpu::RenderPassEncoder& cmds, int shader) const {
-        if (pictures && shader >= 0 && shader != terrainHost && (lobeProgram < 0 || shader < lobeProgram))
-            cmds.SetBindGroup(2, pictures.group);
-    }
-    // The terrain_layers host shader binds each material's layers as group 2.
-    TerrainLayerSet terrainLayers;
+    PictureSet pictures;           // Quality::hostPictures, group 2 of every other host shader.
+    TerrainLayerSet terrainLayers; // The same of the terrain_layers host shader, by material.
     int terrainHost = -1;
-    template <class Emit> void layered(const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> ids, int shader,
-                                       Emit&& emit) const {
-        if (shader < 0 || shader != terrainHost) {
-            bindPictures(cmds, shader);
-            emit(ids);
-            return;
-        }
-        size_t first = 0;
-        for (size_t i = 1; i <= ids.size(); ++i)
-            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
-                cmds.SetBindGroup(2, terrainLayers.group(scene.draws[ids[first]].material));
-                emit(ids.subspan(first, i - first));
-                first = i;
-            }
+    // What the program of a shader reads beside the maps. Shadows and outlines need no layers of terrain.
+    [[nodiscard]] Beside painted(int shader) const {
+        const bool reads = pictures && shader >= 0 && shader != terrainHost && (lobeProgram < 0 || shader < lobeProgram);
+        return {.pictures = reads ? &pictures.group : nullptr};
+    }
+    [[nodiscard]] Beside beside(int shader, bool lobed = false) const {
+        return lobed ? Beside{.lobes = true} : shader >= 0 && shader == terrainHost ? Beside{.terrain = &terrainLayers} : painted(shader);
     }
     struct Camera {
         unsigned samples;
@@ -1288,13 +1277,12 @@ struct Pipeline::Impl final : MapScene {
     // The depth of `ids` with the triangles of `ranges`, seen through the constants of a shadow page.
     void drawDepth(const wgpu::RenderPassEncoder& pass, const Packet& packet, std::span<const unsigned> ids, int lobes, std::span<const render::Draw> ranges) {
         detail::splitShaders(ids, scene, !hosts.empty(), lobes, [&](auto run, int shader) {
-            bindPictures(pass, shader);
             if (shader >= 0)
-                draw(pass, run, hosts[size_t(shader)].caster, nullptr, false, ranges);
+                draw(pass, run, hosts[size_t(shader)].caster, nullptr, painted(shader), ranges);
             else
                 detail::drawOpaque(
                     run, packet.instances, casters, std::optional<Sides>{},
-                    [&](auto some, const Sides& states) { draw(pass, some, states, nullptr, false, ranges); }, nullptr, &solidCasters);
+                    [&](auto some, const Sides& states) { draw(pass, some, states, nullptr, {}, ranges); }, nullptr, &solidCasters);
         });
     }
 
@@ -2905,9 +2893,9 @@ struct Pipeline::Impl final : MapScene {
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
         const auto drawThin = [&](const wgpu::RenderPassEncoder& cmds, bool marked) {
             if (!marked)
-                return draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, false, thin.background, &splitIndices);
+                return draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, {}, thin.background, &splitIndices);
             cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
-            draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground, &splitIndices);
+            draw(cmds, thin.features, camera.support, opaqueStats, {}, thin.foreground, &splitIndices);
         };
         const auto blendedSurfaces = [&](const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> some) {
             if (some.empty())
@@ -2918,9 +2906,8 @@ struct Pipeline::Impl final : MapScene {
                     if (program.shader < 0)
                         return draw(cmds, run, inspect ? solid(run) : camera.blends, transparentStats);
                     const auto index = size_t(program.shader);
-                    layered(cmds, run, program.shader, [&](auto part) {
-                        draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended, transparentStats, program.lobed);
-                    });
+                    draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended, transparentStats,
+                         beside(program.shader, program.lobed));
                 });
             if (alternate)
                 draw(cmds, some, *alternate, transparentStats);
@@ -2999,9 +2986,7 @@ struct Pipeline::Impl final : MapScene {
                 pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
                      [&](auto& cmds) {
                          detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                             layered(cmds, ids, shader, [&](auto run) {
-                                 draw(cmds, run, shader < 0 ? lightStates : hosts[size_t(shader)].light);
-                             });
+                             draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light, nullptr, beside(shader));
                          });
                      },
                      {0, 0, 0, 0});
@@ -3088,9 +3073,7 @@ struct Pipeline::Impl final : MapScene {
                         if (lean && !behind && !host.lean) // Lobes. Their short program shades after a depth alone.
                             depthDraws(cmds, run, true);
                         const auto* const brief = lean ? (behind || !host.lean ? host.front : host.lean)->ready(wanted, sidesOf(run)) : nullptr;
-                        layered(cmds, run, shader, [&](auto part) {
-                            draw(cmds, part, brief ? *brief : host.opaque, nullptr, route.lobed(shader));
-                        });
+                        draw(cmds, run, brief ? *brief : host.opaque, nullptr, beside(shader, route.lobed(shader)));
                     });
                 };
                 const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
@@ -3196,7 +3179,7 @@ struct Pipeline::Impl final : MapScene {
                                          const Sides *const solid = after ? after : &host.opaque,
                                                      *const cut = after && camera.holes && !cutouts && !own ? after : &host.opaque;
                                          detail::drawOpaque(ids, cutOut, solid, std::optional<const Sides*>(cut),
-                                                            [&](auto some, const Sides* states) { draw(cmds, some, *states, opaqueStats, true); });
+                                                            [&](auto some, const Sides* states) { draw(cmds, some, *states, opaqueStats, {.lobes = true}); });
                                      };
                                      detail::splitGlass(run, scene, emit);
                                      return;
@@ -3209,15 +3192,16 @@ struct Pipeline::Impl final : MapScene {
                                  const auto* const after = hostFirst(run, shader);
                                  standsIn(!after && host.front);
                                  if (lobed && split)
-                                     draw(cmds, run, chosen, opaqueStats, true);
+                                     draw(cmds, run, chosen, opaqueStats, {.lobes = true});
                                  else if (after) {
-                                     bindPictures(cmds, shader);
+                                     const auto from = sources();
+                                     SceneRecorder both(cmds, from);
                                      detail::drawOpaque(
                                          run, cutOut, chosen, std::optional<Sides>{},
-                                         [&](auto ids, const Sides& states) { draw(cmds, ids, states, opaqueStats); },
+                                         [&](auto ids, const Sides& states) { draw(both, ids, states, opaqueStats, painted(shader)); },
                                          nullptr, after);
                                  } else
-                                     layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, lobed); });
+                                     draw(cmds, run, chosen, opaqueStats, beside(shader, lobed));
                                  return;
                              }
                              const Sides* const front = !depthFirst ? nullptr : packet.upscalePrepared
@@ -3261,7 +3245,7 @@ struct Pipeline::Impl final : MapScene {
                 // With light points every one of these has written its depth first.
                 const auto* const front = points ? scatteringFront->ready(frontParts, sidesOf(late.skin)) : nullptr;
                 standsIn(!front);
-                draw(cmds, late.skin, front ? *front : scattering, opaqueStats, true);
+                draw(cmds, late.skin, front ? *front : scattering, opaqueStats, {.lobes = true});
                 cmds.End();
                 late.skin.clear();
                 webgpu::EffectContext::Recorder recorder(encoder);
@@ -3359,7 +3343,7 @@ struct Pipeline::Impl final : MapScene {
                         detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                             auto& host = camera.surfaces[size_t(shader)];
                             const auto& chosen = inspect ? hosts[size_t(shader)].layers.value() : plain(host, host.opaque, run);
-                            layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, route.lobed(shader)); });
+                            draw(cmds, run, chosen, opaqueStats, beside(shader, route.lobed(shader)));
                         });
                     };
                     const auto glass = [&](tx::Draws ids, tx::Version) {
@@ -3373,7 +3357,7 @@ struct Pipeline::Impl final : MapScene {
                         resume();
                         detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                             draw(cmds, run, inspect ? hosts[size_t(shader)].layers.value() : camera.surfaces[size_t(shader)].opaque,
-                                 opaqueStats, true);
+                                 opaqueStats, {.lobes = true});
                         });
                     };
                     transmission.layers(mixed, {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}},
@@ -3565,8 +3549,7 @@ struct Pipeline::Impl final : MapScene {
                         // Lobes change nothing in a shape, so their draws keep the stock program.
                         detail::splitShaders(shapes, scene, !hosts.empty(),
                                              [&](auto ids, int shader) {
-                                                 bindPictures(marks.pass, shader);
-                                                 draw(marks.pass, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined);
+                                                 draw(marks.pass, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined, nullptr, painted(shader));
                                              });
                     });
             },

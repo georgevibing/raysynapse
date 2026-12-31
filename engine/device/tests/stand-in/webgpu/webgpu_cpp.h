@@ -26,9 +26,10 @@ struct RenderPassEncoder {
     const engine::gpu::test::DrawLists& lists;
     const engine::gpu::hidden::Plan& plan = lists.plan;
     mutable State now{};
+    bool dressed = false; // The programs read something beside the maps.
 
     void SetPipeline(const RenderPipeline& next) const { now.program = next.id, ++now.calls.programs; }
-    void SetBindGroup(unsigned index, const BindGroup& next) const { now.groups[index] = next.id, ++now.calls.tables; }
+    void SetBindGroup(unsigned index, const BindGroup& next) const { now.groups[index] = next.id, ++(index == 2 ? now.calls.beside : now.calls.tables); }
     void SetVertexBuffer(unsigned slot, const Buffer& next, std::uint64_t offset = 0, std::uint64_t = ~0ull) const {
         now.streams[slot] = next.id;
         if (slot == 1)
@@ -60,6 +61,8 @@ struct RenderPassEncoder {
     void ready(unsigned drawn, bool collects) const {
         using engine::gpu::test::require;
         lists.fits(drawn, now.program, now.groups[1], collects);
+        if (dressed)
+            lists.fitsBeside(drawn, now.groups[2]);
         require(now.indices == (collects ? collected : triangles), "The wrong triangles are bound");
         require(collects ? now.groups[3] == corners : now.streams[0] == vertices && now.streams[2] == baked,
                 "The corners of the triangles are not bound");

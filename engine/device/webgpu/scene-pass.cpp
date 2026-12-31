@@ -1,6 +1,7 @@
 #include "scene-pass.hpp"
 #include "depth-shaders.hpp"
 #include "draws.hpp"
+#include "terrain-layers.hpp"
 #include "../passes/cluster-walk.hpp"
 #include "../passes/scene-draws.hpp"
 #include "../passes/stream.hpp"
@@ -1404,27 +1405,38 @@ gpu::ProgramState ScenePass::programs() const {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const Buffer* split) const {
-    // Only camera programs read the numbers and the baked light.
-    const DrawSources from{&vertices, split && *split ? split : &indices, &numbers, baked ? &baked : nullptr,
-                           &showing.listed, &showing.counted, &showing.arguments,
-                           &collected.indices, &collected.arguments, &collected.corners};
+                     gpu::FrameStats::Pass* stats, const Beside& beside, std::span<const render::Draw> ranges, const Buffer* split) const {
+    const auto from = sources(split);
     SceneRecorder to(pass, from);
+    draw(to, ids, pipelineSet, stats, beside, ranges);
+}
+DrawSources ScenePass::sources(const Buffer* split) const {
+    // Only camera programs read the numbers and the baked light.
+    return {&vertices, split && *split ? split : &indices, &numbers, baked ? &baked : nullptr,
+            &showing.listed, &showing.counted, &showing.arguments,
+            &collected.indices, &collected.arguments, &collected.corners};
+}
+void ScenePass::draw(SceneRecorder& to, std::span<const unsigned> ids, const Sides& pipelineSet, gpu::FrameStats::Pass* stats,
+                     const Beside& beside, std::span<const render::Draw> ranges) const {
     const gpu::passes::GatheredDraws gathered{collected.now, collected.bins, collected.argumentBytes, own, stand};
-    std::array<const Prepared*, 2> sides{};
-    gpu::passes::record(
-        to, {!ranges.empty() ? ranges : !chosen.empty() ? chosen : draws, instanceRuns, showing.plan, stats, &gathered}, ids,
-        [&](unsigned material, bool collects, auto& bound) {
-            const auto& m = materials.at(material);
-            const unsigned side = m.doubleSided ? 1 : 0;
-            if (!sides[side])
-                sides[side] = &layered(pipelineSet[side]);
-            const auto& program = *sides[side];
-            if (!program || program.refused(collects)) // The driver does not take the program of these.
-                return;
-            const RenderPipeline& pipeline = collects ? program.collecting() : static_cast<const RenderPipeline&>(program);
-            bound = {&pipeline, {&m.maps, lobed ? &m.lobes : collects && program.blank ? &collected.none : nullptr}};
-        });
+    Chosen programs{&pipelineSet, beside};
+    gpu::passes::record(to, {!ranges.empty() ? ranges : !chosen.empty() ? chosen : draws, instanceRuns, showing.plan, stats, &gathered}, ids,
+                        [&](unsigned material, bool collects, auto& bound) { surfaceOf(programs, material, collects, bound); });
+}
+void ScenePass::surfaceOf(Chosen& programs, unsigned material, bool collects, gpu::rhi::Surface<SceneRecorder>& bound) const {
+    const auto& m = materials.at(material);
+    const unsigned side = m.doubleSided ? 1 : 0;
+    if (!programs.of[side])
+        programs.of[side] = &layered((*programs.sides)[side]);
+    const auto& program = *programs.of[side];
+    if (!program || program.refused(collects)) // The driver does not take the program of these.
+        return;
+    const auto& [lobes, terrain, pictures] = programs.beside;
+    bound = {collects ? &program.collecting() : &static_cast<const RenderPipeline&>(program),
+             {&m.maps, lobes                           ? &m.lobes
+                       : collects && program.blank ? &collected.none
+                       : terrain                   ? &terrain->group(material)
+                                                   : pictures}};
 }
 
 } // namespace engine::webgpu

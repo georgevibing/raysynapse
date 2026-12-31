@@ -25,7 +25,8 @@ class SceneRecorder {
     enum Stream : unsigned { VERTICES, NUMBERS, BAKED };
     using Program = const wgpu::RenderPipeline*; // None while the browser compiles it, or after a refusal.
     struct Table {
-        const wgpu::BindGroup *maps = nullptr, *more = nullptr; // Groups 1 and 2.
+        // Groups 1 and 2. Beside the maps stand the lobes, the layers of terrain or the pictures of the game.
+        const wgpu::BindGroup *maps = nullptr, *beside = nullptr;
     };
 
     SceneRecorder(const wgpu::RenderPassEncoder& encoder, const DrawSources& sources) : pass(encoder), from(sources) {}
@@ -40,7 +41,7 @@ class SceneRecorder {
     }
     void table(const Table& next) {
         group(1, bound.maps, next.maps);
-        group(2, bound.more, next.more);
+        group(2, bound.beside, next.beside);
     }
     void draw(const gpu::rhi::SceneDraw& draw, gpu::rhi::Numbers of) {
         scene();
