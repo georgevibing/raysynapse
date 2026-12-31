@@ -2542,9 +2542,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     passes::scene::air(sceneView, shaders, air, &falling, airView, rounds, opened ? openSky.strike() : detail::FlashHead{}, packet.camera.eye,
                                        {frame.temporal.z, frame.eyeTime.w}, [&](const auto&, const EffectContext::Source& page, auto&& draw) {
                                            bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
-                                           auto casters = pageView();
+                                           auto roofView = pageView();
                                            Recorder to(list, drawSources, bindings.carried);
-                                           draw(casters, to);
+                                           draw(roofView, to);
                                        });
                     if (fogged || airPlan.clear)
                         transition(list, *air.buffer().resource.Get(), EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -2928,7 +2928,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 .bind = [&](auto&, const EffectContext::Source& page) {
                     bindings.lost(); // To the resolve.
                     bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
-                    rounds.leave(); // A shape shows through what hides its object.
                 },
                 .emit = [&](auto&, auto shapes) {
                     auto marked = pageView();

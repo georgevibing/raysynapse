@@ -59,7 +59,7 @@ void casters(View& view, typename View::Recorder& to, const Shaders& shaders, Dr
 template<SceneView View>
 void shapes(View& view, typename View::Recorder& to, const Shaders& shaders, Draws ids) {
     auto list = view.draws();
-    list.plan = nullptr;
+    list.plan = nullptr, list.gathered = nullptr; // Neither the object test nor the clusters that the camera sees.
     Shaders{shaders.scene, shaders.apart, {}}.runs(ids, [&](Draws run, const material::Program& shader) {
         draw(view, to, rhi::Look::marks, shader, run, list);
     });

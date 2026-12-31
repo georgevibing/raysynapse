@@ -2829,7 +2829,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 .shown = EffectContext::Target{.view = output},
                 .overlays = overlays, .outline = packet.outline, .motion = {uniforms.temporal.z, uniforms.eyeTime.w}, .white = finishing.hdr ? 1.f : 0.f,
                 .bind = [&](const auto& marks, const EffectContext::Source& page) {
-                    rounds.leave(); // A shape shows through what hides its object.
                     marks.pass.SetBindGroup(0, depthGroup(page.buffer));
                 },
                 .emit = [&](const auto& marks, auto shapes) {

@@ -1800,10 +1800,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 passes::scene::air(sceneView, shaders, p.air, &p.falling, airView, rounds, media.strike, packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
                                    [&](const auto&, const EffectContext::Source& page, auto&& draw) {
                                        p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
-                                       auto casters = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
-                                                                           {.draws = ranges, .runs = geometry.runs}, !effects.disableLobes);
+                                       auto roofView = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
+                                                                            {.draws = ranges, .runs = geometry.runs}, lobes);
                                        Recorder to(p.context, cmd, drawSources);
-                                       draw(casters, to);
+                                       draw(roofView, to);
                                    });
             break;
         case fo::fog:

@@ -154,6 +154,16 @@ void marks() {
     view.close();
     require(view.asked == Asked{{Look::marks, -1}, {Look::marks, 0}, {Look::marks, -1}}, "A shape has the stock program or that of its host");
     require(count(view, Kind::scene) == 4 && !count(view, Kind::counted), "What hides an object hides its outline too");
+
+    // An object with clusters shows all of its triangles, also those that the camera does not see.
+    lists.collect(clusters::Current::Rounds::both);
+    const passes::GatheredDraws gathered{lists.now, 2, lists.argumentBytes, lists.own, lists.stand};
+    const steps::Shaders stock{lists.scene, true, {}};
+    test::RecordedPages<false, true> dense(stock, {.draws = lists.scene.draws, .gathered = &gathered}, 1);
+    auto& all = dense.open({.label = "Outlined draws", .place = rhi::Place::layer});
+    steps::shapes(dense, all, stock, std::array{0u, 9u, 10u});
+    dense.close();
+    require(count(dense, Kind::scene) == 3 && !count(dense, Kind::gathered), "An outline follows the clusters that the camera sees");
 }
 
 void collected() {
