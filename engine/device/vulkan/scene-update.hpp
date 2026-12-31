@@ -21,9 +21,7 @@ class SceneUpdate {
     std::vector<unsigned> dirtyMaterials;
     Geometry::Bindings nextOriginal;
     std::shared_ptr<LobeMaps> nextLobes;
-    std::vector<Geometry::LobeKey> nextLobeKeys;
-    unsigned nextFallbackWhite = UINT32_MAX, nextFallbackFlat = UINT32_MAX,
-             nextFallbackDirection = UINT32_MAX;
+    std::vector<Geometry::LobeRow> nextLobeRows;
     Geometry::PendingBatch deferred;
     bool defer{}, waitRequired{}, moved{}, materialsGrew{}, lobesDirty{}, levelsOnly{},
         packedUploads{};
@@ -38,8 +36,7 @@ class SceneUpdate {
         return nextTextures ? *nextTextures : old.textures;
     }
     [[nodiscard]] std::span<const render::MaterialMaps> maps() const noexcept {
-        return nextMaps.empty() ? std::span<const render::MaterialMaps>(old.maps)
-                                : std::span<const render::MaterialMaps>(nextMaps);
+        return nextMaps;
     }
     [[nodiscard]] SceneEditSummary summary() const noexcept {
         return {.waitRequired = waitRequired,

@@ -21,36 +21,6 @@ auto into(Buffer& buffer, size_t at) {
     return [&buffer, at](const void* rows, size_t bytes, size_t offset) { buffer.write(rows, bytes, at + offset); };
 }
 
-bool isRgba1x1(const render::Scene& scene, unsigned id, std::array<uint8_t, 4> pixel) {
-    if (id >= scene.textures.size())
-        return false;
-    const auto& t = scene.textures[id];
-    return t.format == render::Format::rgba8 && t.width == 1 && t.height == 1 && t.levels == 1 &&
-           std::ranges::equal(t.bytes, pixel);
-}
-
-bool isLobeDirection1x1(const render::Scene& scene, unsigned id) {
-    if (id >= scene.textures.size())
-        return false;
-    const auto& t = scene.textures[id];
-    static const auto bytes = render::lobeDirectionBytes();
-    return t.format == render::Format::rgba16f && t.width == 1 && t.height == 1 && t.levels == 1 &&
-           t.bytes == bytes;
-}
-
-unsigned findRgba1x1(const render::Scene& scene, std::array<uint8_t, 4> pixel) {
-    for (unsigned i = 0; i < scene.textures.size(); ++i)
-        if (isRgba1x1(scene, i, pixel))
-            return i;
-    throw std::invalid_argument("Keep the white and flat fallback maps the device appended");
-}
-
-unsigned findLobeDirection1x1(const render::Scene& scene) {
-    for (unsigned i = 0; i < scene.textures.size(); ++i)
-        if (isLobeDirection1x1(scene, i))
-            return i;
-    return UINT32_MAX;
-}
 } // namespace
 
 Geometry::Geometry(Context& context, render::Scene& scene, const Config& config, const Quality* quality)
@@ -75,8 +45,6 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
     for (const auto& material : scene.materials)
         twoSided.push_back(material.doubleSided);
     maps = render::bindMaterials(scene);
-    fallbackWhite = findRgba1x1(scene, {255, 255, 255, 255});
-    fallbackFlat = findRgba1x1(scene, {128, 128, 255, 255});
     materials = descriptorLayout(context.device,
                                  {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT},
                                   {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT},
@@ -132,11 +100,15 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
     original = bind(context, nullptr, config);
 }
 
-void Geometry::rememberLobes(const render::Scene& scene) {
-    fallbackDirection = findLobeDirection1x1(scene);
-    lobeKeys.resize(scene.materials.size());
-    for (size_t i = 0; i < scene.materials.size(); ++i)
-        lobeKeys[i] = {scene.materials[i].lobes.maps(), scene.materials[i].lobes.active()};
+std::vector<Geometry::LobeRow> Geometry::lobesOf(const render::Scene& scene) {
+    const auto bound = render::boundLobeMaps(scene);
+    const auto plain = render::plainLobeMaps(scene);
+    std::vector<LobeRow> rows(bound.size());
+    for (size_t m = 0; m < rows.size(); ++m) {
+        const auto& lobes = scene.materials[m].lobes;
+        rows[m] = {lobes.maps(), lobes.active(), lobes.active() ? bound[m] : plain};
+    }
+    return rows;
 }
 
 void Geometry::flush() {
@@ -371,89 +343,22 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
     storage.uploaded = bytes;
 
     const bool editTextures = !edit.textures.empty();
-    unsigned fallbackWhite = old.fallbackWhite;
-    unsigned fallbackFlat = old.fallbackFlat;
-    if (editTextures || !isRgba1x1(scene, fallbackWhite, {255, 255, 255, 255}) ||
-        !isRgba1x1(scene, fallbackFlat, {128, 128, 255, 255})) {
-        fallbackWhite = findRgba1x1(scene, {255, 255, 255, 255});
-        fallbackFlat = findRgba1x1(scene, {128, 128, 255, 255});
-    }
-    nextFallbackWhite = fallbackWhite;
-    nextFallbackFlat = fallbackFlat;
     materialsGrew = scene.materials.size() > old.maps.size();
-    for (size_t m = 0; m < scene.materials.size(); ++m) {
-        const auto& mat = scene.materials[m];
-        for (const int index : {mat.albedo, mat.normal, mat.orm})
-            if (index < -1 || (index >= 0 && size_t(index) >= scene.textures.size()))
-                throw std::invalid_argument("Invalid material texture");
-        const render::MaterialMaps row{mat.albedo < 0 ? fallbackWhite : unsigned(mat.albedo),
-                                       mat.normal < 0 ? fallbackFlat : unsigned(mat.normal),
-                                       mat.orm < 0 ? fallbackWhite : unsigned(mat.orm)};
-        const bool grown = m >= old.maps.size();
-        const bool changed = grown || row != old.maps[m];
-        if (changed) {
-            if (nextMaps.empty()) {
-                nextMaps = old.maps;
-                nextMaps.resize(scene.materials.size());
-            }
-            nextMaps[m] = row;
-        }
-        if (patch.dirty(m, old.maps, row))
+    nextMaps = render::boundMaterials(scene);
+    for (size_t m = 0; m < nextMaps.size(); ++m)
+        if (patch.dirty(m, old.maps, nextMaps[m]))
             dirtyMaterials.push_back(unsigned(m));
-    }
-
     if (quality.lobes) {
-        const bool fallbacksOk = !editTextures && old.lobes &&
-                                 old.lobeKeys.size() == scene.materials.size() &&
-                                 fallbackWhite == old.fallbackWhite && fallbackFlat == old.fallbackFlat &&
-                                 isLobeDirection1x1(scene, old.fallbackDirection);
-        if (!fallbacksOk) {
-            lobesDirty = true;
-            if (editTextures && old.lobes && old.lobeKeys.size() == scene.materials.size() &&
-                fallbackWhite == old.fallbackWhite && fallbackFlat == old.fallbackFlat &&
-                old.fallbackDirection != UINT32_MAX && findLobeDirection1x1(scene) == old.fallbackDirection &&
-                !patch.replaced(fallbackWhite) && !patch.replaced(fallbackFlat) &&
-                !patch.replaced(old.fallbackDirection)) {
-                lobesDirty = false;
-                for (size_t m = 0; m < scene.materials.size(); ++m) {
-                    const Geometry::LobeKey key{scene.materials[m].lobes.maps(),
-                                                scene.materials[m].lobes.active()};
-                    if (key != old.lobeKeys[m]) {
-                        lobesDirty = true;
-                        break;
-                    }
-                    if (key.active) {
-                        for (const int id : key.maps)
-                            if (id >= 0 && (size_t(id) >= scene.textures.size() || patch.replaced(unsigned(id)))) {
-                                lobesDirty = true;
-                                break;
-                            }
-                        if (lobesDirty)
-                            break;
-                    }
-                }
-            }
-        } else {
-            for (size_t m = 0; m < scene.materials.size(); ++m) {
-                const Geometry::LobeKey key{scene.materials[m].lobes.maps(),
-                                            scene.materials[m].lobes.active()};
-                if (key != old.lobeKeys[m]) {
-                    lobesDirty = true;
-                    break;
-                }
-            }
-        }
+        nextLobeRows = Geometry::lobesOf(scene);
+        lobesDirty = !old.lobes || nextLobeRows != old.lobeRows || std::ranges::any_of(nextLobeRows, [&](const auto& row) {
+            return std::ranges::any_of(row.bound, [&](unsigned id) { return patch.replaced(id); });
+        });
     }
 
     if (editTextures)
         nextTextures = old.textures.edit(ctx, scene, config, edit.textures, storage.uploaded);
-    if (quality.lobes && lobesDirty) {
+    if (lobesDirty)
         nextLobes = std::make_shared<LobeMaps>(ctx, scene, textures(), config, old.lobes.get());
-        nextFallbackDirection = findLobeDirection1x1(scene);
-        nextLobeKeys.resize(scene.materials.size());
-        for (size_t m = 0; m < scene.materials.size(); ++m)
-            nextLobeKeys[m] = {scene.materials[m].lobes.maps(), scene.materials[m].lobes.active()};
-    }
     if (materialsGrew)
         nextOriginal = old.bind(ctx, maps(), textures(), nullptr, config);
 
@@ -626,20 +531,16 @@ void SceneUpdate::commit(bool waited) {
     old.indexBytes = size_t(update.bytes[Stream::indices]);
     old.bakedBytes = size_t(update.bytes[Stream::light]);
     old.lampBytes = size_t(update.bytes[Stream::lamps]);
-    old.fallbackWhite = nextFallbackWhite;
-    old.fallbackFlat = nextFallbackFlat;
     if (nextTextures)
         old.textures = std::move(*nextTextures);
-    if (!nextMaps.empty())
-        old.maps = std::move(nextMaps);
+    old.maps = std::move(nextMaps);
     if (materialsGrew)
         old.original = std::move(nextOriginal);
     else if (!dirtyMaterials.empty())
         old.updateBindings(context, old.original, dirtyMaterials);
     if (lobesDirty) {
         old.lobes = std::move(nextLobes);
-        old.lobeKeys = std::move(nextLobeKeys);
-        old.fallbackDirection = nextFallbackDirection;
+        old.lobeRows = std::move(nextLobeRows);
     }
     if (!levelsOnly) {
         old.skin.rebind();

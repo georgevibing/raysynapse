@@ -181,7 +181,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         detail::resolveShadowFallback(quality, bool(trace));
         if (quality.lobes) {
             geometry->lobes = std::make_shared<vk::LobeMaps>(context, scene, geometry->textures, config);
-            geometry->rememberLobes(scene);
+            geometry->lobeRows = vk::Geometry::lobesOf(scene);
         }
         if (!quality.hostPictures.empty())
             geometry->pictures = std::make_shared<vk::Pictures>(context, effects, quality.hostPictures);
