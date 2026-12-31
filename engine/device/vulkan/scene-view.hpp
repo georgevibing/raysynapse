@@ -7,6 +7,7 @@
 #include "geometry.hpp"
 #include "pass-timing.hpp"
 #include "scene-programs.hpp"
+#include <variant>
 
 namespace engine::gpu::vk {
 
@@ -35,14 +36,14 @@ struct SceneFrame {
 
 // passes::scene::SceneView. `Places` gives the ScenePlace of an opening and `Looks` the SceneLook of a look for this view.
 // It can draw with the programs of another look. An own depth write lets rhi::Look::behind use those of `whole`.
-// Both are asked once for each pass and list. `Lends` is passes::scene::Lends.
-template<class Places, class Looks, class Lends>
+// Both are asked once for each pass and list. `Lends` is passes::scene::Lends, or nothing for a view without effects.
+template<class Places, class Looks, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
     using Recorder = SceneRecorder<>;
     using Programs = const SceneLook; // Of every shader. The one of a material is found with its surface.
 
-    SceneView(const SceneFrame& frame, const passes::SceneDraws& draws, Places at, Looks of, const Lends& lends)
+    SceneView(const SceneFrame& frame, const passes::SceneDraws& draws, Places at, Looks of, const Lends& lends = {})
         : Lends(lends), from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
 
     Recorder& open(const rhi::Opening& opening) {

@@ -108,13 +108,17 @@ struct Shaders {
     }
 };
 
+template<HasPrograms View>
+void draw(View& view, typename View::Recorder& to, typename View::Programs& programs, Draws run, const SceneDraws& list) {
+    record(to, list, run, [&](unsigned number, bool gathered, auto& surface) { view.surface(programs, number, gathered, surface); });
+}
 // Draws a run with one look. False where nothing drew because it has no program for that.
 template<HasPrograms View>
 bool draw(View& view, typename View::Recorder& to, rhi::Look look, const material::Program& shader, Draws run, const SceneDraws& list) {
     auto* const programs = view.programs(look, shader, run);
     if (!programs)
         return false;
-    record(to, list, run, [&](unsigned number, bool gathered, auto& surface) { view.surface(*programs, number, gathered, surface); });
+    draw(view, to, *programs, run, list);
     return true;
 }
 template<SceneView View>

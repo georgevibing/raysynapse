@@ -1630,8 +1630,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 bound.table.scene = camera.copy->set(glass(m), behind(m));
         });
     };
-    constexpr auto joint = Look::joint;
-    const auto cutSamples = p.programs.has(Look::cutSamples) ? std::optional(Look::cutSamples) : std::nullopt;
     // A list with a recorder of its own, for a pass that has no other.
     const auto draw = [&](std::span<const unsigned> ids, Look look, FrameStats::Pass* counts, std::span<const render::Draw> split = {}) {
         Recorder to(p.context, cmd, drawSources);
@@ -1727,7 +1725,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
     const passes::scene::Shaders shaders{source, false, {}}; // ScenePrograms holds those of all shaders.
     constexpr rhi::Keep stays{.before = true};
-    passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, cutSamples.has_value()};
+    passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, p.programs.has(Look::cutSamples)};
     // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
     const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaque, p.late.skin}, before); };
     const bool posing = p.skins.posing(), deforms = posing || packet.bend.count;

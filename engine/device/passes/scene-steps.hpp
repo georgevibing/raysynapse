@@ -113,15 +113,18 @@ void shade(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
     if (of.inspect)
         return draw(view, to, Look::layers, stock && of.sampled ? Look::cutLayers : Look::layers, of.holes, shader, run, counts);
     of.surfaces.split(run, shader, [&](Draws part, bool glass) {
-        const auto after = [&](bool cut) {
-            const auto look = lookAhead(of, shader, cut, glass ? Ahead::none : ahead, true);
-            if (!look)
-                return false;
-            const bool written = view.programs(*look, withoutLobes(shader), part), shades = view.programs(with.behind, shader, part);
-            return written && shades;
-        };
-        draw(view, to, stock && of.joint ? Look::joint : after(false) ? with.behind : with.whole,
-             after(true) ? with.behind : stock && of.sampled ? Look::cutSamples : with.whole, of.holes, shader, part, counts);
+        const auto first = lookAhead(of, shader, false, glass ? Ahead::none : ahead, true), second = lookAhead(of, shader, true, glass ? Ahead::none : ahead, true);
+        const auto written = [&](std::optional<Look> look) { return look && view.programs(*look, withoutLobes(shader), part); };
+        const bool solidThere = written(first), cutThere = first == second ? solidThere : written(second), joint = stock && of.joint;
+        // Asked for once, because an adapter may go through the whole run for its answer.
+        auto* const behind = first || second ? view.programs(with.behind, shader, part) : nullptr;
+        if (behind && solidThere && cutThere && !joint) {
+            auto list = view.draws();
+            list.counts = counts;
+            return draw(view, to, *behind, part, list);
+        }
+        draw(view, to, joint ? Look::joint : behind && solidThere ? with.behind : with.whole,
+             behind && cutThere ? with.behind : stock && of.sampled ? Look::cutSamples : with.whole, of.holes, shader, part, counts);
     });
 }
 

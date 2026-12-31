@@ -64,7 +64,7 @@ class SceneView : public Lends {
         const ScenePlace below = places(*now);
         marks.SetBindGroup(0, below.group);
         marks.SetViewport(0, float(below.top), float(below.part.width), float(below.part.height), 0, 1);
-        return recorder.emplace(marks, *sources);
+        return drawing.emplace(marks, *sources);
     }
     // For what draws in the open pass without the recorder.
     [[nodiscard]] const wgpu::RenderPassEncoder& pass() const { return marks; }
