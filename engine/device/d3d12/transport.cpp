@@ -4378,9 +4378,8 @@ struct Pipeline::Impl {
 #endif
             mapping.record(list, finalPass, shown, finishing.hdr, track.generation(outputSlot), bounded);
         });
-        for (auto item : overlays.layers()) {
-            switch (item) {
-            case po::Layer::outline: {
+        overlays.record(
+            [&] {
                 const TimedPass pass(list, "Outlines");
                 list.SetDescriptorHeaps(1, heaps);
                 bindMesh();
@@ -4395,14 +4394,12 @@ struct Pipeline::Impl {
                 });
                 outlines.finish(context, list, outputSlot, flightIndex, packet.outline, feedback, shown,
                                 composition.target.scale);
-                break;
-            }
-            case po::Layer::debug: {
+            },
+            [&] {
                 const TimedPass pass(list, "Debug shapes");
                 debugShapes.draw(context, list, outputSlot, flightIndex, packet.debug, feedback, shown, composition.target.scale);
-                break;
-            }
-            case po::Layer::hud: {
+            },
+            [&] {
                 // After display mapping, before presentation. Slot::begin retired this ring.
                 const TimedPass pass(list, "HUD");
                 auto& ring = overlay->rings[cursor];
@@ -4411,19 +4408,15 @@ struct Pipeline::Impl {
                     overlay->pass.enableHdr(context);
                 overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads,
                                    overlay->sheet, hdrScale());
-                break;
-            }
-            case po::Layer::last: {
+            },
+            [&] {
                 const TimedPass pass(list, "Last pass");
                 const auto output = rtvs.cpu(index);
                 viewport(list, width, height);
                 list.OMSetRenderTargets(1, &output, FALSE, nullptr);
                 effects.lastPass->draw(composition.target.host(
                     LastPass::Frame{.device = context.gpu.Get(), .queue = context.queue.Get(), .list = &list}));
-                break;
-            }
-            }
-        }
+            });
         if (fsr)
             transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         transition(list, target, DRAWING, idle);

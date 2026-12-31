@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -283,30 +284,34 @@ void composition() {
     require(po::clearColor(codes, 0) == codes && clear == glm::vec4(2, .04045f / 12.92f * 2, 0, .6f),
             "HDR clear must use linear white and preserve alpha");
 
-    using enum po::Layer;
+    const auto order = [](const po::Overlays& over) {
+        std::string steps;
+        over.record([&] { steps += 'o'; }, [&] { steps += 'd'; }, [&] { steps += 'h'; }, [&] { steps += 'l'; });
+        return steps;
+    };
     const po::Overlays window(0, true, true, true, true), target(2, true, true, true, true),
         panel(0, false, false, true, false), host(0, false, false, false, true);
-    require(std::ranges::equal(window.layers(), std::array{outline, debug, hud, last}) &&
-                std::ranges::equal(target.layers(), std::array{outline, debug}) &&
-                std::ranges::equal(panel.layers(), std::array{hud}) && host.separate(false, false) &&
+    require(order(window) == "odhl" && order(target) == "od" && order(panel) == "h" && order(host) == "l" &&
+                host.separate(false, false) &&
                 !panel.separate(true, true) && panel.separate(true, false),
             "Wrong window, target or foreground composition");
     rejects([] { (void)po::Overlays(maxTargets + 1, false, false, false, false); });
     unsigned recorded = 0, closed = 0, submitted = 0;
     const auto render = [&](bool fail) {
         po::borrowedPass([&] {
-            for (auto item : window.layers()) {
-                if (item == last && fail)
+            const auto draw = [&] { ++recorded; };
+            window.record(draw, draw, draw, [&] {
+                if (fail)
                     throw std::runtime_error("Host callback failed");
                 ++recorded;
-            }
+            });
         }, [&] { ++closed; });
         ++submitted;
     };
     try {
         render(true);
     } catch (const std::runtime_error&) {
-        require(recorded == 3 && window.layers().front() == outline, "Host failure must not consume the next plan");
+        require(recorded == 3 && order(window) == "odhl", "Host failure must not consume the next plan");
     }
     require(closed == 1 && submitted == 0, "Throwing host left its pass open or submitted an incomplete picture");
     render(false);

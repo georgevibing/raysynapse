@@ -3835,9 +3835,8 @@ struct Pipeline::Impl final : MapScene {
         composition.record(drawForeground, drawDrops, drawFocus, [&] {
             mapping.encode(queue, encoder, finalPass, output, finishing.hdr, track.generation(outputSlot));
         });
-        for (auto item : overlays.layers()) {
-            switch (item) {
-            case po::Layer::outline: {
+        overlays.record(
+            [&] {
                 leave(); // A shape shows through what hides its object.
                 const auto draws = [&](const wgpu::RenderPassEncoder& cmds, const wgpu::Buffer& page) {
                     cmds.SetBindGroup(0, group(pageBindings, {bind(0, page), bind(1, instances), bind(2, wrap)}));
@@ -3856,20 +3855,15 @@ struct Pipeline::Impl final : MapScene {
                                 [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned samples) {
                                     return image(extent, format, ATTACH, "Outline", 1, samples);
                                 }, draws);
-                break;
-            }
-            case po::Layer::debug: {
-                debugShapes.encode(queue, encoder, packet.debug, feedback, output, finishing.hdr);
-                break;
-            }
-            case po::Layer::hud: {
+            },
+            [&] { debugShapes.encode(queue, encoder, packet.debug, feedback, output, finishing.hdr); },
+            [&] {
                 if (finishing.hdr)
                     overlay->pass.enableHdr();
                 overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr,
                                      overlay->sheet, finishing.hdr);
-                break;
-            }
-            case po::Layer::last: {
+            },
+            [&] {
                 const auto color = attachment(output, true);
                 const wgpu::RenderPassDescriptor desc{.label = "Last pass", .colorAttachmentCount = 1, .colorAttachments = &color};
                 auto pass = beginPass(encoder, desc);
@@ -3877,10 +3871,7 @@ struct Pipeline::Impl final : MapScene {
                     effects.lastPass->draw(composition.target.host(
                         LastPass::Frame{.device = gpu.Get(), .queue = queue.Get(), .pass = pass.Get()}));
                 }, [&] { pass.End(); });
-                break;
-            }
-            }
-        }
+            });
         if (culling)
             hiding.close(queue, packet.hidden, hiddenWork);
         showing = {}; // The shadow pages of the next frame draw every object.

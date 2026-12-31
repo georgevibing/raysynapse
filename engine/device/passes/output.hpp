@@ -202,8 +202,6 @@ enum class MeterEdge { tight, padded };
 
 // These operations only blend into the displayed colour. They never write
 // camera feedback. A host draw is always last and never runs on a target.
-enum class Layer { outline, debug, hud, last };
-
 class Overlays {
   public:
     const bool outline, debug, hud, last;
@@ -212,24 +210,22 @@ class Overlays {
         : outline(mark), debug(shapes), hud(!slot && quads), last(!slot && host) {
         if (slot > maxTargets)
             throw std::invalid_argument("Invalid output view slot");
-        if (outline)
-            order[count++] = Layer::outline;
-        if (debug)
-            order[count++] = Layer::debug;
-        if (hud)
-            order[count++] = Layer::hud;
-        if (last)
-            order[count++] = Layer::last;
     }
 
     [[nodiscard]] bool separate(bool foreground, bool linear) const {
         return outline || debug || (foreground && !linear) || last;
     }
-    [[nodiscard]] std::span<const Layer> layers() const { return {order.data(), count}; }
-
-  private:
-    std::array<Layer, 4> order{};
-    unsigned count = 0;
+    template<class Marks, class Shapes, class Quads, class Host>
+    void record(Marks&& marks, Shapes&& shapes, Quads&& quads, Host&& host) const {
+        if (outline)
+            marks();
+        if (debug)
+            shapes();
+        if (hud)
+            quads();
+        if (last)
+            host();
+    }
 };
 
 // Stencil marks always use the source shape. Material lobes are irrelevant.

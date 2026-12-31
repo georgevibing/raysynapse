@@ -2472,20 +2472,17 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.support.composite(cmd, p.resolveLayout, thinResolve, false);
     }
     po::borrowedPass([&] {
-        for (auto item : overlays.layers()) {
-            switch (item) {
-            case po::Layer::outline:
-                p.outlines->draw(cmd, packet.outline.area, extent);
-                break;
-            case po::Layer::debug:
+        overlays.record(
+            [&] { p.outlines->draw(cmd, packet.outline.area, extent); },
+            [&] {
                 p.timing.pass("Debug shapes");
                 p.debug->draw(cmd);
-                break;
-            case po::Layer::hud:
+            },
+            [&] {
                 p.timing.pass("HUD");
                 overlay->draw(cmd, *hud);
-                break;
-            case po::Layer::last:
+            },
+            [&] {
                 p.timing.pass("Last pass");
                 effects.lastPass->draw(composition.target.host(
                     LastPass::Frame{.instance = p.context.instanceHandle(),
@@ -2495,9 +2492,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                     .queue = p.context.queue,
                                     .commands = cmd,
                                     .pass = overlayTarget}));
-                break;
-            }
-        }
+            });
     }, [&] { vkCmdEndRenderPass(cmd); });
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
