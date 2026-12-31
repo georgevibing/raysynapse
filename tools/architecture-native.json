@@ -120,7 +120,7 @@
     "EffectContext::Recorder::copy": "CopyBufferRegion*3 CopyTextureRegion*2 GetDesc",
     "EffectContext::Recorder::cut": "RSSetScissorRects",
     "EffectContext::Recorder::dispatch": "Dispatch ExecuteIndirect",
-    "EffectContext::Recorder::draw": "DrawInstanced",
+    "EffectContext::Recorder::draw": "DrawInstanced IASetPrimitiveTopology*2",
     "EffectContext::Recorder::flush": "ResourceBarrier",
     "EffectContext::Recorder::frame": "RSSetViewports",
     "EffectContext::Recorder::load": "CopyBufferRegion CopyTextureRegion GetDesc",
