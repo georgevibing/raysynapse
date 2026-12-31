@@ -44,6 +44,12 @@ static_assert(names.size() == std::size_t(Step::opaque) + 1 && names.back() == "
 
 enum Api : std::uint8_t { d3d12 = 1, webgpu = 2, vulkan = 4, every = 7 };
 
+// Where the capture for reflections stands to the first depth of the view. After it, short programs shade only what is
+// in front. But glass in the capture writes into that depth, and later steps then need a whole one drawn again. Vulkan has
+// no such programs. Its capture comes first with a depth of its own, and what the first depth draws stays good.
+inline constexpr Api depthLeads = Api(d3d12 | webgpu), captureLeads = vulkan;
+static_assert((depthLeads | captureLeads) == every && (depthLeads & captureLeads) == 0);
+
 struct Rule {
     Step before, after;
     Api on;
@@ -83,10 +89,9 @@ inline constexpr std::array rules{
     Rule{clusters, visibility, every, "The first depth draws the picked pieces"},
     Rule{clusters, surfaces, every, "The camera's own surfaces draw the picked pieces"},
     Rule{clusters, depth, every, "The camera depth draws the picked pieces"},
-    // Vulkan starts the capture with a clear depth. The other two keep what the first depth has drawn.
-    Rule{visibility, surfaces, Api(d3d12 | webgpu), "The capture starts from the first depth"},
-    Rule{surfaces, visibility, vulkan, "The capture clears the camera depth, which later steps read"},
-    Rule{reflections, visibility, vulkan, "The trace reads the depth of the capture, which the first depth replaces"},
+    Rule{visibility, surfaces, depthLeads, "The capture starts from the first depth"},
+    Rule{surfaces, visibility, captureLeads, "The capture clears the camera depth, which later steps read"},
+    Rule{reflections, visibility, captureLeads, "The trace reads the depth of the capture, which the first depth replaces"},
     Rule{surfaces, reflections, every, "The trace starts at these surfaces"},
     Rule{surfaces, depth, every, "The capture can leave a part of the camera depth. The whole one follows"},
     Rule{reflections, depth, every, "The trace reads the depth of the capture, which the camera depth replaces"},

@@ -2034,7 +2034,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 },
                 effects.jointFiltering ? &p.integrated.value() : nullptr);
         };
-        // The first depth of this view follows and replaces that of the capture, which counts for nothing here.
+        // The first depth of this view follows and replaces that of the capture. See fo::captureLeads.
         (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
             [&](mr::Target target, const auto& emit, const auto&) {
                 if (target == mr::Target::mirror) {
