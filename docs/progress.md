@@ -22,6 +22,17 @@ On an RTX 4090 every picture that existed before is unchanged on Direct3D 12 and
 
 The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) runs an effect without a device. It refuses a missing order between dispatches, a read of something unwritten, and an image or a table that goes away while submitted work can use it.
 
+## Write the clouds and the capture for reflections once
+
+31 December 2026. Rendering. The passes of the clouds run through [one graph](../engine/device/passes/sky-graph.hpp) on Direct3D 12, Vulkan and WebGPU. It makes, clears and drops their images, takes the constants and orders the passes. What a view draws for its reflections, the mirrored view and the reflecting surfaces, is [recorded once](../engine/device/passes/material.hpp) too. [One object](../engine/device/passes/visibility.hpp) now says which clusters and objects the next draws of a view take, so no backend can draw the second round of hidden parts before the first.
+
+- **Clouds on Vulkan.** Tiles that the same program writes in turns no longer wait for each other, as on Direct3D 12.
+- **Images of the clouds.** A replaced image lives one frame longer on Vulkan and until the next frame in a browser. The peak of memory while a size changes is a little higher.
+- **Descriptors on Direct3D 12.** The heap of the shared effects takes 2 MB. The clouds had a heap for each frame in flight and wrote it again for every pass.
+- **Reflecting surfaces on Direct3D 12.** Their depth is written before the others shade. Glass whose shader has no depth program draws after the other surfaces of the capture, as in a browser.
+- **Mirrors in a browser.** A view keeps its first depth when a mirror is the only thing that reflects. It drew that depth twice before.
+- **Capture on Vulkan.** It still comes before the first depth of a view, because glass would otherwise cost a second whole depth.
+
 ## Write ambient occlusion, the depth pyramid and the scene copy once
 
 31 December 2026. Rendering. Three more effects are one source each for Direct3D 12, Vulkan and WebGPU: [ambient occlusion](../engine/device/passes/ambient-occlusion.hpp), the [depth pyramid](../engine/device/passes/depth-pyramid.hpp) that clusters and hidden objects test against, and the [copy of the solid scene](../engine/device/passes/scene-copy.hpp) that glass reads. Vulkan also plans the light of a view with the shared [view plan](../engine/device/passes/view-plan.hpp).
