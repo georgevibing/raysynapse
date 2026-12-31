@@ -34,7 +34,7 @@ function checkBindings(pass, shader) {
   assert.ok(pass.bindings, `${pass.stem}: missing shared table`);
   const actual = [];
   for (const [, macro, kind, name, slot] of shader.matchAll(/^#define (FSR31_(TEX|OUT|RW|READ)_([A-Z0-9_]+))\s+(\d+)\s*$/gm)) {
-    const declaration = callbacks.split('\n').find((line) => !line.startsWith('#') && line.includes(`(${macro},`) && line.includes('[[vk::binding'))
+    const declaration = callbacks.split('\n').find((line) => line.startsWith(`${kind === 'TEX' ? 'FSR31_TEXTURE' : 'FSR31_STORE'}(${macro}) `))
       ?? callbacks.split('\n').find((line) => /^FSR31_DECLARE_/.test(line) && line.includes(`,${macro},`));
     assert.ok(declaration, `${pass.stem}: ${macro} has no resource declaration`);
     const expectedMacro = kind === 'TEX' ? 'FSR31_SRV' : kind === 'READ' ? 'FSR31_BUFFER_SRV' : 'FSR31_UAV';
@@ -67,6 +67,8 @@ test('all native pass registers, formats and workgroups match the shared graph c
   assert.match(callbacks, /#define FSR31_SRV\(n\) : register\(FSR31_JOIN\(t,n\),space1\)/);
   assert.match(callbacks, /#define FSR31_UAV\(n\) : register\(FSR31_JOIN\(u,n\),space2\)/);
   assert.match(callbacks, /#define FSR31_BUFFER_SRV\(n\) : register\(FSR31_JOIN\(t,n\),space2\)/);
+  assert.match(callbacks, /#define FSR31_TEXTURE\(n\) \[\[vk::binding\(n\+3,0\)\]\]/);
+  assert.match(callbacks, /#define FSR31_STORE\(n\) \[\[vk::binding\(n\+12,0\)\]\]/);
   for (const pass of passes) checkBindings(pass, read(`shaders/upscaling/${pass.stem}.slang`));
   const declarations = read('shaders/upscaling/fsr31-interface.slang');
   assert.match(declarations, /ConstantBuffer<Fsr31Constants> fsr : register\(b0,space0\)/);

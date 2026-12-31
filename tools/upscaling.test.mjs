@@ -81,18 +81,18 @@ test('binding proof catches wrong access, format, slot and omitted resources', (
   const code = `struct Constants { ${fields}
 @align(16) sceneAttachmentSize : vec2<i32>, paddingLast : vec2<i32>, @align(16) end : vec4<f32>, };
 @binding(0) @group(0) var<uniform> fsr : Constants;
-@binding(0) @group(2) var output : texture_storage_2d<r16float, write>;
+@binding(12) @group(0) var output : texture_storage_2d<r16float, write>;
 @compute @workgroup_size(8, 8, 1) fn main() {}
 `;
   assert.equal(checkProgram(code, pass, 'narrow', contract.resources).bindings, 2);
-  assert.equal(checkProgram(code.replace('@binding(0) @group(2) var', '@group(2) @binding( 0)var'), pass, 'narrow', contract.resources).bindings, 2);
+  assert.equal(checkProgram(code.replace('@binding(12) @group(0) var', '@group(0) @binding( 12)var'), pass, 'narrow', contract.resources).bindings, 2);
   assert.throws(() => checkProgram(code.replace(fields, ''), pass, 'narrow', contract.resources), /uniform byte size/);
   assert.throws(() => checkProgram(code.replace('};', 'extra : array<vec4<f32>,1>, };'), pass, 'narrow', contract.resources), /unparsed uniform/);
   assert.throws(() => checkProgram(code.replace('end :', '@size(32) end :'), pass, 'narrow', contract.resources), /unparsed uniform/);
   assert.throws(() => checkProgram(code.replace('r16float, write', 'r16float, read_write'), pass, 'narrow', contract.resources), /write-only/);
   assert.throws(() => checkProgram(code.replace('r16float, write', 'rgba32float, write'), pass, 'narrow', contract.resources), /bindings\/formats/);
-  assert.throws(() => checkProgram(code.replace('@binding(0) @group(2)', '@binding(1) @group(2)'), pass, 'narrow', contract.resources), /bindings\/formats/);
-  assert.throws(() => checkProgram(code.replace(/@binding\(0\) @group\(2\)[^;]+;/, ''), pass, 'narrow', contract.resources), /bindings\/formats/);
+  assert.throws(() => checkProgram(code.replace('@binding(12) @group(0)', '@binding(13) @group(0)'), pass, 'narrow', contract.resources), /bindings\/formats/);
+  assert.throws(() => checkProgram(code.replace(/@binding\(12\) @group\(0\)[^;]+;/, ''), pass, 'narrow', contract.resources), /bindings\/formats/);
   const bufferPass = { ...pass, bindings: [{ kind: 'b', resource: 'locks', binding: 0, access: 'readBuffer' }] };
   const bufferCode = code.replace('var output : texture_storage_2d<r16float, write>', 'var<storage, read> output : array<u32>');
   assert.equal(checkProgram(bufferCode, bufferPass, 'narrow', contract.resources).bindings, 2);

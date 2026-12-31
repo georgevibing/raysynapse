@@ -50,7 +50,7 @@ bool external(R name) {
 }
 
 // Build the layout and count descriptor slots from the same manifest as the
-// WebGPU graph. Group 1 of the clear pass is intentionally empty.
+// WebGPU graph. Its groups 1 and 2 are empty.
 struct Kernel {
     std::array<SetLayout, 3> groups;
     Layout layout;
@@ -82,7 +82,7 @@ struct Programs {
             if (info.reductionConstants)
                 add(0, 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
             for (auto b : info.bindings)
-                add(b.group, b.binding, typeOf(b.kind));
+                add(0, b.number, typeOf(b.kind));
             for (unsigned g = 0; g < 3; ++g)
                 kernel.groups[g] = descriptorLayout(device, slots[g]);
             kernel.layout = pipelineLayout(device, {kernel.groups[0], kernel.groups[1], kernel.groups[2]});
@@ -106,7 +106,7 @@ void bindGeneral(VkDevice device, VkDescriptorSet set, const graph::Binding& b, 
     const VkDescriptorImageInfo image{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet = set;
-    write.dstBinding = b.binding;
+    write.dstBinding = b.number;
     write.descriptorCount = 1;
     write.descriptorType = typeOf(b.kind);
     write.pImageInfo = &image;
@@ -184,18 +184,18 @@ struct Resources {
                     if (external(b.resource))
                         continue;
                     if (b.resource == R::exposure) {
-                        bindGeneral(device, groups[b.group], b, exposure.view);
+                        bindGeneral(device, groups[0], b, exposure.view);
                         continue;
                     }
                     const auto& item = owned[reconstruction::index(b.resource, parity)];
                     if (item.buffer.buffer)
-                        bindBuffer(device, groups[b.group], b.binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        bindBuffer(device, groups[0], b.number, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                    item.buffer);
                     else {
                         VkImageView view = item.image.view;
                         if (reconstruction::singleMip(b.resource))
                             view = mipViews[reconstruction::mip(b.resource)];
-                        bindGeneral(device, groups[b.group], b, view);
+                        bindGeneral(device, groups[0], b, view);
                     }
                 }
             }
@@ -236,15 +236,15 @@ struct Resources {
                 for (auto b : info.bindings) {
                     if (!external(b.resource))
                         continue;
-                    const auto group = parity[unsigned(info.pass)][b.group];
+                    const auto group = parity[unsigned(info.pass)][0];
                     if (b.resource == R::result)
-                        bindStorageImage(device, group, b.binding, target.view);
+                        bindStorageImage(device, group, b.number, target.view);
                     else {
                         const auto& input = b.resource == R::color    ? color
                                             : b.resource == R::motion ? motion
                                             : b.resource == R::depth  ? depth
                                                                       : masks;
-                        bindTexture(device, group, b.binding, input.view);
+                        bindTexture(device, group, b.number, input.view);
                     }
                 }
         scene = size;

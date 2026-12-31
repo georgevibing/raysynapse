@@ -108,10 +108,11 @@ inline constexpr ResourceInfo resourceInfos[]{
 };
 
 enum class BindingKind : std::uint8_t {sampled,storageTexture,readBuffer,writeBuffer,atomicBuffer};
-struct Binding { Resource resource; unsigned group,binding; BindingKind kind; bool filterable{}; };
-constexpr Binding t(Resource r,unsigned n,bool filtered=true){return {r,1,n,BindingKind::sampled,filtered};}
-constexpr Binding u(Resource r,unsigned n){return {r,2,n,BindingKind::storageTexture,false};}
-constexpr Binding b(Resource r,unsigned n,BindingKind kind){return {r,2,n,kind,false};}
+// `number` is that of Vulkan and a browser, where all bindings are in one group. `place` and `space` are the register on Direct3D 12.
+struct Binding { Resource resource; unsigned number,place,space; BindingKind kind; bool filterable{}; };
+constexpr Binding t(Resource r,unsigned n,bool filtered=true){return {r,3+n,n,1,BindingKind::sampled,filtered};}
+constexpr Binding u(Resource r,unsigned n){return {r,12+n,n,2,BindingKind::storageTexture};}
+constexpr Binding b(Resource r,unsigned n,BindingKind kind){return {r,12+n,n,2,kind};}
 using enum Resource;
 using enum BindingKind;
 inline constexpr Binding clearBindings[]{b(reconstructedDepth,0,atomicBuffer),b(locks,1,atomicBuffer)};
@@ -132,8 +133,8 @@ struct PassInfo {
     std::array<unsigned,3> workgroup;
     bool linearSampler,reductionConstants;
 };
-// group0 binding0 Constants; binding1 filtering/clamp sampler only if used;
-// binding2 ReductionConstants only when marked. Every entry point is main.
+// Number 0 is Constants, 1 the filtering/clamp sampler only if used and
+// 2 ReductionConstants only when marked. Every entry point is main.
 inline constexpr PassInfo passes[]{
     {Pass::clear,"fsr31-clear",clearBindings,{256,1,1},false,false},
     {Pass::prepareInputs,"fsr31-prepare-inputs",prepareInputsBindings,{8,8,1},false,false},

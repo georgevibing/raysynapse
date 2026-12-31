@@ -174,12 +174,12 @@ export function checkProgram(code, pass, tier, resources) {
   if (pass.sampler) expected.push('0:1:sampler');
   if (pass.reduction) expected.push('0:2:uniform');
   for (const b of pass.bindings) {
-    if (b.kind === 't') expected.push(`1:${b.binding}:sampled`);
-    else if (b.kind === 'b') expected.push(`2:${b.binding}:${b.access}:${resources.get(b.resource)?.[tier]}`);
+    if (b.kind === 't') expected.push(`0:${3 + b.binding}:sampled`);
+    else if (b.kind === 'b') expected.push(`0:${12 + b.binding}:${b.access}:${resources.get(b.resource)?.[tier]}`);
     else {
       const f = resources.get(aliases[b.resource] ?? b.resource)?.[tier];
       assert.ok(formats[f], `missing ${tier} resource format: ${b.resource}`);
-      expected.push(`2:${b.binding}:image:${formats[f]}`);
+      expected.push(`0:${12 + b.binding}:image:${formats[f]}`);
     }
   }
   assert.equal(new Set(actual.map((b) => b.split(':').slice(0, 2).join(':'))).size, actual.length, 'duplicate resource binding');

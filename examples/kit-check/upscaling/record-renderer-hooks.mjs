@@ -71,14 +71,14 @@ export function installRecorder(mode) {
       let frame=encoders.get(pass.encoder);if(!frame){frame={};encoders.set(pass.encoder,frame);}
       if(pass.label==='fsr31-prepare-inputs'){
         require(!frame.color,'one FSR view per frame');frame.constants=constants(pass.groups[0]);
-        frame.color=texture(pass.groups[1],0,'color');frame.motion=texture(pass.groups[1],1,'motion');frame.depth=texture(pass.groups[1],2,'depth');
+        frame.color=texture(pass.groups[0],3,'color');frame.motion=texture(pass.groups[0],4,'motion');frame.depth=texture(pass.groups[0],5,'depth');
       } else if(pass.label==='fsr31-prepare-reactivity'){
-        frame.masks=texture(pass.groups[1],2,'masks');frame.exposure=texture(pass.groups[1],6,'exposure');
+        frame.masks=texture(pass.groups[0],5,'masks');frame.exposure=texture(pass.groups[0],9,'exposure');
       } else if(pass.label==='fsr31-accumulate'){
         require(frame.color && frame.masks && frame.exposure && !frame.result,'all FSR inputs and one accumulate dispatch were observed');
         const now=constants(pass.groups[0]);require(frame.constants.every((v,i)=>v===now[i]),'FSR constants changed between passes');
-        require(texture(pass.groups[1],0,'accumulate exposure')===frame.exposure && texture(pass.groups[1],7,'accumulate color')===frame.color && texture(pass.groups[1],8,'accumulate depth')===frame.depth,'FSR input identity changed');
-        frame.result=texture(pass.groups[2],1,'result');pass.capture=frame;
+        require(texture(pass.groups[0],3,'accumulate exposure')===frame.exposure && texture(pass.groups[0],10,'accumulate color')===frame.color && texture(pass.groups[0],11,'accumulate depth')===frame.depth,'FSR input identity changed');
+        frame.result=texture(pass.groups[0],13,'result');pass.capture=frame;
       }
     }
     return dispatch.apply(this,args);

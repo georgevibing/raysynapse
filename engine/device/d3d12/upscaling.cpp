@@ -93,7 +93,7 @@ struct Fsr31::Programs {
                 for (const auto& b : info.bindings) {
                     const bool srv = b.kind == fsr::BindingKind::sampled || b.kind == fsr::BindingKind::readBuffer;
                     ranges.push_back({srv ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-                                      1, b.binding, b.group, 0});
+                                      1, b.place, b.space, 0});
                     parameters.push_back(table(ranges.back()));
                 }
                 const auto linear = sampler(0, D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);

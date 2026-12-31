@@ -126,10 +126,10 @@ test('capture requires the exact encoder submission and strips padded physical m
     new DataView(exposure.data.buffer).setFloat32(0,1,true);masks.data[masks.data.length-2]=127;masks.data[masks.data.length-1]=211;
     const constants=device.createBuffer({label:'FSR constants',size:192});device.queue.writeBuffer(constants,0,constantBytes);
     const group=entries=>device.createBindGroup({entries:entries.map(([binding,resource])=>({binding,resource}))});
-    const uniform=group([[0,{buffer:constants}]]),prepare=group([[0,color.createView()],[1,motion.createView()],[2,depth.createView()]]),reactivity=group([[2,masks.createView()],[6,exposure.createView()]]),accumulate=group([[0,exposure.createView()],[7,color.createView()],[8,depth.createView()]]),output=group([[1,result.createView()]]);
+    const uniform=[0,{buffer:constants}],prepare=group([uniform,[3,color.createView()],[4,motion.createView()],[5,depth.createView()]]),reactivity=group([uniform,[5,masks.createView()],[9,exposure.createView()]]),accumulate=group([uniform,[3,exposure.createView()],[10,color.createView()],[11,depth.createView()],[13,result.createView()]]);
     const encoder=device.createCommandEncoder();rendererRecorder.begin(1);
-    for(const [label,inputs,outputs] of [['fsr31-prepare-inputs',prepare,null],['fsr31-prepare-reactivity',reactivity,null],['fsr31-accumulate',accumulate,output]]){
-      const pass=encoder.beginComputePass({label});pass.setPipeline(device.createComputePipeline({label:label+'-wide'}));pass.setBindGroup(0,uniform);pass.setBindGroup(1,inputs);if(outputs)pass.setBindGroup(2,outputs);pass.dispatchWorkgroups(1);pass.end();
+    for(const [label,inputs] of [['fsr31-prepare-inputs',prepare],['fsr31-prepare-reactivity',reactivity],['fsr31-accumulate',accumulate]]){
+      const pass=encoder.beginComputePass({label});pass.setPipeline(device.createComputePipeline({label:label+'-wide'}));pass.setBindGroup(0,inputs);pass.dispatchWorkgroups(1);pass.end();
     }
   `);
   await assert.rejects(mock.run('rendererRecorder.collect()'),/not submitted/);

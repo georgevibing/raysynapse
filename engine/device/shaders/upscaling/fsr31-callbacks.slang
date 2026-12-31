@@ -28,6 +28,13 @@
 #define FSR31_SRV(n) : register(FSR31_JOIN(t,n),space1)
 #define FSR31_UAV(n) : register(FSR31_JOIN(u,n),space2)
 #define FSR31_BUFFER_SRV(n) : register(FSR31_JOIN(t,n),space2)
+// On Vulkan and in a browser all of them are in one group: textures from 3 on, stores and buffers from 12 on.
+#define FSR31_TEXTURE(n) [[vk::binding(n+3,0)]]
+#define FSR31_STORE(n) [[vk::binding(n+12,0)]]
+#define FSR31_STORE_0 12
+#define FSR31_STORE_1 13
+#define FSR31_STORE_2 14
+#define FSR31_STORE_3 15
 
 // Slang 2026.24's WGSL emitter substitutes rgba32float for r8/r16f/rg16f
 // (E31105). Its documented target intrinsics preserve these tier1 formats
@@ -39,7 +46,7 @@
 #define FSR31_WGSL_TEXT(...) FSR31_WGSL_TEXT_(__VA_ARGS__)
 #define FSR31_DECLARE_NARROW(Name,Binding,Format,Type,Value,Decl) \
 void Name##Store(int2 p,Type v) { \
-    __requirePrelude(FSR31_WGSL_TEXT(@group(2) @binding(Binding) Decl : texture_storage_2d<Format, write>;)); \
+    __requirePrelude(FSR31_WGSL_TEXT(@group(0) @binding(FSR31_JOIN(FSR31_STORE_,Binding)) Decl : texture_storage_2d<Format, write>;)); \
     __intrinsic_asm FSR31_WGSL_TEXT(textureStore(Name, $0, Value)); \
 }
 #define FSR31_DECLARE_R16(Name,Binding,Decl) FSR31_DECLARE_NARROW(Name,Binding,r16float,float,(vec4<f32>($1,0.0,0.0,0.0)),Decl)
@@ -47,7 +54,7 @@ void Name##Store(int2 p,Type v) { \
 #define FSR31_DECLARE_R8(Name,Binding,Decl) FSR31_DECLARE_NARROW(Name,Binding,r8unorm,float,(vec4<f32>($1,0.0,0.0,0.0)),Decl)
 #else
 #define FSR31_DECLARE_STORAGE(Name,Binding,Format,Type) \
-[[vk::binding(Binding,2)]] [format(Format)] WTexture2D<Type> Name FSR31_UAV(Binding); \
+FSR31_STORE(Binding) [format(Format)] WTexture2D<Type> Name FSR31_UAV(Binding); \
 void Name##Store(int2 p,Type v){Name.Store(p,v);}
 #define FSR31_DECLARE_R16(Name,Binding,Decl) FSR31_DECLARE_STORAGE(Name,Binding,FSR31_R16_FORMAT,FSR31_SCALAR)
 #define FSR31_DECLARE_RG16(Name,Binding,Decl) FSR31_DECLARE_STORAGE(Name,Binding,FSR31_RG16_FORMAT,FSR31_PAIR)
@@ -56,7 +63,7 @@ void Name##Store(int2 p,Type v){Name.Store(p,v);}
 
 
 #ifdef FSR31_TEX_COLOR
-[[vk::binding(FSR31_TEX_COLOR,1)]] Texture2D<float4> inputColor FSR31_SRV(FSR31_TEX_COLOR);
+FSR31_TEXTURE(FSR31_TEX_COLOR) Texture2D<float4> inputColor FSR31_SRV(FSR31_TEX_COLOR);
 float3 LoadInputColor(int2 p){return all(p>=0)&&all(p<RenderSize()) ? inputColor.Load(int3(p,0)).rgb : float3(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float3 SampleInputColor(float2 uv){return inputColor.SampleLevel(s_LinearClamp,uv,0).rgb;}
@@ -64,17 +71,17 @@ float3 SampleInputColor(float2 uv){return inputColor.SampleLevel(s_LinearClamp,u
 #endif
 
 #ifdef FSR31_TEX_MOTION
-[[vk::binding(FSR31_TEX_MOTION,1)]] Texture2D<float4> inputMotion FSR31_SRV(FSR31_TEX_MOTION);
+FSR31_TEXTURE(FSR31_TEX_MOTION) Texture2D<float4> inputMotion FSR31_SRV(FSR31_TEX_MOTION);
 float2 LoadInputMotionVector(int2 p){return all(p>=0)&&all(p<RenderSize()) ? inputMotion.Load(int3(p,0)).xy * MotionVectorScale() : float2(0);}
 #endif
 
 #ifdef FSR31_TEX_DEPTH
-[[vk::binding(FSR31_TEX_DEPTH,1)]] Texture2D<float> inputDepth FSR31_SRV(FSR31_TEX_DEPTH);
+FSR31_TEXTURE(FSR31_TEX_DEPTH) Texture2D<float> inputDepth FSR31_SRV(FSR31_TEX_DEPTH);
 float LoadInputDepth(int2 p){return all(p>=0)&&all(p<RenderSize()) ? inputDepth.Load(int3(p,0)) : float(0);}
 #endif
 
 #ifdef FSR31_TEX_CURRENT_LUMA
-[[vk::binding(FSR31_TEX_CURRENT_LUMA,1)]] Texture2D<float4> currentLuma FSR31_SRV(FSR31_TEX_CURRENT_LUMA);
+FSR31_TEXTURE(FSR31_TEX_CURRENT_LUMA) Texture2D<float4> currentLuma FSR31_SRV(FSR31_TEX_CURRENT_LUMA);
 float LoadCurrentLuma(int2 p){return all(p>=0)&&all(p<RenderSize()) ? currentLuma.Load(int3(p,0)).x : float(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float SampleCurrentLuma(float2 uv){return currentLuma.SampleLevel(s_LinearClamp,uv,0).x;}
@@ -82,7 +89,7 @@ float SampleCurrentLuma(float2 uv){return currentLuma.SampleLevel(s_LinearClamp,
 #endif
 
 #ifdef FSR31_TEX_PREVIOUS_LUMA
-[[vk::binding(FSR31_TEX_PREVIOUS_LUMA,1)]] Texture2D<float4> previousLuma FSR31_SRV(FSR31_TEX_PREVIOUS_LUMA);
+FSR31_TEXTURE(FSR31_TEX_PREVIOUS_LUMA) Texture2D<float4> previousLuma FSR31_SRV(FSR31_TEX_PREVIOUS_LUMA);
 float LoadPreviousLuma(int2 p){return all(p>=0)&&all(p<PreviousFrameRenderSize()) ? previousLuma.Load(int3(p,0)).x : float(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float SamplePreviousLuma(float2 uv){return previousLuma.SampleLevel(s_LinearClamp,uv,0).x;}
@@ -90,7 +97,7 @@ float SamplePreviousLuma(float2 uv){return previousLuma.SampleLevel(s_LinearClam
 #endif
 
 #ifdef FSR31_TEX_FARTHEST_DEPTH
-[[vk::binding(FSR31_TEX_FARTHEST_DEPTH,1)]] Texture2D<float4> farthestDepth FSR31_SRV(FSR31_TEX_FARTHEST_DEPTH);
+FSR31_TEXTURE(FSR31_TEX_FARTHEST_DEPTH) Texture2D<float4> farthestDepth FSR31_SRV(FSR31_TEX_FARTHEST_DEPTH);
 float LoadFarthestDepth(int2 p){return all(p>=0)&&all(p<RenderSize()) ? farthestDepth.Load(int3(p,0)).x : float(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float SampleFarthestDepth(float2 uv){return farthestDepth.SampleLevel(s_LinearClamp,uv,0).x;}
@@ -99,7 +106,7 @@ int2 GetFarthestDepthResourceDimensions(){return RenderSize();}
 #endif
 
 #ifdef FSR31_TEX_FARTHEST_MIP1
-[[vk::binding(FSR31_TEX_FARTHEST_MIP1,1)]] Texture2D<float4> farthestMip1 FSR31_SRV(FSR31_TEX_FARTHEST_MIP1);
+FSR31_TEXTURE(FSR31_TEX_FARTHEST_MIP1) Texture2D<float4> farthestMip1 FSR31_SRV(FSR31_TEX_FARTHEST_MIP1);
 float LoadFarthestDepthMip1(int2 p){return all(p>=0)&&all(p<MipExtent(2)) ? farthestMip1.Load(int3(p,0)).x : float(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float SampleFarthestDepthMip1(float2 uv){return farthestMip1.SampleLevel(s_LinearClamp,uv,0).x;}
@@ -108,7 +115,7 @@ int2 GetFarthestDepthMip1ResourceDimensions(){return MipExtent(2);}
 #endif
 
 #ifdef FSR31_TEX_DILATED_MOTION
-[[vk::binding(FSR31_TEX_DILATED_MOTION,1)]] Texture2D<float4> dilatedMotion FSR31_SRV(FSR31_TEX_DILATED_MOTION);
+FSR31_TEXTURE(FSR31_TEX_DILATED_MOTION) Texture2D<float4> dilatedMotion FSR31_SRV(FSR31_TEX_DILATED_MOTION);
 float2 LoadDilatedMotionVector(int2 p){return all(p>=0)&&all(p<RenderSize()) ? dilatedMotion.Load(int3(p,0)).xy : float2(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float2 SampleDilatedMotionVector(float2 uv){return dilatedMotion.SampleLevel(s_LinearClamp,uv,0).xy;}
@@ -116,19 +123,19 @@ float2 SampleDilatedMotionVector(float2 uv){return dilatedMotion.SampleLevel(s_L
 #endif
 
 #ifdef FSR31_TEX_DILATED_DEPTH
-[[vk::binding(FSR31_TEX_DILATED_DEPTH,1)]] Texture2D<float> dilatedDepth FSR31_SRV(FSR31_TEX_DILATED_DEPTH);
+FSR31_TEXTURE(FSR31_TEX_DILATED_DEPTH) Texture2D<float> dilatedDepth FSR31_SRV(FSR31_TEX_DILATED_DEPTH);
 float LoadDilatedDepth(int2 p){return all(p>=0)&&all(p<RenderSize()) ? dilatedDepth.Load(int3(p,0)) : float(0);}
 #endif
 
 #ifdef FSR31_TEX_ACCUMULATION
-[[vk::binding(FSR31_TEX_ACCUMULATION,1)]] Texture2D<float4> accumulation FSR31_SRV(FSR31_TEX_ACCUMULATION);
+FSR31_TEXTURE(FSR31_TEX_ACCUMULATION) Texture2D<float4> accumulation FSR31_SRV(FSR31_TEX_ACCUMULATION);
 #ifdef FSR31_LINEAR_SAMPLER
 float SampleAccumulation(float2 uv){return accumulation.SampleLevel(s_LinearClamp,uv,0).x;}
 #endif
 #endif
 
 #ifdef FSR31_TEX_SHADING_CHANGE
-[[vk::binding(FSR31_TEX_SHADING_CHANGE,1)]] Texture2D<float4> shadingChange FSR31_SRV(FSR31_TEX_SHADING_CHANGE);
+FSR31_TEXTURE(FSR31_TEX_SHADING_CHANGE) Texture2D<float4> shadingChange FSR31_SRV(FSR31_TEX_SHADING_CHANGE);
 float LoadShadingChange(int2 p){return all(p>=0)&&all(p<MipExtent(2)) ? shadingChange.Load(int3(p,0)).x * fsr.shadingChangeScale : float(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float SampleShadingChange(float2 uv){return shadingChange.SampleLevel(s_LinearClamp,uv,0).x * fsr.shadingChangeScale;}
@@ -136,7 +143,7 @@ float SampleShadingChange(float2 uv){return shadingChange.SampleLevel(s_LinearCl
 #endif
 
 #ifdef FSR31_TEX_LUMA_HISTORY
-[[vk::binding(FSR31_TEX_LUMA_HISTORY,1)]] Texture2D<float4> lumaHistory FSR31_SRV(FSR31_TEX_LUMA_HISTORY);
+FSR31_TEXTURE(FSR31_TEX_LUMA_HISTORY) Texture2D<float4> lumaHistory FSR31_SRV(FSR31_TEX_LUMA_HISTORY);
 float4 LoadLumaHistory(int2 p){return all(p>=0)&&all(p<RenderSize()) ? lumaHistory.Load(int3(p,0)) : float4(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float4 SampleLumaHistory(float2 uv){return lumaHistory.SampleLevel(s_LinearClamp,uv,0);}
@@ -144,7 +151,7 @@ float4 SampleLumaHistory(float2 uv){return lumaHistory.SampleLevel(s_LinearClamp
 #endif
 
 #ifdef FSR31_TEX_COLOR_HISTORY
-[[vk::binding(FSR31_TEX_COLOR_HISTORY,1)]] Texture2D<float4> colorHistory FSR31_SRV(FSR31_TEX_COLOR_HISTORY);
+FSR31_TEXTURE(FSR31_TEX_COLOR_HISTORY) Texture2D<float4> colorHistory FSR31_SRV(FSR31_TEX_COLOR_HISTORY);
 float4 LoadHistory(int2 p){return all(p>=0)&&all(p<UpscaleSize()) ? colorHistory.Load(int3(p,0)) : float4(0);}
 #ifdef FSR31_LINEAR_SAMPLER
 float4 SampleHistory(float2 uv){return colorHistory.SampleLevel(s_LinearClamp,uv,0);}
@@ -152,21 +159,21 @@ float4 SampleHistory(float2 uv){return colorHistory.SampleLevel(s_LinearClamp,uv
 #endif
 
 #ifdef FSR31_TEX_INSTABILITY
-[[vk::binding(FSR31_TEX_INSTABILITY,1)]] Texture2D<float4> instability FSR31_SRV(FSR31_TEX_INSTABILITY);
+FSR31_TEXTURE(FSR31_TEX_INSTABILITY) Texture2D<float4> instability FSR31_SRV(FSR31_TEX_INSTABILITY);
 #ifdef FSR31_LINEAR_SAMPLER
 float SampleLumaInstability(float2 uv){return instability.SampleLevel(s_LinearClamp,uv,0).x;}
 #endif
 #endif
 
 #ifdef FSR31_TEX_DILATED_REACTIVE
-[[vk::binding(FSR31_TEX_DILATED_REACTIVE,1)]] Texture2D<float4> dilatedReactive FSR31_SRV(FSR31_TEX_DILATED_REACTIVE);
+FSR31_TEXTURE(FSR31_TEX_DILATED_REACTIVE) Texture2D<float4> dilatedReactive FSR31_SRV(FSR31_TEX_DILATED_REACTIVE);
 #ifdef FSR31_LINEAR_SAMPLER
 float4 SampleDilatedReactiveMasks(float2 uv){return dilatedReactive.SampleLevel(s_LinearClamp,uv,0);}
 #endif
 #endif
 
 #ifdef FSR31_TEX_EXPOSURE
-[[vk::binding(FSR31_TEX_EXPOSURE,1)]] Texture2D<float> inputExposure FSR31_SRV(FSR31_TEX_EXPOSURE);
+FSR31_TEXTURE(FSR31_TEX_EXPOSURE) Texture2D<float> inputExposure FSR31_SRV(FSR31_TEX_EXPOSURE);
 float Exposure(){float e=inputExposure.Load(int3(0,0,0));return e==0.0f?1.0f:e;}
 #endif
 
@@ -174,7 +181,7 @@ float Exposure(){float e=inputExposure.Load(int3(0,0,0));return e==0.0f?1.0f:e;}
 // R8 images. R-space integer coordinates remain unchanged. ClampUv receives
 // the true D allocation extent, so normalized T&C sampling stays inside R.
 #ifdef FSR31_TEX_MASKS
-[[vk::binding(FSR31_TEX_MASKS,1)]] Texture2D<float4> inputMasks FSR31_SRV(FSR31_TEX_MASKS);
+FSR31_TEXTURE(FSR31_TEX_MASKS) Texture2D<float4> inputMasks FSR31_SRV(FSR31_TEX_MASKS);
 float LoadReactiveMask(int2 p){return InRender(p)?inputMasks.Load(int3(p,0)).r*fsr.reactivenessScale:0.0f;}
 float LoadTransparencyAndCompositionMask(int2 p){return InRender(p)?inputMasks.Load(int3(p,0)).g:0.0f;}
 int2 GetReactiveMaskResourceDimensions(){return fsr.sceneAttachmentSize;}
@@ -184,12 +191,12 @@ float SampleTransparencyAndCompositionMask(float2 uv){return inputMasks.SampleLe
 #endif
 
 #ifdef FSR31_TEX_SHADING_PYRAMID
-[[vk::binding(FSR31_TEX_SHADING_PYRAMID,1)]] Texture2D<float4> shadingPyramid FSR31_SRV(FSR31_TEX_SHADING_PYRAMID);
+FSR31_TEXTURE(FSR31_TEX_SHADING_PYRAMID) Texture2D<float4> shadingPyramid FSR31_SRV(FSR31_TEX_SHADING_PYRAMID);
 int2 GetSPDMipDimensions(uint level){return MipExtent(2u<<level);}
 float2 SampleSPDMipLevel(float2 uv,uint level){return shadingPyramid.SampleLevel(s_LinearClamp,uv,level).xy;}
 #endif
 #ifdef FSR31_TEX_LUMA_SUMMARY
-[[vk::binding(FSR31_TEX_LUMA_SUMMARY,1)]] Texture2D<float4> lumaSummary FSR31_SRV(FSR31_TEX_LUMA_SUMMARY);
+FSR31_TEXTURE(FSR31_TEX_LUMA_SUMMARY) Texture2D<float4> lumaSummary FSR31_SRV(FSR31_TEX_LUMA_SUMMARY);
 // AMD callbacks_hlsl.h:931–955: global SPD reads beyond floor-sized mip5
 // return zero. Unlike SpdLoadSourceImage, this must never clamp to the edge.
 float2 LoadLumaSummary(int2 p){return all(p>=0)&&all(p<MipExtent(64))?lumaSummary.Load(int3(p,0)).xy:float2(0,0);}
@@ -201,7 +208,7 @@ void StoreDilatedMotionVector(int2 p,float2 v){if(all(p>=0)&&all(p<RenderSize())
 #endif
 
 #ifdef FSR31_OUT_DILATED_DEPTH
-[[vk::binding(FSR31_OUT_DILATED_DEPTH,2)]] [format("r32f")] WTexture2D<float> outDilatedDepth FSR31_UAV(FSR31_OUT_DILATED_DEPTH);
+FSR31_STORE(FSR31_OUT_DILATED_DEPTH) [format("r32f")] WTexture2D<float> outDilatedDepth FSR31_UAV(FSR31_OUT_DILATED_DEPTH);
 void StoreDilatedDepth(int2 p,float v){if(all(p>=0)&&all(p<RenderSize())) outDilatedDepth.Store(p,v);}
 #endif
 
@@ -231,12 +238,12 @@ void StoreShadingChange(int2 p,float v){if(all(p>=0)&&all(p<MipExtent(2))) outSh
 #endif
 
 #ifdef FSR31_OUT_LUMA_HISTORY
-[[vk::binding(FSR31_OUT_LUMA_HISTORY,2)]] [format("rgba16f")] WTexture2D<float4> outLumaHistory FSR31_UAV(FSR31_OUT_LUMA_HISTORY);
+FSR31_STORE(FSR31_OUT_LUMA_HISTORY) [format("rgba16f")] WTexture2D<float4> outLumaHistory FSR31_UAV(FSR31_OUT_LUMA_HISTORY);
 void StoreLumaHistory(int2 p,float4 v){if(all(p>=0)&&all(p<RenderSize())) outLumaHistory.Store(p,v);}
 #endif
 
 #ifdef FSR31_OUT_COLOR_HISTORY
-[[vk::binding(FSR31_OUT_COLOR_HISTORY,2)]] [format("rgba16f")] WTexture2D<float4> outColorHistory FSR31_UAV(FSR31_OUT_COLOR_HISTORY);
+FSR31_STORE(FSR31_OUT_COLOR_HISTORY) [format("rgba16f")] WTexture2D<float4> outColorHistory FSR31_UAV(FSR31_OUT_COLOR_HISTORY);
 void StoreInternalColorAndWeight(int2 p,float4 v){if(all(p>=0)&&all(p<UpscaleSize())) outColorHistory.Store(p,v);}
 #endif
 
@@ -246,12 +253,12 @@ void StoreLumaInstability(int2 p,float v){if(all(p>=0)&&all(p<RenderSize())) out
 #endif
 
 #ifdef FSR31_OUT_DILATED_REACTIVE
-[[vk::binding(FSR31_OUT_DILATED_REACTIVE,2)]] [format("rgba8")] WTexture2D<float4> outDilatedReactive FSR31_UAV(FSR31_OUT_DILATED_REACTIVE);
+FSR31_STORE(FSR31_OUT_DILATED_REACTIVE) [format("rgba8")] WTexture2D<float4> outDilatedReactive FSR31_UAV(FSR31_OUT_DILATED_REACTIVE);
 void StoreDilatedReactiveMasks(int2 p,float4 v){if(all(p>=0)&&all(p<RenderSize())) outDilatedReactive.Store(p,v);}
 #endif
 
 #ifdef FSR31_OUT_RESULT
-[[vk::binding(FSR31_OUT_RESULT,2)]] [format("rgba16f")] WTexture2D<float4> outResult FSR31_UAV(FSR31_OUT_RESULT);
+FSR31_STORE(FSR31_OUT_RESULT) [format("rgba16f")] WTexture2D<float4> outResult FSR31_UAV(FSR31_OUT_RESULT);
 // AMD callbacks_hlsl.h:517–519 writes result alpha=1; RaySynapse reuses only
 // this otherwise-unused alpha for axial depth in engine world units. The FSR
 // internal depth uses ViewSpaceToMetersFactor; the existing thin/reflection
@@ -276,7 +283,7 @@ void StoreUpscaledOutput(int2 p,float3 color) {
 // Positive device-depth float bits preserve ordering. Depth convention selects
 // min/max. Each shader usage is separated by an encoder pass/barrier.
 #ifdef FSR31_RW_RECONSTRUCTED_DEPTH
-[[vk::binding(FSR31_RW_RECONSTRUCTED_DEPTH,2)]] RWStructuredBuffer<Atomic<uint>> reconstructedDepth FSR31_UAV(FSR31_RW_RECONSTRUCTED_DEPTH);
+FSR31_STORE(FSR31_RW_RECONSTRUCTED_DEPTH) RWStructuredBuffer<Atomic<uint>> reconstructedDepth FSR31_UAV(FSR31_RW_RECONSTRUCTED_DEPTH);
 void StoreReconstructedDepth(int2 p,float depth) {
     if(!InRender(p))return;
     uint i=uint(p.y*RenderSize().x+p.x);
@@ -285,11 +292,11 @@ void StoreReconstructedDepth(int2 p,float depth) {
 }
 #endif
 #ifdef FSR31_READ_RECONSTRUCTED_DEPTH
-[[vk::binding(FSR31_READ_RECONSTRUCTED_DEPTH,2)]] StructuredBuffer<uint> reconstructedDepthRead FSR31_BUFFER_SRV(FSR31_READ_RECONSTRUCTED_DEPTH);
+FSR31_STORE(FSR31_READ_RECONSTRUCTED_DEPTH) StructuredBuffer<uint> reconstructedDepthRead FSR31_BUFFER_SRV(FSR31_READ_RECONSTRUCTED_DEPTH);
 float LoadReconstructedPrevDepth(int2 p){return InRender(p)?asfloat(reconstructedDepthRead[p.y*RenderSize().x+p.x]):0.0f;}
 #endif
 #ifdef FSR31_RW_LOCKS
-[[vk::binding(FSR31_RW_LOCKS,2)]] RWStructuredBuffer<Atomic<uint>> locks FSR31_UAV(FSR31_RW_LOCKS);
+FSR31_STORE(FSR31_RW_LOCKS) RWStructuredBuffer<Atomic<uint>> locks FSR31_UAV(FSR31_RW_LOCKS);
 // AMD callbacks_hlsl.h:693–703. Four independent UNORM8 pixels per word.
 // HR mapping is injective for supported ratios>=1; words clear before scatter.
 void StoreNewLocks(int2 p,float value) {
@@ -304,17 +311,17 @@ void StoreNewLocks(int2 p,float value) {
 }
 #endif
 #ifdef FSR31_READ_LOCKS
-[[vk::binding(FSR31_READ_LOCKS,2)]] StructuredBuffer<uint> locksRead FSR31_BUFFER_SRV(FSR31_READ_LOCKS);
+FSR31_STORE(FSR31_READ_LOCKS) StructuredBuffer<uint> locksRead FSR31_BUFFER_SRV(FSR31_READ_LOCKS);
 float LoadRwNewLocks(int2 p){uint i=uint(p.y*UpscaleSize().x+p.x);return float((locksRead[i>>2]>>(8*(i&3)))&255u)/255.0f;}
 #endif
 #ifdef FSR31_RW_FRAME_INFO
-[[vk::binding(FSR31_RW_FRAME_INFO,2)]] RWStructuredBuffer<float4> frameInfo FSR31_UAV(FSR31_RW_FRAME_INFO);
+FSR31_STORE(FSR31_RW_FRAME_INFO) RWStructuredBuffer<float4> frameInfo FSR31_UAV(FSR31_RW_FRAME_INFO);
 float4 LoadFrameInfo(){return frameInfo[0];}
 void StoreFrameInfo(float4 v){frameInfo[0]=v;}
 #endif
 #ifdef FSR31_READ_FRAME_INFO
 #define FSR3UPSCALER_BIND_SRV_FRAME_INFO 1
-[[vk::binding(FSR31_READ_FRAME_INFO,2)]] StructuredBuffer<float4> frameInfoRead FSR31_BUFFER_SRV(FSR31_READ_FRAME_INFO);
+FSR31_STORE(FSR31_READ_FRAME_INFO) StructuredBuffer<float4> frameInfoRead FSR31_BUFFER_SRV(FSR31_READ_FRAME_INFO);
 float4 FrameInfo(){return frameInfoRead[0];}
 #endif
 

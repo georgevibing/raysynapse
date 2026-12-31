@@ -154,7 +154,7 @@ struct Fsr31::Programs {
             if (info.reductionConstants) entries[0].push_back({.binding = 2, .visibility = wgpu::ShaderStage::Compute,
                 .buffer = {.type = wgpu::BufferBindingType::Uniform, .minBindingSize = sizeof(fsr31::ReductionConstants)}});
             for (const auto& b : info.bindings) {
-                wgpu::BindGroupLayoutEntry e{.binding = b.binding, .visibility = wgpu::ShaderStage::Compute};
+                wgpu::BindGroupLayoutEntry e{.binding = b.number, .visibility = wgpu::ShaderStage::Compute};
                 if (b.kind == fsr31::BindingKind::sampled) {
                     // Same depth binding as the stock depth pyramid: Texture2D<float>
                     // emits texture_2d<f32>; depth32float permits unfilterable-float loads.
@@ -163,7 +163,7 @@ struct Fsr31::Programs {
                 } else if (b.kind == fsr31::BindingKind::storageTexture)
                     e.storageTexture = {.access = wgpu::StorageTextureAccess::WriteOnly, .format = format(resourceFormat(b.resource, tier)), .viewDimension = wgpu::TextureViewDimension::e2D};
                 else e.buffer = {.type = b.kind == fsr31::BindingKind::readBuffer ? wgpu::BufferBindingType::ReadOnlyStorage : wgpu::BufferBindingType::Storage};
-                entries[b.group].push_back(e);
+                entries[0].push_back(e);
             }
             for (unsigned g = 0; g != 3; ++g) {
                 const wgpu::BindGroupLayoutDescriptor d{.entryCount = entries[g].size(), .entries = entries[g].data()};
@@ -381,16 +381,16 @@ struct Fsr31::Impl {
                 return o.view;
             };
             for (const auto& info : fsr31::passes) {
-                std::array<std::array<wgpu::BindGroupEntry, 10>, 3> entries;
+                std::array<std::array<wgpu::BindGroupEntry, 14>, 3> entries;
                 std::array<unsigned, 3> counts{};
                 entries[0][counts[0]++] = {.binding = 0, .buffer = target->constants.buffer, .size = sizeof(fsr31::Constants)};
                 if (info.linearSampler) entries[0][counts[0]++] = {.binding = 1, .sampler = shared->linear};
                 if (info.reductionConstants) entries[0][counts[0]++] = {.binding = 2, .buffer = target->reduction.buffer, .size = sizeof(fsr31::ReductionConstants)};
                 for (const auto& b : info.bindings) {
-                    wgpu::BindGroupEntry e{.binding = b.binding};
+                    wgpu::BindGroupEntry e{.binding = b.number};
                     if (b.kind == fsr31::BindingKind::sampled || b.kind == fsr31::BindingKind::storageTexture) e.textureView = view(b.resource);
                     else { e.buffer = owned(*target, b.resource, parity).allocation.buffer; e.size = e.buffer.GetSize(); }
-                    entries[b.group][counts[b.group]++] = e;
+                    entries[0][counts[0]++] = e;
                 }
                 for (unsigned g = 0; g != 3; ++g) {
                     const wgpu::BindGroupDescriptor desc{.layout = shared->programs[unsigned(info.pass)].groups[g], .entryCount = counts[g], .entries = entries[g].data()};
