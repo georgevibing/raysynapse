@@ -109,15 +109,17 @@ test('reflection masks reuse the composite snapshot and restore native states', 
 });
 
 test('cold, cut and renderer-reset frames cannot sample the previous reflection snapshot', () => {
-    assert.match(record, /reflectionCut = passes::reflection::cut\(packet.effectCut, fsr, packet.view.reset\)/);
+    const prepared = read('../passes/view-plan.hpp');
+    assert.match(prepared, /view\.cut = reflection::cut\(packet\.effectCut, has\.state\.fsr, packet\.view\.reset, has\.last\);/);
     const plan = read('../passes/reflection.hpp');
     assert.match(plan, /return effectCut \|\| [^;]*\(fsr && \([^;]*reset\)\)/);
     assert.match(plan, /attempt.usable = attempt.active && previous.source.usable\(cut, output\)/);
     assert.match(plan, /attempt.index = cut \? 0u : previous.frame/);
     assert.match(plan, /reflectionConstants\(previous.source, usable,/);
-    assert.match(record, /reflectionHistoryValid = trace.usable/);
-    assert.match(record, /mirrorConstants\(frame, packet.mirror, kept.trace.past.source, reflectionCut\)/);
-    assert.match(record, /maskPlan->begin\(reflectionHistoryValid, opened && pictured,\s*\[&\] \{ upPart->steps\(\)\.reflections\(list, \{slot\.upload\}\)/);
+    assert.match(record, /const auto& trace = prepared\.reflection;/);
+    assert.match(record, /prepared\.mirrored\(packet\.mirror, kept\.trace\.past\)/);
+    assert.match(prepared, /return mirrorConstants\(frame, mirror, past\.source, cut\);/);
+    assert.match(record, /maskPlan->begin\(trace\.usable, opened && pictured,\s*\[&\] \{ upPart->steps\(\)\.reflections\(list, \{slot\.upload\}\)/);
     const mask = record.indexOf('upPart->steps().reflections('), opaque = record.indexOf('solids.end()');
     const snapshot = record.indexOf('upPart->steps().snapshot('), compare = record.indexOf('upPart->steps().composite(');
     const store = record.indexOf('upPart->steps().remember('), encode = record.indexOf('upPart->encode(');
@@ -149,7 +151,8 @@ test('sharp RGB keeps pre-exposure and only previous-history tracing removes its
     assert.doesNotMatch(compose, /color.rgb\/=frame.reserved\[1\].x/);
     assert.match(read('../passes/temporal.hpp'), /c.deltaPreExposure = current.gain \/ previous.gain/);
     assert.match(record, /currentSample = passes::temporal::Sample::from\([^;]*frame.reserved\[1\].x\)/);
-    assert.match(record, /passes::reflection::prepare\(reflectionView\(outputSlot\).trace.past, detail::reflectionStrength\(effects\),\s*packet.camera, frame.reserved\[1\].x/);
+    assert.match(record, /\? &reflectionView\(outputSlot\)\.trace\.past : nullptr;/);
+    assert.match(read('../passes/view-plan.hpp'), /reflection::prepare\(\*before, reflection::strength\(effects\), packet\.camera, view\.frame\.reserved\[1\]\.x/);
     assert.match(read('../passes/reflection.hpp'), /attempt.next.source.store\(camera, gain, output, !attempt.active, mirror\)/);
     assert.match(read('../reflections.hpp'), /source.gain > 0 \? 1 \/ source.gain : 0/);
     assert.match(trace, /sum.rgb\/sum.a\*reflection.eye.w/);

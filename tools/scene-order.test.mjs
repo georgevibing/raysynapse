@@ -58,7 +58,7 @@ test('the Vulkan camera depth holds skin beside the solid surfaces', () => {
 test('light points learn about open cutaways on every adapter', () => {
   const calls = {
     'd3d12/transport.cpp': /depthHolds\(states, packet\.opaque, \{packet\.instances, frame\},/,
-    'webgpu/transport.cpp': /depthHolds\(packet\.opaque, \{packet\.instances, uniforms\},/,
+    'webgpu/transport.cpp': /depthHolds\(packet\.opaque, \{packet\.instances, frame\},/,
     'vulkan/transport-passes.cpp': /const detail::Holes cutOut\(packet\.instances, frame\);[^]*?depthCoverage\.complete\([^;]*?, cutOut,/,
   };
   for (const [file, call] of Object.entries(calls)) {

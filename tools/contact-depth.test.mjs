@@ -29,16 +29,15 @@ function checkShared(source) {
 
 function checkOrder(source, label) {
   const body = recordBody(source);
-  const init = body.match(/auto\s+(\w+)\s*=\s*detail::viewConstants\(([^;]*)\);/);
+  const known = /const detail::ViewState known\{([^;]*)\};/.exec(body);
+  assert.ok(known, `${label}: missing what viewConstants has to know`);
+  assert.match(known[1], /\.reversed = reverse\b/, `${label}: detail::viewConstants must know the depth direction`);
+  const init = /passes::view::prepare\(\s*detail::viewConstants\(packet, exposed, effects, known\),/.exec(body);
   assert.ok(init, `${label}: missing detail::viewConstants() frame setup`);
-  const frame = init[1];
-  assert.match(init[2], /\.reversed = reverse\b/, `${label}: detail::viewConstants must know the depth direction`);
+  assert.ok(known.index < init.index, `${label}: detail::viewConstants must come after what it knows`);
   assert.doesNotMatch(body, /detail::constants\(/, `${label}: a second frame would keep the forward depth`);
-  assert.doesNotMatch(body, new RegExp(`detail::reverseDepth\\(\\s*${frame}\\s*,`), `${label}: ${frame} is reversed twice`);
-  const contact = new RegExp(`lightPlan\\.contact\\(\\s*${frame}\\s*,`).exec(body);
-  assert.ok(contact, `${label}: missing lightPlan.contact(${frame}, ...)`);
-  assert.ok(init.index < contact.index, `${label}: detail::viewConstants must come before lightPlan.contact(${frame}, ...)`);
-  assert.doesNotMatch(body, /\bcontactView\(/, `${label}: the view plan calls contactView`);
+  assert.doesNotMatch(body, /\breverseDepth\(\s*(?:frame|uniforms|prepared\.frame)\s*,/, `${label}: the frame is reversed twice`);
+  assert.doesNotMatch(body, /\bcontactView\(|\blights\.contact\(/, `${label}: the view plan calls contactView`);
 }
 
 test('both transports reverse frame depth before contactView', () => {
@@ -46,6 +45,7 @@ test('both transports reverse frame depth before contactView', () => {
   // The plan hands contactView the constants that the adapter gave it, and never turns the depth itself.
   const plan = strip(read('passes/view-plan.hpp'));
   assert.match(plan, /contact\(Constants& frame, [^)]*\) const \{\s*return contactView\(frame, effects, touching,/);
+  assert.match(plan, /view\.contacts = view\.lights\.contact\(view\.frame, packet, effects, has\.state\.reversed\);/);
   assert.doesNotMatch(plan, /reverseDepth/);
   for (const file of ['webgpu/transport.cpp', 'd3d12/transport.cpp'])
     checkOrder(read(file), file);
@@ -67,13 +67,14 @@ bool record(const Packet& packet) {
 }
 Pipeline::Pipeline() {}
 `;
-  const good = 'auto uniforms = detail::viewConstants(packet, light, effects, {.reversed = reverse});';
-  const contact = 'const auto plan = lightPlan.contact(uniforms, packet, effects, reverse);';
-  checkOrder(sample(good + contact), 'right order');
-  assert.throws(() => checkOrder(sample(contact + good), 'wrong-order'), /must come before/);
-  assert.throws(() => checkOrder(sample(good.replace('.reversed = reverse', '') + contact), 'forward'), /depth direction/);
-  assert.throws(() => checkOrder(sample(good + contact + 'if (reverse) detail::reverseDepth(uniforms, packet.clipPlanes);'), 'twice'), /reversed twice/);
-  assert.throws(() => checkOrder(sample(good.replace('viewConstants', 'constants') + contact), 'by hand'), /missing detail::viewConstants/);
+  const known = 'const detail::ViewState known{.reversed = reverse};';
+  const good = 'const auto prepared = passes::view::prepare(detail::viewConstants(packet, exposed, effects, known), packet);';
+  checkOrder(sample(known + good), 'right order');
+  assert.throws(() => checkOrder(sample(good + known), 'wrong-order'), /must come after/);
+  assert.throws(() => checkOrder(sample(known.replace('.reversed = reverse', '') + good), 'forward'), /depth direction/);
+  assert.throws(() => checkOrder(sample(known + good + 'if (reverse) detail::reverseDepth(uniforms, packet.clipPlanes);'), 'twice'), /reversed twice/);
+  assert.throws(() => checkOrder(sample(known + good.replace('viewConstants', 'constants')), 'by hand'), /missing detail::viewConstants/);
+  assert.throws(() => checkOrder(sample(known + good + 'contactView(frame, effects);'), 'by hand'), /calls contactView/);
   const step = '    if (view.reversed)\n        reverseDepth(frame, packet.clipPlanes);\n';
   assert.ok(shared.includes(step));
   assert.throws(() => checkShared(shared.replace(step, '')), /missing reverseDepth/);

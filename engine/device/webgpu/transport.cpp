@@ -2387,14 +2387,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             exposed.exposure = mapping.begin(*effectContext, outputSlot, lights.exposure, packet.hostCut, finishing.automatic);
         const bool opened = openSky && effects.openSky.enabled();
         const passes::view::History last{.drawn = !target || display.rendered[packet.target]};
-        auto uniforms = detail::viewConstants(packet, exposed, effects,
-            {.shadowResolution = sun.resolution, .firstDraw = skin.firstDraw(), .samples = camera.samples,
-             .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = images.temporal.supersampled,
-             .history = last.color(), .photometric = localData() != nullptr,
-             .environment = hasEnvironment || opened,
-             .strands = localData() && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
-             .alternate = alternate.has_value(), .thin = widths != nullptr, .atmosphere = atmosphere.view != nullptr,
-             .pages = pageTable != nullptr, .reversed = reverse});
+        const detail::ViewState known{
+            .shadowResolution = sun.resolution, .firstDraw = skin.firstDraw(), .samples = camera.samples,
+            .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = images.temporal.supersampled,
+            .history = last.color(), .photometric = localData() != nullptr,
+            .environment = hasEnvironment || opened,
+            .strands = localData() && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
+            .alternate = alternate.has_value(), .thin = widths != nullptr, .atmosphere = atmosphere.view != nullptr,
+            .pages = pageTable != nullptr, .reversed = reverse};
         checkEdits();
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
@@ -2403,61 +2403,84 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         auto* const poseOwner = poseView.owns(skinning.count) ? &skins : nullptr;
         if (skinning.count || packet.bend.count)
             (void)skin.bindPose();
-        const auto surfacePlan = passes::view::surfaces(scene, packet.opaque, packet, effects,
-                                                        {lobeProgram, lobedHosts, seeing, scatter.ready() && packedLobes},
-                                                        [&] { return scatterFits(outputSlot, viewWidth, viewHeight); });
-        const auto& [route, inspect, copies, scatterMode] = surfacePlan;
-        lastScatter = scatterMode;
         late.begin();
-        const bool sees = copies.distance, needColour = copies.first, blurs = scatterMode == ScatterMode::blur;
         const li::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide, limits.maxComputeWorkgroupsPerDimension);
         // Decide quality at full capacity so later mesh edits cannot disable light points or shadows.
         const li::Room room{auxiliaryProbes ? packet.pointsBegin() : render::lights::MAX_BYTES, auxiliaryProbes ? diffuseEnd(diffuseDraws) : render::lights::MAX_BYTES,
                             std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)};
-        const auto lightPlan = passes::view::lights(packet, effects, uniforms, room,
-            {.points = lightPoints.ready(camera.samples) && camera.depth, .contacts = contacts.ready(camera.samples) && camera.depth,
-             .occlusion = occlusion.ready()},
-            [&] { return depthHolds(packet.opaque, {packet.instances, uniforms}, route, target != nullptr); });
-        const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = lightPlan;
-        const auto atPoints = pointWork.selected;
-        const bool points = pointWork.bytes != 0, contact = touching.any();
-        if (const auto bytes = lightPlan.bytes(packet, contact, bounceWork))
-            reserveLight(bytes);
+        // The history holds the picture already unless a display effect, the sky, a caller's program or
+        // thin draws over it change what is shown.
+        const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
+        const bool accumulate = packet.view.sampling == render::Sampling::temporal;
+        const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
+        bool kept = false;
         Submission submission(*this);
         passes::weather::Recording weatherRecording(opened ? openSky.get() : nullptr, falling.get(), &air);
-        if (localData() && opened) {
-            const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
-            openSky->plan(outputSlot, effects.openSky, packet.camera,
-                         passes::sky::inputs(uniforms, exposed, effects, packet.camera, pixels, packet.effectCut, camera.samples));
-            uniforms.reserved[0].w = passes::sky::atlasScale(effects, openSky->scale());
-        }
+        using PreparedView = passes::view::Prepared<detail::Constants>;
+        const auto prepared = passes::view::prepare(
+            detail::viewConstants(packet, exposed, effects, known), packet, exposed, effects,
+            {.scene = scene, .state = known, .surfaces = {lobeProgram, lobedHosts, seeing, scatter.ready() && packedLobes},
+             .lights = {.points = lightPoints.ready(camera.samples) && camera.depth,
+                        .contacts = contacts.ready(camera.samples) && camera.depth, .occlusion = occlusion.ready()},
+             .room = room, .bounce = bounceWork,
+             .behind = {.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
+             .environment = hasEnvironment ? fogSky : glm::vec3(0), .around = skyAround, .falls = bool(falling),
+             .froxels = fog.ready() ? fog.froxelBytes(viewSize) : 0},
+            [&] { return scatterFits(outputSlot, viewWidth, viewHeight); },
+            [&](const detail::SkyWork::Inputs& inputs) -> const auto& {
+                openSky->plan(outputSlot, effects.openSky, packet.camera, inputs);
+                return *openSky;
+            },
+            [&](PreparedView& view) {
+                kept = !fsr && !spatial && linear && !raining && !defocused && !atmosphere.view && !field && !useCustom &&
+                       !thinOverlay && detail::showsHistory(view.frame);
+                if (linear)
+                    mapping.prepare(*effectContext, outputSlot, finishing, view.frame, {viewWidth, viewHeight},
+                                    finishing.hdr ? state.peak / state.paperWhite : 1.f, 1.f,
+                                    kept ? std::optional(webgpu::EffectContext::Source{.view = images.history[images.write].view}) : std::nullopt);
+                return linear;
+            },
+            [&](const detail::LobeRoute& route, const detail::Constants& frame) {
+                return depthHolds(packet.opaque, {packet.instances, frame}, route, target != nullptr);
+            },
+            [](const PreparedView&) { return RayShadowState{}; }, // A browser traces none.
+            [&](const PreparedView&, std::uint64_t bytes) {
+                if (bytes)
+                    reserveLight(bytes);
+            },
+            [&](const PreparedView& view) {
+                auto word = view.frame.occlusion;
+                if (occlusion.ready()) {
+                    occlusionMemory.check("Failed to allocate ambient occlusion buffers. Recreate the pipeline");
+                    const auto seen = passes::view::seen(packet, last);
+                    const auto prepare = [&] {
+                        word = occlusion.prepare(*effectContext, outputSlot, seen, view.lights.occlude, view.lights.occluder, view.lights.first);
+                    };
+                    occlusion.holds(outputSlot, seen.size, view.lights.occluder) ? prepare() : occlusionMemory.observe(gpu, prepare);
+                }
+                return word;
+            },
+            [&] { return reflect.ready() && profile.screenReflections ? &images.reflect->trace.past : nullptr; });
+        const auto& uniforms = prepared.frame;
+        const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
+        const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = prepared.lights;
+        const auto& airView = prepared.air;
+        const auto& [airPlan, airs] = airView;
+        const auto& contactPlan = prepared.contacts;
+        const auto& trace = prepared.reflection;
+        const bool sees = copies.distance, needColour = copies.first, blurs = scatterMode == ScatterMode::blur;
+        const auto atPoints = pointWork.selected;
+        const bool points = pointWork.bytes != 0, contact = prepared.contact;
+        const bool reflections = trace.active, pictured = prepared.pictured;
+        lastScatter = scatterMode;
+        lastContact = contact;
+        lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
+        const auto* const linearImage = linear && !kept ? &mapping.picture(outputSlot) : nullptr;
+        const auto linearTarget = linearImage ? linearImage->view : wgpu::TextureView{};
         const st::Frame streams(skin, packet.instances, draws.size(), vertices.GetSize(), instances.GetSize(),
                                 skinning.count || packet.bend.count);
         for (const auto& range : streams.skin)
             queue.WriteBuffer(vertices, range.offset, range.bytes.data(), range.bytes.size());
-        const auto contactPlan = contact ? lightPlan.contact(uniforms, packet, effects, reverse) : detail::ContactPlan{};
-        lastContact = contact;
-        lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-        // The history holds the picture already unless a display effect, the sky, a caller's program or
-        // thin draws over it change what is shown.
-        const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
-        const bool kept = !fsr && !spatial && linear && !raining && !defocused && !atmosphere.view &&
-                          !field && !useCustom && !thinOverlay && detail::showsHistory(uniforms);
-        if (linear)
-            mapping.prepare(*effectContext, outputSlot, finishing, uniforms, {viewWidth, viewHeight},
-                            finishing.hdr ? state.peak / state.paperWhite : 1.f, 1.f,
-                            kept ? std::optional(webgpu::EffectContext::Source{.view = images.history[images.write].view}) : std::nullopt);
-        const auto* const linearImage = linear && !kept ? &mapping.picture(outputSlot) : nullptr;
-        const auto linearTarget = linearImage ? linearImage->view : wgpu::TextureView{};
-        const bool accumulate = packet.view.sampling == render::Sampling::temporal;
-        if (occlusion.ready()) {
-            occlusionMemory.check("Failed to allocate ambient occlusion buffers. Recreate the pipeline");
-            const auto seen = passes::view::seen(packet, last);
-            const auto prepare = [&] {
-                uniforms.occlusion = occlusion.prepare(*effectContext, outputSlot, seen, occlude, occluder, pointsBegin);
-            };
-            occlusion.holds(outputSlot, seen.size, occluder) ? prepare() : occlusionMemory.observe(gpu, prepare);
-        }
         const auto imageId = [](const wgpu::Texture& t) { return reinterpret_cast<std::uintptr_t>(t.Get()); };
         const auto cameraInputs = [&] {
             return mx::Inputs{imageId(images.depth.texture), imageId(images.hdr.texture), imageId(images.motion.texture),
@@ -2483,26 +2506,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
              .upscale = fsr, .spatial = spatial, .linear = linear},
             cameraInputs(), contact ? &contactPlan : nullptr, contactCapacity);
         mx::Recording cameraWork(cameraOrder, mixed, contactBinding());
-        const bool reflectionCut = passes::reflection::cut(packet.effectCut, fsr, packet.view.reset);
-        const bool preparedTrace = reflect.ready() && profile.screenReflections;
-        const auto trace = preparedTrace
-            ? passes::reflection::prepare(images.reflect->trace.past, detail::reflectionStrength(effects),
-                                          packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight},
-                                          reflectionCut, packet.mirror)
-            : passes::reflection::Trace{};
-        const bool reflections = trace.active;
-        const bool reflectionHistoryValid = trace.usable;
         if (reflections) {
             if (packet.mirror.index != UINT32_MAX) {
-                const auto mirrored = detail::mirrorConstants(uniforms, packet.mirror, images.reflect->trace.past.source,
-                                                               reflectionCut);
+                const auto mirrored = prepared.mirrored(packet.mirror, images.reflect->trace.past);
                 queue.WriteBuffer(mirrorFrame, 0, &mirrored, sizeof(mirrored));
             }
-            auto surface = uniforms;
-            detail::enableReflections(surface, effects.screenReflections);
-            surface.occlusion.y = -1.f;
+            const auto surface = prepared.front();
             queue.WriteBuffer(surfaceFrame, 0, &surface, sizeof(surface));
-            detail::enableReflections(uniforms, effects.screenReflections, packet.mirror.moving);
         }
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), streams.instances);
         // The resolve reads its own copy, one for each history. The next frame can then write the shared
@@ -2516,14 +2526,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             queue.WriteBuffer(images.frames[1 - images.write], 0, &foreground, sizeof(foreground));
         }
         const webgpu::EffectContext::Source resolveFrame{.buffer = images.frames[images.write]};
-        const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
-        const auto airView = passes::view::air(packet, effects, uniforms,
-            opened ? passes::view::Sky{true, openSky->carried(), openSky->lightning(), openSky->cloudy()} : passes::view::Sky{},
-            exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, bool(falling), fog.ready() ? fog.froxelBytes(viewSize) : 0);
-        const auto& [airPlan, airs] = airView;
         const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
-        const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
-                                                    packet.camera, effects);
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         if (opened != skyLit) {
             skyLit = opened;
@@ -3149,7 +3152,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections));
-                maskPlan->begin(reflectionHistoryValid, opened && pictured,
+                maskPlan->begin(trace.usable, opened && pictured,
                                [&] { upPart->reflections(encoder, resolveFrame); },
                                [&] { upPart->clouds(encoder, packet.view.reset); },
                                [&] { upPart->snapshot(encoder, resolveFrame); });
@@ -3498,7 +3501,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             picks.submitted(shared(), *feed);
         submission.submitted();
         drawn = true;
-        if (preparedTrace)
+        if (reflect.ready() && profile.screenReflections)
             reflect.submitted(reflection->trace, trace);
         if (layer.parts && !layer.missing)
             layersMade.insert(wanted);

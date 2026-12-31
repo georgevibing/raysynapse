@@ -161,7 +161,8 @@ test('atmosphere FSR sky reuses the scene atlas and sampler on both backends and
   assert.match(clean(read('engine/device/passes/sky-picture.hpp')),
     /gpu\.backdrop\(scene, \{"upscale-camera-atmosphere-sky-vs", "upscale-camera-atmosphere-sky-ps", "vsSky", "psSky", "Atmosphere"\}, nullptr\)/);
   assert.match(web, /sky\.createAtmosphere\(shared\(\), \{sceneLayout\}\)/);
-  const drawn = /const bool pictured = passes::sky::pictured\(\{\.opened = opened, \.panorama = sky\.isPanorama\(\), \.atmosphere = sky\.isAtmosphere\(\), \.fsr = fsr\}/;
+  const drawn = /\.behind = \{\.opened = opened, \.panorama = sky\.isPanorama\(\), \.atmosphere = sky\.isAtmosphere\(\), \.fsr = fsr\}/;
+  assert.match(clean(read('engine/device/passes/view-plan.hpp')), /view\.pictured = sky::pictured\(has\.behind, packet\.camera, effects\);/);
   assert.match(clean(read('engine/device/passes/sky.hpp')), /from\.fsr && from\.atmosphere/);
   assert.match(web, drawn);
   assert.match(web, /sky\.draw\(behind, reverse\)/);

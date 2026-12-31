@@ -1946,14 +1946,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const bool linear = finishing.linear(mapping.ready(), revisit);
         // Thin draws come over the resolved picture. Without a resolve that enlarges they belong to the opaque pass.
         const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
-        const auto surfacePlan = passes::view::surfaces(scene, packet.opaque, packet, effects, {lobeProgram, lobedHosts, seeing, scatter.ready()},
-                                                        [&] { return scatterFits(outputSlot, viewWidth, viewHeight); });
-        const auto& [route, inspect, copies, scatterMode] = surfacePlan;
-        lastScatter = scatterMode;
         late.begin();
-        const bool needColour = copies.first, blurs = scatterMode == ScatterMode::blur;
-        if (needColour)
-            growColour(viewWidth, viewHeight);
         Lighting exposed = lights;
         Unsent unsent{*this, outputSlot};
         unsent.upscale = upPart;
@@ -1977,33 +1970,14 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
         const bool opened = openSky.ready() && effects.openSky.enabled();
         const passes::view::History last{.drawn = !offscreen || views->drawn[packet.target]};
-        auto frame = detail::viewConstants(packet, exposed, effects,
-            {.shadowResolution = resolution, .firstDraw = skin.firstDraw(), .samples = raster->profile.sceneSamples,
-             .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = detailPair.enhanced,
-             .history = last.color(), .photometric = localData() != nullptr,
-             .environment = hasEnvironment || opened,
-             .strands = localData() && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
-             .alternate = states.alternate.has_value(), .thin = widths != nullptr, .atmosphere = atmosphere != nullptr,
-             .pages = shadowDepth != nullptr, .reversed = reverse});
-        if (opened) {
-            const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
-            unsent.opened = true;
-            openSky.plan(outputSlot, effects.openSky, packet.camera,
-                         passes::sky::inputs(frame, exposed, effects, packet.camera, size, packet.effectCut, raster->profile.sceneSamples));
-            frame.reserved[0].w = passes::sky::atlasScale(effects, openSky.scale());
-        }
-        ID3D12Resource* linearImage = nullptr;
-        const auto linearTarget = linear ? linearView.cpu(0) : D3D12_CPU_DESCRIPTOR_HANDLE{};
-        if (linear) {
-            mapping.prepare(*effectContext, outputSlot, finishing, frame, {viewWidth, viewHeight},
-                            finishing.hdr ? state.peak / state.paperWhite : 1.f, hdrScale());
-            linearImage = mapping.picture(outputSlot).resource.Get();
-            context.gpu->CreateRenderTargetView(linearImage, nullptr, linearTarget);
-#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
-            if (revisit)
-                adaptive.prepare(context, outputSlot, viewWidth, viewHeight, *linearImage);
-#endif
-        }
+        const detail::ViewState known{
+            .shadowResolution = resolution, .firstDraw = skin.firstDraw(), .samples = raster->profile.sceneSamples,
+            .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = detailPair.enhanced,
+            .history = last.color(), .photometric = localData() != nullptr,
+            .environment = hasEnvironment || opened,
+            .strands = localData() && lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}),
+            .alternate = states.alternate.has_value(), .thin = widths != nullptr, .atmosphere = atmosphere != nullptr,
+            .pages = shadowDepth != nullptr, .reversed = reverse};
         // Reject CPU tail revisions and unsupported packing before recording.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
         auto* const poseOwner = poseView.owns(skinning.count) ? &skins : nullptr;
@@ -2023,66 +1997,116 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const UINT samples = raster->profile.sceneSamples;
         const auto lightBegin = probeLight ? packet.pointsBegin() : lightPrefix;
         const bool shades = !rays && states.paged;
-        const auto lightPlan = passes::view::lights(packet, effects, frame, {lightBegin, lightBegin, UINT64_MAX},
-            {.points = canPoint && shades, .contacts = canTouch && shades, .occlusion = occlusion.ready()},
-            [&] { return depthHolds(states, packet.opaque, {packet.instances, frame}, route, offscreen != nullptr); });
-        const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = lightPlan;
-        const auto atPoints = pointWork.selected;
-        const bool points = pointWork.bytes != 0;
-        const auto traced = rayShadows.created() && shades ? detail::raysShown(effects, frame, packet.shadowWords) : detail::ContactLights{};
-        // The trees of a new scene come in over some frames. The shadow maps draw until they are there.
+        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+        ID3D12Resource* linearImage = nullptr;
+        const auto linearTarget = linear ? linearView.cpu(0) : D3D12_CPU_DESCRIPTOR_HANDLE{};
         d3d12::RayScene::Look casting;
-        if (traced.any())
-            casting = rayShadows.scene.look(context, scene, geometry, packet.instances, packet.casters, packet.rayLevels,
-                                            frame.temporal.z >= 0 ? unsigned(frame.temporal.z) : UINT32_MAX,
-                                            [&](unsigned id, const render::Material& material, const render::Instance& inst) {
-                                                const auto mesh = packet.store && !packet.choices.empty() ? packet.choices[id].mesh : render::clusters::NONE;
-                                                return passes::rays::caster(material, inst,
-                                                    {.lobes = colour && !effects.disableLobes,
-                                                     .solid = material.shader >= 0 && !packet.motion.moves(material.shader) &&
-                                                              states.hosts[size_t(material.shader)].cutDepth,
-                                                     .streamed = mesh != render::clusters::NONE && !scene.clusters.meshes[mesh]->away.empty()});
-                                            },
-                                            [&] { return localHeadroom(); });
         std::optional<passes::rays::Shadows> rayBatch;
-        if (traced.any() && casting.ready)
-            rayBatch = passes::rays::layout(packet.temporal.width, packet.temporal.height, samples, contactBegin, UINT64_MAX);
-        if (rayBatch)
-            try {
-                rayShadows.prepare(context, *rayBatch);
-                reserveLight(rayBatch->coverage.offset + rayBatch->coverage.size);
-            } catch (const DeviceLost&) {
-                throw;
-            } catch (const std::runtime_error&) { // As without memory for the trees.
-                rayShadows.scene.pause();
-                casting.full = true;
-                rayBatch.reset();
-            }
-        detail::ContactPlan contactPlan;
         detail::RayFrame rayPlan;
-        unsigned lamps = 0;
-        if (rayBatch)
-            rayPlan = detail::rayView(frame, effects, traced, packet.lightWords, packet.shadowWords, packet.temporal.width,
-                                      packet.temporal.height, reverse, unsigned(contactBegin / 4), casting.mapped, lamps);
-        const auto obstacle = passes::rays::obstacle(
-            {.device = rayShadows.created(), .pages = shadowDepth != nullptr, .program = states.paged.has_value(),
-             .light = traced.any(), .memory = !casting.full, .binding = rayBatch || !casting.ready,
-             .caster = !casting.empty, .built = casting.ready});
-        lastRays = passes::rays::shadows(effects.rayShadows.enabled, obstacle, traced.sun, lamps);
-        const bool tracing = lastRays.drawn;
-        const bool contact = passes::rays::contact(touching.any(), lastRays);
-        if (points && !lightPoints.ready(samples))
-            lightPoints.add(shared(), po::viewSlots, samples, probeLight, occlusion.ready());
-        if (contact && !contacts.ready(samples))
-            contacts.add(shared(), po::viewSlots, samples);
-        if (const auto bytes = lightPlan.bytes(packet, contact, bounceWork))
-            reserveLight(bytes);
-        if (contact)
-            contactPlan = lightPlan.contact(frame, packet, effects, reverse);
+        detail::ContactLights traced; // What rays shade, once the trees are there.
+        using PreparedView = passes::view::Prepared<detail::Constants>;
+        const auto prepared = passes::view::prepare(
+            detail::viewConstants(packet, exposed, effects, known), packet, exposed, effects,
+            {.scene = scene, .state = known, .surfaces = {lobeProgram, lobedHosts, seeing, scatter.ready()},
+             .lights = {.points = canPoint && shades, .contacts = canTouch && shades, .occlusion = occlusion.ready()},
+             .room = {lightBegin, lightBegin, UINT64_MAX}, .bounce = bounceWork,
+             .behind = {.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
+             .environment = hasEnvironment ? fogSky : glm::vec3(0), .around = skyAround, .falls = falling.ready(),
+             .froxels = fog.ready() ? fog.froxelBytes(pixels) : 0},
+            [&] { return scatterFits(outputSlot, viewWidth, viewHeight); },
+            [&](const detail::SkyWork::Inputs& inputs) -> const auto& {
+                unsent.opened = true;
+                openSky.plan(outputSlot, effects.openSky, packet.camera, inputs);
+                return openSky;
+            },
+            [&](PreparedView& view) {
+                if (!linear)
+                    return false;
+                mapping.prepare(*effectContext, outputSlot, finishing, view.frame, {viewWidth, viewHeight},
+                                finishing.hdr ? state.peak / state.paperWhite : 1.f, hdrScale());
+                linearImage = mapping.picture(outputSlot).resource.Get();
+                context.gpu->CreateRenderTargetView(linearImage, nullptr, linearTarget);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
+                if (revisit)
+                    adaptive.prepare(context, outputSlot, viewWidth, viewHeight, *linearImage);
+#endif
+                return true;
+            },
+            [&](const detail::LobeRoute& route, const detail::Constants& frame) {
+                return depthHolds(states, packet.opaque, {packet.instances, frame}, route, offscreen != nullptr);
+            },
+            [&](PreparedView& view) {
+                auto& frame = view.frame;
+                const auto shade = view.lights.shade;
+                if (rayShadows.created() && shades)
+                    traced = detail::raysShown(effects, frame, packet.shadowWords);
+                // The trees of a new scene come in over some frames. The shadow maps draw until they are there.
+                if (traced.any())
+                    casting = rayShadows.scene.look(context, scene, geometry, packet.instances, packet.casters, packet.rayLevels,
+                                                    frame.temporal.z >= 0 ? unsigned(frame.temporal.z) : UINT32_MAX,
+                                                    [&](unsigned id, const render::Material& material, const render::Instance& inst) {
+                                                        const auto mesh = packet.store && !packet.choices.empty() ? packet.choices[id].mesh : render::clusters::NONE;
+                                                        return passes::rays::caster(material, inst,
+                                                            {.lobes = colour && !effects.disableLobes,
+                                                             .solid = material.shader >= 0 && !packet.motion.moves(material.shader) &&
+                                                                      states.hosts[size_t(material.shader)].cutDepth,
+                                                             .streamed = mesh != render::clusters::NONE && !scene.clusters.meshes[mesh]->away.empty()});
+                                                    },
+                                                    [&] { return localHeadroom(); });
+                if (traced.any() && casting.ready)
+                    rayBatch = passes::rays::layout(pixels.x, pixels.y, samples, shade, UINT64_MAX);
+                if (rayBatch)
+                    try {
+                        rayShadows.prepare(context, *rayBatch);
+                        reserveLight(rayBatch->coverage.offset + rayBatch->coverage.size);
+                    } catch (const DeviceLost&) {
+                        throw;
+                    } catch (const std::runtime_error&) { // As without memory for the trees.
+                        rayShadows.scene.pause();
+                        casting.full = true;
+                        rayBatch.reset();
+                    }
+                unsigned lamps = 0;
+                if (rayBatch)
+                    rayPlan = detail::rayView(frame, effects, traced, packet.lightWords, packet.shadowWords, packet.temporal.width,
+                                              packet.temporal.height, reverse, unsigned(shade / 4), casting.mapped, lamps);
+                const auto obstacle = passes::rays::obstacle(
+                    {.device = rayShadows.created(), .pages = shadowDepth != nullptr, .program = states.paged.has_value(),
+                     .light = traced.any(), .memory = !casting.full, .binding = rayBatch || !casting.ready,
+                     .caster = !casting.empty, .built = casting.ready});
+                return passes::rays::shadows(effects.rayShadows.enabled, obstacle, traced.sun, lamps);
+            },
+            [&](const PreparedView& view, std::uint64_t bytes) {
+                if (view.lights.points.bytes && !lightPoints.ready(samples))
+                    lightPoints.add(shared(), po::viewSlots, samples, probeLight, occlusion.ready());
+                if (view.contact && !contacts.ready(samples))
+                    contacts.add(shared(), po::viewSlots, samples);
+                if (bytes)
+                    reserveLight(bytes);
+            },
+            [&](const PreparedView& view) {
+                const auto& [occlude, points, occluder, touching, first, shade] = view.lights;
+                return occlusion.ready() ? occlusion.prepare(shared(), outputSlot, passes::view::seen(packet, last), occlude, occluder, first)
+                                         : view.frame.occlusion;
+            },
+            [&] { return reflect.ready() && profile.screenReflections ? &reflectionView(outputSlot).trace.past : nullptr; });
+        const auto& frame = prepared.frame;
+        const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
+        const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = prepared.lights;
+        const auto& airView = prepared.air;
+        const auto& [airPlan, airs] = airView;
+        const auto& contactPlan = prepared.contacts;
+        const auto& trace = prepared.reflection;
+        const bool needColour = copies.first, blurs = scatterMode == ScatterMode::blur;
+        if (needColour)
+            growColour(viewWidth, viewHeight);
+        const auto atPoints = pointWork.selected;
+        const bool points = pointWork.bytes != 0, contact = prepared.contact, tracing = prepared.rays.drawn;
+        const bool reflecting = trace.active, pictured = prepared.pictured;
+        lastScatter = scatterMode;
+        lastRays = prepared.rays;
         lastContact = contact;
         lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-        if (occlusion.ready())
-            frame.occlusion = occlusion.prepare(shared(), outputSlot, passes::view::seen(packet, last), occlude, occluder, pointsBegin);
         const auto sceneImage = [&](UINT attachment) {
             return reinterpret_cast<std::uintptr_t>(surface(*raster, attachment, offscreen).Get());
         };
@@ -2109,17 +2133,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         mx::Recording cameraWork(cameraOrder, mixed, contactBinding());
         if (blurs)
             scatter.reserve(*effectContext, outputSlot, {viewWidth, viewHeight});
-        const bool reflectionCut = passes::reflection::cut(packet.effectCut, fsr, packet.view.reset);
-        const bool preparedTrace = reflect.ready() && profile.screenReflections;
-        const auto trace = preparedTrace
-            ? passes::reflection::prepare(reflectionView(outputSlot).trace.past, detail::reflectionStrength(effects),
-                                          packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
-                                          reflectionCut, packet.mirror)
-            : passes::reflection::Trace{};
-        const bool reflecting = trace.active;
-        const bool reflectionHistoryValid = trace.usable;
-        if (reflecting)
-            detail::enableReflections(frame, effects.screenReflections, packet.mirror.moving);
         // A follower or a resting view reads the field as submitted. Do not update the TLAS,
         // consume an upload slot or report a new tracing preference for a skipped dispatch.
         const bool reuseField = packet.diffuseField && packet.diffuseReuse && diffuse.hasField();
@@ -2140,14 +2153,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const UINT flightIndex = unsent.flight = UINT(offscreen ? offscreen->cursor : cursor);
         if (effectContext)
             effectContext->begin(flightIndex);
-        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
-        const auto airView = passes::view::air(packet, effects, frame,
-            opened ? passes::view::Sky{true, openSky.carried(), openSky.lightning(), openSky.cloudy()} : passes::view::Sky{},
-            exposed.ambient, hasEnvironment ? fogSky : glm::vec3(0), skyAround, falling.ready(), fog.ready() ? fog.froxelBytes(pixels) : 0);
-        const auto& [airPlan, airs] = airView;
         const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
-        const bool pictured = passes::sky::pictured({.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
-                                                    packet.camera, effects);
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
         const bool picking = packet.store && packet.picked.active();
@@ -2755,15 +2761,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 if (mirrorActive) {
                     if (!kept.radiance)
                         throw std::logic_error("Missing reflection plane target");
-                    mirrored = detail::mirrorConstants(frame, packet.mirror, kept.trace.past.source, reflectionCut);
+                    mirrored = prepared.mirrored(packet.mirror, kept.trace.past);
                 }
                 const auto written = [&](EffectContext::Block& block, const detail::Constants& values) {
                     return effectContext->write(block, std::as_bytes(std::span(&values, 1)), false);
                 };
                 const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
-                auto plain = frame;
-                plain.occlusion.y = -1;
-                const auto ownCamera = written(kept.surfaces, plain);
+                const auto ownCamera = written(kept.surfaces, prepared.front());
                 reflectedCamera = mirrored ? written(kept.mirrored, *mirrored) : EffectContext::Source{};
                 const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                     {.points = points, .split = true, .covers = mr::separateDepth(bool(states.paged), inspect, effects.jointFiltering)},
@@ -2924,7 +2928,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
                                                        packet.upscale.active == UpscaleActive::dlss));
-                maskPlan->begin(reflectionHistoryValid, opened && pictured,
+                maskPlan->begin(trace.usable, opened && pictured,
                                [&] { upPart->steps().reflections(list, {slot.upload}); resumeCamera(); },
                                [&] { if (upPart->steps().clouds(list, {slot.upload}, packet.view.reset)) resumeCamera(); },
                                [&] { upPart->steps().snapshot(list, {slot.upload}); resumeCamera(); });
@@ -3353,7 +3357,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             submissionFailed = true;
             throw;
         }
-        if (preparedTrace)
+        if (reflect.ready() && profile.screenReflections)
             reflect.submitted(reflectionView(outputSlot).trace, trace);
         if (!delivery.presents()) {
 #ifdef ENGINE_STUDIO_BENCHMARK

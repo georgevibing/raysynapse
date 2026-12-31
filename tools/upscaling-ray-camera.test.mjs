@@ -152,7 +152,7 @@ test('compiled ray depth and denoising use the same bounded render-size grid',
 
 function renderExtent(pipeline, native, rays, recipe, vulkan) {
   assert.match(pipeline, /output.temporal.width = output.upscale.render.width;\s*output.temporal.height = output.upscale.render.height;/);
-  assert.match(native, /rayBatch = passes::rays::layout\(packet.temporal.width,\s*packet.temporal.height, samples, contactBegin,/);
+  assert.match(native, /const glm::uvec2 pixels\{packet.temporal.width, packet.temporal.height\};[^]*rayBatch = passes::rays::layout\(pixels.x, pixels.y, samples, shade,/);
   assert.match(native, /rayShadows.prepare\(context, \*rayBatch\)/);
   assert.match(native, /rayPlan = detail::rayView\([^;]+packet.temporal.width,\s*packet.temporal.height,/);
   assert.match(native, /reserveLight\(rayBatch->coverage.offset \+ rayBatch->coverage.size\)/);
@@ -173,7 +173,7 @@ test('ray depth, work and denoising follow the render extent before reconstructi
   const vulkan = read('engine/device/vulkan/ray-shadow-pass.cpp');
   renderExtent(pipeline, native, rays, recipe, vulkan);
   assert.throws(() => renderExtent(pipeline, native.replace(
-    'layout(packet.temporal.width, packet.temporal.height, samples, contactBegin', 'layout(viewWidth, viewHeight, samples, contactBegin'),
+    'layout(pixels.x, pixels.y, samples, shade', 'layout(viewWidth, viewHeight, samples, shade'),
   rays, recipe, vulkan));
   assert.throws(() => renderExtent(pipeline, native, rays, recipe.replace('12 * pixels', '8 * pixels'), vulkan));
   assert.throws(() => renderExtent(pipeline, native, rays, recipe, vulkan.replace('batch->scratch,', 'bytes,')));
