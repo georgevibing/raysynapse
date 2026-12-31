@@ -18,6 +18,11 @@ using render::Texture;
 using render::Vertex;
 namespace {
 
+std::wstring label(Stream s) {
+    const std::string_view name = scene_data::names[s];
+    return {name.begin(), name.end()};
+}
+
 // Stage packed CPU containers one resource at a time. A bounded group of upload heaps
 // survives each submission. It can only be released after its fence has completed.
 class Upload {
@@ -340,13 +345,6 @@ static std::vector<uint32_t> objectNumbers(size_t draws) {
     return out;
 }
 
-namespace {
-// Into memory that the graphics card reads later.
-auto into(std::byte* memory) {
-    return [memory](const void* rows, size_t bytes, size_t offset) { std::memcpy(memory + offset, rows, bytes); };
-}
-} // namespace
-
 void Geometry::lightViews(UINT count, bool varying) {
     const auto address = baked->GetGPUVirtualAddress();
     const auto step = UINT(baked_light::stride(lamps != nullptr));
@@ -380,29 +378,30 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                 first + static_cast<UINT>(materials.size()) * stride);
     Upload uploader(context);
-    const auto vertexBytes = std::as_bytes(std::span(scene.vertices));
-    const auto indexBytes = std::as_bytes(std::span(scene.indices));
-    vertices = uploader.geometry(vertexBytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"Scene vertices",
-                                 layout.writableVertices ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
-                                                         : D3D12_RESOURCE_FLAG_NONE);
-    indices = uploader.geometry(indexBytes, D3D12_RESOURCE_STATE_INDEX_BUFFER, L"Scene indices");
-    vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes.size()), sizeof(Vertex)};
-    ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes.size()), DXGI_FORMAT_R32_UINT};
-    vertexCapacity = vertexBytes.size();
-    indexCapacity = indexBytes.size();
+    bool split = false;
+    const auto load = [&](Stream s, size_t rows, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
+        static_assert(std::ranges::none_of(scene_data::streams, [](Stream each) {
+            return detail::MapSet::limit % scene_data::stride(each, false) || detail::MapSet::limit % scene_data::stride(each, true);
+        }));
+        const auto step = scene_data::stride(s, split);
+        return uploader.geometry(rows * step, state, label(s), [&](std::byte* to, size_t offset, size_t count) {
+            scene_data::write(scene, s, split, offset / step, count / step, scene_data::into(to));
+        }, flags);
+    };
+    vertices = load(Stream::vertices, scene.vertices.size(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                    layout.writableVertices ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
+    indices = load(Stream::indices, scene.indices.size(), D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    vertexCapacity = scene.vertices.size() * sizeof(Vertex);
+    indexCapacity = scene.indices.size() * sizeof(uint32_t);
+    vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexCapacity), sizeof(Vertex)};
+    ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexCapacity), DXGI_FORMAT_R32_UINT};
     if (layout.bakedLight) {
         (void)scene.bakedCount();
-        const bool split = baked_light::splits(scene);
-        const auto step = baked_light::stride(split);
-        static_assert(detail::MapSet::limit % sizeof(render::BakedLight) == 0 &&
-                      detail::MapSet::limit % sizeof(baked_light::BounceSky) == 0);
-        baked = uploader.geometry(scene.vertices.size() * step, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                                  L"Baked light", [&](std::byte* to, size_t offset, size_t count) {
-                                      baked_light::write(scene, offset / step, count / step, split, into(to));
-                                  });
+        split = baked_light::splits(scene);
+        baked = load(Stream::light, scene.vertices.size(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         if (split) {
             lamps = uploader.geometry(std::as_bytes(std::span(baked_light::open)), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                                      L"Baked lamp shares");
+                                      label(Stream::lamps));
         }
         lightViews(static_cast<UINT>(scene.vertices.size()), false);
     }
@@ -550,9 +549,8 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     Resource nextNumbers;
     for (const auto s : scene_data::streams) {
         if (update.grows(s)) {
-            const std::string_view name = scene_data::names[s];
             next[s] = context.buffer(roomFor(update.bytes[s]), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
-                                     std::wstring(name.begin(), name.end()), (*live[s])->GetDesc().Flags);
+                                     label(s), (*live[s])->GetDesc().Flags);
             result.grew = true;
         }
         const auto held = [&](const Resource& buffer) {

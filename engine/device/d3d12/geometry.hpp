@@ -95,8 +95,9 @@ struct ImageMemory {
 };
 
 struct SceneChange {
-    UINT64 uploaded = 0;         // Bytes staged for this edit.
-    bool grew = false;           // A buffer was replaced by a larger one.
+    // Bytes staged for this edit. A picture counts here with the padding of its rows, so this is more than the other adapters report.
+    UINT64 uploaded = 0;
+    bool grew = false;           // A buffer or the descriptor heap was replaced by a larger one. A new material alone need not do that.
     bool heapReplaced = false;   // The caller must write its reserved views again.
     std::vector<UINT> materials; // Materials whose table was written.
 };

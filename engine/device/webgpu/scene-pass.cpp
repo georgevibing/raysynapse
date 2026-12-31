@@ -961,9 +961,8 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
     if (bakedLight) {
         gpu::detail::requireBuffer(uint64_t(vertexCount) * sizeof(render::BakedLight), limits.maxBufferSize, "Baked light");
         baked = buffer(BufferUsage::Vertex | BufferUsage::CopySrc, vertexCount * sizeof(render::BakedLight), nullptr, "Baked light");
-        render::detail::writeBaked(scene, 0, vertexCount, [&](size_t first, std::span<const render::BakedLight> data) {
-            queue.WriteBuffer(baked, uint64_t(first) * sizeof(render::BakedLight), data.data(), data.size_bytes());
-        });
+        scene_data::write(scene, scene_data::Stream::light, false, 0, vertexCount,
+                          [&](const void* rows, size_t bytes, size_t offset) { queue.WriteBuffer(baked, offset, rows, bytes); });
         bakedCapacity = baked.GetSize();
     }
     indexCapacity = indices.GetSize();
@@ -1141,7 +1140,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
             if (!larger)
                 throw std::runtime_error("WebGPU could not allocate a scene buffer");
             result.retiring += held.GetSize();
-            result.grew = true;
+            result.grew = true; // Only these buffers count here, not the instances, the numbers or a new material.
         }
         if (const auto prefix = update.carried(s, allocation(held), allocation(larger))) {
             if (!encoder)
@@ -1221,7 +1220,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         update.write(s, [&](gpu::rhi::CopyRegion region, const auto& rows) {
             rows([&](const void* data, size_t bytes, size_t offset) { queue.WriteBuffer(*live[s], region.destination + offset, data, bytes); });
         });
-    result.uploaded += update.staged.bytes;
+    result.uploaded += update.staged.bytes; // Beside the pictures, which count without padding.
 
     if (!claimed.empty()) {
         size_t kept = 0;

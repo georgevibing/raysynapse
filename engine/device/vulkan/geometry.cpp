@@ -88,7 +88,7 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
         context.splitLamps = context.dynamicStride() && baked_light::splits(scene);
         bakedBytes = count * baked_light::stride(context.splitLamps);
         baked = Buffer(context, std::max<size_t>(4, bakedBytes), vertexUsage);
-        baked_light::write(scene, 0, count, context.splitLamps, into(baked, 0));
+        scene_data::write(scene, Stream::light, context.splitLamps, 0, count, into(baked, 0));
         if (context.splitLamps) {
             lampBytes = sizeof(baked_light::open);
             lamps = Buffer(context, lampBytes, vertexUsage);
@@ -340,7 +340,7 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
         nextSkin.rebind();
     const auto& patch = update.patch;
     const auto bytes = size_t(update.staged.bytes);
-    storage.uploaded = bytes;
+    storage.uploaded = bytes; // The pictures add their own bytes below, without the padding that Direct3D 12 counts.
 
     const bool editTextures = !edit.textures.empty();
     materialsGrew = scene.materials.size() > old.maps.size();
@@ -385,6 +385,7 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
         nextInstances = Buffer(ctx, std::min(roomFor(instanceBytes), maxRange), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         storage.grew = true;
     }
+    // Every new material or picture counts, because their tables are made anew here. The other adapters often have room.
     storage.grew |= materialsGrew || textures().images.size() > old.textures.images.size();
 
     waitRequired = moved || texturesChanged() || !dirtyMaterials.empty() || lobesDirty || instancesGrew() ||
