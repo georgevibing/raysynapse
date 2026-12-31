@@ -126,7 +126,7 @@ struct Recorded {
         rhi::Format target = rhi::Format::none; // Of a program that draws.
         rhi::Format second = rhi::Format::none; // Likewise, when it has two.
         bool over = false;                      // Likewise.
-        bool later = false;
+        bool later = false, needed = false;
     };
     struct Source {
         int id = 0;
@@ -394,7 +394,7 @@ struct Recorded {
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
             world.require(open && !marking, "A program outside a scope or inside marks");
-            world.require(!kernel.later || world.later.at(kernel.file) == rhi::Compiled::ready, "A program runs before it is ready");
+            world.require(!kernel.later || kernel.needed || world.later.at(kernel.file) == rhi::Compiled::ready, "A program runs before it is ready");
             world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
             Work next{.kernel = kernel.file, .constants = table.constants};
@@ -483,6 +483,7 @@ struct Recorded {
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
         auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots,
                             .constantBytes = desc.constantBytes, .later = desc.later});
+        made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend == rhi::Blend::over;
         world->require(made.second == rhi::Format::none || !made.over, "A program with two targets does not blend");
         return made;

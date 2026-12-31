@@ -132,6 +132,7 @@ struct ScreenDesc {
     Edge edge = Edge::clamp;
     Filter filter = Filter::linear;
     bool later = false; // As that of a kernel.
+    bool needed = false; // A picture cannot do without it. A draw may come before it is ready, and holds the page until then.
     Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends.
 };
 struct Area {

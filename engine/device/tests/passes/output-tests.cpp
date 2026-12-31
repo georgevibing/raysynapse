@@ -116,6 +116,15 @@ void drawnLevels() {
     refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 1, gpu.target(chain, 1), {0, 0, 33, 16}); });          // Too large.
     refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 0, gpu.target(chain, 7), {0, 0, 1, 1}); });            // Not there.
     refuse(lent, [&](auto& recorder) { recorder.draw(two, tables, 0, gpu.target(chain), {0, 0, 64, 32}); });             // Alone.
+    auto coming = desc;
+    coming.pixel = "coming", coming.later = true;
+    const auto optional = gpu.screen(coming);
+    refuse(lent, [&](auto& recorder) { recorder.draw(optional, tables, 0, gpu.target(chain), {0, 0, 64, 32}); }); // Still compiles.
+    coming.needed = true;
+    const auto needed = gpu.screen(coming);
+    require(gpu.state(needed) == rhi::Compiled::coming &&
+                draw(lent, [&](auto& recorder) { recorder.draw(needed, tables, 0, gpu.target(chain), {0, 0, 64, 32}); }).size() == 1,
+            "A picture went without a program that it needs");
     refuse(held, [&](auto& recorder) { recorder.draw(two, tables, 0, gpu.target(chain, 0, beside), {0, 0, 64, 32}); });  // Only to read.
 }
 
