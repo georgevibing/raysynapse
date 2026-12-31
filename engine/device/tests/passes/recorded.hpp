@@ -344,6 +344,8 @@ struct Recorded {
                 std::uint64_t at, size;
                 std::vector<std::byte> bytes; // Of the processor. Otherwise `from` has them.
                 int from;
+                std::uint64_t start = 0; // Likewise, from here on.
+                bool early = false;      // In a browser the queue brings them before the list, and also when that is given up.
             };
             std::vector<Loaded> pieces{}; // In their order.
             std::vector<rhi::CopyRegion> regions{}; // Of a copy of ranges.
@@ -404,6 +406,7 @@ struct Recorded {
                 }
                 next.pieces.push_back(loaded(piece));
             }
+            rhi::queued(pieces, [&](const rhi::Piece<Recorded>& piece, bool late) { next.pieces[std::size_t(&piece - pieces.data())].early = !late; });
             world.require(take.fill(pieces), "Pieces leave a part of a buffer that nobody wrote");
             world.use(take), take.cleared = never;
             work.push_back(std::move(next));
@@ -484,7 +487,8 @@ struct Recorded {
         }
         // What a function writes, in the parts that one with little memory asks for.
         [[nodiscard]] static Work::Loaded loaded(const rhi::Piece<Recorded>& piece) {
-            typename Work::Loaded made{piece.at, piece.length(), {piece.bytes.begin(), piece.bytes.end()}, piece.from ? piece.from->id : 0};
+            typename Work::Loaded made{piece.at, piece.length(), {piece.bytes.begin(), piece.bytes.end()}, piece.from ? piece.from->id : 0,
+                                              piece.from ? piece.from->at : 0};
             if (piece.pack.call)
                 rhi::turns(std::span(&piece, 1), std::max<std::uint64_t>(piece.pack.row, 4096), [&](auto part, std::uint64_t bytes) {
                     made.bytes.resize(made.bytes.size() + bytes);
@@ -1189,6 +1193,72 @@ struct Recorded {
     }
 };
 static_assert(rhi::EffectDevice<Recorded>);
+
+// What loads leave in the buffers of the graphics card, followed from the lists of a test. With `queue` as in a browser: the
+// bytes of the processor that wait for no copy arrive before the list of their frame, and stay when that is given up. Elsewhere
+// they are a part of the list. Programs write nothing here by themselves, so a test says what one leaves.
+class Contents {
+  public:
+    using Bytes = std::vector<std::byte>;
+    explicit Contents(bool early) : queue(early) {}
+    // After a list was recorded. Then next() or abandon(), as on the device.
+    void follow(const Recorded::Recorder& recorder) { std::ranges::for_each(recorder.work, [&](const auto& each) { follow(each); }); }
+    void follow(const Recorded::Recorder::Work& each) {
+        if (each.kernel == "zero" && !queue) // A browser clears what it makes, and never again.
+            std::ranges::fill(seen[open(each.writes[0])], std::byte());
+        if (each.kernel != "load")
+            return;
+        for (const auto& piece : each.pieces) {
+            put(seen, open(each.writes[0]), piece);
+            if (queue && piece.early)
+                put(there, each.writes[0], piece);
+        }
+    }
+    // By a program of the open list.
+    void leave(int buffer, std::uint64_t at, std::span<const std::byte> bytes) { put(seen, open(buffer), {at, bytes.size(), {bytes.begin(), bytes.end()}, 0}); }
+    void next() {
+        for (const auto id : std::exchange(changed, {}))
+            there[id] = seen[id];
+    }
+    void abandon() {
+        for (const auto id : std::exchange(changed, {}))
+            seen[id] = there[id];
+    }
+    // What went into a buffer without a list.
+    void put(int buffer, const Recorded::Recorder::Work::Loaded& piece) { put(there, buffer, piece), put(seen, buffer, piece); }
+    // As the programs of the open list see it.
+    [[nodiscard]] const Bytes& of(int buffer) const { return seen.at(buffer); }
+    [[nodiscard]] Bytes of(int buffer, std::uint64_t at, std::uint64_t size) const {
+        const auto& all = of(buffer);
+        Bytes part;
+        part.resize(std::size_t(size));
+        if (all.size() > at)
+            std::ranges::copy(std::span(all).subspan(std::size_t(at)).first(std::min<std::size_t>(all.size() - std::size_t(at), part.size())), part.begin());
+        return part;
+    }
+
+  private:
+    using Map = std::map<int, Bytes>;
+    static void put(Map& map, int buffer, const Recorded::Recorder::Work::Loaded& piece) {
+        auto bytes = piece.bytes;
+        if (const auto from = map.find(piece.from); piece.from && from != map.end() && from->second.size() > piece.start) {
+            const auto rest = std::span(from->second).subspan(std::size_t(piece.start));
+            bytes.assign(rest.begin(), rest.begin() + std::ptrdiff_t(std::min<std::uint64_t>(rest.size(), piece.size)));
+        }
+        bytes.resize(std::size_t(piece.size), std::byte(piece.from < 0 ? -piece.from : 0)); // Of what an adapter lends, its number.
+        auto& to = map[buffer];
+        to.resize(std::max<std::size_t>(to.size(), std::size_t(piece.at + piece.size)));
+        std::ranges::copy(bytes, to.begin() + std::ptrdiff_t(piece.at));
+    }
+    int open(int buffer) {
+        if (!std::ranges::contains(changed, buffer))
+            changed.push_back(buffer);
+        return buffer;
+    }
+    bool queue;
+    Map there, seen;          // Without the list that is open, and with it.
+    std::vector<int> changed; // By that.
+};
 
 // An adapter gives up something that it lent for a few frames, and the effect draws no more. Whether the memory comes back once
 // the effect was asked to let go. `draw` gets the source, whose number it can change to that of a loan.

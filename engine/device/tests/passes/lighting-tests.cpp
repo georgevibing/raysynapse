@@ -260,11 +260,12 @@ struct LightWords {
     } reservation;
     std::vector<std::uint32_t> lightWords = std::vector<std::uint32_t>(36, 1);
     std::vector<std::uint32_t> diffuseUpload = std::vector<std::uint32_t>(8, 2);
-    unsigned diffuseOffset = 4, distantWord = 10;
+    unsigned diffuseOffset = 4, distantWord = 10, diffuseField = 0, grid = 128; // Bytes, with the light behind the words.
+    bool diffuseReuse = false;
     unsigned begin = engine::render::lights::MAX_BYTES + engine::render::shadows::MAX_BYTES + 65536;
     unsigned diffuseDestination = begin + 480;
     [[nodiscard]] unsigned diffuseBegin() const { return begin + reservation.trees; }
-    [[nodiscard]] unsigned pointsBegin() const { return diffuseBegin() + 128; }
+    [[nodiscard]] unsigned pointsBegin() const { return diffuseBegin() + grid; }
 };
 void lightBuffer() {
     using test::Recorded;
@@ -364,6 +365,57 @@ void lightBuffer() {
         Recorded::Recorder recorder(gpu);
         lights.record(gpu, recorder, packet, room - 4, {});
     });
+}
+// The light of a surface grid stands right behind the words that it was worked out for, and a frame with the same words uses it
+// again. A frame without a picture can change it in two ways. Its list was sent and worked out light of its own, on any API. Or the
+// list was given up, and the queue of a browser has brought the words all the same.
+void keptGrid(bool browser) {
+    using test::Recorded;
+    Recorded gpu;
+    test::Contents card(browser);
+    li::LightBuffer<Recorded> lights;
+    LightWords scene;
+    scene.grid = 1024;
+    require(lights.reserve(gpu, scene.pointsBegin()), "No room for the lights");
+    const auto draw = [&](const LightWords& packet, bool sent) {
+        Recorded::Recorder recorder(gpu);
+        lights.record(gpu, recorder, packet, packet.pointsBegin(), {});
+        recorder.done(), card.follow(recorder);
+        if (sent)
+            lights.submitted(gpu), gpu.next(), card.next();
+        else
+            gpu.abandon(), card.abandon();
+    };
+    draw(scene, true);
+    const auto behind = scene.diffuseBegin() + (scene.lightWords.size() - scene.diffuseOffset) * 4;
+    const std::vector light(64, std::byte(7));
+    const auto shine = [&] { card.leave(lights.buffer().id, behind, light), card.next(); };
+    const auto stands = [&] { return card.of(lights.buffer().id, behind, light.size()) == light; };
+    shine();
+    LightWords again = scene, probes = scene, larger = scene, dark = scene;
+    again.diffuseReuse = true;
+    draw(again, false), draw(again, true);
+    require(stands() && !li::replacesGrid(again), "The frame that uses the light of a grid replaces it");
+    dark.diffuseOffset = dark.distantWord = 0, dark.diffuseUpload.clear();
+    draw(dark, false);
+    require(stands() && !li::replacesGrid(dark), "Lights without a grid replace the light of one");
+    // One more thing in the scene, or the field of the probes, which rests.
+    larger.lightWords.resize(44, 3);
+    probes.lightWords.resize(44, 4), probes.diffuseField = 1, probes.diffuseReuse = true;
+    for (const auto& other : {larger, probes}) {
+        draw(other, false);
+        require(stands() != browser, "The stand-in brings bytes that it should not, or the other way round");
+        require(stands() || li::replacesGrid(other), "Light that a frame without a picture went over is used again");
+        shine();
+    }
+    LightWords sunset = scene; // As many words, with other light.
+    sunset.lightWords[12] = 9;
+    Recorded::Recorder recorder(gpu);
+    lights.record(gpu, recorder, sunset, sunset.pointsBegin(), {});
+    recorder.done(), card.follow(recorder);
+    card.leave(lights.buffer().id, behind, std::vector(light.size(), std::byte(8)));
+    gpu.next(), card.next(); // Sent, without a picture.
+    require(!stands() && li::replacesGrid(sunset), "The light of a frame without a picture is taken for that of the last picture");
 }
 constexpr li::Room pointRoom{1024, 4096, 4096 + 161ull * 91 * 2 * 13 * 4};
 
@@ -821,6 +873,7 @@ int main() try {
     bounceEffect();
     uploads();
     lightBuffer();
+    keptGrid(false), keptGrid(true);
     depthCoverage();
     lightPoints();
     pointEffect();

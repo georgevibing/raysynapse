@@ -64,25 +64,17 @@ struct Player {
     const Skin& setup;
     SkinOptions options;
     Recorded::Lent tail{.source = {.id = -1}, .written = true};
-    std::map<int, Bytes> memory, before; // With the frame that is open, and without it.
+    test::Contents memory;
     std::vector<Recorded::Recorder::Work> work;
     std::vector<SkinCall> calls;
     unsigned made = 0; // How often the watch ran.
     std::uint64_t room = 1u << 30;
 
-    Player(const Skin& of, const render::Scene& scene, const SkinOptions& how = {}) : setup(of), options(how) {
+    Player(const Skin& of, const render::Scene& scene, const SkinOptions& how = {}, bool browser = false) : setup(of), options(how), memory(browser) {
         tail.source.bytes = room;
         skins.create(gpu, of, scene, 2, how);
         for (const auto& [buffer, piece] : gpu.loads)
-            put(buffer, piece);
-        before = memory;
-    }
-    void put(int buffer, const auto& piece) {
-        auto& bytes = memory[buffer];
-        const auto& from = piece.from ? memory.at(piece.from) : piece.bytes;
-        if (bytes.size() < piece.at + piece.size)
-            bytes.resize(std::size_t(piece.at + piece.size));
-        std::copy_n(from.begin(), piece.size, bytes.begin() + std::ptrdiff_t(piece.at));
+            memory.put(buffer, piece);
     }
     // Records a pose. Then send() or drop() it.
     bool pose(bool motion = true, unsigned view = 0, const render::SkinNeed& need = {}, bool reset = false, bool target = false) {
@@ -93,10 +85,8 @@ struct Player {
         Recorded::Recorder recorder(gpu);
         recorder.apart = true; // Each run has its own vertices.
         skins.record(gpu, recorder, tail);
-        recorder.done();
+        recorder.done(), memory.follow(recorder);
         for (auto& one : recorder.work) {
-            for (const auto& piece : one.pieces)
-                put(one.writes[0], piece);
             if (one.kernel.starts_with("skin"))
                 calls.push_back(one.block<SkinCall>());
             work.push_back(std::move(one));
@@ -105,12 +95,10 @@ struct Player {
     }
     void send() {
         skins.committed();
-        gpu.next();
-        before = memory;
+        gpu.next(), memory.next();
     }
     void drop() {
-        gpu.abandon();
-        memory = before;
+        gpu.abandon(), memory.abandon();
     }
     [[nodiscard]] std::vector<const Recorded::Recorder::Work*> of(std::string_view kernel) const {
         std::vector<const Recorded::Recorder::Work*> found;
@@ -145,7 +133,7 @@ struct Player {
             render::detail::writeStoredSkinWeights(weights.data(), setup, 0, weightRows);
         }
         const auto same = [&](int buffer, const Bytes& wanted) {
-            const auto& held = memory.at(buffer);
+            const auto& held = memory.of(buffer);
             return held.size() >= wanted.size() && std::equal(wanted.begin(), wanted.end(), held.begin());
         };
         require(same(skin->reads[1], rest), "The rest vertices on the graphics card are not those of the setup");
@@ -214,12 +202,12 @@ void calls() {
 }
 
 // What a frame sends, and sends again when nobody submitted it.
-void uploads(Skin::Weights format) {
+void uploads(Skin::Weights format, bool browser) {
     Tail tail(3);
     const auto weights = stiff(3);
     const render::SkinActor actor{tail.vertices(), weights, 1, 4};
     Skin setup(tail.scene, std::span(&actor, 1), Skin::Rest::scene, Skin::Output::separate, format);
-    Player player(setup, tail.scene);
+    Player player(setup, tail.scene, {}, browser);
     const std::vector whole{render::SkinRun{0, 3}}, none{render::SkinRun{}};
     const auto pose = [&] {
         require(player.pose(), "A pose with motion has to be recorded");
@@ -270,14 +258,15 @@ void uploads(Skin::Weights format) {
     player.send();
 }
 
-// A setup that takes actors later. Whatever happens, a pose reads the rows that the setup has.
-void growing() {
+// A setup that takes actors later. Whatever happens, a pose reads the rows that the setup has. In a browser those of a frame that
+// was given up are there already.
+void growing(bool browser) {
     Tail tail(0);
     Skin setup(tail.scene);
     std::mt19937 random(5);
     const auto any = [&](unsigned below) { return unsigned(random() % below); };
     tail.scene.deform.firstVertex = UINT32_MAX;
-    Player player(setup, tail.scene);
+    Player player(setup, tail.scene, {}, browser);
     require(!player.pose() && player.gpu.alive() == 0, "An empty setup has buffers");
     struct Actor {
         std::size_t id;
@@ -480,9 +469,11 @@ void off() {
 
 int main() try {
     calls();
-    uploads(Skin::Weights::full);
-    uploads(Skin::Weights::compact);
-    growing();
+    for (const bool browser : {false, true}) {
+        uploads(Skin::Weights::full, browser);
+        uploads(Skin::Weights::compact, browser);
+        growing(browser);
+    }
     replaced();
     refusals();
     for (const auto output : {Skin::Output::separate, Skin::Output::scene})

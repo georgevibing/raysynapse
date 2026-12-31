@@ -73,6 +73,8 @@ struct Player {
     Falling pass;
     std::vector<View> views;
     Card card, before;
+    std::array<test::Contents, 2> memory{test::Contents(false), test::Contents(true)}; // On other APIs, and in a browser.
+    bool compares = false;                                                             // These two.
     AirTable table;
     bool replaced = false;
     static constexpr auto every = airFarBytes;
@@ -119,11 +121,13 @@ struct Player {
         for (const auto& each : recorder.work)
             follow(each, int(index));
         verify(index, recorder);
+        if (compares)
+            compare(index, recorder);
         return recorder;
     }
     void follow(const Work& each, int index) {
         if (each.kernel == "load" && each.writes[0] == air.buffer().id) {
-            for (const auto& [at, size, bytes, from] : each.pieces) {
+            for (const auto& [at, size, bytes, from, start, early] : each.pieces) {
                 const auto map = card.maps.find(from);
                 if (map == card.maps.end())
                     card.air[at] = from ? Bytes{std::byte(-from)} : bytes;
@@ -137,7 +141,7 @@ struct Player {
         } else if (each.kernel == "load") {
             auto& map = card.maps[each.writes[0]];
             map.view = index;
-            for (const auto& [at, size, bytes, from] : each.pieces)
+            for (const auto& [at, size, bytes, from, start, early] : each.pieces)
                 if (at == shadeAt)
                     shade = bytes;
                 else {
@@ -149,6 +153,36 @@ struct Player {
         else if (each.kernel == "weather-shade")
             card.maps.at(each.writes[0]).shade = shade;
     }
+    // What a view reads of its air holds the same everywhere, whatever the queue of a browser brought for a list that was given up.
+    void compare(unsigned index, const Recorded::Recorder& recorder) {
+        const auto& view = views[index];
+        const std::array drawn{view.plan.generation};
+        const std::array struck{view.strike.base.z};
+        for (auto& each : memory)
+            for (const auto& step : recorder.work) {
+                each.follow(step);
+                if (step.kernel == "weather-mask")
+                    each.leave(step.writes[0], HEAD, bytesOf(drawn));
+                else if (step.kernel == "weather-shade")
+                    each.leave(step.writes[0], shadeAt + FLASH, bytesOf(struck));
+            }
+        const auto same = [&](AirPart part, std::uint64_t from, std::uint64_t size) {
+            const auto at = where(part) + from;
+            check(memory[0].of(air.buffer().id, at, size) == memory[1].of(air.buffer().id, at, size), "A frame that was given up left something in the air of a browser");
+        };
+        if (view.falls) {
+            same(AirPart::shelter, 0, HEAD + sizeof(drawn));
+            if (view.strike.base.w > 0)
+                same(AirPart::shelter, shadeAt, FLASH + sizeof(struck));
+        }
+        if (view.cloudy)
+            same(AirPart::clouds, 0, cloudShadowBytes);
+        if (view.now.ground)
+            same(AirPart::ground, 0, groundBytes);
+        if (view.now.misty)
+            same(AirPart::weather, 0, sizeof(WeatherMediumFrame));
+    }
+    static constexpr std::uint64_t HEAD = 64, FLASH = 48; // The headers of the heights and of the shade.
     [[nodiscard]] std::uint64_t where(AirPart part) const { return 8ull * table.at[unsigned(part)]; }
     void verify(unsigned index, const Recorded::Recorder& recorder) {
         const auto& view = views[index];
@@ -177,13 +211,18 @@ struct Player {
     }
     Recorded::Recorder play(unsigned index = 0) {
         auto recorder = record(index);
-        gpu.next();
+        sent();
         return recorder;
+    }
+    void sent() {
+        gpu.next();
+        std::ranges::for_each(memory, &test::Contents::next);
     }
     void lose() {
         card = replaced ? Card{} : before;
         gpu.idle();
         gpu.abandon();
+        std::ranges::for_each(memory, &test::Contents::abandon);
         air.lost(), pass.lost();
     }
     Bytes shade;
@@ -222,6 +261,7 @@ void storm() {
 // Several views that share one volume, in any order and with frames that never ran. verify() looks at each.
 void turns() {
     Player player(3);
+    player.compares = true;
     std::mt19937 dice(7);
     const auto once = [&](unsigned in) { return dice() % in == 0; };
     for (unsigned i = 0; i < 4000; ++i) {
@@ -250,7 +290,8 @@ void turns() {
         if (once(11))
             player.lose();
         else
-            player.gpu.next();
+            player.sent();
+        player.compares = i < 800; // The bytes of all of them would take a while.
     }
     player.views[1].falls = true;
     (void)player.play(1);

@@ -145,6 +145,12 @@ class Upload {
     }
 };
 
+// Whether a frame can change the light of an older surface grid, which stands right behind the words of that one. A list without a
+// picture still works its own light out there, and the queue of a browser brings longer words even when the list is given up. So
+// without a picture nobody may use the older light again. A frame that uses it itself has the same words and changes nothing.
+template<class Packet>
+[[nodiscard]] bool replacesGrid(const Packet& frame) { return frame.diffuseOffset && (frame.diffuseField || !frame.diffuseReuse); }
+
 // A view can use points for either term independently. Traced occlusion
 // consumes the placed points but does its own filtering later in the camera.
 struct PointDraws {

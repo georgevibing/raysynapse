@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pipeline.hpp"
+#include "passes/lighting.hpp"
 
 namespace engine::gpu {
 
@@ -535,6 +536,8 @@ bool Pipeline::submitView(const ViewRequest& view, const ViewPlan& plan, Environ
         } else {
             history.finer = history.steady = history.accumulated = false;
             history.age = 0;
+            if (passes::lighting::replacesGrid(output))
+                lastDiffuse.clear();
             if (view.field.copy.tag)
                 throw std::runtime_error("No field copy submitted. Retry when the surface is available");
             discardView(view, stats);
