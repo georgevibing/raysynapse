@@ -28,7 +28,9 @@ class EffectContext {
     static constexpr unsigned STRIDE = 256; // The largest offset alignment that a device may ask for.
 
   public:
-    static constexpr unsigned flights = 1; // The browser orders writes and submissions.
+    // The browser orders writes and submissions. Views still take turns between two sets of constants, because a write to
+    // one that the last frame reads would hold the next frame back.
+    static constexpr unsigned flights = 2;
     using Modules = std::function<wgpu::ShaderModule(const char* file)>;
     // With `later` the program compiles in the background, otherwise when it first draws.
     using Screens = std::function<Prepared(const Program&, bool over, bool later)>;
@@ -92,8 +94,12 @@ class EffectContext {
         [[nodiscard]] gpu::rhi::Fit state() const { return *answer; }
     };
     struct Block {
-        Buffer buffer;
-        std::vector<std::byte> sent; // What it holds, unless the graphics card wrote a part.
+        struct Turn {
+            Buffer buffer;
+            std::vector<std::byte> sent; // What it holds, unless the graphics card wrote a part.
+        };
+        std::array<Turn, flights> turns;
+        unsigned last = 0; // The turn of the last write.
     };
     struct Source {
         wgpu::TextureView view;
@@ -146,7 +152,7 @@ class EffectContext {
       public:
         explicit Recorder(const wgpu::CommandEncoder& commands) : encoder(commands) {}
         void patch(const Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
-            encoder.CopyBufferToBuffer(from.source.buffer, offset, block.buffer.buffer, at, bytes);
+            encoder.CopyBufferToBuffer(from.source.buffer, offset, block.turns[block.last].buffer.buffer, at, bytes);
         }
         void begin(const char* name) { label = name; }
         // Dispatches see the writes of those before them.
@@ -213,7 +219,8 @@ class EffectContext {
 
     EffectContext(const wgpu::Device& owner, Modules source, Screens drawn)
         : device(owner), modules(std::move(source)), screens(std::move(drawn)) {}
-    [[nodiscard]] unsigned flight() const { return 0; }
+    void begin(unsigned turn) { current = turn; }
+    [[nodiscard]] unsigned flight() const { return current; }
 
     [[nodiscard]] Kernel kernel(const gpu::rhi::KernelDesc& desc) {
         auto [made, shape] = layout(desc, wgpu::ShaderStage::Compute);
@@ -344,18 +351,22 @@ class EffectContext {
     // The browser itself lets submitted work finish.
     static void retire(Buffer&& old) { old = {}; }
     [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
-        return {make(desc.label, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, desc.bytes), {}};
+        Block made;
+        for (auto& turn : made.turns)
+            turn.buffer = make(desc.label, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, desc.bytes);
+        return made;
     }
     [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool patched) {
-        if (bytes.size() > block.buffer.buffer.GetSize())
+        auto& turn = block.turns[block.last = current];
+        if (bytes.size() > turn.buffer.buffer.GetSize())
             throw std::invalid_argument("The constants do not fit their block");
-        if (!std::ranges::equal(block.sent, bytes)) {
-            device.GetQueue().WriteBuffer(block.buffer.buffer, 0, bytes.data(), bytes.size());
-            block.sent.assign(bytes.begin(), bytes.end());
+        if (!std::ranges::equal(turn.sent, bytes)) {
+            device.GetQueue().WriteBuffer(turn.buffer.buffer, 0, bytes.data(), bytes.size());
+            turn.sent.assign(bytes.begin(), bytes.end());
         }
         if (patched)
-            block.sent.clear();
-        return {.buffer = block.buffer.buffer};
+            turn.sent.clear();
+        return {.buffer = turn.buffer.buffer};
     }
     [[nodiscard]] Source source(const Image& image) const { return {.view = image.view}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {.buffer = buffer.buffer}; }
@@ -484,6 +495,7 @@ class EffectContext {
     wgpu::Device device;
     Modules modules;
     Screens screens;
+    unsigned current = 0;
 };
 
 } // namespace engine::webgpu
