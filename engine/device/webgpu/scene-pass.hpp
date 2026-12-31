@@ -234,6 +234,7 @@ struct Program {
     bool marks = false;      // Writes the stencil reference beside its depth, for passes/outline.hpp.
     bool collects = false;   // Finds its corners by itself. See ScenePass::Collected.
     bool upscaleBlend = false; // Optional blended camera writes reactive/coverage in target 2.
+    bool layer = false;      // Of a blended one: its light is covered by its alpha already, and that of the target stays.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);

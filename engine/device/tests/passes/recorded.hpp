@@ -490,7 +490,7 @@ struct Recorded {
         auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots,
                             .constantBytes = desc.constantBytes, .later = desc.later});
         made.needed = desc.needed;
-        made.target = desc.target, made.second = desc.second, made.over = desc.blend == rhi::Blend::over;
+        made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
         world->require(made.second == rhi::Format::none || !made.over, "A program with two targets does not blend");
         return made;
     }
@@ -580,7 +580,7 @@ struct Recorded {
     }
     // How a program reads what no plane names. A browser blends no 32-bit values.
     static rhi::Texel texel(rhi::Format format) {
-        const bool bits = format == rhi::Format::rg32u || format == rhi::Format::rgba32u;
+        const bool bits = format == rhi::Format::rg32u || format == rhi::Format::rgba32u || format == rhi::Format::rgba16u;
         return bits ? rhi::Texel::integer : format == rhi::Format::r32f ? rhi::Texel::exact : rhi::Texel::filtered;
     }
     Source source(const Own& own) const {

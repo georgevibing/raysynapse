@@ -165,6 +165,11 @@ void screenDraws() {
     refuse([&](auto& recorder) { recorder.draw(program, tables, 0, gpu.target(image), {0, 0, 65, 32}); });
     refuse([&](auto& recorder) { recorder.draw(program, tables, 0, {-1, rhi::Format::display}, {0, 0, 64, 32}); });
     refuse([&](auto& recorder) { recorder.dispatch(program, tables, 0, {1, 1}); });
+    // A layer goes over a picture that an adapter lends. An own image loses what is below it.
+    const auto layer = gpu.screen({.vertex = "vs", .pixel = "layer", .slots = slots, .target = rhi::Format::rg8, .blend = rhi::Blend::layer});
+    const auto over = record([&](auto& recorder) { recorder.draw(layer, tables, 0, {-1, rhi::Format::rg8}, {0, 0, 64, 32}); });
+    require(over.size() == 1 && over[0].writes == std::vector<int>{-1}, "A layer lost its picture");
+    refuse([&](auto& recorder) { recorder.draw(layer, tables, 0, gpu.target(image), {0, 0, 64, 32}); });
     refuse([&](auto& recorder) { recorder.mark(marked, {64, 32}); });
     drawnLevels();
     try {

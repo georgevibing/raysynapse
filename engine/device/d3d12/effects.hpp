@@ -444,11 +444,14 @@ class EffectContext {
         drawn.RTVFormats[0] = native(desc.target);
         if (desc.second != rhi::Format::none)
             drawn.RTVFormats[1] = native(desc.second);
-        if (desc.blend == rhi::Blend::over) {
+        if (desc.blend != rhi::Blend::none) {
+            const bool layer = desc.blend == rhi::Blend::layer;
             auto& over = drawn.BlendState.RenderTarget[0];
             over.BlendEnable = TRUE;
-            over.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+            over.SrcBlend = layer ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
             over.DestBlend = over.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+            if (layer)
+                over.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
         }
         made.program = build(context, drawn);
         return made;
@@ -677,6 +680,7 @@ class EffectContext {
         case rhi::Format::r32f: return DXGI_FORMAT_R32_FLOAT;
         case rhi::Format::rg32u: return DXGI_FORMAT_R32G32_UINT;
         case rhi::Format::rgba32u: return DXGI_FORMAT_R32G32B32A32_UINT;
+        case rhi::Format::rgba16u: return DXGI_FORMAT_R16G16B16A16_UINT;
         case rhi::Format::display: return OUTPUT_FORMAT;
         case rhi::Format::depthStencil:
         case rhi::Format::none: break;

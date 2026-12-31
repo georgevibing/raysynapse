@@ -24,6 +24,7 @@ enum class Format : std::uint8_t {
     r32f,    // A sampler cannot blend it everywhere.
     rg32u,   // Packed bits, as the next one.
     rgba32u,
+    rgba16u, // Whole numbers.
     depthStencil, // At least 24 bits of depth. An adapter says how many bytes it takes.
     display,      // Of a window or a render target without HDR.
 };
@@ -32,6 +33,7 @@ enum class Format : std::uint8_t {
     case Format::none: return 0;
     case Format::rgba32u: return 16;
     case Format::rg32u:
+    case Format::rgba16u:
     case Format::rgba16f: return 8;
     case Format::rg8: return 2;
     case Format::rg16f:
@@ -122,7 +124,8 @@ struct BufferDesc {
 };
 
 // A program that draws a triangle over a rectangle of one target. It has no depth.
-enum class Blend : std::uint8_t { none, over }; // With straight alpha.
+// `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target.
+enum class Blend : std::uint8_t { none, over, layer };
 struct ScreenDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;

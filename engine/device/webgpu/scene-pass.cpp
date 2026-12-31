@@ -293,7 +293,7 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
     const BlendState blend{
         .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
-
+    const BlendState layer{.color = blend.alpha, .alpha = blend.alpha};
     const BlendState bands{
         .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::Zero},
         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
@@ -320,7 +320,9 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
             continue;
         }
         if ((transparent || program.thin) && i == 0)
-            colors[i].blend = &blend;
+            colors[i].blend = program.layer ? &layer : &blend;
+        if (program.layer)
+            colors[i].writeMask = ColorWriteMask::Red | ColorWriteMask::Green | ColorWriteMask::Blue;
         if (program.splitCoverage && i == 1)
             colors[i].blend = &bands;
         if (transparent && i == 1 && program.invalidateMotion)

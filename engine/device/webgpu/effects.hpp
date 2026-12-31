@@ -290,8 +290,9 @@ class EffectContext {
         const bool two = desc.second != gpu::rhi::Format::none;
         const std::array formats{native(desc.target), two ? native(desc.second) : wgpu::TextureFormat::Undefined};
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
-        made.drawn = screens({shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true},
-                             desc.blend == gpu::rhi::Blend::over, desc.later);
+        Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
+        program.layer = desc.blend == gpu::rhi::Blend::layer;
+        made.drawn = screens(program, desc.blend != gpu::rhi::Blend::none, desc.later);
         made.later = desc.later;
         return std::move(made);
     }
@@ -544,6 +545,7 @@ class EffectContext {
         case gpu::rhi::Format::r32f: return wgpu::TextureFormat::R32Float;
         case gpu::rhi::Format::rg32u: return wgpu::TextureFormat::RG32Uint;
         case gpu::rhi::Format::rgba32u: return wgpu::TextureFormat::RGBA32Uint;
+        case gpu::rhi::Format::rgba16u: return wgpu::TextureFormat::RGBA16Uint;
         case gpu::rhi::Format::depthStencil: return wgpu::TextureFormat::Depth24PlusStencil8;
         case gpu::rhi::Format::display: return OUTPUT;
         case gpu::rhi::Format::none: break;

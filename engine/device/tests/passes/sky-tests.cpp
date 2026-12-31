@@ -610,12 +610,13 @@ void formats() {
     const auto image = [&](Format format) { return gpu.image({.size = {8, 8}, .format = format, .label = "Texels"}); };
     const auto bits = image(Format::rg32u), depth = image(Format::r32f), out = image(Format::rgba32u), colour = image(Format::rgba8);
     check(engine::gpu::rhi::texelBytes(Format::rgba32u) == 16 && engine::gpu::rhi::texelBytes(Format::rg32u) == 8 &&
-              engine::gpu::rhi::texelBytes(Format::r32f) == 4, "the bytes of a texel");
+              engine::gpu::rhi::texelBytes(Format::rgba16u) == 8 && engine::gpu::rhi::texelBytes(Format::r32f) == 4, "the bytes of a texel");
     auto tables = gpu.tables({1, slots});
     const auto fill = [&](const auto& first, const auto& second, const auto& third) {
         gpu.fill(tables, 0, pack, std::array{gpu.source(first), gpu.source(second), gpu.source(third)});
     };
     fill(bits, depth, out);
+    fill(image(Format::rgba16u), depth, out);
     refused("colours as bits", [&] { fill(colour, depth, out); }, "reads texels of another kind");
     refused("bits as numbers", [&] { fill(bits, bits, out); }, "reads texels of another kind");
     refused("a store into another format", [&] { fill(bits, depth, bits); }, "stores texels of another kind");

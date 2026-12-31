@@ -336,7 +336,7 @@ class EffectContext {
     [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT);
-        const bool over = desc.blend == rhi::Blend::over;
+        const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer;
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         const bool two = desc.second != rhi::Format::none;
         made.program = graphics(context, {.pass = pass(native(desc.target), over, two ? native(desc.second) : VK_FORMAT_UNDEFINED),
@@ -347,7 +347,9 @@ class EffectContext {
                                           .twoSided = true,
                                           .depth = false,
                                           .blended = over,
-                                          .dual = two});
+                                          .premultiplied = layer,
+                                          .dual = two,
+                                          .preserveAlpha = layer});
         return made;
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
@@ -674,6 +676,7 @@ class EffectContext {
         case rhi::Format::r32f: return VK_FORMAT_R32_SFLOAT;
         case rhi::Format::rg32u: return VK_FORMAT_R32G32_UINT;
         case rhi::Format::rgba32u: return VK_FORMAT_R32G32B32A32_UINT;
+        case rhi::Format::rgba16u: return VK_FORMAT_R16G16B16A16_UINT;
         case rhi::Format::display: return output;
         case rhi::Format::depthStencil:
         case rhi::Format::none: break;
