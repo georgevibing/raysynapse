@@ -41,6 +41,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- On Vulkan and in a browser the renderer took more memory in the middle of play when the detail of a [skinned character](docs/skinning.md) changed. Each view that draws such characters now has room for 64 separate pieces of them from the start, which takes 32 KB.
 - Direct3D 12 and Vulkan give back the upload memory of a large load after 300 submissions, and a part above 16 MB as soon as the graphics card has read it. They kept it until the program ended.
 - On Direct3D 12 a resolve of your own that you turn off with `Effects::resolve.enabled` gives way to the stock one, as on Vulkan and in a browser.
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) were too dark.
