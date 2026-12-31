@@ -21,6 +21,7 @@
 - **Refused images in a browser.** When the browser has no memory for an image that an effect asked for, the errors of its views no longer reach the game. The effect waits for the answer and then goes on without the image.
 - **Refused targets on Direct3D 12.** The images of the HUD are made only after the new size has passed its checks. A refused change had left 64 KB in use.
 - **Driver messages on Vulkan.** With `--debug`, a layer of another product whose file is gone is a warning. It had ended the first frame. Errors of the validation layer still end a frame.
+- **Render passes on Vulkan.** The reflection mask of the upscalers drew in a render pass with one dependency, while its program was made for one with two. The picture was right, but the validation layer refuses it (`VUID-vkCmdDraw-renderPass-02684`), and a driver may too. Every pass that draws only colour has the same two dependencies now, written once, and [a test](../tools/architecture.test.mjs) refuses a pass that brings its own.
 - **Colours of clusters on Vulkan.** `PictureLayer::clusters` was grey there from the start, because the pixel program was never told which draws come from clusters. The new picture case below found it.
 - **New picture cases.** The image profiles also draw the colours of clusters, rain with the roof on the other side, heat in the view of the window and behind glass, sparks where smoke had been, and a HUD sprite of a texture that an edit added.
 
