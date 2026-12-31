@@ -141,13 +141,14 @@ test('browser starts FSR, bridge and scene camera preparation while off without 
 
   const init = body(part, 'void initialize()');
   assert.match(init, /prepareFsr\(\)/, 'BridgePrograms::initialize starts FSR programs too');
-  const makeImages = body(part, 'void makeImages()');
-  assert.match(makeImages, /if \(!requested\b/, 'prepared-off never allocates FSR images');
-  assert.match(makeImages, /if \(!shared->fsrReady\) return;/, 'images wait until FSR programs are ready');
-  const advance = body(part, 'void advance() {\n        if (fatal) return;');
-  assert.match(advance, /if \(!candidate \|\| fsr\.pending\(\)\) return;/, 'only a wanted size asks for histories');
-  assert.match(advance, /fsr\.prepare\(shared->effects, shared->fsr, candidate->render, candidate->output\)/);
-  assert.doesNotMatch(body(part, 'struct BridgePrograms final'), /fsr\.(?:prepare|accept|record)\(/, 'the programs own no histories');
+  const progress = body(clean(read('engine/device/passes/upscale-view.hpp')), 'void progress(std::uint64_t room)');
+  const first = progress.match(/if \(([^;]*)\)\s*return;/)[1];
+  assert.match(first, /asked == Size\{\}/, 'prepared-off never allocates FSR images');
+  assert.match(first, /!shared\.sharpens/, 'images wait until FSR programs are ready');
+  assert.match(first, /histories\.pending\(\)/, 'no size changes under a frame');
+  assert.ok(progress.indexOf('gpu.request(') > progress.indexOf('return;') && progress.indexOf('histories.prepare(') > progress.indexOf('gpu.request('));
+  assert.match(body(part, 'void progress(std::uint64_t bytes)'), /shared->advance\(\), view->progress\(bytes\);/);
+  assert.doesNotMatch(body(part, 'struct BridgePrograms final'), /(?:histories|view)\b/, 'the programs own no histories');
 
   const prepareUpscale = body(transport, 'upscaling::Choice Pipeline::prepareUpscale(');
   assert.match(prepareUpscale, /if \(!view\.part\) return;\s*if \(auto answer = advance\(available, !off \|\| p\.drawn\)/);
@@ -201,9 +202,9 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
 test('refused browser upscaling programs name the program in their diagnostic', () => {
   const part = clean(read('engine/device/webgpu/upscale-part.cpp'));
   const pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
-  assert.match(body(part, 'bool arrived('), /text = std::string\(name\) \+ " program refused: " \+ programs\.fault\(effects\);/);
-  assert.match(part, /arrived\(around, \*programCheck, "Upscale bridge", failure, detail\)/);
-  assert.match(part, /arrived\(fsr, \*fsrCheck, "FSR", fsrFailure, fsrDetail\)/);
+  assert.match(body(part, 'bool arrived('), /why = \{Reason::evaluationFailed, std::string\(name\) \+ " program refused: " \+ programs\.fault\(effects\)\};/);
+  assert.match(part, /arrived\(made\.around, \*programCheck, "Upscale bridge", made\.lost\)/);
+  assert.match(part, /arrived\(made\.fsr, \*fsrCheck, "FSR", made\.refused\)/);
   for (const pass of ['upscale.hpp', 'fsr31.hpp'])
     assert.match(clean(read('engine/device/passes/' + pass)), /== rhi::Compiled::refused\)\s*return gpu\.fault\(kernel\);/, pass);
   assert.match(pass, /if \(\(refused \|\| optional\) && !state->pipeline\)/);
@@ -229,22 +230,23 @@ test('Direct3D 12 creates FSR and bridge programs at Pipeline construction, neve
 
 // Quality to Performance while FSR draws: the accepted size keeps its histories and inputs until the
 // images around it are ready too, then both change in one frame.
-function replacesTogether(fsr, part) {
+function replacesTogether(fsr, view, part) {
   const prepare = body(fsr, 'rhi::Fit prepare(Gpu& gpu');
   assert.doesNotMatch(prepare, /leave\(|now\.(?:emplace|reset)|std::move\(\*next\)/, 'a replacement must not be taken over before the caller accepts it');
   assert.equal(fsr.match(/now\.emplace\(/g).length, 1, 'one place changes the size');
   assert.match(body(fsr, 'void accept(Gpu& gpu)'), /!= rhi::Fit::yes\)\s*throw[\s\S]*leave\(gpu\);\s*now\.emplace\(std::move\(\*next\)\);/);
   assert.doesNotMatch(body(fsr, 'std::uint64_t record(Gpu& gpu'), /(?<!\.)\bnext\b/, 'the accepted size must draw meanwhile');
-  assert.equal(part.match(/fsr\.accept\(/g).length, 1);
-  assert.match(body(part, 'void advance() {\n        if (fatal) return;'),
-    /if \(bridgeState != State::ready \|\| fit != gpu::rhi::Fit::yes\) return;\s*fsr\.accept\(shared->effects\);\s*draw\(std::move\(candidate\)\);/,
-    'the images of the bridge decide when FSR changes');
+  assert.equal(view.match(/histories\.accept\(/g).length, 1);
+  assert.match(body(view, 'void progress(std::uint64_t room)'), /if \(here != rhi::Fit::yes \|\| beside != rhi::Fit::yes\)\s*return;\s*take\(\);/,
+    'the images around FSR decide when it changes');
+  assert.match(body(view, 'void take()'), /histories\.accept\(gpu\);[^]*around\.draw\(&pictures\);/);
+  assert.match(part, /static constexpr bool overlaps = true;/, 'the old size draws until then');
 }
 test('a new size takes over with its images in one frame, and the old size draws until then', () => {
-  const fsr = clean(read('engine/device/passes/fsr31.hpp')), part = clean(read('engine/device/webgpu/upscale-part.cpp'));
-  replacesTogether(fsr, part);
-  assert.throws(() => replacesTogether(fsr, part.replace('bridgeState != State::ready || fit', 'fit')), /images of the bridge/);
-  assert.throws(() => replacesTogether(fsr.replace('const auto answer = next->memory.state();', 'const auto answer = next->memory.state(); leave(gpu);'), part), /before the caller accepts/);
+  const fsr = clean(read('engine/device/passes/fsr31.hpp')), view = clean(read('engine/device/passes/upscale-view.hpp')), part = clean(read('engine/device/webgpu/upscale-part.cpp'));
+  replacesTogether(fsr, view, part);
+  assert.throws(() => replacesTogether(fsr, view.replace('here != rhi::Fit::yes || beside', 'beside'), part), /images around FSR/);
+  assert.throws(() => replacesTogether(fsr.replace('const auto answer = next->memory.state();', 'const auto answer = next->memory.state(); leave(gpu);'), view, part), /before the caller accepts/);
 });
 
 test('a reflection snapshot leaves the fourth channel alone', () => {

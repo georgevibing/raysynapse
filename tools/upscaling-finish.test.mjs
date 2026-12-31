@@ -289,8 +289,9 @@ int main() {
 const sharedTransport = readFileSync(join(root, 'engine/device/transport.cpp'), 'utf8');
 const webTransport = readFileSync(join(root, 'engine/device/webgpu/transport.cpp'), 'utf8');
 const webBridge = readFileSync(join(root, 'engine/device/webgpu/upscale-part.cpp'), 'utf8');
+const viewPart = readFileSync(join(root, 'engine/device/passes/upscale-view.hpp'), 'utf8');
 
-function webFinishOrder(shared, web, bridge) {
+function webFinishOrder(shared, web, bridge, view = viewPart) {
   const input = shared.slice(shared.indexOf('upscaling::PlanInput Pipeline::upscaleInput('), shared.indexOf('void Pipeline::selectViews('));
   assert.doesNotMatch(input, /localBloom\s*&&\s*effects\.exposure\.mode\s*==\s*ExposureMode::automatic/, 'local bloom with automatic exposure must allow FSR');
   assert.doesNotMatch(input, /weatherReserved\s*&&\s*effects\.weather\.precipitation/, 'precipitation must allow FSR finishing');
@@ -310,12 +311,13 @@ function webFinishOrder(shared, web, bridge) {
   assert.match(web, /const auto exposure = linear \? mapping\.state\(\*effectContext, outputSlot\) : webgpu::EffectContext::Source\{\};/);
   assert.doesNotMatch(web, /upPart->finish\(/, 'finish must stay inside encode, not run after drops');
 
-  assert.match(bridge, /case R::exposure: return \{exposure\};/);
+  assert.match(view, /case Resource::exposure: return at\.lent\(one, exposure, use\);/);
   assert.doesNotMatch(bridge, /CopyTextureToTexture|CopySrc/);
   const encode = body(bridge, 'Ticket encode');
-  assert.match(encode, /if \(linear && !exposure\.buffer\)/);
-  assert.ok(encode.indexOf('fsr.record(') > 0 && encode.indexOf('finish(encoder, frame, target, linear, exposure, area());') > encode.indexOf('fsr.record('),
-    'WebGPU encode must finish immediately after FSR');
+  assert.match(encode, /return \{view->encode\(encoder, frame, camera, \{\.view = target, \.keeps = false\}, linear, exposure\)\};/);
+  assert.match(view, /if \(linear && exposure == Source\{\}\)\s*throw std::invalid_argument/);
+  assert.match(view, /const auto ticket = encode\(to, frame, camera\);\s*try \{\s*around\.finish\(to, frame, into, linear, exposure\);/,
+    'the finish must stand immediately after FSR');
 }
 
 test('WebGPU FSR encodes finish before drops on linearTarget, matching temporal resolve', () => {
@@ -325,8 +327,8 @@ test('WebGPU FSR encodes finish before drops on linearTarget, matching temporal 
     webBridge), /linearTarget/);
   assert.throws(() => webFinishOrder(sharedTransport,
     webTransport.replace('loans, {{.view = feedback}}, {.view = linearTarget},', 'loans, {{.view = feedback}}, {.view = images.hdr.view},'), webBridge), /linearTarget/);
-  assert.throws(() => webFinishOrder(sharedTransport, webTransport,
-    webBridge.replace('finish(encoder, frame, target, linear, exposure, area());', '')), /finish immediately after FSR/);
-  assert.throws(() => webFinishOrder(sharedTransport, webTransport,
-    webBridge.replace('case R::exposure: return {exposure};', '')));
+  assert.throws(() => webFinishOrder(sharedTransport, webTransport, webBridge,
+    viewPart.replace('around.finish(to, frame, into, linear, exposure);', '')), /immediately after FSR/);
+  assert.throws(() => webFinishOrder(sharedTransport, webTransport, webBridge,
+    viewPart.replace('case Resource::exposure: return at.lent(one, exposure, use);', '')));
 });

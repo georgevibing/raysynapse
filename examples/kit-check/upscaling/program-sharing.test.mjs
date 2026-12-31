@@ -52,21 +52,33 @@ test('FSR shares immutable programs and keeps history private', () => {
     const source = clean(read(backend, 'upscale-part.cpp'));
     const programs = body(source, 'struct BridgePrograms final');
     const view = body(source, 'class UpscaleBridge final');
-    assert.match(programs, /fsr31::Programs<EffectContext> fsr;/);
+    assert.match(programs, /up::Shared<EffectContext> made;/);
     assert.doesNotMatch(view, compile);
-    assert.doesNotMatch(view, /(?:programs\.(?:begin|kind|add)|fsr\.create)\s*\(/);
-    assert.match(view, /std::unique_ptr<Images> images/);
-    assert.match(view, /fsr31::View<EffectContext> fsr;/);
+    assert.doesNotMatch(view, /(?:programs\.(?:begin|kind)|around\.add|fsr\.create)\s*\(/);
+    assert.match(view, /std::optional<up::Upscaler<EffectContext, Browser>> view;/, 'each view has images, histories, tables and clouds of its own');
+    assert.match(view, /view\.emplace\(effects, shared->made, /);
     assert.match(view, /programSet \? std::static_pointer_cast<BridgePrograms>/);
     assert.match(view, /SharedPrograms sharedPrograms\(\) const override \{ return shared; \}/);
     assert.doesNotMatch(body(view, 'void release()'), /shared\s*=|shared\.reset/);
-    assert.match(body(programs, 'void initialize()'), /if \(started \|\| failure != Reason::none\) return;[^]*started = true;[^]*prepareFsr\(\);/, 'once for all views');
+    assert.match(body(programs, 'void initialize()'), /if \(started \|\| made\.lost\) return;[^]*started = true;[^]*prepareFsr\(\);/, 'once for all views');
     assert.equal(source.match(/prepareFsr\(\);/g).length, 1);
-    assert.match(programs, /up::Programs<EffectContext> around;/);
-    assert.match(view, /std::optional<up::View<EffectContext>> around;/, 'each view has tables and clouds of its own');
-    assert.doesNotMatch(programs, /Charge|allocate\(|(?:up|fsr31)::View/);
+    assert.doesNotMatch(programs, /gpu\.request\(|up::(?:View|Upscaler|Around|Pictures)/);
   });
 }
+
+test('the shared part of a view takes programs that it does not make', () => {
+  const source = clean(read('passes', 'upscale-view.hpp'));
+  const check = text => {
+    const programs = body(text, 'struct Shared'), view = body(text, 'class Upscaler');
+    assert.match(programs, /Programs<Gpu> around;\s*reconstruction::Programs<Gpu> fsr;/);
+    assert.doesNotMatch(programs, /Pictures|View<|Set\b/);
+    assert.match(view, /const Shared<Gpu>& shared;/);
+    assert.match(view, /reconstruction::View<Gpu> histories;/);
+    assert.doesNotMatch(view, compile);
+  };
+  check(source);
+  assert.throws(() => check(source.replace('const Shared<Gpu>& shared;', 'Shared<Gpu> shared;')));
+});
 
 test('d3d12: views get their own images and one shared set of programs', () => {
   const source = clean(read('d3d12', 'upscale-part.cpp')), steps = clean(read('d3d12', 'upscale/steps.hpp'));
@@ -84,9 +96,6 @@ test('d3d12: views get their own images and one shared set of programs', () => {
 });
 
 test('spatial encoding never silently abandons an output', () => {
-  const source = clean(read('webgpu', 'upscale-part.cpp'));
-  const spatial = body(source, 'bool spatial(');
-  assert.match(spatial, /throw std::logic_error\("Upscale spatial finish is not ready"\)/);
-  assert.doesNotMatch(spatial, /return false/);
-  assert.match(spatial, /return true/);
+  assert.match(body(clean(read('webgpu', 'upscale-part.cpp')), 'void spatial('), /^\s*view->around\.spatial\([^;]*\);\s*$/);
+  assert.match(body(clean(read('passes', 'upscale-view.hpp')), 'void spatial('), /throw std::logic_error\("The spatial filter has no scene"\)/);
 });

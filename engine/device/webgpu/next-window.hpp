@@ -68,21 +68,6 @@ class Grant {
     }
 };
 
-// Images that no later frame uses, until the graphics card is done with the frames that did. The next set waits for their
-// memory. A window that somebody drags then needs room for two sets and not for three.
-class LeavingImages {
-  public:
-    void begin(const wgpu::Queue& queue) {
-        held = std::make_shared<std::atomic_bool>(true);
-        queue.OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
-            [to = held](wgpu::QueueWorkDoneStatus, wgpu::StringView) { *to = false; }); // A lost device answers as well.
-    }
-    explicit operator bool() const { return held && held->load(); }
-
-  private:
-    std::shared_ptr<std::atomic_bool> held; // The answer may come after this is gone.
-};
-
 struct WindowShape {
     unsigned width = 0, height = 0;
     gpu::ViewProfile views;

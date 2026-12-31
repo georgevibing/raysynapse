@@ -611,7 +611,6 @@
   "engine/device/webgpu/next-window.hpp": {
     "Grant::ask": "PushErrorScope*2",
     "Grant::close": "PopErrorScope",
-    "LeavingImages::begin": "OnSubmittedWorkDone",
     "ScaledPicture::bytes": "GetFormat GetHeight GetWidth",
     "ScaledPicture::create": "CreateRenderPipeline CreateSampler CreateShaderModule",
     "ScaledPicture::fit": "CreateTexture CreateView GetFormat GetHeight GetWidth",
@@ -677,6 +676,7 @@
     "SceneView::start": "SetViewport"
   },
   "engine/device/webgpu/submission-check.hpp": {
+    "LeavingImages::begin": "OnSubmittedWorkDone",
     "SubmissionCheck::close": "PopErrorScope",
     "SubmissionCheck::enclose": "PushErrorScope"
   },
@@ -718,13 +718,10 @@
     "passes::warn": "emscripten_log"
   },
   "engine/device/webgpu/upscale-part.cpp": {
-    "Charge::~Charge": "GetQueue OnSubmittedWorkDone",
+    "Browser::leaves": "GetQueue",
     "Scope::Scope": "PushErrorScope",
     "Scope::~Scope": "PopErrorScope",
-    "UpscaleBridge::allocate": "CreateTexture",
-    "UpscaleBridge::makeImages": "CreateView GetHeight GetWidth",
-    "UpscaleBridge::makeSpatial": "CreateView*4 GetFormat*3 GetHeight*4 GetSampleCount*3 GetWidth*4",
-    "UpscaleBridge::spatial": "GetHeight GetWidth"
+    "UpscaleBridge::prepareSpatial": "CreateView GetHeight GetWidth"
   },
   "engine/device/webgpu/visibility.mjs": {
     "createVisibility": "beginComputePass copyBufferToBuffer createBindGroup createBindGroupLayout createBuffer createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups drawIndexedIndirect end getCompilationInfo setBindGroup setPipeline setVertexBuffer writeBuffer*3"

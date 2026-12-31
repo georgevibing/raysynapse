@@ -537,14 +537,16 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
   const expected = [];
   for (const [file, holder, legacy] of [
     ['d3d12/upscale/steps.hpp', /passes::upscale::View<EffectContext> view;/, 'const Shader cs(directory / "upscale-compose.dxil");'],
-    ['webgpu/upscale-part.cpp', /up::View<EffectContext>> around;/, 'const auto snapshot = load("upscale-snapshot");'],
+    ['webgpu/upscale-part.cpp', /up::Upscaler<EffectContext, Browser>> view;/, 'const auto snapshot = load("upscale-snapshot");'],
     ['vulkan/upscale-part.cpp', /passes::upscale::View<EffectContext> view;/, 'const auto shown = load("upscale-finish-linear-ps");'],
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
     assert.match(source, holder, 'Missing shared steps in ' + file);
     // The upscaler takes what one step fills, and another one reads its result.
-    if (!file.startsWith('d3d12')) {
+    if (file.startsWith('webgpu')) {
+      assert.match(source, /view->encode\(encoder, frame, camera, /, 'The shared steps record nothing in ' + file);
+    } else if (!file.startsWith('d3d12')) {
       const fills = source.search(/\.compose\(|->compose\(/), draws = source.search(/\bfsr\.record\(/), shows = source.search(/(?:\.|->)finish\(/);
       assert.ok(fills > 0 && draws > fills && shows > 0, 'The shared steps record nothing in ' + file);
     }
@@ -561,7 +563,10 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
 });
 
 test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/fsr31-tests.cpp'));
+  assert.ok(files.has('engine/device/tests/passes/fsr31-tests.cpp') && files.has('engine/device/tests/passes/upscale-view-tests.cpp'));
+  const view = files.get('engine/device/passes/upscale-view.hpp');
+  assert.match(view, /reconstruction::View<Gpu> histories;/);
+  assert.match(view, /around\.compose\(to, frame\);[^]*return histories\.record\(gpu, recorder, shared\.fsr,/, 'FSR reads what the step before it fills');
   const changed = new Map(files);
   const expected = [];
   for (const [file, legacy] of [
@@ -571,8 +576,13 @@ test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the share
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    assert.match(source, /\b(?:fsr31|passes::reconstruction)::View<EffectContext> fsr;/, 'Missing shared FSR 3.1 in ' + file);
-    assert.match(source, /\bfsr\.record\(/, 'The shared pass records nothing in ' + file);
+    if (file.startsWith('webgpu')) {
+      assert.match(source, /up::Upscaler<EffectContext, Browser>> view;/, 'Missing shared FSR 3.1 in ' + file);
+      assert.match(source, /view->encode\(/, 'The shared pass records nothing in ' + file);
+    } else {
+      assert.match(source, /\b(?:fsr31|passes::reconstruction)::View<EffectContext> fsr;/, 'Missing shared FSR 3.1 in ' + file);
+      assert.match(source, /\bfsr\.record\(/, 'The shared pass records nothing in ' + file);
+    }
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }

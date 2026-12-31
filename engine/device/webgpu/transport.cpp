@@ -1198,7 +1198,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             const upscaling::Extent output{next.shape.width, next.shape.height};
             next.upscale = makeUpscalePart(lit);
             next.upscale->prepareSpatial(upscaleInputs(next.window));
-            next.upscale->prepare(upscaling::renderSize(output, view.asked.mode), output, view.asked.room, view.asked.snapshot);
+            next.upscale->prepare(upscaling::renderSize(output, view.asked.mode), output, view.asked.snapshot);
         }
         if (!next.upscale)
             return true;
@@ -3051,7 +3051,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
                 upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, resolveFrame, exposure);
             } else if (delivery.resolve == mx::Resolve::spatial) {
-                (void)upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
+                upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
                                       linear ? linearTarget : output, linear, resolveFrame, exposure);
             } else if (resolvePlan == po::Resolve::stock) {
                 const auto& detail = images.temporal.bytes ? images.temporal.fields : noDetail;
@@ -3366,7 +3366,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         Answer attempt(upscaling::Choice& choice, const upscaling::PlanInput& input) override {
             if (!view.part) return {Answer::State::refused, UpscaleReason::notBuilt, {}};
             view.asked = {input.request->mode, input.compositeSnapshot, input.availableBytes};
-            view.part->prepare(choice.render, choice.output, input.availableBytes, input.compositeSnapshot);
+            view.part->prepare(choice.render, choice.output, input.compositeSnapshot);
             if (auto answer = advance(input.availableBytes, true); answer.state != Answer::State::ready) return answer;
             if (status.state != Status::State::ready || status.render != choice.render || status.output != choice.output)
                 return {Answer::State::preparing};

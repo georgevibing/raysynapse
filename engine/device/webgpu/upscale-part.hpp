@@ -1,6 +1,7 @@
 #pragma once
 
 #include "effects.hpp"
+#include "../passes/upscale-bridge.hpp"
 #include "../upscaling/cloud-inputs.hpp"
 #include "../upscaling/fsr31.hpp"
 #include "../upscaling/plan.hpp"
@@ -28,14 +29,8 @@ class UpscalePart {
         wgpu::Texture color, motion, depth; // Single-sample D-sized scene attachments.
         wgpu::Texture reflection; // Optional physical reflection radiance, before scene shading.
     };
-    struct Status {
-        enum class State { empty, preparing, ready, failed } state = State::empty;
-        bool spatialReady = false;
+    struct Status : gpu::passes::bridge::Status {
         bool groupReady = false; // Optional shader group unpacked; camera prewarming may read it.
-        Extent render{}, output{}; // Accepted FSR extent only; never a pending request.
-        gpu::UpscaleReason reason = gpu::UpscaleReason::notPrepared;
-        std::string detail;
-        std::uint64_t bytes = 0; // Live plus retired bridge/graph payload, including small state.
     };
     virtual ~UpscalePart() = default;
     // The shaders come from `shaderDirectory` once their group is there. The context has to load them from it too.
@@ -45,9 +40,9 @@ class UpscalePart {
     // Setup/edit boundary. Prepares the allocation-independent spatial filter even
     // when an FSR allocation was refused. Poll status; never wait on the browser.
     virtual void prepareSpatial(const Inputs&) = 0;
-    // Complete replacement, admitted against this view's live+retiring budget.
-    // Failure forgets the candidate size and releases SR resources; spatial stays.
-    virtual void prepare(Extent render, Extent output, std::uint64_t budgetBytes, bool compositeSnapshot = false) = 0;
+    // Asks for a size, which draws once progress() has found everything for it.
+    // Failure releases the images and histories; spatial stays.
+    virtual void prepare(Extent render, Extent output, bool compositeSnapshot) = 0;
     // Sole setup-progress point: call after computing this view's current budget,
     // including other views and retirement. May allocate/compile while preparing.
     // prepareSpatial/prepare record edits; status is a read-only snapshot.
@@ -67,13 +62,13 @@ class UpscalePart {
     [[nodiscard]] virtual wgpu::TextureView maskView() const = 0;
     // No allocations/compilation. The owner must use the matching accepted size,
     // and call submitted/discarded exactly once for a nonzero returned ticket.
-    [[nodiscard]] virtual Ticket encode(const wgpu::CommandEncoder&, gpu::upscaling::fsr31::Constants,
+    [[nodiscard]] virtual Ticket encode(const wgpu::CommandEncoder&, const gpu::upscaling::fsr31::Constants&,
                                         const wgpu::TextureView& target, bool linear, const Source& frame,
                                         const Source& exposure) = 0;
     // History-free enlargement directly from existing attachments, even after OOM.
     // Check status().spatialReady before acquiring an output. A stale/not-ready
-    // call is a logic error; successful encoding always returns true.
-    virtual bool spatial(const wgpu::CommandEncoder&, Extent render, Extent output,
+    // call is a logic error.
+    virtual void spatial(const wgpu::CommandEncoder&, Extent render, Extent output,
                          const wgpu::TextureView& target, bool linear, const Source& frame,
                          const Source& exposure) = 0;
     virtual void submitted(Ticket) = 0;
