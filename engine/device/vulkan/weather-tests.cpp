@@ -146,6 +146,12 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
         throw std::runtime_error("The ground did not turn wet, dry and wet");
     std::printf("State water on %swater-on, off %swater-off, again %swater-again: shelter map read %d, %d, %d\n",
                 prefix.c_str(), prefix.c_str(), prefix.c_str(), wet, dry, pipeline.weatherState().sheltered);
+    // The moment of "rain" with the roof over the other half.
+    effects.groundWater = {};
+    effects.weather = {.precipitation = 18, .gustiness = 0, .seconds = 2};
+    effects.weatherLook = {.brightness = 2, .detail = .5f};
+    view.cut = true;
+    settle(2.5f, "rain-moved");
 }
 
 // Rain from a closed sky, fog and smoke in one view. All of them share the air

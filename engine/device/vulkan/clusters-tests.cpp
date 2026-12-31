@@ -37,18 +37,18 @@ void check(const gpu::Config& config, const std::filesystem::path& output, unsig
     std::printf("%s on %s\n", prefix.c_str(), pipeline.adapter().c_str());
     const auto view = gpu::test::camera(config);
     const gpu::Lighting lighting{.clear = {0, 0, 0, 1}};
-    const gpu::Effects effects{.feedback = 0, .reflections = 0, .shadows = true};
+    gpu::Effects effects{.feedback = 0, .reflections = 0, .shadows = true};
     const auto draw = [&](const char* name, float error) {
         const auto frame = [&] { pipeline.draw(view, lighting, effects, gpu::test::PanelCut{.error = error}); };
         frame();
-        for (unsigned i = 0; i < 600 && gpu::test::clustersComing(pipeline); ++i) {
+        for (unsigned i = 0; i < 600 && (gpu::test::clustersComing(pipeline) || pipeline.layerShown() != effects.finish.layer); ++i) {
             gpu::test::nextFrame();
             frame();
         }
         pipeline.capture(output / (prefix + name + ".png"));
         const auto g = pipeline.virtualGeometry();
         if (g.technique != gpu::GeometryTechnique::clusters || g.draws != unsigned(error > 0) ||
-            !g.capacity || g.failed || g.missing || !g.error.empty())
+            !g.capacity || g.failed || g.missing || !g.error.empty() || pipeline.layerShown() != effects.finish.layer)
             throw std::runtime_error(prefix + name + " missing a cluster draw or page. " + g.reason +
                                      g.error);
     };
@@ -65,6 +65,13 @@ void check(const gpu::Config& config, const std::filesystem::path& output, unsig
     const auto g = pipeline.virtualGeometry();
     if (!g.used || !g.working || !g.clusters || !g.triangles || !pipeline.shadowStats().sunCascades)
         throw std::runtime_error("Missing cluster residency, drawing counters or shadow pages");
+    // One colour for each cluster, and grey for the ordinary mesh.
+    effects.finish.layer = gpu::PictureLayer::clusters;
+    draw("layer-fine", 1);
+    draw("layer-coarse", 100);
+    draw("layer-ordinary", 0);
+    effects.finish.layer = gpu::PictureLayer::finished;
+    draw("layer-off", 1);
 }
 // An ordinary wall and two clustered surfaces that draw after the opaque
 // copy. The full-detail quad and coarse triangle have different silhouettes.
@@ -223,7 +230,7 @@ void bodies(const gpu::Config& config, const std::filesystem::path& output, unsi
     const auto view = gpu::test::camera(config);
     const gpu::Lighting light{
         .clear = {0, 0, 0, 1}, .ambient = glm::vec3(.08f), .direction = {0, 1, 1}, .radiance = glm::vec3(2)};
-    const gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = 0, .shadows = true};
+    gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = 0, .shadows = true};
     Bent policy;
     const auto draw = [&](const char* name, float left, float right, float error) {
         for (unsigned body = 0; body < 2; ++body) {
@@ -239,14 +246,14 @@ void bodies(const gpu::Config& config, const std::filesystem::path& output, unsi
             return error > 0 ? g.technique == gpu::GeometryTechnique::clusters && g.draws == 2 && g.reason.empty() && g.clusters == 4
                              : g.technique != gpu::GeometryTechnique::clusters || !g.draws;
         };
-        for (unsigned i = 0; i < 600 && (i < 4 || !drawn()); ++i) {
+        for (unsigned i = 0; i < 600 && (i < 4 || !drawn() || pipeline.layerShown() != effects.finish.layer); ++i) {
             gpu::test::nextFrame();
             pipeline.draw(view, light, effects, policy);
             g = pipeline.virtualGeometry();
         }
         std::printf("clusters-%u-%s: %u draws, %u clusters, %u triangles %s\n", samples, name, g.draws, g.clusters, g.triangles,
                     g.reason.c_str());
-        if (!drawn())
+        if (!drawn() || pipeline.layerShown() != effects.finish.layer)
             throw std::runtime_error(std::string(name) + " did not draw both bodies and their shadows as asked. " + g.reason);
         pipeline.capture(output / ("clusters-" + std::to_string(samples) + "-" + name + ".png"));
     };
@@ -255,6 +262,9 @@ void bodies(const gpu::Config& config, const std::filesystem::path& output, unsi
     draw("bodies-again", -1, .5f, .5f);
     draw("bodies-moved", .5f, -1, .5f);
     draw("bodies-coarse", .5f, -1, 100);
+    effects.finish.layer = gpu::PictureLayer::clusters;
+    draw("layer-bodies", -1, .5f, .5f);
+    draw("layer-bodies-plain", -1, .5f, 0);
 }
 } // namespace
 

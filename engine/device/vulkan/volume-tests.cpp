@@ -562,6 +562,81 @@ void heatAndSparks(gpu::Config config, const fs::path& output, unsigned samples)
     draw("clear", false, 0, 0);
     std::printf("Heat and sparks in a target at %ux on %s\n", samples, pipeline.adapter().c_str());
 }
+
+// The same fire and bars in the view of the window. Then a pane of glass stands between the camera and the fire, and the
+// bent bars are what it has to look through. "cool" is the same fire without heat.
+void heatBehindGlass(const gpu::Config& config, const fs::path& output, unsigned samples) {
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials = {{.name = "wall", .base = {0, 0, .1f, 1}, .unlit = true},
+                       {.name = "bar", .base = {.1f, .5f, .5f, 1}, .unlit = true},
+                       {.name = "pane", .roughness = .05f}};
+    scene.materials[2].lobes.transmission = 1;
+    scene.nodes.resize(1);
+    scene.draws.resize(1);
+    const auto place = [&](const char* name, unsigned material, glm::vec2 half, glm::vec3 at) {
+        glm::mat4 pose(1);
+        pose[0][0] = half.x;
+        pose[1][1] = half.y;
+        pose[3] = glm::vec4(at, 1);
+        scene.nodes.push_back({name, -1, pose});
+        scene.draws.push_back({unsigned(scene.nodes.size() - 1), material, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+    };
+    for (int i = -8; i <= 8; ++i)
+        place("bar", 1, {.04f, 1.1f}, {.16f * float(i), 0, .05f});
+    place("pane", 2, {1.6f, 1.1f}, {0, 0, 1.4f}); // In front of the box of the fire and apart from it.
+    const auto pane = scene.nodes.size() - 1;
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .sceneSamples = samples,
+                            .photometric = true,
+                            .lobes = true,
+                            .volumes = 1,
+                            .volumeCells = 16384});
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    const gpu::VolumeSource source{.a = {-.18f, -.21f, .6f},
+                                   .b = {.18f, -.21f, .6f},
+                                   .radius = .2f,
+                                   .strength = 2,
+                                   .fuel = .15f,
+                                   .heat = 1,
+                                   .breakup = 0};
+    const auto prefix = "volume-heat-" + std::to_string(samples) + "-";
+    const auto draw = [&](const char* name, bool glass, bool burns, float haze) {
+        scene.nodes[pane].visible = glass;
+        scene.updateWorld();
+        gpu::Volume fire{.id = 5,
+                         .lower = {-.4f, -.48f, .2f},
+                         .upper = {.4f, 1.12f, 1},
+                         .sources = std::span(&source, 1),
+                         .turbulence = 0,
+                         .roll = 0,
+                         .flame = {.haze = haze},
+                         .steady = true,
+                         .reset = true};
+        const auto list = std::span<const gpu::Volume>(&fire, burns);
+        for (unsigned i = 0; i < (burns ? 10u : 1u); ++i) {
+            pipeline.setVolumes(list, i ? 1. / 60 : 0);
+            gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+            const auto state = pipeline.volumeState();
+            if (state.technique != Technique::full || state.drawn != list.size() || state.steps != list.size() ||
+                !pipeline.hasLobes() || pipeline.plainLobes())
+                throw std::runtime_error(prefix + name + " missing the glass or a full-rate volume");
+            fire.reset = false;
+        }
+        pipeline.capture(output / (prefix + name + ".png"));
+    };
+    draw("off", false, false, 0);
+    draw("cool", false, true, 0);
+    draw("haze", false, true, 20);
+    draw("glass-off", true, false, 0);
+    draw("glass-cool", true, true, 0);
+    draw("glass-haze", true, true, 20);
+    draw("clear", false, false, 0);
+    std::printf("Heat in the window and behind glass at %ux on %s\n", samples, pipeline.adapter().c_str());
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -577,6 +652,8 @@ int main(int argc, char** argv) try {
     overlapOffscreen(config, argv[2]);
     heatAndSparks(config, argv[2], 1);
     heatAndSparks(config, argv[2], 4);
+    heatBehindGlass(config, argv[2], 1);
+    heatBehindGlass(config, argv[2], 4);
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Volume test failed. %s\n", error.what());

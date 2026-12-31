@@ -743,6 +743,13 @@ function weather(load) {
     changed(rain, air);
     changed(tick, rain);
     changed(snow, rain);
+    // Drops fall beside the roof alone. The low part of the view is floor in both pictures, so nothing else changes there.
+    const low = [[0, 160, 192, 256], [192, 160, 384, 256]], other = get('rain-moved');
+    for (const [image, open] of [[rain, 1], [other, 0]]) {
+      const [covered, wetted] = [low[1 - open], low[open]].map(area => changedPixels(image, air, area, 4));
+      if (wetted < 300 || 3 * covered > wetted)
+        throw new Error(`${image.path} shows ${covered} pixels of drops below the roof and ${wetted} beside it`);
+    }
     if (samples === 1) changed(snow, get('parallel'));
     else compare(snow, get('parallel-rejected'), 0);
     const resized = get('resized', 307, 209);
@@ -791,6 +798,22 @@ function heatAndSparks(load) {
     leavesMark(haze, fire, above, 8, .02);
     leavesMark(both, sparks, above, 8, .02);
     leavesMark(both, haze, around, 8, .002);
+  }
+}
+
+// Heat bends the bars above a fire, in the view of the window and through a pane of glass before it.
+function heatBehindGlass(load) {
+  for (const samples of [1, 4]) {
+    const get = name => load(`volume-heat-${samples}-${name}`);
+    const flame = [168, 124, 216, 156], above = [152, 48, 232, 156], beside = [0, 0, 120, 256];
+    compare(get('off'), get('clear'), 0);
+    for (const glass of ['', 'glass-']) {
+      const cool = get(glass + 'cool'), haze = get(glass + 'haze');
+      leavesMark(cool, get(glass + 'off'), flame, 8, .5);
+      leavesMark(haze, cool, above, 8, .02);
+      const far = changedPixels(haze, cool, beside, 2);
+      if (far) throw new Error(`${haze.path} bends ${far} pixels beside the volume`);
+    }
   }
 }
 
@@ -1259,7 +1282,39 @@ function clusters(load) {
     }
     for (const x of [124, 252]) checkPixel(simple, x, 79, tip, 'coarse cut of a bent body');
     for (const x of [155, 212]) wall(simple, x, 51);
+    clusterColours(get, fine, bent);
   }
+}
+
+// PictureLayer::clusters: one colour for each cluster, and grey for everything that draws from ordinary triangles.
+function clusterColours(get, fine, bent) {
+  const at = (image, x, y) => [...image.data.subarray(4 * (y * image.width + x), 4 * (y * image.width + x) + 3)];
+  const spread = rgb => Math.max(...rgb) - Math.min(...rgb);
+  const expect = (image, x, y, coloured) => {
+    const rgb = at(image, x, y);
+    if (coloured ? spread(rgb) < 40 : spread(rgb) > 2 || !rgb[0])
+      throw new Error(`${image.path} expected ${coloured ? 'the colour of a cluster' : 'grey'} at (${x},${y}), got ${rgb}`);
+    return rgb;
+  };
+  const first = get('layer-fine'), second = get('layer-coarse'), triangles = get('layer-ordinary');
+  const one = expect(first, 192, 128, true), other = expect(second, 192, 128, true);
+  if (spread(one.map((v, i) => Math.abs(v - other[i]))) < 20) throw new Error(`${second.path} has the colour of the finer cluster`);
+  expect(first, 124, 70, true);
+  expect(triangles, 192, 128, false);
+  compare(fine, get('layer-off'), 0);
+
+  // Wherever a bent body shows there is colour, and on the wall there is none. Edges between them with several samples have both.
+  const layer = get('layer-bodies'), plain = get('layer-bodies-plain');
+  let bodies = 0, walls = 0;
+  for (let y = 0; y < bent.height; ++y)
+    for (let x = 0; x < bent.width; ++x) {
+      const [red, green, blue] = at(bent, x, y);
+      const body = red > 180 && green + blue < 4;
+      if (!body && spread([red, green, blue]) > 2) continue;
+      if (body) expect(layer, x, y, true), expect(plain, x, y, false), ++bodies;
+      else if (red > 4) expect(layer, x, y, false), ++walls;
+    }
+  if (bodies < 3000 || walls < 30000) throw new Error(`${layer.path} compared only ${bodies} pixels of bodies and ${walls} of the wall`);
 }
 
 function indirect(load) {
@@ -2435,6 +2490,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'upscale-volumes-forward-off.png'))) upscaleVolumes(load);
   if (existsSync(join(folder, 'volume-1-full-off.png'))) volumes(load);
   if (existsSync(join(folder, 'volume-target-1-off.png'))) heatAndSparks(load);
+  if (existsSync(join(folder, 'volume-heat-1-off.png'))) heatBehindGlass(load);
   if (existsSync(join(folder, 'thin-1-ordinary.png'))) thinGeometry(load);
   if (existsSync(join(folder, 'upscale-materials-opaque.png'))) upscaleMaterials(load);
   if (existsSync(join(folder, 'material-1-empty.png'))) paintedMaterial(load);
