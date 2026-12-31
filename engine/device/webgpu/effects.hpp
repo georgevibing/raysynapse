@@ -260,18 +260,22 @@ class EffectContext {
             pass.DispatchWorkgroupsIndirect(counts.buffer, counts.offset + offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const gpu::rhi::Area& area) {
-            end();
-            std::array colors{attachment(target.view, target.keeps), wgpu::RenderPassColorAttachment{}};
-            if (target.second)
-                colors[1] = attachment(target.second);
-            const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = target.second ? 2u : 1u,
-                                                  .colorAttachments = colors.data()};
-            const auto drawn = beginPass(encoder, desc);
-            place(drawn, area);
-            drawn.SetPipeline(kernel.drawn);
-            drawn.SetBindGroup(0, tables.groups[index]);
-            drawn.Draw(3);
-            drawn.End();
+            open(target, area);
+            draw(kernel, tables, index, gpu::rhi::Vertices{}, area);
+            close(target);
+        }
+        void open(const Target& target, gpu::rhi::Extent size) { open(target, {0, 0, size.width, size.height}); }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, gpu::rhi::Vertices vertices, const gpu::rhi::Area& part) {
+            const wgpu::RenderPipeline& made = kernel.drawn;
+            if (std::exchange(shown, made.Get()) != made.Get())
+                drawing.SetPipeline(made);
+            drawing.SetScissorRect(part.left, part.top, part.width, part.height);
+            drawing.SetBindGroup(0, tables.groups[index]);
+            drawing.Draw(vertices.each, vertices.many);
+        }
+        void close(const Target&) {
+            drawing.End();
+            drawing = nullptr;
         }
         Marks mark(const Image& image, gpu::rhi::Extent size) {
             using enum wgpu::LoadOp;
@@ -283,13 +287,14 @@ class EffectContext {
                                                                 .stencilLoadOp = Clear,
                                                                 .stencilStoreOp = wgpu::StoreOp::Store};
             const wgpu::RenderPassDescriptor desc{.label = label, .depthStencilAttachment = &target};
-            marks = beginPass(encoder, desc);
-            place(marks, {0, 0, size.width, size.height});
-            return {marks};
+            drawing = beginPass(encoder, desc);
+            drawing.SetViewport(0, 0, float(size.width), float(size.height), 0, 1);
+            drawing.SetScissorRect(0, 0, size.width, size.height);
+            return {drawing};
         }
         void marked(const Image&) {
-            marks.End();
-            marks = nullptr;
+            drawing.End();
+            drawing = nullptr;
         }
         void end() {
             if (pass)
@@ -307,15 +312,23 @@ class EffectContext {
                 pass.SetPipeline(made);
             pass.SetBindGroup(0, tables.groups[index]);
         }
-        static void place(const wgpu::RenderPassEncoder& on, const gpu::rhi::Area& area) {
-            on.SetViewport(float(area.left), float(area.top), float(area.width), float(area.height), 0, 1);
-            on.SetScissorRect(area.left, area.top, area.width, area.height);
+        void open(const Target& target, const gpu::rhi::Area& area) {
+            end();
+            std::array colors{attachment(target.view, target.keeps), wgpu::RenderPassColorAttachment{}};
+            if (target.second)
+                colors[1] = attachment(target.second);
+            const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = target.second ? 2u : 1u,
+                                                  .colorAttachments = colors.data()};
+            drawing = beginPass(encoder, desc);
+            drawing.SetViewport(float(area.left), float(area.top), float(area.width), float(area.height), 0, 1);
+            shown = nullptr;
         }
         const wgpu::CommandEncoder& encoder;
         const char* label = nullptr;
         wgpu::ComputePassEncoder pass; // From the first dispatch to the next draw.
-        wgpu::RenderPassEncoder marks;
+        wgpu::RenderPassEncoder drawing;
         WGPUComputePipeline program = nullptr;
+        WGPURenderPipeline shown = nullptr;
     };
 
     EffectContext(const wgpu::Device& owner, Modules source, Screens drawn)
@@ -360,7 +373,7 @@ class EffectContext {
     }
     [[nodiscard]] static std::string fault(const Kernel& kernel) { return kernel.program ? kernel.program->fault : kernel.drawn.fault(); }
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
-        auto [made, shape] = layout(desc, wgpu::ShaderStage::Fragment);
+        auto [made, shape] = layout(desc, desc.corners ? BOTH : FRAGMENT);
         const bool two = desc.second != gpu::rhi::Format::none;
         const std::array formats{native(desc.target), two ? native(desc.second) : wgpu::TextureFormat::Undefined};
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);

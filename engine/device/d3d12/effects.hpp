@@ -395,26 +395,21 @@ class EffectContext {
             list.ExecuteIndirect(effects.counted.Get(), 1, counts.resource.Get(), counts.offset + offset, nullptr, 0);
         }
         void draw(const Kernel& kernel, const Tables& tables, UINT index, const Target& target, const rhi::Area& area) {
-            std::array views{target.view, target.second};
-            if (target.own) {
-                move(*target.own, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET, target.level);
-                flush();
-                views[0] = effects.colour.cpu(0); // The list copies the view when it records it.
-                D3D12_RENDER_TARGET_VIEW_DESC one{.Format = target.own->GetDesc().Format, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
-                one.Texture2D.MipSlice = target.level;
-                effects.context.gpu->CreateRenderTargetView(target.own, &one, views[0]);
-            }
-            if (constexpr float zeros[4]{}; kernel.clears)
-                list.ClearRenderTargetView(views[0], zeros, 0, nullptr);
-            place(area);
-            list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
+            open(target, area, kernel.clears);
+            draw(kernel, tables, index, rhi::Vertices{}, area);
+            close(target);
+        }
+        void open(const Target& target, rhi::Extent size) { open(target, {0, 0, size.width, size.height}, target.own); }
+        void draw(const Kernel& kernel, const Tables& tables, UINT index, rhi::Vertices vertices, const rhi::Area& part) {
+            cut(part);
             bound.bind<true>(list, heap, kernel, tables, index);
-            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            list.DrawInstanced(3, 1, 0, 0);
-            if (target.own) {
-                move(*target.own, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE, target.level);
-                flush();
-            }
+            list.DrawInstanced(vertices.each, vertices.many, 0, 0);
+        }
+        void close(const Target& target) {
+            if (!target.own)
+                return;
+            move(*target.own, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE, target.level);
+            flush();
         }
         Marks mark(const Image& image, rhi::Extent size) {
             auto& resource = *image.resource.Get();
@@ -428,7 +423,8 @@ class EffectContext {
             list.OMSetRenderTargets(0, nullptr, FALSE, &view);
             const D3D12_RECT used{0, 0, LONG(size.width), LONG(size.height)};
             list.ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0, 0, 1, &used);
-            place({0, 0, size.width, size.height});
+            frame({0, 0, size.width, size.height});
+            cut({0, 0, size.width, size.height});
             return {list};
         }
         void marked(const Image& image) {
@@ -442,11 +438,29 @@ class EffectContext {
         }
 
       private:
-        void place(const rhi::Area& area) {
-            const D3D12_VIEWPORT view{float(area.left), float(area.top), float(area.width), float(area.height), 0, 1};
-            const D3D12_RECT cut{LONG(area.left), LONG(area.top), LONG(area.left + area.width), LONG(area.top + area.height)};
-            list.RSSetViewports(1, &view);
-            list.RSSetScissorRects(1, &cut);
+        void open(const Target& target, const rhi::Area& area, bool clears) {
+            std::array views{target.view, target.second};
+            if (target.own) {
+                move(*target.own, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET, target.level);
+                flush();
+                views[0] = effects.colour.cpu(0); // The list copies the view when it records it.
+                D3D12_RENDER_TARGET_VIEW_DESC one{.Format = target.own->GetDesc().Format, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
+                one.Texture2D.MipSlice = target.level;
+                effects.context.gpu->CreateRenderTargetView(target.own, &one, views[0]);
+            }
+            if (constexpr float zeros[4]{}; clears)
+                list.ClearRenderTargetView(views[0], zeros, 0, nullptr);
+            frame(area);
+            list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        }
+        void frame(const rhi::Area& area) {
+            const D3D12_VIEWPORT port{float(area.left), float(area.top), float(area.width), float(area.height), 0, 1};
+            list.RSSetViewports(1, &port);
+        }
+        void cut(const rhi::Area& area) {
+            const D3D12_RECT part{LONG(area.left), LONG(area.top), LONG(area.left + area.width), LONG(area.top + area.height)};
+            list.RSSetScissorRects(1, &part);
         }
         void move(const Image& image, UINT level, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
             for (UINT layer = 0; layer < image.layers; ++layer)

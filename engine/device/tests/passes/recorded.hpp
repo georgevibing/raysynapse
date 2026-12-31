@@ -44,6 +44,8 @@ struct Recorded {
         bool buffer = false;              // Not of a block.
         bool indirect = false;            // One that can hold the counts of a dispatch.
         bool numbers = false;             // One that draws can read numbers from.
+        bool corners = false;             // One that the first stage of a draw can read, also when the graphics card wrote it.
+        bool patched = false;             // The constants of a block, some of them from the graphics card.
         bool fed = false;                 // One that the processor writes.
         long wrote = never;               // The last frame in which it did.
         enum { no, free, recorded, sent } back = no; // Of one that returns.
@@ -154,6 +156,7 @@ struct Recorded {
         bool over = false;                      // Likewise.
         unsigned samples = 1;                   // Likewise.
         bool clears = false;                    // Likewise.
+        bool corners = false;                   // Likewise.
         bool later = false, needed = false;
         std::optional<rhi::CoverDesc> cover{}; // Of one that draws in a scene. Its slots and the samples of that are above.
     };
@@ -267,6 +270,7 @@ struct Recorded {
             std::vector<std::byte> constants; // Of the table, or of a block if that has none.
             rhi::Groups groups;
             rhi::Area area{};                // Of a draw.
+            rhi::Vertices vertices{};        // Likewise.
             bool cleared = false;            // Likewise, with zeros around what it leaves.
             unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
             std::vector<unsigned> numbers{}; // Of marks.
@@ -292,7 +296,7 @@ struct Recorded {
         std::vector<Work> work;
         std::vector<std::string> labels;
         std::vector<std::string> parts; // Of all scopes.
-        bool open = false;
+        bool inside = false; // Of a scope.
         bool disjoint = false; // The dispatches of one program write apart, or with atomics.
 
         void copy(const Source& from, const Buffer& to, std::uint64_t bytes) {
@@ -314,7 +318,7 @@ struct Recorded {
         }
         void load(Recorded&, const Buffer& to, std::span<const rhi::Piece<Recorded>> pieces) {
             auto& take = world.items.at(to.id);
-            world.require(!open, "Pieces inside a scope");
+            world.require(!inside, "Pieces inside a scope");
             world.require(take.alive && take.buffer && !take.fed && take.back == Item::no, "Pieces go into another buffer that the graphics card writes");
             world.require(take.fresh(world.frame) && std::exchange(take.opened, world.frame) != world.frame && take.rests(), "Pieces go into a buffer that the frame has used");
             Work next{.kernel = "load", .writes = {to.id}};
@@ -339,7 +343,7 @@ struct Recorded {
         }
         void load(Recorded&, const Image& to, std::span<const rhi::Stroke> strokes) {
             auto& take = world.items.at(to.id);
-            world.require(!open, "Strokes inside a scope");
+            world.require(!inside, "Strokes inside a scope");
             world.require(take.alive && take.copied && take.shape == rhi::Shape::flat && take.written(), "Strokes go over a flat picture that was made to change");
             world.require(take.used != world.frame && take.rests(), "Strokes go over a picture that the frame has used");
             if (strokes.empty())
@@ -389,26 +393,26 @@ struct Recorded {
             return made;
         }
         void begin(const char* name) {
-            world.require(!open, "A scope opened inside another");
-            labels.emplace_back(name), open = world.recording = true;
+            world.require(!inside, "A scope opened inside another");
+            labels.emplace_back(name), inside = world.recording = true;
         }
         void part(const char* name) {
-            world.require(open && !marking, "A part outside of a scope");
+            world.require(inside && !drawing(), "A part outside of a scope");
             parts.emplace_back(name);
         }
         void patch(Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
             auto& item = world.items.at(block.current);
-            world.require(!open, "A copy inside a scope");
+            world.require(!inside, "A copy inside a scope");
             world.require(std::exchange(block.patched, false), "The graphics card writes constants that nothing kept for it");
             world.require(std::exchange(block.last, world.frame) != world.frame, "The graphics card writes a block twice in one frame");
             world.require(from.source.id < 0 && bytes && (at | offset | bytes) % 4 == 0 && at + bytes <= item.constants.size(),
                           "The graphics card writes outside of a block");
-            item.write(true), world.recording = true;
+            item.write(true), item.patched = world.recording = true;
             work.push_back({.kernel = "patch", .reads = {from.source.id}, .writes = {block.current}});
         }
         void zero(const Own& own) {
             auto& item = world.items.at(own.id);
-            world.require(!open, "A clear inside a scope");
+            world.require(!inside, "A clear inside a scope");
             world.require(item.alive && item.zeroed && item.rests(), "A clear of what was not made for it");
             world.use(item), item.write(true), item.cleared = world.frame;
             work.push_back({.kernel = "zero", .writes = {own.id}});
@@ -434,8 +438,8 @@ struct Recorded {
             work.push_back({.kernel = "fill", .reads = {from.id}, .writes = {to.id}});
         }
         void end() {
-            world.require(open && !marking, "A scope ended twice, or around marks that did not end");
-            open = false;
+            world.require(inside && !drawing(), "A scope ended twice, or around draws that did not end");
+            inside = false;
         }
         void order(std::span<const rhi::Change<Recorded>> changes) {
             for (const auto& change : changes) {
@@ -499,37 +503,39 @@ struct Recorded {
             step(kernel, tables, index).counts = counts.id;
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
-            world.require(kernel.target != rhi::Format::none && kernel.target == target.format && kernel.second == target.beside,
-                          "A program draws into another format");
-            world.require(kernel.samples == target.samples, "A program draws into another number of samples");
-            world.require(area.width && area.height, "An empty draw");
-            auto& next = step(kernel, tables, index);
-            const auto& table = tables.tables[index];
-            for (std::size_t i = 0; i < table.bound.size(); ++i)
-                world.require(table.bound[i] != target.id || (table.sources[i].level != rhi::everyLevel && table.sources[i].level != target.level),
-                              "A draw reads its own target");
-            next.area = area, next.level = target.level, next.cleared = kernel.clears;
-            next.writes.push_back(target.id);
-            if (target.second) {
-                const auto loan = loans.find(target.second);
-                world.require(loan != loans.end() && loan->second.written && !std::ranges::contains(next.reads, target.second),
-                              "A draw needs its second target for itself");
-                next.writes.push_back(target.second);
-            }
-            if (target.id > 0) {
-                world.require(!kernel.over, "A draw blends over content that it replaces");
-                world.require(world.items.at(target.id).samples == 1, "Only the scene draws several samples of an effect's own image");
-                replace(target.id, {area.left + area.width, area.top + area.height}, 1, target.level);
-            }
+            world.require(!drawing(), "A draw with a target of its own while another is open");
+            world.require(target.id < 0 || !kernel.over, "A draw blends over content that it replaces");
+            draws(kernel, tables, index, target, area).cleared = kernel.clears;
+            replace(target, {area.left + area.width, area.top + area.height});
+        }
+        // Several draws into one target. An own one starts with zeros, so they may blend.
+        void open(const Target& target, rhi::Extent size) {
+            world.require(inside && !drawing() && target.id, "Draws need a scope, and one target at a time");
+            world.require(size.width && size.height, "An empty target");
+            replace(target, size);
+            canvas = target, reach = size;
+            work.push_back({.kernel = "open", .writes = {target.id}, .area = {0, 0, size.width, size.height}, .cleared = target.id > 0});
+        }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, const rhi::Area& part) {
+            world.require(canvas.has_value() && !marking, "A draw without an open target");
+            world.require(!kernel.clears, "Zeros would replace what the draws before it left");
+            world.require(vertices.each && vertices.each % 3 == 0 && vertices.many, "A draw of nothing, or of a part of a triangle");
+            world.require(part.left < reach.width && part.width <= reach.width - part.left && part.top < reach.height &&
+                              part.height <= reach.height - part.top, "A draw reaches past its target");
+            draws(kernel, tables, index, *canvas, part).vertices = vertices;
+        }
+        void close(const Target& target) {
+            world.require(canvas && !marking && canvas->id == target.id && canvas->level == target.level && canvas->second == target.second, "Draws ended twice, or in another target");
+            canvas.reset();
         }
         // A pass of the scene, which its adapter records.
         void scene(const Image& image, rhi::Extent size) {
-            world.require(!open, "The scene draws inside a scope");
+            world.require(!inside, "The scene draws inside a scope");
             replace(image.id, size, world.items.at(image.id).samples, 0);
         }
         Marks mark(const Image& image, rhi::Extent size) {
             auto& item = world.items.at(image.id);
-            world.require(open && !marking && item.format == rhi::Format::depthStencil, "Marks need a scope and a depth and stencil image");
+            world.require(inside && !drawing() && item.format == rhi::Format::depthStencil, "Marks need a scope and a depth and stencil image");
             replace(image.id, size, item.samples, 0);
             marking = image.id;
             work.push_back({.kernel = "mark", .writes = {image.id}, .area = {0, 0, size.width, size.height}});
@@ -538,7 +544,7 @@ struct Recorded {
         void marked(const Image& image) { world.require(std::exchange(marking, 0) == image.id, "Marks ended twice"); }
         // After the effect: everything rests again, but for the counts of draws that the scene records later.
         void done() const {
-            world.require(!open && loans.empty(), "An effect left a scope or a loan open");
+            world.require(!inside && loans.empty(), "An effect left a scope or a loan open");
             for (const auto& [id, item] : world.items)
                 world.require(!item.alive || item.rests() || item.parts[0].state == rhi::State::arguments, "An effect left a resource in another state");
         }
@@ -547,7 +553,7 @@ struct Recorded {
         // What a copy uses rests, holds something and is not written by the work before it.
         void settled(Item& item, unsigned level) const {
             auto& part = item.parts.at(level);
-            world.require(!marking && item.alive && part.state == rhi::State::read && part.dirty.empty(), "A copy of what does not rest");
+            world.require(!drawing() && item.alive && part.state == rhi::State::read && part.dirty.empty(), "A copy of what does not rest");
             world.require(part.written, "A copy uses what nothing wrote");
         }
         void covers(const Item& item, const rhi::Copy::Place& at, const rhi::Copy& box, unsigned level) const {
@@ -564,6 +570,43 @@ struct Recorded {
             settled(item, box.level);
             world.use(item);
         }
+        [[nodiscard]] bool drawing() const { return marking || canvas; }
+        Work& draws(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
+            world.require(kernel.target != rhi::Format::none && kernel.target == target.format && kernel.second == target.beside,
+                          "A program draws into another format");
+            world.require(kernel.samples == target.samples, "A program draws into another number of samples");
+            world.require(area.width && area.height, "An empty draw");
+            const auto opened = std::exchange(canvas, std::nullopt);
+            auto& next = step(kernel, tables, index);
+            canvas = opened;
+            const auto& table = tables.tables[index];
+            for (std::size_t i = 0; i < table.bound.size(); ++i) {
+                const auto id = table.bound[i];
+                world.require(id != target.id || (table.sources[i].level != rhi::everyLevel && table.sources[i].level != target.level),
+                              "A draw reads its own target");
+                if (const auto own = world.items.find(id); kernel.corners && own != world.items.end()) {
+                    const auto& item = own->second;
+                    world.require(item.corners || !(item.patched || (item.buffer && !item.fed)), "Corners come from a buffer that was not made for them");
+                }
+            }
+            next.area = area, next.level = target.level;
+            next.writes.push_back(target.id);
+            if (target.second) {
+                world.require(!std::ranges::contains(next.reads, target.second), "A draw needs its second target for itself");
+                next.writes.push_back(target.second);
+            }
+            return next;
+        }
+        void replace(const Target& target, rhi::Extent size) {
+            if (target.second) {
+                const auto loan = loans.find(target.second);
+                world.require(loan != loans.end() && loan->second.written, "A draw needs its second target for itself");
+            }
+            if (target.id < 0)
+                return;
+            world.require(world.items.at(target.id).samples == 1, "Only the scene draws several samples of an effect's own image");
+            replace(target.id, size, 1, target.level);
+        }
         void replace(int id, rhi::Extent size, unsigned samples, unsigned level) {
             auto& item = world.items.at(id);
             world.require(item.alive && item.drawn && item.samples == samples, "A draw needs a living image that was made for draws");
@@ -574,7 +617,7 @@ struct Recorded {
         }
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
-            world.require(open && !marking, "A program outside a scope or inside marks");
+            world.require(inside && !drawing(), "A program outside a scope, or inside draws");
             world.require(!kernel.cover, "A program of the scene outside of its pass");
             world.require(!kernel.later || kernel.needed || world.later.at(kernel.file) == rhi::Compiled::ready, "A program runs before it is ready");
             world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
@@ -635,7 +678,9 @@ struct Recorded {
             world.use(item), item.cleared = never;
         }
         World& world;
-        int marking = 0; // The image of the open marks.
+        int marking = 0;              // The image of the open marks.
+        std::optional<Target> canvas; // Of several draws, while it is open.
+        rhi::Extent reach;            // Likewise.
         struct Loan {
             bool written;
             rhi::State state = rhi::State::write; // Of one that is written.
@@ -671,7 +716,7 @@ struct Recorded {
                             .constantBytes = desc.constantBytes, .later = desc.later});
         made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
-        made.samples = desc.samples, made.clears = desc.clears;
+        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners;
         world->require(desc.samples == 1 || made.over, "Only a target that an adapter lends has several samples");
         world->require(!made.clears || !made.over, "Zeros would replace the content that a program blends over");
         world->require(made.second == rhi::Format::none || !made.over, "A program with two targets does not blend");
@@ -748,7 +793,7 @@ struct Recorded {
             throw std::runtime_error("Allocation failed");
         Buffer made(make(desc.bytes), {}, world);
         auto& item = world->items.at(made.id);
-        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect, item.numbers = desc.numbers;
+        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect, item.numbers = desc.numbers, item.corners = desc.corners;
         world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
         world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers), "A buffer that returns is for that alone");
         if (desc.returned)
@@ -825,7 +870,7 @@ struct Recorded {
     Block block(const rhi::BufferDesc& desc) {
         Block made;
         for (auto& part : made.parts)
-            part = Buffer(make(desc.bytes), {}, world);
+            part = Buffer(make(desc.bytes), {}, world), world->items.at(part.id).corners = desc.corners;
         return made;
     }
     Source write(Block& block, std::span<const std::byte> bytes, bool patched) {

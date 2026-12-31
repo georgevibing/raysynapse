@@ -58,7 +58,7 @@ class EffectContext {
     struct Buffer : vk::Buffer {
         VkDeviceSize stride = 0;      // Of one frame in flight, where the processor writes.
         std::shared_ptr<Return> back; // Where it reads.
-        bool numbers = false, indirect = false; // What draws take from it.
+        bool numbers = false, indirect = false, corners = false; // What draws take from it.
         using vk::Buffer::Buffer;
     };
     struct Request {
@@ -150,7 +150,7 @@ class EffectContext {
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             ready.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 1, &ready, 0, nullptr,
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading | first(block.buffer), 0, 1, &ready, 0, nullptr,
                                  0, nullptr);
         }
         void zero(const Image& image) {
@@ -170,7 +170,7 @@ class EffectContext {
             const VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
                                               VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_QUEUE_FAMILY_IGNORED,
                                               VK_QUEUE_FAMILY_IGNORED, buffer.buffer, 0, VK_WHOLE_SIZE};
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 1, &ready, 0, nullptr);
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading | first(buffer), 0, 0, nullptr, 1, &ready, 0, nullptr);
         }
         void load(EffectContext& gpu, const Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces) {
             constexpr auto moving = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -325,13 +325,21 @@ class EffectContext {
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
             open(target.pass, target.frame, area, kernel.clears ? target.whole : VkExtent2D{});
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
-            vkCmdDraw(cmd, 3, 1, 0, 0);
-            vkCmdEndRenderPass(cmd);
+            draw(kernel, tables, index, rhi::Vertices{}, area);
+            close(target);
         }
+        void open(const Target& target, rhi::Extent size) { open(target.pass, target.frame, {0, 0, size.width, size.height}, target.whole); }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, const rhi::Area& part) {
+            cut(part);
+            if (std::exchange(program, VkPipeline(kernel.program)) != kernel.program)
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
+            vkCmdDraw(cmd, vertices.each, vertices.many, 0, 0);
+        }
+        void close(const Target&) { vkCmdEndRenderPass(cmd); }
         Marks mark(const Image& image, rhi::Extent size) {
-            open(image.pass, image.frame, {0, 0, size.width, size.height});
+            open(image.pass, image.frame, {0, 0, size.width, size.height}, {});
+            cut({0, 0, size.width, size.height});
             return {cmd};
         }
         void marked(const Image&) { vkCmdEndRenderPass(cmd); }
@@ -339,19 +347,25 @@ class EffectContext {
 
       private:
         // Vulkan's Y points down, so the height is negative.
-        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole = {}) {
-            const VkRect2D part{{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
+        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole) {
             constexpr std::array<VkClearValue, 2> clear{};
             VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             pass.renderPass = target;
             pass.framebuffer = frame;
-            pass.renderArea = whole.width ? VkRect2D{{}, whole} : part;
+            pass.renderArea = whole.width ? VkRect2D{{}, whole} : rectangle(area);
             pass.clearValueCount = std::uint32_t(clear.size());
             pass.pClearValues = clear.data();
             vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
             const VkViewport view{float(area.left), float(area.top + area.height), float(area.width), -float(area.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &view);
+            program = {};
+        }
+        void cut(const rhi::Area& area) {
+            const auto part = rectangle(area);
             vkCmdSetScissor(cmd, 0, 1, &part);
+        }
+        [[nodiscard]] static VkRect2D rectangle(const rhi::Area& area) {
+            return {{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
         }
         static constexpr auto reading = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         // For copies. An image goes from its rest to the copy and back.
@@ -412,10 +426,16 @@ class EffectContext {
         }
         // Where the draws of an earlier frame can still read it.
         [[nodiscard]] static VkPipelineStageFlags drawn(const Buffer& buffer) {
-            return (buffer.numbers ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : 0) | (buffer.indirect ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT : 0);
+            return (buffer.numbers ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : 0) | (buffer.indirect ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT : 0) |
+                   first(buffer);
+        }
+        // The first stage of a draw, where it reads the buffer.
+        [[nodiscard]] static VkPipelineStageFlags first(const Buffer& buffer) {
+            return buffer.corners ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT : 0;
         }
         // Lets the draws of this frame read what the last barrier waits for.
         void rests(const Buffer& buffer) {
+            after |= first(buffer);
             if (buffer.numbers)
                 after |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, bufferWork[buffers - 1].dstAccessMask |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
         }
@@ -435,6 +455,7 @@ class EffectContext {
             before = after = 0;
         }
         VkCommandBuffer cmd;
+        VkPipeline program{}; // Of the last draw in the open pass.
         std::array<VkImageMemoryBarrier, 8> imageWork;
         std::array<VkBufferMemoryBarrier, 8> bufferWork;
         std::uint32_t images = 0, buffers = 0;
@@ -469,7 +490,7 @@ class EffectContext {
     [[nodiscard]] static rhi::Compiled state(const Kernel&) { return rhi::Compiled::ready; }
     [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
-        auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT);
+        auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT | (desc.corners ? VK_SHADER_STAGE_VERTEX_BIT : 0));
         const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer;
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         const bool two = desc.second != rhi::Format::none;
@@ -634,7 +655,7 @@ class EffectContext {
         }
         if (!desc.written) {
             Buffer made(context, desc.bytes, use, Buffer::Placement::local);
-            made.numbers = desc.numbers, made.indirect = desc.indirect;
+            made.numbers = desc.numbers, made.indirect = desc.indirect, made.corners = desc.corners;
             return made;
         }
         const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
@@ -702,7 +723,9 @@ class EffectContext {
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // Rows of texels fit it as well.
         const auto stride = (desc.bytes + step - 1) / step * step;
-        return {Buffer(context, flights * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT), stride};
+        Buffer made(context, flights * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        made.corners = desc.corners;
+        return {std::move(made), stride};
     }
     [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool) {
         if (bytes.size() > block.stride)

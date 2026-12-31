@@ -178,6 +178,7 @@ struct ScreenDesc {
     unsigned samples = 1; // Of a target that an adapter lends.
     // For a program that leaves texels out: zeros fill the whole level of its own target first, beyond the area as well.
     bool clears = false;
+    bool corners = false; // The first stage reads the table as well, to find the corners of small things.
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;
@@ -193,6 +194,10 @@ struct Stroke {
     std::uint64_t pitch = 0; // Bytes from one row to the next. Zero for rows without a gap.
     [[nodiscard]] constexpr std::uint64_t row() const { return std::uint64_t(where.width) * texel; }
     [[nodiscard]] constexpr std::uint64_t step() const { return pitch ? pitch : row(); }
+};
+// How often the first stage of a program runs: three corners over everything, or a few for each of many small things.
+struct Vertices {
+    unsigned each = 3, many = 1;
 };
 
 // A triangle on the far plane, in the pass that the scene has open. It draws where nothing wrote depth and reads what the
@@ -217,11 +222,6 @@ struct CoverDesc {
     bool moves = false; // Writes its motion as well, which the first blend always does. Otherwise the motion that is there stays.
     bool later = false, apart = false; // As those of a kernel.
 };
-// How often such a program runs: three corners over everything, or a few for each of many small things.
-struct Vertices {
-    unsigned each = 3, many = 1;
-};
-
 // Tables that are made and freed together. The constants belong to a table and stay until they are written again.
 struct TableBudget {
     unsigned tables;
@@ -518,6 +518,12 @@ concept EffectDevice =
         { gpu.target(image, 0u) } -> std::same_as<typename Gpu::Target>;
         { gpu.target(image, 0u, target) } -> std::same_as<typename Gpu::Target>;
         recorder.draw(kernel, tables, 0u, target, Area{});
+        // Several draws into a target that stays open, inside of a scope and with nothing else in between. They cover its upper
+        // left corner, and each one a part of that. Zeros fill an own target first, all of it. So these draws can blend, and
+        // what they leave out is not left from another frame. `close` leaves it in `read`.
+        recorder.open(target, Extent{});
+        recorder.draw(kernel, tables, 0u, Vertices{}, Area{});
+        recorder.close(target);
         // Draws of the scene into the top left corner of a depth and stencil image, where both start at zero. An adapter
         // records them into `marks`, which numbers what they leave in the stencil. `marked` ends them and leaves the image in `read`.
         { recorder.mark(image, Extent{}) } -> std::same_as<typename Gpu::Marks>;

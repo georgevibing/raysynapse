@@ -20,6 +20,7 @@ struct BufferDesc {
     bool zeroed = false;   // As an image.
     bool indirect = false; // A program writes counts there that a dispatch or a draw then takes.
     bool numbers = false;  // Draws take the numbers of their copies from it.
+    bool corners = false;  // Draws find their corners with it, by a program with `corners`. Or a block that is patched for one.
     bool written = false;  // The processor writes it, and nothing else. Each frame in flight of one view has its own bytes.
     bool returned = false; // The processor reads what a copy left there. Nothing else uses it.
 };

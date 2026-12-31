@@ -180,6 +180,84 @@ void screenDraws() {
     throw std::runtime_error("A stencil was read as a depth");
 }
 
+// Several small things in one target: each has a table and a part of it, and the first stage finds their corners.
+void severalDraws() {
+    constexpr std::array slots{rhi::Slot{.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
+                               rhi::Slot{.number = 1, .access = rhi::BindingAccess::storageRead}};
+    constexpr std::array<rhi::Slot, 1> writes{rhi::Slot{.number = 1, .access = rhi::BindingAccess::storageWrite}};
+    constexpr std::array sees{rhi::Slot{.number = 1, .access = rhi::BindingAccess::sample}};
+    Recorded gpu;
+    rhi::ScreenDesc desc{.vertex = "vs", .pixel = "ps", .slots = slots, .target = rhi::Format::rgba16f, .blend = rhi::Blend::layer, .corners = true};
+    const auto small = gpu.screen(desc);
+    desc = {.vertex = "vs", .pixel = "over", .slots = sees, .target = rhi::Format::rgba16f, .blend = rhi::Blend::layer};
+    const auto over = gpu.screen(desc);
+    const auto fly = gpu.kernel({"fly", "fly", "Fly", writes});
+    const auto image = gpu.image({{64, 32}, rhi::Format::rgba16f, "Layer", 1, true});
+    const auto sparks = gpu.buffer({.bytes = 256, .label = "Sparks", .corners = true}), other = gpu.buffer({.bytes = 256, .label = "Not for corners"});
+    auto block = gpu.block({.bytes = 16, .label = "Two sizes"});
+    constexpr std::array<std::byte, 16> sizes{};
+    const auto here = gpu.write(block, sizes, false);
+    auto tables = gpu.tables({3, slots}), flight = gpu.tables({2, writes}), seen = gpu.tables({1, sees});
+    gpu.fill(tables, 0, small, std::array{here, gpu.source(sparks)});
+    gpu.fill(tables, 1, small, std::array{here, gpu.source(sparks)});
+    gpu.fill(tables, 2, small, std::array{here, gpu.source(other)});
+    gpu.fill(flight, 0, fly, std::array{gpu.source(sparks)});
+    gpu.fill(flight, 1, fly, std::array{gpu.source(other)});
+    gpu.fill(seen, 0, over, std::array{gpu.source(image)});
+    const auto record = [&](auto steps) {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Draws");
+        for (const auto* buffer : {&sparks, &other})
+            recorder.order(std::array{rhi::Change<Recorded>{.buffer = buffer, .from = rhi::State::none, .to = rhi::State::write}});
+        recorder.dispatch(fly, flight, 0, {1, 1}), recorder.dispatch(fly, flight, 1, {1, 1});
+        for (const auto* buffer : {&sparks, &other})
+            recorder.order(std::array{rhi::Change<Recorded>{.buffer = buffer, .from = rhi::State::write, .to = rhi::State::read}});
+        steps(recorder);
+        recorder.end();
+        recorder.done();
+        ++gpu.world->frame;
+        return std::vector(recorder.work.begin() + 2, recorder.work.end());
+    };
+    const auto refuse = [&](auto steps) {
+        try {
+            (void)record(steps);
+        } catch (const std::logic_error&) {
+            ++gpu.world->frame; // Without what that frame left open.
+            for (const auto* buffer : {&sparks, &other})
+                gpu.world->items.at(buffer->id).parts = {{}};
+            return;
+        }
+        throw std::runtime_error("A wrong draw was recorded");
+    };
+    const auto target = gpu.target(image);
+    constexpr rhi::Vertices quads{6, 40};
+    const auto work = record([&](auto& recorder) {
+        recorder.open(target, {60, 30});
+        recorder.draw(small, tables, 0, quads, {4, 4, 16, 16});
+        recorder.draw(small, tables, 1, rhi::Vertices{}, {0, 0, 60, 30});
+        recorder.close(target);
+        recorder.draw(over, seen, 0, {-1, rhi::Format::rgba16f}, {0, 0, 64, 32}); // It rests after that.
+    });
+    require(work.size() == 4 && work[0].cleared && work[0].writes == std::vector<int>{image.id} && work[1].vertices.each == 6 &&
+                work[1].vertices.many == 40 && work[1].area.left == 4 && work[1].writes == work[0].writes && work[2].vertices.each == 3 &&
+                work[3].reads == std::vector<int>{image.id}, "Several draws in one target lost their order or their size");
+    // What an adapter lends keeps what is in it.
+    require(!record([&](auto& recorder) {
+                 const Recorded::Target lent{-1, rhi::Format::rgba16f};
+                 recorder.open(lent, {64, 32}), recorder.draw(small, tables, 0, quads, {0, 0, 1, 1}), recorder.close(lent);
+             })[0].cleared, "Zeros replaced a picture that an adapter lent");
+    refuse([&](auto& recorder) { recorder.draw(small, tables, 0, quads, {0, 0, 8, 8}); });                                    // Not open.
+    refuse([&](auto& recorder) { recorder.open(target, {65, 32}); });                                                         // Too large.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}); });                                                         // Never closed.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.open({-1, rhi::Format::rgba16f}, {64, 32}); });    // Two.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.close({-1, rhi::Format::rgba16f}); });             // Another one.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.dispatch(fly, flight, 0, {1, 1}); });              // In between.
+    refuse([&](auto& recorder) { recorder.open(target, {60, 30}), recorder.draw(small, tables, 0, quads, {50, 0, 11, 8}); }); // Past its size.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(small, tables, 0, {6, 0}, {0, 0, 8, 8}); });  // Of nothing.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(small, tables, 2, quads, {0, 0, 8, 8}); });   // Of another buffer.
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(over, seen, 0, rhi::Vertices{}, {0, 0, 8, 8}); });         // Reads itself.
+}
+
 void outlineEffect() {
     Recorded gpu;
     po::OutlinePass<Recorded> outlines;
@@ -652,6 +730,7 @@ int main() try {
     bloomEffect();
     programsLater();
     screenDraws();
+    severalDraws();
     outlineEffect();
         displayState();
     bloomSchedule();
