@@ -306,8 +306,8 @@ test('The optional front shader needs live points, uncoated stock draws and no l
   assert.match(read('compile.cmake'), /name STREQUAL "grid-physical-occlusion-center-pages-ps"\)\s+engine_shader\(front [^)]*-DBARE_CAMERA=1 -DRAYSYNAPSE_GRID_FRONT=1\)/);
   const host = read('d3d12/transport.cpp');
   assert.match(read('scene-programs.cpp'), /Version only\{\.points = true, \.bare = true\};\s+if \(of\.traits\.points == Points::file && !q\.upscale && q\.sceneSamples == 1 && staged\(names\.pixel\(Look::behind, stock, only\)\)\)/);
-  assert.match(host, /const auto\* const points = states\.programs->find\(Look::behind, \{\}, \{\.points = true, \.bare = true\}\);\s+if \(front && points && sunOnly && !reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(ids,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);/);
-  assert.match(host, /draw\(ids, \*points, opaqueStats, \{\.points = 1\}\);\s+return;\s+\}\s+#endif\s+draw\(ids, \*some, opaqueStats, \{\.points = front\}\);/);
+  assert.match(host, /const auto\* const points = states\.programs->find\(Look::behind, \{\}, \{\.points = true, \.bare = true\}\);\s+if \(front && behind && program\.shader < 0 && points && sunOnly && !reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(run,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);\s+\}\)\)\s+return \{points, \{\.points = 1\}\};\s+#endif/);
+  assert.match(host, /const bool behind = look == Look::behind \|\| look == Look::recordBehind, front = pointsDrawn && \(behind \|\| look == Look::skin\);/);
 });
 
 test('Scheduled points fetch visibility first and retain blocked support', () => {

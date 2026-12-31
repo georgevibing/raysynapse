@@ -2331,39 +2331,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             return mr::Binding{cameraInputs(), {geometry.vbv.BufferLocation, geometry.ibv.BufferLocation, instances}};
         };
         const mr::Surfaces materialPass(cameraWork, meshBinding().mesh, scene, states.routes, route, seeing);
-        // sampleCutouts tests stock cutouts only when shading them.
-        const auto* const cutSamples = programs(Look::cutSamples);
-        const auto* const joint = effects.jointFiltering ? programs(Look::joint) : nullptr;
-        const auto depthFirst = [&](std::span<const unsigned> visible, bool solids, bool mirror = false,
-                                    std::vector<std::uint8_t>* marks = nullptr) {
-            // The mirror's clipping plane applies even to whole surfaces.
-            materialPass.depth(meshBinding(), visible, detail::Holes(packet.instances, frame), marks, [&](auto, mr::Program program) {
-                const auto* const cut = programs(Look::cutDepth, program.host);
-                mr::DepthPrograms<Set> of{mirror ? cut : solids ? programs(Look::depth, program.host) : nullptr, cut};
-                if (program.host < 0 && effects.jointFiltering)
-                    of.whole = nullptr;
-                if (program.host < 0 && cutSamples)
-                    of.cut = nullptr;
-                return of;
-            }, [&](auto ids, const auto& sides, mr::Program) { draw(ids, sides); });
-        };
+        const detail::Holes cutOut(packet.instances, frame);
+        passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, states.has(Look::cutSamples)};
+        // Measured on an RTX 4090. See depthPays().
+        using passes::scene::Ahead;
+        const passes::scene::Early early{!states.ahead ? Ahead::none : recovery.active() ? Ahead::all : Ahead::cuts, states.ahead ? .75f : 0};
         bool pointsDrawn = false; // The probe light of this view is at its light points.
-        // The colour of a host surface, behind that depth where it went first.
-        const auto hostDraws = [&](std::span<const unsigned> ids, int shader, const Set* once, const Set* shaded, bool whole, FrameStats::Pass* counts = nullptr) {
-            const auto emit = [&](std::span<const unsigned> part, bool first) {
-                detail::drawOpaque(part, detail::Holes(packet.instances, frame), first && whole ? shaded : once,
-                                   first ? std::optional(shaded) : std::nullopt,
-                                   [&](auto some, const Set* chosen) {
-                                       const UINT behind = chosen == shaded;
-                                       draw(some, *chosen, counts, {behind, behind && pointsDrawn});
-                                   });
-            };
-            const bool first = states.has(Look::depth, {route.host(shader)});
-            if (route.lobed(shader))
-                detail::splitGlass(ids, scene, [&](auto part, bool glass) { emit(part, first && !glass); });
-            else
-                emit(ids, first);
-        };
         const auto rtv = [&](UINT i) {
             return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
         };
@@ -2384,12 +2357,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 sky.draw(behind, reverse);
             }
         };
-        const auto *const solid = programs(inspect ? Look::layers : Look::whole), *const stock = programs(Look::behind);
-        bool early = depths; // Some surface has a program for its depth.
-        for (int i = 0; !early && i < int(states.routes); ++i)
-            early = states.has(Look::depth, {i});
-        bool whole = false; // Every surface has its depth before the solid pass shades. The step of the depth decides it.
-        const auto* const cutouts = inspect ? programs(Look::cutLayers) : cutSamples ? cutSamples : stock;
         const d3d12::EffectContext::Lent lentDepth{d3d12::EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE,
                                                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
         const d3d12::EffectContext::Lent lentLight{{localData()}, d3d12::EffectContext::RESTS,
@@ -2417,39 +2384,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        const auto opaqueRun = [&](auto run, mr::Program program) {
-            const auto shader = program.shader;
-            if (shader >= 0) {
-                if (inspect)
-                    draw(run, *programs(Look::layers, shader), opaqueStats);
-                else
-                    hostDraws(run, shader, programs(Look::whole, shader), programs(Look::behind, shader), whole, opaqueStats);
-                return;
-            }
-            detail::drawOpaque(run, detail::Holes(packet.instances, frame), solid, cutouts ? std::optional(cutouts) : std::nullopt,
-                               [&](auto ids, const Set* some) {
-                                   // Only the surfaces in front have points. All others look for probes themselves.
-                                   const bool front = pointsDrawn && some == stock;
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                                   // Test the final instance values, including edits and emitter metadata.
-                                   const auto* const points = states.programs->find(Look::behind, {}, {.points = true, .bare = true});
-                                   if (front && points && sunOnly && !reflecting && !inspect && frame.reserved[0].x <= 0 &&
-                                       glm::all(glm::lessThanEqual(glm::vec3(frame.pointIntensity), glm::vec3(0))) &&
-                                       std::ranges::all_of(ids, [&](unsigned id) {
-                                           // A cluster corner has a hash key rather than a bounded vertex ID.
-                                           return (!standing.any() || standing.bin(id) == clusters::NONE) &&
-                                                  glm::vec3(packet.instances[id].detail) == glm::vec3(0);
-                                       })) {
-                                       draw(ids, *points, opaqueStats, {.points = 1});
-                                       return;
-                                   }
-#endif
-                                   draw(ids, *some, opaqueStats, {.points = front});
-                               },
-                               joint ? &joint : nullptr, whole && stock ? &stock : nullptr);
-        };
         const auto drawThin = [&](bool marked) {
-            const auto& pipelines = (marked ? programs(Look::thin) : solid)->list;
+            const auto& pipelines = programs(marked ? Look::thin : inspect ? Look::layers : Look::whole)->list;
             const auto& ranges = marked ? thin.foreground : thin.background;
             if (marked)
                 list.IASetVertexBuffers(1, 1, &widthView);
@@ -2509,7 +2445,24 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 turnCamera(true);
                 return made;
             },
-            [&](Look look, const mr::Program& program, std::span<const unsigned>) -> TransportStates::Chosen { return {programs(look, program.shader)}; },
+            [&](Look look, const mr::Program& program, [[maybe_unused]] std::span<const unsigned> run) -> TransportStates::Chosen {
+                // Only the surfaces in front have points. All others look for probes themselves. A host shader hears that its
+                // holes are cut already.
+                const bool behind = look == Look::behind || look == Look::recordBehind, front = pointsDrawn && (behind || look == Look::skin);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
+                // Test the final instance values, including edits and emitter metadata.
+                const auto* const points = states.programs->find(Look::behind, {}, {.points = true, .bare = true});
+                if (front && behind && program.shader < 0 && points && sunOnly && !reflecting && !inspect && frame.reserved[0].x <= 0 &&
+                    glm::all(glm::lessThanEqual(glm::vec3(frame.pointIntensity), glm::vec3(0))) &&
+                    std::ranges::all_of(run, [&](unsigned id) {
+                        // A cluster corner has a hash key rather than a bounded vertex ID.
+                        return (!standing.any() || standing.bin(id) == clusters::NONE) &&
+                               glm::vec3(packet.instances[id].detail) == glm::vec3(0);
+                    }))
+                    return {points, {.points = 1}};
+#endif
+                return {programs(look, program.shader), {behind && program.shader >= 0, front}};
+            },
             [&](const TransportStates::Chosen& of, unsigned material, bool collected, auto& bound) { fill(of, material, collected, bound, bindings.beside(), false); });
         static_assert(passes::scene::SceneView<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
@@ -2539,13 +2492,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 });
         };
         constexpr rhi::Keep stays{.before = true};
-        bool depthThere = false; // For the solid surfaces, also one that nothing else can use.
-        const auto firstDepth = [&](bool before, bool solids) {
-            sceneView.open({.label = "Depth", .place = rhi::Place::depth, .colour = {.after = false}, .depth = {.before = before}});
-            depthFirst(opaqueDraws, solids);
-            sceneView.close();
-            depthThere = true;
-        };
+        const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaqueDraws}, before); };
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -2694,7 +2641,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             }
             case fo::visibility:
-                rounds.recover([&] { firstDepth(false, true); }, [&] {
+                rounds.recover([&] { firstDepth(false); }, [&] {
                     auto& image = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     farthest.record(*effectContext, recorder, outputSlot, samples,
@@ -2707,27 +2654,22 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
                 }, [&](bool missing) {
                     if (missing)
-                        firstDepth(true, true);
+                        firstDepth(true);
                     cameraWork.stored(cameraInputs(), mx::Producer::visibility);
                 });
                 break;
             case fo::surfaces: {
                 auto& kept = reflectionView(outputSlot);
-                const auto capture = [&](auto&, std::span<const unsigned> visible, mr::Capture how) {
-                    const bool mirror = how == mr::Capture::mirrored, after = how == mr::Capture::behind;
+                const auto capture = [&](d3d12::SceneRecorder<>& to, std::span<const unsigned> visible, mr::Capture how) {
                     // What the plane cuts must not leave its depth, or it hides the reflection behind it.
-                    const bool clip = mirror && depths && !effects.jointFiltering;
-                    if (!after)
-                        depthFirst(visible, false, mirror);
-                    detail::splitShaders(visible, scene, custom, route, [&](auto run, int shader) {
+                    const bool mirror = how == mr::Capture::mirrored;
+                    const auto ahead = mirror ? Ahead::plane : how == mr::Capture::behind ? Ahead::all : Ahead::cuts;
+                    if (how != mr::Capture::behind)
+                        passes::scene::depth(sceneView, to, solids, visible, ahead, true);
+                    passes::scene::Shaders{scene, custom, route}.runs(visible, [&](auto run, const mr::Program& shader) {
                         // Only a mirrored view needs the light. Both have the same surface, so either can record it.
-                        const auto* const record = mirror ? nullptr : programs(Look::record, shader);
-                        const auto *const once = record ? record : programs(Look::whole, shader), *const shaded = programs(record ? Look::recordBehind : Look::behind, shader);
-                        if (shader >= 0)
-                            return hostDraws(run, shader, once, shaded, mirror || after);
-                        const auto* const cuts = cutSamples ? cutSamples : shaded;
-                        detail::drawOpaque(run, detail::Holes(packet.instances, frame), shaded && (clip || after) ? shaded : once,
-                                           cuts ? std::optional(cuts) : std::nullopt, [&](auto ids, const Set* some) { draw(ids, *some); }, joint ? &joint : nullptr);
+                        const bool record = !mirror && programs(Look::record, shader.shader);
+                        passes::scene::shade(sceneView, to, solids, shader, run, ahead, nullptr, record ? passes::scene::Shading{Look::record, Look::recordBehind} : passes::scene::Shading{});
                     });
                 };
                 std::optional<detail::Constants> mirrored;
@@ -2744,15 +2686,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                     {.points = points, .split = true, .covers = mr::separateDepth(depths, inspect, effects.jointFiltering)},
                     [&](mr::Target target, const auto& emit, const auto&) {
-                        if (target == mr::Target::mirror)
-                            sceneView.open({.label = "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}});
-                        else
-                            sceneView.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {.before = cameraWork.hasDepth()}});
-                        emit(list);
+                        emit(sceneView.open(target == mr::Target::mirror
+                            ? rhi::Opening{.label = "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}}
+                            : rhi::Opening{.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {.before = cameraWork.hasDepth()}}));
                         sceneView.close();
                     },
                     [](auto&, mr::Target) {},
-                    [&](auto&, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthFirst(ids, true, false, ahead); }, capture,
+                    [&](auto& to, std::span<const unsigned> ids, std::vector<std::uint8_t>* marks) { passes::scene::depth(sceneView, to, solids, ids, Ahead::all, true, marks); }, capture,
                     [&](auto&) {
                         if (pictured)
                             drawSky(at(reflectedCamera), true);
@@ -2786,17 +2726,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 bindings.table(states.reflectTable + 1, secondTable());
                 break;
             }
-            case fo::depth: {
-                whole = cameraWork.hasDepth() || mixed.prepass || recovery.active() ||
-                        (mr::separateDepth(early, inspect, effects.jointFiltering) &&
-                         detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
-                if (cameraWork.needsDepth()) {
-                    firstDepth(cameraWork.hasDepth(), whole);
-                    cameraWork.stored(cameraInputs(), mx::Producer::fill);
-                } else if (early && !inspect && !cameraWork.hasDepth())
-                    firstDepth(false, whole); // Optional early rejection for the opaque pass alone.
+            case fo::depth:
+                passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaqueDraws}, early, {packet.temporal.width, packet.temporal.height});
                 break;
-            }
             case fo::contacts:
                 shading(false);
                 cameraWork.shade(contactBinding(), [&](const auto& work) {
@@ -2840,14 +2772,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     bindings.view(states.occlusionField, occlusion.field(outputSlot)->resource->GetGPUVirtualAddress());
                 break;
             case fo::opaque: {
-                const bool before = depthThere || cameraWork.hasDepth();
-                (void)cameraWork.opaque(cameraInputs(), contactBinding(), true);
+                const auto work = cameraWork.opaque(cameraInputs(), contactBinding(), true);
                 pointsDrawn = atPoints.probes;
                 lastPoints = atPoints;
                 lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
-                sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .depth = {.before = before}});
+                auto& to = passes::scene::camera(sceneView, "Opaque", work, solids, opaqueDraws);
                 mr::solids(thin, thinOverlay, fogged, misty,
-                    [&] { materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun); },
+                    [&] { passes::scene::solid(sceneView, to, solids, opaqueDraws, {late, needColour, blurs}, opaqueStats); },
                     drawThin,
                     [&] {
                         if (pictured)
@@ -2859,10 +2790,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             }
             case fo::skin: {
-                sceneView.open({.label = "Scattering surfaces", .place = rhi::Place::skin, .colour = stays, .depth = stays});
                 // With light points every one of these has written its depth first.
-                draw(late.skin, *programs(Look::skin, lobeProgram), opaqueStats, {.points = pointsDrawn});
-                sceneView.close();
+                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats);
                 late.skin.clear();
                 EffectContext::Recorder recorder(list, *effectContext);
                 scatter.record(*effectContext, recorder, outputSlot, packet.scatter, frame.vp,

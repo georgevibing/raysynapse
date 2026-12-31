@@ -37,6 +37,7 @@ class ScenePrograms {
     std::shared_ptr<const passes::programs::Table<Set>> programs; // Shared with a raster that has as many samples.
     std::shared_ptr<UpscaleCameras> upscaleCameras;
     std::size_t routes = 0; // As many programs as detail::LobeRoute numbers.
+    bool ahead = false;     // Some surface has a program that writes its depth alone.
     [[nodiscard]] bool has(passes::programs::Look look, passes::programs::Surface surface = {}) const { return programs->find(look, surface); }
 };
 } // namespace engine::gpu::d3d12

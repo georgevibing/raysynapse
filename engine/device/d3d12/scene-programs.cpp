@@ -142,6 +142,7 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
     std::vector<D3D12_INPUT_ELEMENT_DESC> inputs;
     for (const auto& program : pr::list(settings, staged)) {
         auto& set = table->at(program);
+        ahead |= program.look == Look::depth;
         const bool scaled = program.version.scaled;
         if (program.version.corners == pr::Corners::clusterLayer) {
             if (scaled)
