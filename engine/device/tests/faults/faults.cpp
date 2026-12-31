@@ -783,20 +783,28 @@ void sizeRefusal(const Lab& lab) {
         require(game.pipeline->reflectionState().technique == plain.pipeline->reflectionState().technique, "The old size reflects in another way");
         same(game.picture(), plain.picture(), "The picture at the old size");
     };
-    unsigned made = 0;
+    unsigned made = 0, again = 0;
     for (;; ++made) {
         step(made);
         lab.refuse(Call::create, made);
         const auto error = failure([&] { resize(game, 432, 288); });
-        if (!calls::refused() && made) {
+        if (!calls::refused()) {
+            require(made, "No part of the new size was refused");
             require(error.empty(), "The new size failed without a refusal: " + error);
             break;
         }
-        require(!error.empty(), "Refusal " + std::to_string(made) + " of the new size is not reported");
         require(made < 100, "The new size makes more than a hundred things");
+        if (!error.empty()) continue;
+        // An effect on Direct3D 12 asks a second time for a buffer. When that helps, the new size has to be complete.
+        ++again;
+        resize(plain, 432, 288);
+        for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
+        same(game.picture(), plain.picture(), ("The picture after refusal " + std::to_string(made) + ", which nobody reported,").c_str());
+        resize(game, 288, 192), resize(plain, 288, 192);
     }
-    require(made >= 6, "The new size made fewer images than a view has");
-    say("Refused each of %u parts of a new size, with reflections: %s", made, gpu::reflectionName(game.pipeline->reflectionState().technique));
+    require(made - again >= 6, "Fewer refusals were reported than a view has images");
+    say("Refused each of %u parts of a new size, %u of them got it at the second try, with reflections: %s", made, again,
+        gpu::reflectionName(game.pipeline->reflectionState().technique));
     resize(plain, 432, 288);
     for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
     same(game.picture(), plain.picture(), "The picture at the new size");
