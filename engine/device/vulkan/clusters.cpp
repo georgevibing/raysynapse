@@ -8,18 +8,6 @@ namespace {
 std::uint64_t most(const Context& ctx) { return ctx.properties.limits.maxStorageBufferRange; }
 } // namespace
 
-const char* ClusterPass::obstacle(const Context& ctx, const Quality& quality, const render::Scene& scene,
-                                  const std::filesystem::path& directory) {
-    if (const auto* reason = detail::geometryObstacle(quality, scene, directory))
-        return reason;
-    const auto& limits = ctx.properties.limits;
-    if (limits.maxBoundDescriptorSets < 4 || limits.maxUniformBufferRange < sizeof(clusters::Constants) ||
-        limits.maxPerStageDescriptorStorageBuffers < 8 || limits.maxDescriptorSetStorageBuffers < 8 ||
-        limits.maxComputeWorkGroupCount[0] < 32768 || limits.maxComputeWorkGroupInvocations < 128 ||
-        limits.maxComputeWorkGroupSize[0] < 128 || most(ctx) < 12ull * clusters::Room::LEAST)
-        return "This Vulkan device does not meet the cluster buffer or dispatch limits";
-    return nullptr;
-}
 ClusterPass::ClusterPass(const Context& ctx, EffectContext& shared, const Quality& quality)
     : context(ctx), effects(shared),
       store(std::min(uint64_t(quality.virtualGeometry) << 20, most(ctx)), clusters::ENTRIES) {

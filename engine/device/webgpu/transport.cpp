@@ -1,3 +1,4 @@
+#include "../passes/effect-plan.hpp"
 #include "../passes/effect-set.hpp"
 #include "../passes/reflection.hpp"
 #include "../passes/submission.hpp"
@@ -479,38 +480,32 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         detail::checkBaked(scene, quality.bakedLight);
         bakedLight = quality.bakedLight; // Before uploadScene.
         shaderDirectory = cfg.shaderDirectory;
+        const auto plan = passes::effects::plan(quality, {
+            .limits = {.buffers = limits.maxStorageBuffersPerShaderStage, .tables = limits.maxBindGroups, .constants = limits.maxUniformBufferBindingSize,
+                       .binding = picks.most(limits), .groups = limits.maxComputeWorkgroupsPerDimension, .invocations = limits.maxComputeInvocationsPerWorkgroup,
+                       .streams = limits.maxVertexBuffers, .attributes = limits.maxVertexAttributes},
+            .seeing = !seeing.empty(),
+            .clusters = detail::geometryObstacle(quality, scene, cfg.shaderDirectory),
+            .hiding = detail::cullingObstacle(quality, scene, cfg.shaderDirectory)});
         for (const unsigned samples : {1u, 4u})
-            depthSamples[samples == 4] = quality.sceneSamples == samples ||
-                                         (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == samples);
-        if (quality.virtualGeometry) { // Before the first program.
-            const auto* obstacle = detail::geometryObstacle(quality, scene, cfg.shaderDirectory);
-            if (!obstacle)
-                obstacle = picks.obstacle(limits);
-            if (obstacle) {
-                clusterReason = obstacle;
-            } else {
-                clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most(limits)), clusters::ENTRIES);
-                clusterStore->fits = [this](std::uint64_t treeBytes, std::uint64_t poolBytes) {
-                    retryClusters();
-                    return clusters::Fit(picks.stock(shared(), treeBytes, poolBytes));
-                };
-                // A scene that draws none yet does not wait for the programs. See wakeClusters.
-                clustersAwake = clusters::stands(scene.clusters);
-                if (clustersAwake) {
-                    askEarly({cfg.width, cfg.height}, quality.temporalScale);
-                    createPicks(false);
-                }
-                enableCollected(clustersAwake);
+            depthSamples[samples == 4] = plan.draws(samples);
+        clusterReason = plan.noClusters ? plan.noClusters : "", cullingReason = plan.noHiding ? plan.noHiding : "";
+        if (plan.picks) { // Before the first program.
+            clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most(limits)), clusters::ENTRIES);
+            clusterStore->fits = [this](std::uint64_t treeBytes, std::uint64_t poolBytes) {
+                retryClusters();
+                return clusters::Fit(picks.stock(shared(), treeBytes, poolBytes));
+            };
+            // A scene that draws none yet does not wait for the programs. See wakeClusters.
+            clustersAwake = clusters::stands(scene.clusters);
+            if (clustersAwake) {
+                askEarly({cfg.width, cfg.height}, quality.temporalScale);
+                createPicks(false);
             }
+            enableCollected(clustersAwake);
         }
         // Every object in view draws until the browser has compiled these.
-        const auto* hides = detail::cullingObstacle(quality, scene, cfg.shaderDirectory);
-        if (!hides && (limits.maxStorageBuffersPerShaderStage < 4 || limits.maxComputeWorkgroupsPerDimension < hidden::COMMANDS ||
-                       limits.maxVertexBuffers < 4 || limits.maxVertexAttributes < 9))
-            hides = "This device allows too few resources for a compute shader";
-        if (hides) {
-            cullingReason = hides;
-        } else {
+        if (plan.hiding) {
             createFarthest(!cfg.repeatable);
             hiding.add(shared(), po::viewSlots, !cfg.repeatable);
         }
@@ -539,7 +534,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 (void)skin.bindPose();
             skinMemory.observe(gpu, [&] {
                 skins.create(shared(), *quality.skinning, scene, po::viewSlots,
-                             {.direct = directPose, .retained = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()),
+                             {.direct = directPose, .retained = plan.history,
                               .alone = true, .expanded = true, .binding = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension});
             });
         }
@@ -565,7 +560,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (!quality.reflectionPlanes.empty() && quality.reflectionTechnique == ReflectionTechnique::automatic)
                 mirrorFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
             surfaceFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
-            temporalMirror = mirrorFrame && (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()));
+            temporalMirror = mirrorFrame && plan.history;
             reflect.create(shared(), {camera.samples, temporalMirror, quality.weather});
         }
         reverse = quality.reversedDepth;
@@ -587,13 +582,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             auxiliaryProbes = quality.diffuseGrid;
             auxiliaryOcclusion = quality.ambientOcclusion;
             auxiliaryContacts = quality.contactShadows;
-            if (quality.diffuseGrid || quality.ambientOcclusion)
-                for (const auto samples : {camera.samples, !quality.upscale && spareCamera ? spareCamera->samples : camera.samples})
-                    if (!lightPoints.ready(samples))
+            if (plan.lightPoints)
+                for (const auto samples : plan.samples)
+                    if (samples)
                         lightPoints.add(shared(), po::viewSlots, samples, quality.diffuseGrid, quality.ambientOcclusion);
-            if (quality.contactShadows)
-                for (const auto samples : {camera.samples, !quality.upscale && spareCamera ? spareCamera->samples : camera.samples})
-                    if (!contacts.ready(samples))
+            if (plan.contacts)
+                for (const auto samples : plan.samples)
+                    if (samples)
                         contacts.add(shared(), po::viewSlots, samples);
             if (quality.ambientOcclusion || quality.lobes) { // The lobed programs always declare the field.
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No occlusion");
@@ -621,7 +616,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 const wgpu::SamplerDescriptor point{};
                 pageNearest = gpu.CreateSampler(&point);
             }
-            if (!atmosphere.view)
+            if (plan.air)
                 air.create(shared());
             if (quality.fogTile) {
                 wgpu::Limits limits;
@@ -677,7 +672,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (quality.scatterBlur)
             scatter.create(shared(), po::viewSlots, camera.samples);
         bindLobes();
-        if (quality.lobes || !seeing.empty())
+        if (plan.sceneCopy)
             prepare([&](Camera& view) {
                 sceneCopy.add(shared(), po::viewSlots, view.samples, quality.lobes && quality.screenReflections, false,
                               !seeing.empty());
@@ -687,7 +682,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (quality.focusBlur)
             focus.create(shared(), po::viewSlots);
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
-        reconstruction = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value());
+        reconstruction = plan.history;
         if (reconstruction)
             for (auto& field : noDetail)
                 field = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "Temporal history");
@@ -695,7 +690,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             // Both programmable paths use the direct window and the primary raster profile.
             if (quality.field.enabled())
                 makeField(quality.field);
-            if (quality.field.enabled() || quality.resolve)
+            if (plan.hosted)
                 hosted = std::make_unique<passes::resolve::HostResolve<webgpu::EffectContext>>(shared(), quality.resolve, view.samples,
                     passes::resolve::Room{limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage});
             if (quality.field.enabled())

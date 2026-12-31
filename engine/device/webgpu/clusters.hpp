@@ -8,13 +8,6 @@
 namespace engine::webgpu {
 
 struct ClusterPass : gpu::passes::selection::ClusterPass<EffectContext> {
-    // Why this device cannot, or null.
-    static const char* obstacle(const wgpu::Limits& limits) {
-        return limits.maxStorageBuffersPerShaderStage < 8 || limits.maxBindGroups < 4 || limits.maxUniformBufferBindingSize < sizeof(gpu::clusters::Constants) ||
-                       limits.maxComputeWorkgroupsPerDimension < 32768 || limits.maxComputeInvocationsPerWorkgroup < 128
-                   ? "This device allows too few resources for a compute shader"
-                   : nullptr;
-    }
     // Bytes of one buffer.
     static std::uint64_t most(const wgpu::Limits& limits) { return std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) & ~std::uint64_t(15); }
 };

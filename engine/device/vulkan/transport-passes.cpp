@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "transport-passes.hpp"
+#include "../passes/effect-plan.hpp"
 #include "../passes/effect-set.hpp"
 #include "../passes/falling.hpp"
 #include "../passes/submission.hpp"
@@ -374,7 +375,9 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             sunPass = colorPass(d, sunDepth, sampled, hdr, true);
         seeing = detail::seeingShaders(directory, quality);
         lobedHosts = detail::lobedShaders(directory, quality);
-        const bool copies = quality.lobes || !seeing.empty();
+        // The pipeline has turned off what this device, the scene or the files do not allow.
+        const auto plan = passes::effects::plan(quality, {.traces = trace != nullptr, .pointsAlone = false, .seeing = !seeing.empty()});
+        const bool copies = plan.sceneCopy;
         const bool readDepth = quality.ambientOcclusion || quality.volumes || copies || quality.openSky ||
                                (quality.upscale && samples == VK_SAMPLE_COUNT_1_BIT);
         const bool split = !ctx.features.independentBlend;
@@ -383,16 +386,14 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             throw std::invalid_argument("Vulkan open sky requires independentBlend");
         if (copies && split)
             throw std::invalid_argument("Vulkan scene copies require independentBlend");
-        if (quality.occlusionCulling && !hiding.ready())
+        if (plan.hiding && !hiding.ready())
             hiding.add(shared(), 1 + unsigned(maxTargets), false);
-        if (hiding.ready() || quality.virtualGeometry)
+        if (plan.farthest)
             farthest.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), false);
-        if (quality.shadowPages && (quality.diffuseGrid || quality.ambientOcclusion) &&
-            !quality.differentialMotion) {
-            canPoint = true;
+        canPoint = plan.lightPoints;
+        if (canPoint)
             lightPoints.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), quality.diffuseGrid,
-                       quality.ambientOcclusion);
-        }
+                            quality.ambientOcclusion);
         if (quality.rayShadows)
             rays = std::make_unique<RayShadowPass>(ctx, config, quality, ctx.rayQueries);
         const bool queries = rays && rays->available();
@@ -416,7 +417,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             if (hiding.ready())
                 depthLoadPass = depthOnlyPass(d, depthType, samples, true);
         }
-        if (quality.contactShadows)
+        if (plan.contacts)
             contacts.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples));
         if (hiding.ready() || quality.contactShadows || canPoint || queries) {
             afterDepth = colorPass(d, depthType, sampled, hdr, true, samples, readDepth, true);
@@ -465,7 +466,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             if (const auto* data = quality.atmosphere) {
                 atmosphere = uploadedImage(ctx, {data->width, data->height}, 1, hdr,
                                            std::as_bytes(std::span(data->rgba16f)));
-            } else if (!trace) {
+            } else if (plan.air) {
                 air.create(shared());
                 constexpr std::array<std::byte, 8> black{};
                 emptyReflection = uploadedImage(ctx, {1, 1}, 1, hdr, black);
@@ -543,7 +544,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             skinPass = scatterPass(ctx.device, depthType, samples);
         }
         makePrograms(quality, geometry, queries);
-        if (quality.diffuseGrid && !trace)
+        if (plan.bounce)
             bounceLight(airPrefix);
         if (quality.environment && (quality.volumes || quality.weather || quality.fogTile)) {
             distant = detail::environmentMean(*quality.environment);

@@ -132,19 +132,16 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             tier = vk::upscaleTier(context);
             compute = vk::upscaleLimits(context);
         }
-        if (const auto* reason = detail::cullingObstacle(quality, scene, config.shaderDirectory))
-            cullingFallback = reason;
-        quality.occlusionCulling = cullingFallback.empty();
+        const auto plan = passes::effects::plan(quality, {.limits = vk::largest(context),
+                                                          .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory),
+                                                          .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
+        clusterFallback = plan.noClusters ? plan.noClusters : "", cullingFallback = plan.noHiding ? plan.noHiding : "";
+        quality.occlusionCulling = plan.hiding;
         moving = detail::movingShaders(config.shaderDirectory, quality);
-        if (quality.virtualGeometry) {
-            if (const auto* reason =
-                    vk::ClusterPass::obstacle(context, quality, scene, config.shaderDirectory)) {
-                clusterFallback = reason;
-                quality.virtualGeometry = 0;
-            } else {
-                picks = std::make_unique<vk::ClusterPass>(context, effects, quality);
-            }
-        }
+        if (plan.picks)
+            picks = std::make_unique<vk::ClusterPass>(context, effects, quality);
+        else
+            quality.virtualGeometry = 0;
         if (quality.environment)
             quality.environment = &environment.emplace(*quality.environment);
         if (quality.probeEnvironment)
@@ -173,7 +170,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         if (quality.skinning) {
             skins.create(effects, *quality.skinning, scene, 1 + unsigned(maxTargets),
                          {.direct = detail::fitsSkinOutput(quality.skinning, most.minStorageBufferOffsetAlignment, most.maxStorageBufferRange),
-                          .retained = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale),
+                          .retained = plan.history,
                           .binding = most.maxStorageBufferRange, .groups = most.maxComputeWorkGroupCount[0]});
         }
         if (tracePrograms(quality, config.shaderDirectory))
@@ -187,7 +184,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             geometry->pictures = std::make_shared<vk::Pictures>(context, effects, quality.hostPictures);
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
             geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get(), config.forceUncompressedTextures);
-        if (quality.resolve || quality.field.enabled()) {
+        if (plan.hosted) {
             field = vk::simulation(most, effects, quality.field);
             hosted = vk::hostResolve(most, effects, quality);
             quality.resolve = nullptr;

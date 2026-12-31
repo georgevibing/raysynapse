@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "../passes/effect-plan.hpp"
 #include "../passes/effect-set.hpp"
+#include <algorithm>
 #include "clusters.hpp"
 
 namespace engine::gpu::vk {
@@ -11,6 +13,19 @@ struct SceneEffects : passes::SceneEffects<EffectContext, std::unique_ptr<Cluste
     auto source = effects.source(vertices);
     source.offset = offset, source.bytes = count * sizeof(render::Vertex);
     return {source};
+}
+
+// What a device of Vulkan lets a program use.
+[[nodiscard]] inline passes::effects::Limits largest(const Context& context) {
+    const auto& most = context.properties.limits;
+    return {.buffers = std::min(most.maxPerStageDescriptorStorageBuffers, most.maxDescriptorSetStorageBuffers),
+            .tables = most.maxBoundDescriptorSets,
+            .constants = most.maxUniformBufferRange,
+            .binding = most.maxStorageBufferRange,
+            .groups = most.maxComputeWorkGroupCount[0],
+            .invocations = std::min(most.maxComputeWorkGroupInvocations, most.maxComputeWorkGroupSize[0]),
+            .streams = most.maxVertexInputBindings,
+            .attributes = most.maxVertexInputAttributes};
 }
 
 // The effects live in the memory of the device. As the first base it comes before them and goes after them.

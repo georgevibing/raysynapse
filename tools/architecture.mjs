@@ -27,6 +27,7 @@ const backends = ['d3d12', 'vulkan', 'webgpu'];
 const layers = ['rhi', 'graph', 'passes'];
 const owners = new Map([
   ['engine/device/passes/effect-set.hpp', 'The set of shared effects'],
+  ['engine/device/passes/effect-plan.hpp', 'The set of shared effects'],
   ['engine/device/passes/focus.hpp', 'Focus blur'],
   ['engine/device/passes/outside.hpp', 'What an effect takes from a frame'],
   ['engine/device/passes/submission.hpp', 'Frame submission'],

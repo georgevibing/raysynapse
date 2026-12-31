@@ -160,5 +160,6 @@ test('sharp RGB keeps pre-exposure and only previous-history tracing removes its
     const mirror = body(read('../transport.hpp'), 'inline void mirrorTrace(');
     assert.match(mirror, /frame\.reserved\[1\]\.x \* frame\.reserved\[1\]\.w/);
     assert.match(mirror, /\(frame\.finishBloom\.w >= 4 \|\| frame\.spare\[0\]\.y > 0\) && c\.currentForward\.w > 0/);
-    assert.match(transport, /temporalMirror = mirrors && \(quality\.temporalScale != TemporalScale::off \|\| \(quality\.photometric && quality\.upscale\.has_value\(\)\)\)/);
+    assert.match(transport, /temporalMirror = mirrors && plan\.history;/);
+    assert.match(read('../effect-plan.cpp'), /history = q\.temporalScale != TemporalScale::off \|\| \(q\.photometric && q\.upscale\.has_value\(\)\);/);
 });

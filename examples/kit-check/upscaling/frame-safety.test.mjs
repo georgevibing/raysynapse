@@ -63,8 +63,9 @@ test('nonphotometric requests cannot prepare providers or temporal resolve', () 
     /return photometric \? prepareUpscale\(target, input, view\) : passes::temporal::UpscalePolicy::plain\(input, view\.state\);/);
   assert.equal(shared.match(/\bprepareUpscale\(/g).length, 1);
   assert.equal(shared.match(/\bplanUpscale\(/g).length, 4);
+  assert.match(read('effect-plan.cpp'), /history = q\.temporalScale != TemporalScale::off \|\| \(q\.photometric && q\.upscale\.has_value\(\)\);/);
   for (const backend of ['webgpu', 'd3d12']) {
     const source = clean(read(`${backend}/transport.cpp`));
-    assert.match(source, /quality\.temporalScale != TemporalScale::off \|\| \(quality\.photometric && quality\.upscale/);
+    assert.match(source, /\bplan\.history\b/);
   }
 });

@@ -24,8 +24,6 @@ class ClusterPass : public passes::selection::ClusterPass<EffectContext> {
     std::array<Corners, EffectContext::flights> corners;
 
   public:
-    static const char* obstacle(const Context&, const Quality&, const render::Scene&,
-                                const std::filesystem::path&);
     ClusterPass(const Context&, EffectContext&, const Quality&);
     clusters::Store store;
     // Makes the programs for the first view that needs them. False without memory for that. The views rest as in reserve().

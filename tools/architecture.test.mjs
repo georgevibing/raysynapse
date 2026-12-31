@@ -310,6 +310,21 @@ test('ARC-02: one set names every shared effect, all three devices hold it and n
   assert.deepEqual(changed('engine/device/d3d12/transport.cpp', text => text.replace(', passes::EffectSet<d3d12::EffectContext>', '')), ['d3d12/transport.cpp lacks the set']);
 });
 
+test('ARC-02: one plan says which effects a pipeline has, and every device follows it', () => {
+  const words = 'This device allows too few resources for a compute shader';
+  const faults = all => [
+    ...['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport.cpp', 'vulkan/transport-passes.cpp']
+      .filter(file => !all.get('engine/device/' + file).includes('= passes::effects::plan(quality, {')).map(file => file + ' makes a choice of its own'),
+    ...[...all].filter(([file, text]) => file.startsWith('engine/device/') && !/tests?\b/.test(file) && file !== 'engine/device/effect-plan.cpp' && text.includes(words)).map(([file]) => file + ' repeats a reason'),
+  ];
+  assert.deepEqual(faults(files), []);
+  assert.ok(files.get('engine/device/effect-plan.cpp').includes(words));
+  // An ability is a fact. The rules never ask which graphics API they run on.
+  assert.doesNotMatch(files.get('engine/device/effect-plan.cpp') + files.get('engine/device/passes/effect-plan.hpp'), /d3d12|Direct3D|vulkan|webgpu|__EMSCRIPTEN__|_WIN32|ENGINE_VULKAN/i);
+  const repeated = new Map([...files, ['engine/device/webgpu/clusters.hpp', files.get('engine/device/webgpu/clusters.hpp') + `\n// "${words}"\n`]]);
+  assert.deepEqual(faults(repeated), ['engine/device/webgpu/clusters.hpp repeats a reason']);
+});
+
 test('ARC-05: each native file states its reason, its shared owner, its tests and when to look again', () => {
   const inspect = records => violations(files, exceptions, undefined, undefined, records).join('\n');
   const change = (index, edit) => groups.map((group, at) => at === index ? { ...group, ...edit } : group);

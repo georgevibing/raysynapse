@@ -4,6 +4,7 @@
 #include "../transport.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
+#include "../passes/effect-plan.hpp"
 #include "../passes/effect-set.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/material.hpp"
@@ -554,23 +555,21 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             splitIndices = filled(split, L"Thin camera indices");
             splitView = {splitIndices->GetGPUVirtualAddress(), UINT(split.size_bytes()), DXGI_FORMAT_R32_UINT};
         });
-        if (quality.virtualGeometry) {
-            if (const auto* obstacle = detail::geometryObstacle(quality, scene, config.shaderDirectory)) {
-                clusterReason = obstacle;
-            } else {
-                clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
-                picks.open({.paced = false}, po::viewSlots); // A second round costs next to nothing here.
-                picks.add(shared(), false);
-            }
+        const auto plan = passes::effects::plan(quality, {.traces = trace, .seeing = !seeing.empty(),
+                                                          .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory),
+                                                          .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
+        clusterReason = plan.noClusters ? plan.noClusters : "", cullingReason = plan.noHiding ? plan.noHiding : "";
+        if (plan.picks) {
+            clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
+            picks.open({.paced = false}, po::viewSlots); // A second round costs next to nothing here.
+            picks.add(shared(), false);
         }
-        if (const auto* obstacle = detail::cullingObstacle(quality, scene, config.shaderDirectory))
-            cullingReason = obstacle;
-        else
+        if (plan.hiding)
             hiding.add(shared(), po::viewSlots, false);
-        if (picks.ready() || hiding.ready()) {
+        if (plan.farthest) {
             gatheredDraws = d3d12::indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
             farthest.add(shared(), po::viewSlots, 1, false);
-            if (quality.sceneSamples == 4 || (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == 4))
+            if (plan.draws(4))
                 farthest.add(shared(), po::viewSlots, 4, false);
             readableDepth = true;
         }
@@ -584,7 +583,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             // Keep the alternate profile's depth views clear of a later upgrade.
             pageCapacity = quality.sunCache ? (std::max)(quality.shadowPages, render::shadows::TILE_COUNT) : quality.shadowPages;
         }
-        if (quality.lobes || !seeing.empty()) {
+        if (plan.sceneCopy) {
             colour = std::make_unique<d3d12::SceneColour>();
             colour->srv = firstMaterial;
             colour->seeing = !seeing.empty();
@@ -595,7 +594,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             firstMaterial += 2;
             mirrors = !quality.reflectionPlanes.empty() &&
                       quality.reflectionTechnique == ReflectionTechnique::automatic;
-            temporalMirror = mirrors && (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()));
+            temporalMirror = mirrors && plan.history;
             reflect.create(shared(), {quality.sceneSamples, temporalMirror, quality.weather});
         }
         if (quality.sky) {
@@ -690,7 +689,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 openSky.views(*context.gpu.Get(), heap);
                 readableDepth = true; // The clouds end at the surfaces.
             }
-            if (quality.resolve || quality.field.enabled())
+            if (plan.hosted)
                 hosted = std::make_unique<passes::resolve::HostResolve<EffectContext>>(shared(), quality.resolve, quality.sceneSamples);
             const auto lightBytes = quality.diffuseGrid
                                         ? triangleBegin + detail::DiffuseReservation{}.bytes()
@@ -698,16 +697,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             lightBuffer.reserve(shared(), lightBytes);
             lightPrefix = lightBytes;
             probeLight = quality.diffuseGrid;
-            if ((quality.diffuseGrid || quality.ambientOcclusion) && !trace) {
-                canPoint = readableDepth = true;
-            }
-            if (quality.contactShadows && !trace)
-                canTouch = readableDepth = true;
+            canPoint = plan.lightPoints, canTouch = plan.contacts;
+            readableDepth |= canPoint || canTouch;
             if (quality.rayShadows && !trace && context.raytracing) {
                 rayShadows.create(context, config.shaderDirectory);
                 readableDepth = true;
             }
-            if (quality.diffuseGrid && (quality.temporalScale != TemporalScale::off || quality.upscale))
+            if (quality.diffuseGrid && plan.history)
                 (void)diffuse.prepare(context, shared(), airName, geometry, scene, skin.firstDraw(), DiffuseLight::shared);
         }
         if (quality.computeBend) {
@@ -719,7 +715,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 (void)skin.bindPose();
             skins.create(shared(), *quality.skinning, scene, po::viewSlots,
                          {.direct = quality.skinning->output() == render::Skinning::Output::scene,
-                          .retained = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale)});
+                          .retained = plan.history});
         }
         const UINT profiles = alternate ? 2 : 1;
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
@@ -786,7 +782,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (quality.debugDraw)
             debugShapes.create(shared(), po::viewSlots);
-        if (primary.states.fogVolume)
+        if (primary.states.fogVolume) // The signature keeps its place, also for a camera that follows rays.
             air.create(shared());
         if (!airName.empty())
             noClouds = shared().buffer({.bytes = detail::fogSampleOffset, .label = "No clouds", .zeroed = true});
