@@ -114,6 +114,7 @@ class EffectContext {
     struct Target {
         wgpu::TextureView view;
         bool keeps = true; // What is there.
+        wgpu::TextureView second{};
     };
     struct Marks {
         wgpu::RenderPassEncoder pass;
@@ -173,8 +174,11 @@ class EffectContext {
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const gpu::rhi::Area& area) {
             end();
-            const auto color = attachment(target.view, target.keeps);
-            const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = 1, .colorAttachments = &color};
+            std::array colors{attachment(target.view, target.keeps), wgpu::RenderPassColorAttachment{}};
+            if (target.second)
+                colors[1] = attachment(target.second);
+            const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = target.second ? 2u : 1u,
+                                                  .colorAttachments = colors.data()};
             const auto drawn = beginPass(encoder, desc);
             place(drawn, area);
             drawn.SetPipeline(kernel.drawn);
@@ -251,9 +255,11 @@ class EffectContext {
     [[nodiscard]] static std::string fault(const Kernel& kernel) { return kernel.program ? kernel.program->fault : kernel.drawn.fault(); }
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
         auto [made, shape] = layout(desc, wgpu::ShaderStage::Fragment);
-        const auto format = native(desc.target);
+        const bool two = desc.second != gpu::rhi::Format::none;
+        const std::array formats{native(desc.target), two ? native(desc.second) : wgpu::TextureFormat::Undefined};
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
-        made.drawn = screens({shape, vs, ps, {&format, 1}, desc.vertexEntry, desc.pixelEntry, true}, desc.blend == gpu::rhi::Blend::over, desc.later);
+        made.drawn = screens({shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true},
+                             desc.blend == gpu::rhi::Blend::over, desc.later);
         made.later = desc.later;
         return std::move(made);
     }
@@ -376,7 +382,10 @@ class EffectContext {
         return image.levels.empty() ? source(image) : Source{.view = image.levels.at(level)};
     }
     [[nodiscard]] Source source(const Image& image, gpu::rhi::Plane plane) const { return {.view = image.planes[unsigned(plane)]}; }
-    [[nodiscard]] Target target(const Image& image) const { return {image.view, false}; }
+    [[nodiscard]] Target target(const Image& image, unsigned level = 0) const { return target(image, level, Target()); }
+    [[nodiscard]] Target target(const Image& image, unsigned level, const Target& second) const {
+        return {image.levels.empty() ? image.view : image.levels.at(level), false, second.view};
+    }
     [[nodiscard]] static constexpr unsigned texelBytes(gpu::rhi::Format format, unsigned) { return gpu::rhi::texelBytes(format); }
     [[nodiscard]] Tables tables(const gpu::rhi::TableBudget& budget) {
         if (budget.constantBytes > STRIDE)
@@ -485,6 +494,7 @@ class EffectContext {
     [[nodiscard]] static wgpu::TextureFormat native(gpu::rhi::Format format) {
         switch (format) {
         case gpu::rhi::Format::rgba16f: return HDR;
+        case gpu::rhi::Format::rg16f: return VELOCITY;
         case gpu::rhi::Format::rgb9e5: return wgpu::TextureFormat::RGB9E5Ufloat;
         case gpu::rhi::Format::rg8: return wgpu::TextureFormat::RG8Unorm;
         case gpu::rhi::Format::rgba8: return wgpu::TextureFormat::RGBA8Unorm;

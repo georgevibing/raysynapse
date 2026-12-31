@@ -85,10 +85,11 @@ class EffectContext {
         }
     };
     [[nodiscard]] static Source depth(ID3D12Resource& image) { return {&image, DXGI_FORMAT_R32_FLOAT}; }
-    // An image of an effect, or a view that is a render target already.
+    // A level of an image of an effect, or a view that is a render target already. The second is always such a view.
     struct Target {
         ID3D12Resource* own = nullptr;
-        D3D12_CPU_DESCRIPTOR_HANDLE view{};
+        D3D12_CPU_DESCRIPTOR_HANDLE view{}, second{};
+        UINT level = 0;
     };
     struct Marks {
         List& list;
@@ -209,20 +210,22 @@ class EffectContext {
             list.Dispatch(groups.x, groups.y, groups.z);
         }
         void draw(const Kernel& kernel, const Tables& tables, UINT index, const Target& target, const rhi::Area& area) {
-            auto view = target.view;
+            std::array views{target.view, target.second};
             if (target.own) {
-                move(*target.own, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                move(*target.own, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET, target.level);
                 flush();
-                view = effects.colour.cpu(0); // The list copies the view when it records it.
-                effects.context.gpu->CreateRenderTargetView(target.own, nullptr, view);
+                views[0] = effects.colour.cpu(0); // The list copies the view when it records it.
+                D3D12_RENDER_TARGET_VIEW_DESC one{.Format = target.own->GetDesc().Format, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
+                one.Texture2D.MipSlice = target.level;
+                effects.context.gpu->CreateRenderTargetView(target.own, &one, views[0]);
             }
             place(area);
-            list.OMSetRenderTargets(1, &view, FALSE, nullptr);
+            list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
             bind<true>(kernel, tables, index);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             list.DrawInstanced(3, 1, 0, 0);
             if (target.own) {
-                move(*target.own, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE);
+                move(*target.own, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE, target.level);
                 flush();
             }
         }
@@ -352,8 +355,10 @@ class EffectContext {
         auto made = layout(desc);
         const Shader vs(directory / (std::string(desc.vertex) + ".dxil")), ps(directory / (std::string(desc.pixel) + ".dxil"));
         auto drawn = graphics(made.root.Get(), vs, ps.code(), true, true);
-        drawn.NumRenderTargets = 1;
+        drawn.NumRenderTargets = desc.second == rhi::Format::none ? 1 : 2;
         drawn.RTVFormats[0] = native(desc.target);
+        if (desc.second != rhi::Format::none)
+            drawn.RTVFormats[1] = native(desc.second);
         if (desc.blend == rhi::Blend::over) {
             auto& over = drawn.BlendState.RenderTarget[0];
             over.BlendEnable = TRUE;
@@ -372,8 +377,9 @@ class EffectContext {
             return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), &clear)};
         }
         if (desc.drawn)
-            return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
-                                   READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label))};
+            return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                                             UINT16(desc.levels)),
+                                   READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label)), desc.levels};
         auto shape = imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                UINT16(desc.levels), UINT16(desc.depth));
         if (desc.shape == rhi::Shape::volume)
@@ -455,7 +461,10 @@ class EffectContext {
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
         return {image.resource, plane == rhi::Plane::stencil ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS};
     }
-    [[nodiscard]] Target target(const Image& image) const { return {image.resource.Get()}; }
+    [[nodiscard]] Target target(const Image& image, UINT level = 0) const { return target(image, level, Target()); }
+    [[nodiscard]] Target target(const Image& image, UINT level, const Target& second) const {
+        return {.own = image.resource.Get(), .second = second.view, .level = level};
+    }
     [[nodiscard]] static constexpr unsigned texelBytes(rhi::Format format, unsigned) { return rhi::texelBytes(format); }
     [[nodiscard]] Tables tables(const rhi::TableBudget& budget) {
         Tables made;
@@ -560,6 +569,7 @@ class EffectContext {
     [[nodiscard]] static DXGI_FORMAT native(rhi::Format format) {
         switch (format) {
         case rhi::Format::rgba16f: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+        case rhi::Format::rg16f: return DXGI_FORMAT_R16G16_FLOAT;
         case rhi::Format::rgb9e5: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
         case rhi::Format::rg8: return DXGI_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return DXGI_FORMAT_R8G8B8A8_UNORM;

@@ -17,6 +17,7 @@ namespace engine::gpu::rhi {
 enum class Format : std::uint8_t {
     none,
     rgba16f,
+    rg16f,
     rgb9e5,
     rg8,
     rgba8,
@@ -28,6 +29,7 @@ enum class Format : std::uint8_t {
     case Format::none: return 0;
     case Format::rgba16f: return 8;
     case Format::rg8: return 2;
+    case Format::rg16f:
     case Format::rgb9e5:
     case Format::rgba8:
     case Format::depthStencil:
@@ -106,6 +108,7 @@ struct ScreenDesc {
     Edge edge = Edge::clamp;
     Filter filter = Filter::linear;
     bool later = false; // As that of a kernel.
+    Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends.
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;
@@ -213,6 +216,9 @@ concept EffectDevice =
         // An image of the effect that draws write. The draw replaces its content and leaves it in `read`, after everything
         // that read it before. What an adapter lends for draws keeps its content outside of the area and below a blend.
         { gpu.target(image) } -> std::same_as<typename Gpu::Target>;
+        // One level of it, alone or with a second target that an adapter lends. That one is as large as the level at least.
+        { gpu.target(image, 0u) } -> std::same_as<typename Gpu::Target>;
+        { gpu.target(image, 0u, target) } -> std::same_as<typename Gpu::Target>;
         recorder.draw(kernel, tables, 0u, target, Area{});
         // Draws of the scene into the top left corner of a depth and stencil image, where both start at zero. An adapter
         // records them into `marks`, which numbers what they leave in the stencil. `marked` ends them and leaves the image in `read`.

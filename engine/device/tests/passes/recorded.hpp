@@ -120,6 +120,7 @@ struct Recorded {
         std::vector<rhi::Slot> slots;
         unsigned constantBytes = 0;
         rhi::Format target = rhi::Format::none; // Of a program that draws.
+        rhi::Format second = rhi::Format::none; // Likewise, when it has two.
         bool over = false;                      // Likewise.
         bool later = false;
     };
@@ -150,6 +151,9 @@ struct Recorded {
     struct Target {
         int id = 0;
         rhi::Format format = rhi::Format::none;
+        unsigned level = 0;
+        int second = 0; // Another that an adapter lends.
+        rhi::Format beside = rhi::Format::none;
     };
     struct Marks {
         std::vector<unsigned>* numbers;
@@ -192,6 +196,7 @@ struct Recorded {
             std::vector<std::byte> constants;
             rhi::Groups groups;
             rhi::Area area{};                // Of a draw.
+            unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
             std::vector<unsigned> numbers{}; // Of marks.
             template<class Block>
             [[nodiscard]] Block block() const {
@@ -284,21 +289,31 @@ struct Recorded {
             step(kernel, tables, index).groups = groups;
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
-            world.require(kernel.target != rhi::Format::none && kernel.target == target.format, "A program draws into another format");
+            world.require(kernel.target != rhi::Format::none && kernel.target == target.format && kernel.second == target.beside,
+                          "A program draws into another format");
             world.require(area.width && area.height, "An empty draw");
             auto& next = step(kernel, tables, index);
-            world.require(!std::ranges::contains(next.reads, target.id), "A draw reads its own target");
-            next.area = area;
+            const auto& table = tables.tables[index];
+            for (std::size_t i = 0; i < table.bound.size(); ++i)
+                world.require(table.bound[i] != target.id || (table.levels[i] != rhi::everyLevel && table.levels[i] != target.level),
+                              "A draw reads its own target");
+            next.area = area, next.level = target.level;
             next.writes.push_back(target.id);
+            if (target.second) {
+                const auto loan = loans.find(target.second);
+                world.require(loan != loans.end() && loan->second.written && !std::ranges::contains(next.reads, target.second),
+                              "A draw needs its second target for itself");
+                next.writes.push_back(target.second);
+            }
             if (target.id > 0) {
                 world.require(!kernel.over, "A draw blends over content that it replaces");
-                replace(target.id, {area.left + area.width, area.top + area.height}, 1);
+                replace(target.id, {area.left + area.width, area.top + area.height}, 1, target.level);
             }
         }
         Marks mark(const Image& image, rhi::Extent size) {
             auto& item = world.items.at(image.id);
             world.require(open && !marking && item.format == rhi::Format::depthStencil, "Marks need a scope and a depth and stencil image");
-            replace(image.id, size, item.samples);
+            replace(image.id, size, item.samples, 0);
             marking = image.id;
             work.push_back({.kernel = "mark", .writes = {image.id}, .area = {0, 0, size.width, size.height}});
             return {&work.back().numbers};
@@ -312,12 +327,13 @@ struct Recorded {
         }
 
       private:
-        void replace(int id, rhi::Extent size, unsigned samples) {
+        void replace(int id, rhi::Extent size, unsigned samples, unsigned level) {
             auto& item = world.items.at(id);
             world.require(item.alive && item.drawn && item.samples == samples, "A draw needs a living image that was made for draws");
             world.require(item.rests(), "A draw starts from another state");
-            world.require(size.width <= item.size.width && size.height <= item.size.height, "A draw reaches past its target");
-            item.write(true), item.used = world.frame;
+            world.require(size.width <= std::max(1u, item.size.width >> level) && size.height <= std::max(1u, item.size.height >> level),
+                          "A draw reaches past its target");
+            item.parts.at(level).written = true, item.used = world.frame;
         }
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
@@ -326,6 +342,9 @@ struct Recorded {
             world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
             Work next{.kernel = kernel.file, .constants = table.constants};
+            const auto first = std::ranges::find_if(kernel.slots, [](const rhi::Slot& slot) { return slot.resource() && !slot.block; });
+            if (first != kernel.slots.end())
+                next.from = table.levels[rhi::resources({kernel.slots.begin(), first})];
             auto id = table.bound.begin();
             auto level = table.levels.begin();
             for (const auto& slot : kernel.slots) {
@@ -403,7 +422,8 @@ struct Recorded {
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
         auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots,
                             .constantBytes = desc.constantBytes, .later = desc.later});
-        made.target = desc.target, made.over = desc.blend == rhi::Blend::over;
+        made.target = desc.target, made.second = desc.second, made.over = desc.blend == rhi::Blend::over;
+        world->require(made.second == rhi::Format::none || !made.over, "A program with two targets does not blend");
         return made;
     }
     Image image(const rhi::ImageDesc& desc) {
@@ -414,7 +434,7 @@ struct Recorded {
         world->require(!desc.zeroed || !(marks || desc.drawn), "Only an image that programs store into starts as zeros");
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
-                           (desc.levels == 1 || !(marks || desc.drawn)), "An image cannot have that many levels");
+                           (desc.levels == 1 || !marks), "An image cannot have that many levels");
         std::uint64_t texels = 0;
         for (unsigned level = 0; level < desc.levels; ++level)
             texels += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) *
@@ -427,7 +447,12 @@ struct Recorded {
     }
     // As an adapter without the smaller format.
     static unsigned texelBytes(rhi::Format format, unsigned) { return format == rhi::Format::depthStencil ? 8 : rhi::texelBytes(format); }
-    Target target(const Image& image) const { return {image.id, world->items.at(image.id).format}; }
+    Target target(const Image& image, unsigned level = 0) const { return target(image, level, Target()); }
+    Target target(const Image& image, unsigned level, const Target& second) const {
+        world->require(level < world->items.at(image.id).parts.size() && second.id <= 0,
+                       "A target names a level that is not there, or two own images");
+        return {image.id, world->items.at(image.id).format, level, second.id, second.format};
+    }
     Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
         std::uint64_t bytes = 0;
         for (unsigned level = 0; level < desc.levels; ++level)

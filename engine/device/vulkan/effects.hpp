@@ -7,6 +7,7 @@
 #include <array>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,15 @@ class EffectContext {
         std::array<View, 2> planes;
         View array; // Of an image with a single layer, whose own view is flat.
         std::vector<View> levels; // Of an image with several.
+        std::vector<Framebuffer> frames; // Likewise, for draws.
+        // A level with a second target. A camera has two that take turns, such as those of its history.
+        struct Pair {
+            std::uint64_t second = 0;
+            unsigned level = 0;
+            Framebuffer frame;
+        };
+        mutable std::array<Pair, 2> pairs;
+        mutable unsigned oldest = 0;
     };
     using Buffer = vk::Buffer;
     struct Request {
@@ -58,9 +68,16 @@ class EffectContext {
     };
     // The pass starts and ends in the layout where the image rests.
     struct Target {
-        VkRenderPass pass;
-        VkFramebuffer frame;
+        VkRenderPass pass{};
+        VkFramebuffer frame{};
+        // Of one that is lent as the second target of a draw, instead of both.
+        VkImageView view{};
+        VkFormat format{};
+        std::uint64_t serial = 0;
     };
+    [[nodiscard]] static Target second(const vk::Image& image) {
+        return {.view = image.view, .format = image.format, .serial = image.serial};
+    }
     struct Marks {
         VkCommandBuffer cmd;
         void number(unsigned stencil) const { vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, stencil); }
@@ -174,13 +191,13 @@ class EffectContext {
       private:
         // Vulkan's Y points down, so the height is negative.
         void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area) {
-            const VkClearValue clear{};
+            constexpr std::array<VkClearValue, 2> clear{};
             VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             pass.renderPass = target;
             pass.framebuffer = frame;
             pass.renderArea = {{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
-            pass.clearValueCount = 1;
-            pass.pClearValues = &clear;
+            pass.clearValueCount = std::uint32_t(clear.size());
+            pass.pClearValues = clear.data();
             vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
             const VkViewport view{float(area.left), float(area.top + area.height), float(area.width), -float(area.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &view);
@@ -253,14 +270,16 @@ class EffectContext {
         auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT);
         const bool over = desc.blend == rhi::Blend::over;
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
-        made.program = graphics(context, {.pass = pass(native(desc.target), over),
+        const bool two = desc.second != rhi::Format::none;
+        made.program = graphics(context, {.pass = pass(native(desc.target), over, two ? native(desc.second) : VK_FORMAT_UNDEFINED),
                                           .layout = made.layout,
                                           .vs = vs,
                                           .ps = ps,
                                           .mesh = false,
                                           .twoSided = true,
                                           .depth = false,
-                                          .blended = over});
+                                          .blended = over,
+                                          .dual = two});
         return made;
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
@@ -280,36 +299,52 @@ class EffectContext {
             made.frame = framebuffer(context.device, pass, size, std::array{made.view});
             return made;
         }
-        if (!desc.drawn) {
-            const bool volume = desc.shape == rhi::Shape::volume;
-            const VkImageUsageFlags cleared = desc.zeroed ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
-            Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | cleared, VK_IMAGE_ASPECT_COLOR_BIT,
-                                 desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
-            const auto part = [&](std::uint32_t first, std::uint32_t count) {
-                VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-                info.image = made.image;
-                info.viewType = volume                             ? VK_IMAGE_VIEW_TYPE_3D
-                                : desc.shape == rhi::Shape::layers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
-                                                                   : VK_IMAGE_VIEW_TYPE_2D;
-                info.format = made.format;
-                info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, VK_REMAINING_ARRAY_LAYERS};
-                return View::make(context.device, "Create a Vulkan view of an effect", vkCreateImageView, &info);
-            };
-            if (desc.shape == rhi::Shape::layers && desc.depth == 1)
-                made.array = part(0, desc.levels);
-            for (unsigned level = 0; desc.levels > 1 && level < desc.levels; ++level)
-                made.levels.push_back(part(level, 1));
+        const bool volume = desc.shape == rhi::Shape::volume;
+        const VkImageUsageFlags written = (desc.drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT) |
+                                          (desc.zeroed ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0);
+        Image made{vk::Image(context, size, native(desc.format), written | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                             desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
+        const auto part = [&](std::uint32_t first, std::uint32_t count) {
+            VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            info.image = made.image;
+            info.viewType = volume                             ? VK_IMAGE_VIEW_TYPE_3D
+                            : desc.shape == rhi::Shape::layers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                               : VK_IMAGE_VIEW_TYPE_2D;
+            info.format = made.format;
+            info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, VK_REMAINING_ARRAY_LAYERS};
+            return View::make(context.device, "Create a Vulkan view of an effect", vkCreateImageView, &info);
+        };
+        if (desc.shape == rhi::Shape::layers && desc.depth == 1)
+            made.array = part(0, desc.levels);
+        for (unsigned level = 0; desc.levels > 1 && level < desc.levels; ++level)
+            made.levels.push_back(part(level, 1));
+        if (!desc.drawn)
             return made;
-        }
-        Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),
-                   pass(native(desc.format), false)};
-        made.frame = framebuffer(context.device, made.pass, size, std::array{made.view});
+        made.pass = pass(native(desc.format), false);
+        if (made.levels.empty())
+            made.frame = framebuffer(context.device, made.pass, size, std::array{made.view});
+        for (unsigned level = 0; level < made.levels.size(); ++level)
+            made.frames.push_back(framebuffer(context.device, made.pass, extent(made, level), std::array{made.levels[level].value}));
         return made;
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
         return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, native(desc.format), texels)};
     }
-    [[nodiscard]] Target target(const Image& image) const { return {image.pass, image.frame}; }
+    [[nodiscard]] Target target(const Image& image, unsigned level = 0) const {
+        return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level)};
+    }
+    [[nodiscard]] Target target(const Image& image, unsigned level, const Target& second) {
+        const auto both = pass(image.format, false, second.format);
+        const auto same = [&](const Image::Pair& pair) { return pair.second == second.serial && pair.level == level; };
+        auto known = std::ranges::find_if(image.pairs, same);
+        if (known == image.pairs.end()) {
+            known = image.pairs.begin() + (image.oldest ^= 1u);
+            const VkImageView first = image.levels.empty() ? image.view : image.levels.at(level).value;
+            known->frame = framebuffer(context.device, both, extent(image, level), std::array{first, second.view});
+            known->second = second.serial, known->level = level;
+        }
+        return {both, known->frame};
+    }
     // The pass of a depth and stencil image, for the programs that mark it.
     [[nodiscard]] VkRenderPass marks(unsigned samples) { return marking(samples).pass; }
     [[nodiscard]] unsigned texelBytes(rhi::Format format, unsigned samples) {
@@ -484,13 +519,17 @@ class EffectContext {
         made.layout = pipelineLayout(context.device, {made.bindings});
         return made;
     }
+    [[nodiscard]] static VkExtent2D extent(const Image& image, unsigned level) {
+        return {(std::max)(1u, image.extent.width >> level), (std::max)(1u, image.extent.height >> level)};
+    }
     // One that keeps what is there, or one that waits for the programs that read the content it replaces.
-    [[nodiscard]] VkRenderPass pass(VkFormat format, bool keeps) {
-        auto& known = passes[{format, keeps}];
+    [[nodiscard]] VkRenderPass pass(VkFormat format, bool keeps, VkFormat second = VK_FORMAT_UNDEFINED) {
+        auto& known = passes[{format, second, keeps}];
         if (!known)
             known = keeps ? overlayPass(context.device, format)
-                          : colorPass(context.device, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, format, false,
-                                      VK_SAMPLE_COUNT_1_BIT, false, false, false, false, {.reused = true});
+                          : colorPass(context.device, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, format,
+                                      second != VK_FORMAT_UNDEFINED, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
+                                      {.second = second, .reused = true});
         return known;
     }
     [[nodiscard]] const Marking& marking(unsigned samples) {
@@ -545,6 +584,7 @@ class EffectContext {
     [[nodiscard]] static VkFormat native(rhi::Format format) {
         switch (format) {
         case rhi::Format::rgba16f: return hdr;
+        case rhi::Format::rg16f: return VK_FORMAT_R16G16_SFLOAT;
         case rhi::Format::rgb9e5: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
         case rhi::Format::rg8: return VK_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return VK_FORMAT_R8G8B8A8_UNORM;
@@ -556,7 +596,7 @@ class EffectContext {
     }
     Context& context;
     std::filesystem::path directory;
-    std::map<std::pair<VkFormat, bool>, Pass> passes;
+    std::map<std::tuple<VkFormat, VkFormat, bool>, Pass> passes;
     std::map<unsigned, Marking> markings; // By their samples.
     unsigned current = 0;
     std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.

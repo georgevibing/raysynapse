@@ -69,6 +69,56 @@ void programsLater() {
     require(std::max({ready, coming, refused, coming}) == refused, "One refused program does not decide for all");
 }
 // What a graphics card does not draw, or draws wrong without a word.
+// Each level of a drawn image reads the one before, and the first can go to a second target as well.
+void drawnLevels() {
+    constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::sample}};
+    Recorded gpu;
+    const rhi::ScreenDesc desc{.vertex = "vs", .pixel = "ps", .slots = slots, .target = rhi::Format::rgba16f};
+    auto pair = desc;
+    pair.pixel = "both", pair.second = rhi::Format::rg16f;
+    const auto one = gpu.screen(desc), two = gpu.screen(pair);
+    const auto chain = gpu.image({{64, 32}, rhi::Format::rgba16f, "Chain", 7, true});
+    require(gpu.world->items.at(chain.id).bytes == (64 * 32 + 32 * 16 + 16 * 8 + 8 * 4 + 4 * 2 + 2 + 1) * 8, "A chain has other levels");
+    auto tables = gpu.tables({3, slots});
+    gpu.fill(tables, 0, one, std::array{Recorded::Source{-1}});
+    gpu.fill(tables, 1, one, std::array{gpu.source(chain, 0u)});
+    gpu.fill(tables, 2, one, std::array{gpu.source(chain)});
+    const Recorded::Lent lent{{-2}, true}, held{{-2}, false};
+    const Recorded::Target beside{-2, rhi::Format::rg16f};
+    const auto draw = [&](const Recorded::Lent& loan, auto steps) {
+        Recorded::Recorder recorder(gpu);
+        const std::array loans{&loan};
+        recorder.borrow(loans);
+        recorder.begin("Levels");
+        steps(recorder);
+        recorder.end();
+        recorder.give(loans);
+        recorder.done();
+        return recorder.work;
+    };
+    const auto refuse = [&](const Recorded::Lent& loan, auto steps) {
+        try {
+            (void)draw(loan, steps);
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error("A wrong level was drawn");
+    };
+    refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 1, gpu.target(chain, 1), {0, 0, 32, 16}); }); // Before the first level.
+    const auto work = draw(lent, [&](auto& recorder) {
+        recorder.draw(two, tables, 0, gpu.target(chain, 0, beside), {0, 0, 64, 32});
+        recorder.draw(one, tables, 1, gpu.target(chain, 1), {0, 0, 32, 16});
+    });
+    require(work.size() == 2 && work[0].writes == std::vector<int>{chain.id, -2} && work[1].from == 0 && work[1].level == 1,
+            "A level read or wrote another one");
+    refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 1, gpu.target(chain, 0), {0, 0, 32, 16}); });          // Reads itself.
+    refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 2, gpu.target(chain, 2), {0, 0, 16, 8}); });           // Likewise.
+    refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 1, gpu.target(chain, 1), {0, 0, 33, 16}); });          // Too large.
+    refuse(lent, [&](auto& recorder) { recorder.draw(one, tables, 0, gpu.target(chain, 7), {0, 0, 1, 1}); });            // Not there.
+    refuse(lent, [&](auto& recorder) { recorder.draw(two, tables, 0, gpu.target(chain), {0, 0, 64, 32}); });             // Alone.
+    refuse(held, [&](auto& recorder) { recorder.draw(two, tables, 0, gpu.target(chain, 0, beside), {0, 0, 64, 32}); });  // Only to read.
+}
+
 void screenDraws() {
     constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::sample, .texel = rhi::Texel::exact},
                                rhi::Slot{.number = 2, .access = rhi::BindingAccess::sample, .place = 1, .texel = rhi::Texel::integer}};
@@ -107,6 +157,7 @@ void screenDraws() {
     refuse([&](auto& recorder) { recorder.draw(program, tables, 0, {-1, rhi::Format::display}, {0, 0, 64, 32}); });
     refuse([&](auto& recorder) { recorder.dispatch(program, tables, 0, {1, 1}); });
     refuse([&](auto& recorder) { recorder.mark(marked, {64, 32}); });
+    drawnLevels();
     try {
         gpu.fill(tables, 0, program, std::array{gpu.source(marked, rhi::Plane::stencil), gpu.source(marked, rhi::Plane::depth)});
     } catch (const std::logic_error&) {

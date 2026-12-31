@@ -124,7 +124,7 @@
     "EffectContext::Marks::number": "OMSetStencilRef",
     "EffectContext::Recorder::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
     "EffectContext::Recorder::dispatch": "Dispatch",
-    "EffectContext::Recorder::draw": "CreateRenderTargetView DrawInstanced IASetPrimitiveTopology OMSetRenderTargets",
+    "EffectContext::Recorder::draw": "CreateRenderTargetView DrawInstanced GetDesc IASetPrimitiveTopology OMSetRenderTargets",
     "EffectContext::Recorder::flush": "ResourceBarrier",
     "EffectContext::Recorder::mark": "ClearDepthStencilView CreateDepthStencilView GetDesc OMSetRenderTargets",
     "EffectContext::Recorder::patch": "CopyBufferRegion*2",
