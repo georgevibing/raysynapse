@@ -240,15 +240,6 @@ void underSky(const gpu::Config& config, const fs::path& output) {
     const gpu::Lighting light{
         .clear = {0, 0, 0, 1}, .ambient = glm::vec3(.02f), .exposure = 4, .radiance = glm::vec3(0)};
     gpu::Effects effects{.extent = 8, .indirect = 0, .reflections = 0, .shadows = true};
-    effects.openSky = {.tier = SkyTier::low, .sun = {.6f, .8f, .5f}, .stars = 0};
-    pipeline.draw(view, light, effects);
-    gpu::test::settleClearAir(pipeline, view, light, effects);
-    effects.weather = {.precipitation = 18, .gustiness = 0, .seconds = 2};
-    effects.weatherLook = {.brightness = 2, .detail = .5f};
-    effects.groundWater = {.wetness = 1};
-    effects.fog = {.extinction = .05f, .distance = 12};
-    effects.openSky = weatherSky(effects.openSky, effects.weather, effects.groundWater);
-    gpu::test::waitForClouds(pipeline, view, light, effects);
 
     const gpu::VolumeSource source{.a = {.9f, -.7f, 0},
                                    .b = {1.3f, -.7f, 0},
@@ -267,9 +258,26 @@ void underSky(const gpu::Config& config, const fs::path& output) {
                             .smoke = {.albedo = glm::vec3(.2f), .density = 4},
                             .steady = true};
     const auto list = std::span(&smoke, 1);
+    // How many frames a browser takes to find memory for the smoke is chance, and each frame moves the rays of the clouds on. So
+    // that memory is there before the sky is.
+    pipeline.setVolumes(list, 0);
+    gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+    pipeline.setVolumes({}, 0);
+
+    effects.openSky = {.tier = SkyTier::low, .sun = {.6f, .8f, .5f}, .stars = 0};
+    pipeline.draw(view, light, effects);
+    gpu::test::settleClearAir(pipeline, view, light, effects);
+    effects.weather = {.precipitation = 18, .gustiness = 0, .seconds = 2};
+    effects.weatherLook = {.brightness = 2, .detail = .5f};
+    effects.groundWater = {.wetness = 1};
+    effects.fog = {.extinction = .05f, .distance = 12};
+    effects.openSky = weatherSky(effects.openSky, effects.weather, effects.groundWater);
+    gpu::test::waitForClouds(pipeline, view, light, effects);
     for (unsigned i = 0; i < 12; ++i) {
         pipeline.setVolumes(list, i ? 1. / 60 : 0);
-        gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+        pipeline.draw(view, light, effects);
+        if (pipeline.volumeState().waiting)
+            throw std::runtime_error("The smoke waits for memory that it has");
     }
     const auto draw = [&](const char* name, const gpu::Effects& now, std::span<const gpu::Volume> gas) {
         pipeline.setVolumes(gas, 0);
