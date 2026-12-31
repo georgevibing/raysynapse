@@ -92,7 +92,8 @@ class EffectContext {
     // The scene leaves its images and buffers readable for compute, so only what an effect writes needs a barrier.
     struct Lent {
         Source source;
-        bool written = false; // A buffer.
+        bool written = false;
+        VkImage image{}; // One that programs store into. It rests as they read it, and its content is gone when it is lent.
     };
     // The pass starts and ends in the layout where the image rests.
     struct Target {
@@ -311,22 +312,27 @@ class EffectContext {
                 if (change.from == rhi::State::read && change.to == rhi::State::read)
                     continue; // The order after the write holds for later frames.
                 else if (change.image)
-                    add(*change.image, change.from, change.to, change.level);
+                    add(change.image->image, change.from, change.to, change.level);
                 else if (change.lent)
                     add(change.lent->source.buffer, change.lent->source.offset, change.lent->source.bytes, change.from, change.to);
                 else
                     add(*change.buffer, change.from, change.to);
             flush();
         }
-        void borrow(std::span<const Lent* const>) {}
+        void borrow(std::span<const Lent* const> loans) {
+            for (const auto* lent : loans)
+                if (lent->image)
+                    add(lent->image, rhi::State::none, rhi::State::write);
+            flush();
+        }
         void again(const Lent& lent) {
-            const Lent* one[] = {&lent};
-            give(one);
+            wait(lent, rhi::State::write);
+            flush();
         }
         void give(std::span<const Lent* const> loans) {
             for (const auto* lent : loans)
                 if (lent->written)
-                    add(lent->source.buffer, lent->source.offset, lent->source.bytes, rhi::State::write, rhi::State::none);
+                    wait(*lent, rhi::State::read);
             flush();
         }
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
@@ -431,7 +437,14 @@ class EffectContext {
                                                     : reading;
         }
         void stages(rhi::State from, rhi::State to, bool indices = false) { before |= stage(from, indices), after |= stage(to, indices); }
-        void add(const Image& image, rhi::State from, rhi::State to, unsigned level) {
+        // For what a dispatch wrote where the effect borrowed it.
+        void wait(const Lent& lent, rhi::State to) {
+            if (lent.image)
+                add(lent.image, rhi::State::write, to);
+            else
+                add(lent.source.buffer, lent.source.offset, lent.source.bytes, rhi::State::write, rhi::State::none);
+        }
+        void add(VkImage image, rhi::State from, rhi::State to, unsigned level = rhi::everyLevel) {
             const auto layout = [](rhi::State state) {
                 return state == rhi::State::write  ? VK_IMAGE_LAYOUT_GENERAL
                        : state == rhi::State::read ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
@@ -443,7 +456,7 @@ class EffectContext {
             if (to == rhi::State::write)
                 next = from == rhi::State::none ? VK_ACCESS_SHADER_WRITE_BIT : next | VK_ACCESS_SHADER_WRITE_BIT;
             imageWork[images++] = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, wrote(from), next, layout(from), layout(to),
-                                   VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image.image,
+                                   VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image,
                                    {VK_IMAGE_ASPECT_COLOR_BIT, level == rhi::everyLevel ? 0 : level,
                                     level == rhi::everyLevel ? VK_REMAINING_MIP_LEVELS : 1, 0, VK_REMAINING_ARRAY_LAYERS}};
             stages(from, to);

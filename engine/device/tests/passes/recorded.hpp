@@ -221,6 +221,7 @@ struct Recorded {
         unsigned level = rhi::everyLevel;
         std::uint64_t at = 0, bytes = ~0ull; // Of a buffer or a block.
         std::shared_ptr<const Memory> memory{}; // Null for one that an adapter lends.
+        rhi::Format stored = rhi::Format::none; // Of an image that an adapter lends to programs that store into it.
         bool operator==(const Source&) const = default;
     };
     struct Lent {
@@ -1063,7 +1064,8 @@ struct Recorded {
                 world->require(source->at % 256 == 0, "A table binds a part that starts between two steps");
                 world->require(!slot.block || source->id <= 0 || world->items.at(source->id).block, "A program takes constants from a buffer that was not made for them");
                 if (slot.access == rhi::BindingAccess::store)
-                    world->require(source->id > 0 && world->items.at(source->id).stored && world->items.at(source->id).format == slot.format,
+                    world->require(source->id > 0 ? world->items.at(source->id).stored && world->items.at(source->id).format == slot.format
+                                                  : source->stored != rhi::Format::none && source->stored == slot.format,
                                    "A program stores texels of another kind");
                 else
                     world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&

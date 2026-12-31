@@ -519,7 +519,8 @@ concept EffectDevice =
         recorder.begin(label);
         recorder.part(label); // Names what comes next, up to the end, for the report on a lost device. A literal.
         recorder.order(changes);
-        // What another part of the renderer owns. It says how the resource rests and what the effect does with it.
+        // What another part of the renderer owns. It says how the resource rests and what the effect does with it. An image that
+        // it lends to programs that store into it loses its content.
         // `again` lets a dispatch see what the dispatches before it wrote there. `give` puts it back. The owner of a
         // resource that rests as the effect uses it orders the effect with the work around it.
         { lent.source } -> std::convertible_to<const typename Gpu::Source&>;
