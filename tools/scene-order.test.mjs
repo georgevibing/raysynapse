@@ -11,7 +11,7 @@ const read = name => readFileSync(new URL(`../engine/device/${name}`, import.met
 const steps = {
   'd3d12/transport.cpp': ['passes::scene::skin(', 'maskPlan->begin(', 'openSky.over('],
   'webgpu/transport.cpp': ['passes::scene::skin(', 'maskPlan->begin(', 'openSky->over('],
-  'vulkan/transport-passes.cpp': ['draw(p.late.skin,', 'maskPlan.begin(', 'opened->over('],
+  'vulkan/transport-passes.cpp': ['passes::scene::skin(', 'maskPlan.begin(', 'opened->over('],
 };
 
 function ordered(source, calls) {
@@ -44,13 +44,10 @@ test('smoke asks for its cells after the clouds have their images', () => {
 
 test('the Vulkan camera depth holds skin beside the solid surfaces', () => {
   const source = read('vulkan/transport-passes.cpp');
-  function check(text) {
-    const start = text.indexOf('const auto firstDepth =');
-    const body = text.slice(start, text.indexOf('sceneView.close();', start));
-    assert.match(body, /for \([^)]*\{opaque, std::span<const unsigned>\(p\.late\.skin\)\}\)\s*materialPass\.depth\(meshBinding\(\), surfaces,/);
-  }
-  check(source);
-  assert.throws(() => check(source.replace('{opaque, std::span<const unsigned>(p.late.skin)}', '{opaque}')));
+  const calls = ['firstDepth(sceneView, solids, ', 'cameraDepth(sceneView, cameraWork, solids, '].map(call => 'passes::scene::' + call + '{opaque, p.late.skin}');
+  for (const call of calls)
+    ordered(source, [call]);
+  assert.throws(() => ordered(source.replace(calls[0], calls[0].replace(', p.late.skin', '')), [calls[0]]), /Missing/);
 });
 
 // A cutaway cuts holes into draws that have no cutoff of their own. Without its frame, a view would trust depth

@@ -178,7 +178,6 @@ template<class History, class Scene, class Reconstructed>
 struct Depth {
     graph::Load load;
     graph::Store store;
-    graph::Access solid; // Depth test for opaque draws with matching coverage.
     float clear;
     bool sampled; // Restore graphics bindings after the depth-reading compute passes.
 };
@@ -248,10 +247,9 @@ class Camera {
 
     // An earlier visibility pass can already have supplied complete depth.
     [[nodiscard]] bool drawDepth(bool ready) const { return prepass && !ready; }
-    [[nodiscard]] Depth opaque(bool ready, bool keep, bool matchingCoverage = false) const {
+    [[nodiscard]] Depth opaque(bool ready, bool keep) const {
         return {prepass || ready ? graph::Load::load : graph::Load::clear,
                 keep || view.occlusion || view.upscale ? graph::Store::store : graph::Store::discard,
-                prepass && matchingCoverage && !view.upscale ? graph::Access::depthRead : graph::Access::depthWrite,
                 clear, prepass};
     }
 
@@ -419,7 +417,7 @@ class Recording {
 
     // Storage writes -> fragment reads, sampled depth -> loaded attachment.
     // Without contacts no coverage is reserved, written or required.
-    [[nodiscard]] Depth opaque(Inputs images, Binding current, bool keep, bool matching = false) {
+    [[nodiscard]] Depth opaque(Inputs images, Binding current, bool keep) {
         check(camera.contacts.count ? Phase::covered : Phase::initial);
         if (needsDepth() || points != camera.view.points || rays != camera.view.traced ||
             ambient != (camera.ambient == Occlusion::current))
@@ -427,7 +425,7 @@ class Recording {
         if (images != camera.images || (camera.contacts.count && current != bound))
             throw std::invalid_argument("Opaque camera consumes stale attachments or coverage");
         phase = Phase::scene;
-        return camera.opaque(hasDepth(), keep, matching);
+        return camera.opaque(hasDepth(), keep);
     }
 
     // A provider can submit scene work separately and resume on a new list.

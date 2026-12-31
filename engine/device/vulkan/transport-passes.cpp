@@ -1677,7 +1677,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     // The steps of passes/scene-steps.hpp draw through this.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
-                        {ranges, geometry.runs, test ? plan : nullptr},
+                        {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr},
                         [&](const rhi::Opening& opening) -> ScenePlace {
                             using At = rhi::Place;
                             if (opening.place == At::sun)
@@ -1701,34 +1701,25 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                     made.set = shadeThin->scene;
                                 break;
                             default:
-                                if (!opening.colour.before)
+                                if (!opening.colour.before) {
+                                    if (opening.depth.before)
+                                        restoreDepth(cmd, camera.scene.depth);
                                     made.pass = opening.depth.before ? (keeps && p.afterKept ? p.afterKept : p.afterDepth)
                                                                      : (keeps && p.sceneKept ? p.sceneKept : p.scenePass);
-                                else if (p.apartPass)
+                                } else if (p.apartPass)
                                     made.pass = keeps && p.apartKept ? p.apartKept : p.apartPass, made.frame = camera.blending, made.colours = 1;
                                 else
                                     made.pass = p.resumeScene;
                             }
                             return made;
                         },
-                        as);
+                        [&](Look look) { return look == Look::behind ? as(Look::whole, points.probes, true) : as(look); });
     static_assert(passes::scene::SceneView<decltype(sceneView)>);
     const passes::scene::Shaders shaders{source, false, {}}; // ScenePrograms holds those of all shaders.
     constexpr rhi::Keep stays{.before = true};
-    const auto firstDepth = [&](const char* label, bool load) {
-        sceneView.open({.label = label, .place = rhi::Place::depth, .colour = {.after = false}, .depth = {.before = load}});
-        // Thin draws and per-sample cutouts write depth in the full camera pass.
-        // They still cast shadows. A fragment without a matching ray depth uses maps.
-        constexpr auto whole = Look::depth, cut = Look::cutDepth;
-        const mr::DepthPrograms<Look> alone{&whole, p.programs.has(cut) ? &cut : nullptr};
-        Recorder to(p.context, cmd, drawSources);
-        // Skin shades in a pass of its own, but its surface belongs to this
-        // depth. Shadow masks, light points and occlusion all read it.
-        for (const std::span<const unsigned> surfaces : {opaque, std::span<const unsigned>(p.late.skin)})
-            materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, [&](auto, mr::Program) { return alone; },
-                               [&](auto ids, Look look, mr::Program) { drawWith(to, ids, as(look), nullptr); });
-        sceneView.close();
-    };
+    passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, cutSamples.has_value()};
+    // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
+    const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaque, p.late.skin}, before); };
     const bool posing = p.skins.posing(), deforms = posing || packet.bend.count;
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
@@ -1946,7 +1937,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             rounds.recover([&] {
                 if (test)
                     drawSources.numbers = p.numbers.buffer;
-                firstDepth("Visibility depth", false);
+                firstDepth(false);
             }, [&] {
                 p.timing.pass("Depth pyramid");
                 auto& effect = *p.effectContext;
@@ -1962,16 +1953,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 p.hiding.record(*p.effectContext, recorder, p.farthest.texels(view));
             }, [&](bool missing) {
                 if (missing)
-                    firstDepth("Depth", true);
+                    firstDepth(true);
                 if (recovery.reload)
                     cameraWork.stored(cameraInputs(), mx::Producer::visibility);
             });
             break;
         case fo::depth:
-            if (cameraWork.needsDepth()) {
-                firstDepth("Depth", false);
-                cameraWork.stored(cameraInputs(), mx::Producer::fill);
-            }
+            passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaque, p.late.skin}, {}, {viewport.width, viewport.height});
             break;
         case fo::contacts:
             shading(false);
@@ -2005,26 +1993,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
             break;
         case fo::opaque: {
-            const bool matchingCoverage = mr::separateDepth(
-                p.context.setDepthWrite && p.programs.has(Look::cutDepth) && !test && !picks, inspect, effects.jointFiltering);
-            const auto opaqueDepth = cameraWork.opaque(cameraInputs(), contactBinding(),
-                                                       copy || smoke || blur || cloudy, matchingCoverage);
-            if (opaqueDepth.load == graph::Load::load)
-                restoreDepth(cmd, camera.scene.depth);
-            depthStays = apart || opaqueDepth.store == graph::Store::store;
-            sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .depth = {opaqueDepth.load == graph::Load::load, depthStays}});
+            const auto kept = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
+            depthStays = kept.store == graph::Store::store;
+            auto& to = passes::scene::camera(sceneView, "Opaque", kept, solids, opaque);
             mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
                 [&] {
-                    // Only a complete, unfiltered depth pass covers both solid and alpha-tested
-                    // draws. Keep the same depth comparison and preserve all partial paths.
-                    const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
-                    Recorder to(p.context, cmd, drawSources);
-                    materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
-                        detail::drawOpaque(
-                            run, cutOut, inspect ? Look::layers : Look::whole, inspect && cutSamples ? std::optional(Look::cutLayers) : cutSamples,
-                            [&](auto ids, Look look) { drawWith(to, ids, as(look, points.probes, prepassed), stats ? &stats->opaque : nullptr); },
-                            effects.jointFiltering && !inspect ? &joint : nullptr);
-                    });
+                    passes::scene::solid(sceneView, to, solids, opaque, {p.late, copy, blur}, stats ? &stats->opaque : nullptr);
                     if (test) {
                         drawSources.numbers = VK_NULL_HANDLE;
                         rounds.untested();
@@ -2048,9 +2022,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         }
         case fo::skin: {
-            sceneView.open({.label = "Subsurface scattering", .place = rhi::Place::skin, .colour = stays, .depth = stays});
-            draw(p.late.skin, Look::skin, stats ? &stats->opaque : nullptr);
-            sceneView.close();
+            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr);
             auto& effect = *p.effectContext;
             EffectContext::Recorder recorder(cmd);
             p.scatter.record(effect, recorder, view, packet.scatter, frame.vp, {viewport.width, viewport.height},

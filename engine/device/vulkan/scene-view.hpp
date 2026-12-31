@@ -33,6 +33,7 @@ struct SceneFrame {
 };
 
 // passes::scene::SceneView. `Places` gives the ScenePlace of an opening and `Looks` the SceneLook of a look for this view.
+// It can draw with the programs of another look. An own depth write lets rhi::Look::behind use those of `whole`.
 // Both are asked once for each pass and list.
 template<class Places, class Looks>
 class SceneView {
@@ -69,7 +70,7 @@ class SceneView {
     }
     Programs* programs(rhi::Look look, const passes::material::Program&, std::span<const unsigned>) {
         auto& with = asked[std::size_t(look)] = looks(look);
-        return with.from->has(look) ? &with : nullptr;
+        return with.from->has(with.look) ? &with : nullptr;
     }
     void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         vk::surface(bound, programs, from.geometry, from.materials, material, gathered);
