@@ -11,6 +11,7 @@
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/scene-table.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/resolve.hpp"
@@ -175,97 +176,82 @@ struct StudioTimestamps {
 };
 #endif
 
-// With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2:
-// the scene colour table (t10 on) is unbounded. With ambient occlusion or lobes the signature ends with
-// the occlusion field, at root parameter *field (t5 in space 1).
-ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky, bool lobes,
-                                               bool occlusion, UINT* field, bool reflect = false, UINT* clusters = nullptr,
-                                               UINT* pictures = nullptr) {
-    const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
-        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
-        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(std::tuple_size_v<render::LobeMaps>), 0, 2, 3}};
-    const auto& material = materialRanges[0];
-    const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
-    const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
-    D3D12_ROOT_PARAMETER draw{};
-    draw.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    draw.Constants = {1, 0, 3}; // The Draw block of mesh.slang.
-    const auto srv = [](UINT binding) { return descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, binding); };
-    const D3D12_DESCRIPTOR_RANGE atlas{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 1, 0};
-    auto locals = srv(0);
-    locals.Descriptor.RegisterSpace = 1;
-    auto pageTable = srv(2);
-    pageTable.Descriptor.RegisterSpace = 1;
-    const D3D12_DESCRIPTOR_RANGE pageAtlas{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 1, 0};
-    const D3D12_DESCRIPTOR_RANGE air{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4, 1, 0};
-    const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
-                            draw,
-                            srv(0),
-                            table(material),
-                            table(fields),
-                            srv(6),
-                            srv(7),
-                            srv(8),
-                            srv(9),
-                            table(maps),
-                            locals,
-                            table(atlas),
-                            pageTable,
-                            table(pageAtlas),
-                            table(air)};
-    auto compare =
-        sampler(1, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-    compare.ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-    const std::array samplers{
-        sampler(0, physical ? D3D12_FILTER_ANISOTROPIC : D3D12_FILTER_MIN_MAG_MIP_LINEAR,
-                D3D12_TEXTURE_ADDRESS_MODE_WRAP),
-        compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
-        sampler(3, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
-    const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
-    // Photometric programs without atmosphere read the volumetric fog, or a header that says off.
-    // Programs that read the occlusion field take it last.
-    std::vector<D3D12_ROOT_PARAMETER> chosen(params.begin(), params.begin() + std::ptrdiff_t(count));
-    if (lobes)
-        chosen[MATERIAL].DescriptorTable = {UINT(materialRanges.size()), materialRanges.data()};
-    if (physical && !sky) {
-        chosen.push_back(srv(8));
-        chosen.back().Descriptor.RegisterSpace = 1;
-    }
-    // One result for all raster materials. Use the environment as an inert binding when off.
-    const D3D12_DESCRIPTOR_RANGE reflection{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 9, 1, 0};
-    const D3D12_DESCRIPTOR_RANGE reflectedMotion{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 10, 1, 0};
-    if (reflect) {
-        chosen.push_back(table(reflection));
-        chosen.push_back(table(reflectedMotion));
-    }
-    if (occlusion) {
-        auto parameter = srv(5);
-        parameter.Descriptor.RegisterSpace = 1;
-        *field = UINT(chosen.size());
-        chosen.push_back(parameter);
-    }
-    if (clusters) { // Quality::virtualGeometry: what is drawn, the pool and the tree, for its vertex programs.
-        *clusters = UINT(chosen.size());
-        for (UINT i = 0; i < 3; ++i) {
-            chosen.push_back(srv(i));
-            chosen.back().Descriptor.RegisterSpace = 3;
-        }
-    }
-    const D3D12_DESCRIPTOR_RANGE painted{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PictureSet::VIEWS, 0, 4, 0};
-    if (pictures) { // Quality::hostPictures, for the pixel programs of host shaders.
-        *pictures = UINT(chosen.size());
-        chosen.push_back(table(painted));
-        chosen.back().ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-    }
-    return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
-}
+// The root signature of the programs that draw the scene, and the numbers of the arguments that not all of them have. Zero
+// without one.
+struct SceneRoot {
+    ComPtr<ID3D12RootSignature> mesh;
+    UINT fogVolume = 0;      // Of the fog volume, or a header that says off.
+    UINT reflectTable = 0;   // The next one is what moved in the mirror, or the distance behind a surface.
+    UINT occlusionField = 0; // Of ambient occlusion.
+    UINT clusterRoot = 0;    // Quality::virtualGeometry: what is drawn, the pool and the tree, for its vertex programs.
+    UINT pictures = 0;       // Of Quality::hostPictures.
 
-struct TransportStates : ScenePrograms {
-    UINT occlusionField = 0; // Root parameter of the ambient occlusion field, if reserved.
-    UINT pictures = 0;       // And of Quality::hostPictures.
-    UINT fogVolume = 0;      // Of the fog volume. Zero when the programs have none.
-    UINT reflectTable = 0;
-    UINT clusterRoot = 0;    // Of the three buffers of Quality::virtualGeometry.
+    // The registers stand in passes/scene-table.hpp. Those of the maps of a material, the rays and the clusters are of this
+    // API alone. With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2: the scene colour
+    // table (t10 on) is unbounded.
+    void create(ID3D12Device& gpu, const passes::scene::SceneTable& scene, bool lobes, bool clusters, bool hostPictures) {
+        using passes::scene::Reads;
+        const auto slot = [](Reads reads) -> const rhi::Slot& { return passes::scene::row(reads).slot; };
+        std::array<D3D12_DESCRIPTOR_RANGE, passes::scene::rows.size()> ranges;
+        const auto image = [&](Reads reads, UINT count = 1) {
+            auto& range = ranges[std::size_t(reads)] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, count, slot(reads).place, slot(reads).space, 0};
+            return table(range);
+        };
+        const std::array materialRanges{
+            D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
+            D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(std::tuple_size_v<render::LobeMaps>), 0, 2, 3}};
+        const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, slot(Reads::sceneColour).place, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE painted{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PictureSet::VIEWS, 0, 4, 0};
+        const bool lit = scene.has(Reads::lightSet), pages = scene.has(Reads::shadowTable), hazy = scene.has(Reads::atmosphereAtlas);
+
+        std::vector<D3D12_ROOT_PARAMETER> made(hazy ? ATMOSPHERE + 1 : pages ? DEPTH_PAGES + 1 : lit ? ATLAS + 1 : MAPS + 1);
+        made[FRAME] = descriptor(slot(Reads::frame));
+        made[DRAW].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        made[DRAW].Constants = {1, 0, 3}; // The Draw block of mesh.slang.
+        made[INSTANCES] = descriptor(slot(Reads::instances));
+        made[MATERIAL] = table(materialRanges[0]);
+        made[MATERIAL].DescriptorTable.NumDescriptorRanges = lobes ? 2 : 1;
+        static_assert(passes::scene::row(Reads::radianceMap).slot.place == passes::scene::row(Reads::normalDepth).slot.place + 1);
+        made[SUN] = image(Reads::normalDepth, 2); // With the radiance map behind it.
+        for (UINT i = 0; i < 4; ++i)
+            made[HIERARCHY + i] = descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 6 + i);
+        made[MAPS] = table(maps); // Of all materials for rays, or the scene colour, or terrain layers.
+        if (made.size() > LOCALS)
+            made[LOCALS] = descriptor(slot(Reads::lightSet)), made[ATLAS] = image(Reads::irradianceAtlas);
+        if (made.size() > PAGE_TABLE) // With the atmosphere also when there are no pages.
+            made[PAGE_TABLE] = descriptor(slot(Reads::shadowTable)), made[DEPTH_PAGES] = image(Reads::shadowAtlas);
+        if (made.size() > ATMOSPHERE)
+            made[ATMOSPHERE] = image(Reads::atmosphereAtlas);
+
+        const auto add = [&](D3D12_ROOT_PARAMETER parameter) {
+            made.push_back(parameter);
+            return UINT(made.size() - 1);
+        };
+        if (lit && !hazy) // Rays from the camera leave it alone.
+            fogVolume = add(descriptor(slot(Reads::fogVolume)));
+        if (scene.has(Reads::reflectionImage)) // One result for all raster materials. Use the environment as an inert binding when off.
+            reflectTable = add(image(Reads::reflectionImage)), add(image(Reads::reflectedMotion));
+        if (scene.has(Reads::occlusionField))
+            occlusionField = add(descriptor(slot(Reads::occlusionField)));
+        if (clusters) {
+            clusterRoot = UINT(made.size());
+            for (UINT i = 0; i < 3; ++i)
+                add(descriptor(rhi::Slot{.number = i, .access = rhi::BindingAccess::storageRead, .place = i, .space = 3}));
+        }
+        if (hostPictures) { // For the pixel programs of host shaders.
+            pictures = add(table(painted));
+            made.back().ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        }
+        std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
+        scene.each([&](const auto& row) {
+            if (row.slot.access == rhi::BindingAccess::sampler)
+                samplers.push_back(sampler(row.slot, lit ? rhi::Filter::anisotropic : rhi::Filter::linear, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
+        });
+        mesh = signature(gpu, made, samplers);
+    }
+};
+
+struct TransportStates : SceneRoot, ScenePrograms {
     // None for a field, which always shows its own. Shared with a raster that has as many samples.
     std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;
     bool detailed = false; // It keeps finer detail beside the history.
@@ -275,15 +261,9 @@ struct TransportStates : ScenePrograms {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        const bool reflect = physical && !sky && !trace;
-        const auto signature = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion || quality.lobes,
-                                  &occlusionField, reflect, withClusters ? &clusterRoot : nullptr,
-                                  quality.hostPictures.empty() ? nullptr : &pictures);
-        fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
-        if (reflect)
-            reflectTable = fogVolume + 1;
+        SceneRoot::create(*ctx.gpu.Get(), passes::scene::cameraTable(quality, trace, false), quality.lobes, withClusters, !quality.hostPictures.empty());
         // Files say whether a build has the shorter programs, and those of the experiment for light points.
-        ScenePrograms::create(ctx, dir, signature,
+        ScenePrograms::create(ctx, dir, mesh,
                               {.quality = quality,
                                .traits = {.shorter = true, .litVertices = true, .layerVertices = true, .matches = true, .points = true, .solidPages = true, .positions = true},
                                .depth = pages && !quality.directionalRefinement, .traced = trace, .rays = quality.rayShadows && ctx.raytracing, .thin = hasThin, .clusters = withClusters, .marks = marks});

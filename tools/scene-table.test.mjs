@@ -114,3 +114,33 @@ test('each adapter binds under a name what the shaders call so', () => {
     }
   }
 });
+
+// Direct3D 12 has numbers of its own for its arguments. The one of a resource stands beside its name.
+const root = {
+  FRAME: 'frame', INSTANCES: 'instances', SUN: 'normalDepth', LOCALS: 'lightSet', ATLAS: 'irradianceAtlas', PAGE_TABLE: 'shadowTable',
+  DEPTH_PAGES: 'shadowAtlas', ATMOSPHERE: 'atmosphereAtlas', fogVolume: 'fogVolume', reflectTable: 'reflectionImage', occlusionField: 'occlusionField',
+};
+const local = 'localData()->GetGPUVirtualAddress()';
+const fills = {
+  INSTANCES: ['instances'], SUN: ['raster->srv + NORMALS'], LOCALS: [local], ATLAS: ['around'], PAGE_TABLE: [`${local} + render::lights::MAX_BYTES`],
+  DEPTH_PAGES: ['RESERVED + 1'], ATMOSPHERE: ['firstMaterial - 1'], fogVolume: ['airAddress()'],
+  occlusionField: ['(shown ? shown->resource : localData())->GetGPUVirtualAddress()', 'occlusion.field(outputSlot)->resource->GetGPUVirtualAddress()'],
+  reflectTable: ['RESERVED', 'reflectBase', 'raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2'], 'reflectTable + 1': ['RESERVED', 'secondTable()'],
+};
+function arguments_(text) {
+  return [...text.matchAll(/\bbindings\.(?:view|table)\((?:states\.)?(\w+(?: \+ 1)?), ([^;]*)\);/g)]
+    .filter(([, name]) => name in fills).map(([, name, value]) => ({ name, value: value.replace(/\s+/g, ' ') }));
+}
+test('Direct3D 12 gives each argument the resource that its register reads', () => {
+  const text = code('d3d12/transport.cpp'), made = text.slice(text.indexOf('struct SceneRoot {'), text.indexOf('struct TransportStates'));
+  const named = source => Object.fromEntries([...source.matchAll(/(?:made\[(\w+)\]|\b(\w+)) = (?:add\()?(?:descriptor\(slot\(|image\()Reads::(\w+)/g)].map(([, a, b, reads]) => [a ?? b, reads]));
+  assert.deepEqual(named(made), root);
+  assert.notDeepEqual(named(made.replace('slot(Reads::lightSet)', 'slot(Reads::shadowTable)')), root);
+  assert.match(made, /reflectTable = add\(image\(Reads::reflectionImage\)\), add\(image\(Reads::reflectedMotion\)\);/);
+  assert.match(text, /DrawSources drawSources\{\.constants = FRAME,/);
+  const set = arguments_(text), bad = list => list.filter(({ name, value }) => !fills[name].includes(value));
+  assert.deepEqual(bad(set), []);
+  assert.deepEqual(Object.keys(fills).filter(name => !set.some(entry => entry.name === name)), []);
+  const other = { SUN: 'ATLAS', ATLAS: 'SUN', LOCALS: 'PAGE_TABLE', PAGE_TABLE: 'LOCALS' };
+  assert.equal(bad(set.map(({ name, value }) => ({ name: other[name] ?? name, value }))).length, 4, 'Two arguments of one kind cannot change places');
+});

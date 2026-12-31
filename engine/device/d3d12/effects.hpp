@@ -19,6 +19,30 @@
 #include <vector>
 
 namespace engine::gpu::d3d12 {
+// How a root signature names what programs find at an address, and a sampler. `filter` and `edge` are those of the program.
+[[nodiscard]] inline D3D12_ROOT_PARAMETER descriptor(const rhi::Slot& slot) {
+    auto made = descriptor(slot.access == rhi::BindingAccess::uniform       ? D3D12_ROOT_PARAMETER_TYPE_CBV
+                           : slot.access == rhi::BindingAccess::storageRead ? D3D12_ROOT_PARAMETER_TYPE_SRV
+                                                                            : D3D12_ROOT_PARAMETER_TYPE_UAV, slot.place);
+    made.Descriptor.RegisterSpace = slot.space;
+    return made;
+}
+[[nodiscard]] inline D3D12_STATIC_SAMPLER_DESC sampler(const rhi::Slot& slot, rhi::Filter filter, D3D12_TEXTURE_ADDRESS_MODE edge) {
+    if (slot.compare) {
+        auto made = sampler(slot.place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+        made.ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+        return made;
+    }
+    const auto wanted = slot.filter.value_or(filter);
+    auto made = sampler(slot.place,
+                        wanted == rhi::Filter::nearest       ? D3D12_FILTER_MIN_MAG_MIP_POINT
+                        : wanted == rhi::Filter::anisotropic ? D3D12_FILTER_ANISOTROPIC
+                                                             : D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+                        slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : edge);
+    if (slot.across)
+        made.AddressV = made.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    return made;
+}
 
 // Effects that are written once, on Direct3D 12. All of them share one descriptor heap. Constants are root constants,
 // and kernels with the same shape share a root signature.
@@ -1116,30 +1140,16 @@ class EffectContext {
         D3D12_ROOT_PARAMETER constants{};
         constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         const auto address = desc.edge == rhi::Edge::mirror ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-        const auto filter = [&](const rhi::Slot& slot) {
-            const auto wanted = slot.filter.value_or(desc.filter);
-            return wanted == rhi::Filter::nearest       ? D3D12_FILTER_MIN_MAG_MIP_POINT
-                   : wanted == rhi::Filter::anisotropic ? D3D12_FILTER_ANISOTROPIC
-                                                        : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-        };
         for (const auto& slot : next.slots) {
             const auto [access, place] = std::pair(slot.access, slot.place);
             if (viewed(access))
                 views.push_back({access == store ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, place, slot.space,
                                  UINT(views.size())});
-            else if (addressed(slot)) {
-                buffers.push_back(descriptor(slot.block       ? D3D12_ROOT_PARAMETER_TYPE_CBV
-                                             : stored(access) ? D3D12_ROOT_PARAMETER_TYPE_UAV
-                                                              : D3D12_ROOT_PARAMETER_TYPE_SRV, place));
-                buffers.back().Descriptor.RegisterSpace = slot.space;
-            } else if (slot.compare) {
-                samplers.push_back(d3d12::sampler(place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
-                samplers.back().ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-            } else if (access == rhi::BindingAccess::sampler) {
-                samplers.push_back(d3d12::sampler(place, filter(slot), slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : address));
-                if (slot.across)
-                    samplers.back().AddressV = samplers.back().AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            } else
+            else if (addressed(slot))
+                buffers.push_back(descriptor(slot));
+            else if (access == rhi::BindingAccess::sampler)
+                samplers.push_back(d3d12::sampler(slot, desc.filter, address));
+            else
                 constants.Constants = {place, 0, next.words};
         }
         std::vector<D3D12_ROOT_PARAMETER> parameters;
