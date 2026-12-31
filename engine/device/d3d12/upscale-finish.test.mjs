@@ -75,10 +75,12 @@ function foreground(text) {
     assert.match(text, /const auto instances = base \+ \(upscaleForeground \? 2 : 1\) \* sizeof\(frame\);/);
     // Its picture is the sharp result, or the history that the resolve has written.
     assert.match(text, /states\.post->foreground\([^;]+lends\(fsr \? sizeof\(frame\) : 0, &feedback\), \{\.view = resolved\[0\]\}/);
-    const start = text.indexOf('"Thin foreground"'), end = text.indexOf('const auto drawDrops', start);
+    const start = text.indexOf('passes::scene::foreground(sceneView,'), end = text.indexOf('const auto drawDrops', start);
     assert.ok(start >= 0 && end > start, 'the foreground pass must be present before drops');
     const composite = text.slice(start, end);
-    assert.match(composite, /drawThin\(true\);\s*sceneView\.close\(\);[\s\S]*states\.post->foreground\(/, 'the scene must finish the foreground before it is laid over the picture');
+    assert.match(composite, /^passes::scene::foreground\(sceneView, thin, opaqueStats, strips\);[\s\S]*states\.post->foreground\(/);
+    const steps = readFileSync(new URL('../passes/front-steps.hpp', import.meta.url), 'utf8');
+    assert.match(steps, /rhi::Look::thin, parts, list, strips\);\s*view\.close\(\);/, 'the scene must finish the foreground before it is laid over the picture');
     assert.match(text, /opening\.place == capture\)[^;]*;\s*else[^\n]*\s*made\.constants = fsr \? base \+ sizeof\(frame\) : base, made\.size = \{viewWidth, viewHeight\};/, 'with an upscaler the draws must read the private foreground block');
 }
 

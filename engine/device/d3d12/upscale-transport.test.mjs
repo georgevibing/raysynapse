@@ -34,7 +34,7 @@ test('whatever draws surfaces behind the resolve says that its bindings are gone
   // the bindings of the scene look for it. draws-tests.cpp has the calls that follow.
   const check = text => {
     const tail = text.slice(text.indexOf('const auto drawResolve = [&] {'));
-    const binds = [...tail.matchAll(/bindings\.bind\(|sceneView\.open\(/g)];
+    const binds = [...tail.matchAll(/bindings\.bind\(|sceneView\.open\(|scene::foreground\(/g)];
     assert.equal(binds.length, 2, 'The thin foreground and the outlines');
     for (const { index } of binds) {
       const before = tail.slice(0, index), told = before.lastIndexOf('bindings.lost();');

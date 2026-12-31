@@ -44,7 +44,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const SCENE_PASS_NAMES = new Set([
   'Shadow page', 'Reflective shadow map', 'Depth', 'Depth pyramid', 'Pick clusters', 'Pick clusters again',
   'Look for hidden objects', 'Contact shadows', 'Trees for shadow rays', 'Shadow rays', 'Light points',
-  'Opaque', 'Scattering surfaces', 'Scattered light', 'Smoke over the scene', 'Transmissive', 'Transparent',
+  'Opaque', 'Scattering surfaces', 'Scattered light', 'Smoke over the scene', 'Transmission', 'Transparent',
   'Ambient occlusion', 'Field', 'Fog', 'Light on smoke', 'Mirrored view', 'Reflection surfaces', 'Trace reflections',
 ]);
 

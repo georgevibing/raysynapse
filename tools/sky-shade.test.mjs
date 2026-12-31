@@ -201,10 +201,10 @@ test('light-point reuse requires a nearby backing surface and the stock D3D12 bl
   assert.match(host, /bool fitView = passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\);/);
   assert.match(host, /allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;/);
   // The word belongs to this draw alone. Every other one brings its own, and they are zero unless it says so.
-  assert.match(host, /if \(program\.shader >= 0\)\s+return draw\(run, set, transparentStats\);\s+d3d12::DrawWords words;\s+#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS/);
-  assert.match(host, /if \(allowFit\)\s+words\.cutDone = 4;\s+#endif\s+draw\(run, set, transparentStats, words\);/);
-  assert.equal(host.match(/cutDone = 4/g).length, 1);
-  assert.match(host, /const auto draw = \[&\]\([^)]*d3d12::DrawWords words = \{\}\)/);
+  assert.match(host, /#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS\s+(?:\/\/[^\n]*\s+)*if \(look == Look::blended && program\.shader < 0\) \{/);
+  assert.match(host, /return \{programs\(look\), \{\.cutDone = allowFit \? 4u : 0u\}\};\s+\}\s+#endif/);
+  assert.equal(host.match(/cutDone = /g).length, 1);
+  assert.match(read('d3d12/draws.hpp'), /struct DrawWords \{\s+UINT cutDone = 0, points = 0;/);
   assert.match(read('shaders/transport-lighting.slang'), /command.cutDone==4u && a.surface.w<0. && a.detail.w==0. && lightSet\[base\+3u\]==0u/);
   assert.match(read('shaders/transport-lighting.slang'), /if\(backed\) search=false;\s+\}\s+\[branch\] if\(search\) field=fieldLight/);
   const points = read('shaders/points.slang');

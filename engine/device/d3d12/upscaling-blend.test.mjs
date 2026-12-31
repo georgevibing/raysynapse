@@ -44,7 +44,7 @@ function maskOrder(own, part) {
 test('one mask clear precedes scene draws and encode only consumes it', () => {
   maskOrder(header, bridge);
   assert.match(transport, /if \(fsr\) upPart->begin\(list\)/);
-  assert.ok(transport.indexOf('upPart->begin(list)') < transport.indexOf('const auto blendedSurfaces ='));
+  assert.ok(transport.indexOf('upPart->begin(list)') < transport.indexOf('passes::scene::front(sceneView,'));
   assert.ok(transport.indexOf('upPart->steps().composite(') < transport.indexOf('unsent.upscaleTicket = upPart->encode'));
   assert.match(body(bridge, 'void prepare('), /^\s*view\.prepare\(render, output, snapshot\);\s*view\.progress\(budget\);\s*$/);
   assert.equal((body(part, 'void progress(').match(/gpu\.request\(/g) ?? []).length, 1);
@@ -87,8 +87,8 @@ test('only optional blended camera variants write a third attachment and keep op
   const native = read('d3d12/scene-programs.cpp');
   assert.match(native, /formats\{HDR_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8_UNORM\}/);
   assert.match(native, /case pr::Blend::most:[^}]*?D3D12_BLEND_OP_MAX;/);
-  const draws = body(transport, 'const auto blendedSurfaces =');
-  assert.match(draws, /front\("Transparent", fsr \? rhi::Place::masks : rhi::Place::camera\);/);
+  const front = transport.slice(transport.indexOf('passes::scene::front(sceneView,'), transport.indexOf('case fo::masks:'));
+  assert.match(front, /\.place = fsr \? rhi::Place::masks : rhi::Place::camera,/);
   assert.match(transport, /case masks: made\.colours\[made\.count\+\+\]\.view = upPart->maskView\(\); break;/);
   assert.equal((transport.match(/upPart->maskView\(\)/g) ?? []).length, 1);
   assert.match(transport, /detail::viewConstants\([^;]*\.fsr = fsr\b/);
@@ -98,10 +98,10 @@ test('only optional blended camera variants write a third attachment and keep op
 test('transmission and gas masks surround their existing draws with conservative gas coverage', () => {
   const snapshot = transport.indexOf('upPart->steps().snapshot(');
   const comparison = transport.indexOf('upPart->steps().composite(');
-  assert.ok(snapshot >= 0 && snapshot < transport.indexOf('const auto drawGas ='));
-  assert.ok(comparison > transport.indexOf('blendedSurfaces(packet.transparent)'));
-  assert.match(transport.slice(snapshot, transport.indexOf('const auto drawGas =')), /^upPart->steps\(\)\.snapshot\(list, \{slot\.upload\}\);/);
-  assert.match(body(transport, 'const auto drawGas ='), /^\s*sceneView\.close\(\);/, 'the smoke draws outside the passes of the scene');
+  const front = transport.indexOf('passes::scene::front(sceneView,');
+  assert.ok(snapshot >= 0 && snapshot < front && front < comparison);
+  assert.match(transport.slice(snapshot, front), /^upPart->steps\(\)\.snapshot\(list, \{slot\.upload\}\);/);
+  assert.match(read('passes/front-steps.hpp'), /\{ view\.close\(\), gas\(first, last\); \}/, 'the smoke draws outside the passes of the scene');
   assert.match(transport.slice(comparison), /^[^;]*; \},\s*\[&\] \{ upPart->steps\(\)\.remember\(list, \{slot\.upload\}\); \},\s*\[&\] \{ upPart->steps\(\)\.coverage\(list, \{slot\.upload\}, smoke\); \}\);/);
   assert.match(body(read('passes/upscale.hpp'), 'void coverage('), /bridge::reactive\(smoke, \{area\.render\.width, area\.render\.height\}, bridge::Coverage::draw,/);
   const shared = read('passes/upscale-bridge.hpp');

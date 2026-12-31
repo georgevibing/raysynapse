@@ -14,6 +14,7 @@
 #include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/front-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/scene-table.hpp"
 #include "../passes/sky.hpp"
@@ -2314,13 +2315,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         };
         // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
         using rhi::Look;
-        using Set = TransportStates::Set;
-        const auto draw = [&](const auto& ids, const Set& set, FrameStats::Pass* counts = nullptr, d3d12::DrawWords words = {}) {
-            const auto beside = bindings.beside();
-            Recorder to(list, drawSources, bindings.carried);
-            passes::record(to, {triangles, geometry.instanceRuns, tested, counts, &gathered}, ids,
-                           [&](unsigned material, bool collected, auto& bound) { fill({&set, words}, material, collected, bound, beside, false); });
-        };
         const bool custom = states.routes != 0;
         // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
         const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
@@ -2360,21 +2354,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             }
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-        auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        const auto drawThin = [&](bool marked) {
-            const auto& pipelines = programs(marked ? Look::thin : inspect ? Look::layers : Look::whole)->list;
-            const auto& ranges = marked ? thin.foreground : thin.background;
-            if (marked)
+        // The triangles of the thin parts and their widths, or those of the scene again.
+        const auto strips = [&](bool on) {
+            if (on)
                 list.IASetVertexBuffers(1, 1, &widthView);
             if (splitIndices)
-                list.IASetIndexBuffer(&splitView);
-            Recorder to(list, drawSources, bindings.carried);
-            passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, marked ? thin.features : thin.remainders,
-                           [&](unsigned material, bool, auto& bound) {
-                bound = {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, {bindings.at(geometry.materialOffset[material]), bindings.beside()}};
-            });
-            if (splitIndices)
-                list.IASetIndexBuffer(&geometry.ibv);
+                list.IASetIndexBuffer(on ? &splitView : &geometry.ibv);
         };
         const auto shading = [&]([[maybe_unused]] bool ends) {
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -2453,6 +2438,20 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                                glm::vec3(packet.instances[id].detail) == glm::vec3(0);
                     }))
                     return {points, {.points = 1}};
+#endif
+#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
+                // This stock blend has no prepass cutout. The second draw word is unused here.
+                // Leave the points word zero so ordinary shader variants retain the full lookup.
+                if (look == Look::blended && program.shader < 0) {
+                    bool fitView = passes::temporal::Feedback::recoversEdges(frame.finishBloom.w);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
+                    // Native by request. A reduced view can also rasterize at full size on restart.
+                    fitView |= profile.temporalScale == TemporalScale::native && packet.temporal.scale == TemporalScale::native &&
+                               packet.temporal.width == viewWidth && packet.temporal.height == viewHeight;
+#endif
+                    const bool allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;
+                    return {programs(look), {.cutDone = allowFit ? 4u : 0u}};
+                }
 #endif
                 const auto* set = programs(look, program.shader);
                 if (!set && (look == Look::record || look == Look::recordBehind)) // Both record the surface. This one lights it too.
@@ -2750,7 +2749,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 auto& to = passes::scene::camera(sceneView, "Opaque", work, solids, opaqueDraws);
                 mr::solids(thin, thinOverlay, fogged, misty,
                     [&] { passes::scene::solid(sceneView, to, solids, opaqueDraws, {late, needColour, blurs}, opaqueStats); },
-                    drawThin,
+                    [&](bool marked) {
+                        auto parts = sceneView.draws();
+                        parts.counts = opaqueStats;
+                        passes::scene::thin(sceneView, to, marked ? Look::thin : Look::whole, thin, parts, strips);
+                    },
                     [&] {
                         if (pictured)
                             drawSky(base, false);
@@ -2784,111 +2787,56 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                               airAddress(), samples, reverse}, &slot);
                 break;
             case fo::front: {
-                const auto front = [&](const char* label, rhi::Place place) {
-                    sceneView.open({.label = label, .place = place, .colour = stays, .depth = stays});
-                };
-                const auto drawGas = [&](std::size_t begin, std::size_t end) {
-                    sceneView.close();
-                    const decltype(volumes)::Scene over{
-                        .frame = {slot.upload},
-                        .air = air.lit() ? std::optional(EffectContext::Source{air.buffer().resource}) : std::nullopt,
-                        .colour = {{surface(*raster, HDR, offscreen)}, D3D12_RESOURCE_STATE_RENDER_TARGET, READ},
-                        .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ},
-                        .target = {.view = rtv(HDR)}};
-                    EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.draw(*effectContext, recorder, outputSlot, begin, end, over);
-                };
-                const auto blendedRun = [&](std::span<const unsigned> run, mr::Program program) {
-                    const auto& set = *programs(inspect ? Look::layers : Look::blended, program.shader);
-                    if (program.shader >= 0)
-                        return draw(run, set, transparentStats);
-                    d3d12::DrawWords words;
-#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
-                    // This stock blend has no prepass cutout. The second draw word is unused here.
-                    // Leave the points word zero so ordinary shader variants retain the full lookup.
-                    bool fitView = passes::temporal::Feedback::recoversEdges(frame.finishBloom.w);
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                    // Native by request. A reduced view can also rasterize at full size on restart.
-                    fitView |= profile.temporalScale == TemporalScale::native && packet.temporal.scale == TemporalScale::native &&
-                               packet.temporal.width == viewWidth && packet.temporal.height == viewHeight;
-#endif
-                    const bool allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;
-                    if (allowFit)
-                        words.cutDone = 4;
-#endif
-                    draw(run, set, transparentStats, words);
-                };
-                const auto blendedSurfaces = [&](std::span<const unsigned> some) {
-                    if (some.empty())
-                        return;
-                    front("Transparent", fsr ? rhi::Place::masks : rhi::Place::camera);
-                    const auto *const emitters = inspect ? nullptr : programs(Look::emitter), *const coverage = programs(Look::coverage);
-                    materialPass.blended(some, std::span(std::as_const(packet.instances)), emitters,
-                                         [&](auto ids) { draw(ids, *emitters, transparentStats); }, blendedRun);
-                    if (coverage)
-                        draw(some, *coverage, transparentStats);
-                };
-                const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
-                // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
-                const auto currentCopy = [&] {
-                    return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
-                                       reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
-                };
-                const auto copyScene = [&](tx::Version, bool distance) {
-                    constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                    sceneView.close();
-                    auto* const travel = reflecting && lobeProgram >= 0
-                                             ? (fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
-                                             : nullptr;
-                    const rhi::Extent size{viewWidth, viewHeight};
-                    const tx::Pyramid chain(colour->picture.size, size, colour->picture.levels, travel ? size : rhi::Extent{});
-                    SceneColour::Copy::Loans lent{.frame = {slot.upload},
-                                                  .colour = {{surface(*raster, HDR, offscreen)}, DRAWN, READ},
-                                                  .motion = {{surface(*raster, MOTION, offscreen)}, DRAWN, READ},
-                                                  .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
-                    if (travel) {
-                        lent.travel = {{travel}, fsr ? READABLE : READ, DRAWN};
-                        lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
-                    }
-                    EffectContext::Recorder recorder(list, *effectContext);
-                    sceneCopy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
-                };
-                const auto measure = [&](bool on) {
-                    measured = on;
-                    bindings.table(states.reflectTable + 1, secondTable());
-                };
-                const auto readers = [&](tx::Draws ids, tx::Version) {
-                    front("Transmissive", rhi::Place::camera);
-                    measure(true);
-                    detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                        draw(run, *programs(inspect ? Look::layers : Look::whole, shader), opaqueStats);
-                    });
-                    measure(false);
-                };
-                const auto glass = [&](tx::Draws ids, tx::Version) {
-                    front("Transmissive", rhi::Place::camera);
-                    // Held glass traces the opaque copy. The resolve writes this
-                    // feedback image later, and reads only the opposite slot.
+                const auto reads = [&](const passes::scene::Behind& behind) {
+                    // Glass traces the opaque copy. The resolve writes this feedback image later, and reads only the opposite slot.
                     if (reflecting)
-                        bindings.table(states.reflectTable, raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2);
-                    detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                        if (const bool own = detail::seesBehind(seeing, route.host(shader)); own != measured)
-                            measure(own);
-                        draw(run, *programs(inspect ? Look::layers : Look::whole, shader), opaqueStats);
-                    });
-                    if (reflecting)
-                        bindings.table(states.reflectTable, reflectBase);
+                        bindings.table(states.reflectTable, behind.glass ? raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2 : reflectBase);
+                    measured = behind.distance;
+                    if (states.reflectTable)
+                        bindings.table(states.reflectTable + 1, secondTable());
                 };
-                tx::Sequence(copies, late).layers(mixed, {scene, packet.instances, frame.vp, {packet.temporal.width, packet.temporal.height}},
-                    packet.transparent, smoke.any() ? &smoke : nullptr, seeing, route, depthOf, currentCopy, copyScene, readers, glass,
-                    blendedSurfaces, drawGas, [&] { volumes.depthChanged(); },
-                    [&] {
-                        if (copies.first && copies.blendedDistance != measured)
-                            measure(copies.blendedDistance);
-                    });
+                passes::scene::front(sceneView,
+                          {.camera = mixed, .shaders = lobed,
+                           .sight = {scene, packet.instances, frame.vp, {packet.temporal.width, packet.temporal.height}}, .eye = packet.camera,
+                           .blended = packet.transparent, .smoke = smoke.any() ? &smoke : nullptr, .seeing = seeing, .copies = copies, .held = late,
+                           .place = fsr ? rhi::Place::masks : rhi::Place::camera, .keepsDepth = true,
+                           .how = {.counted = inspect, .emitters = states.has(Look::emitter), .halves = states.has(Look::coverage)}, .counts = stats},
+                          reads,
+                          [&] {
+                              return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
+                                                 reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
+                          },
+                          [&](tx::Version, bool distance) {
+                              constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                              auto* const travel = reflecting && lobeProgram >= 0
+                                                       ? (fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
+                                                       : nullptr;
+                              const rhi::Extent size{viewWidth, viewHeight};
+                              const tx::Pyramid chain(colour->picture.size, size, colour->picture.levels, travel ? size : rhi::Extent{});
+                              SceneColour::Copy::Loans lent{.frame = {slot.upload},
+                                                            .colour = {{surface(*raster, HDR, offscreen)}, DRAWN, READ},
+                                                            .motion = {{surface(*raster, MOTION, offscreen)}, DRAWN, READ},
+                                                            .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
+                              if (travel) {
+                                  lent.travel = {{travel}, fsr ? READABLE : READ, DRAWN};
+                                  lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
+                              }
+                              EffectContext::Recorder recorder(list, *effectContext);
+                              sceneCopy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
+                          },
+                          [&](std::size_t from, std::size_t to) {
+                              const decltype(volumes)::Scene over{
+                                  .frame = {slot.upload},
+                                  .air = air.lit() ? std::optional(EffectContext::Source{air.buffer().resource}) : std::nullopt,
+                                  .colour = {{surface(*raster, HDR, offscreen)}, D3D12_RESOURCE_STATE_RENDER_TARGET, READ},
+                                  .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ},
+                                  .target = {.view = rtv(HDR)}};
+                              EffectContext::Recorder recorder(list, *effectContext);
+                              volumes.draw(*effectContext, recorder, outputSlot, from, to, over);
+                          },
+                          [&] { volumes.depthChanged(); });
                 sceneView.close();
-                if (measured)
-                    measure(false);
+                reads({});
                 if (states.upscaleCameras && !states.upscaleCameras->finish()) return false;
                 break;
             }
@@ -3056,9 +3004,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 bindings.table(states.reflectTable + 1, secondTable());
             if (fsr && states.upscaleCameras)
                 states.upscaleCameras->begin(false);
-            sceneView.open({.label = "Thin foreground", .place = rhi::Place::foreground, .depth = {.after = false}});
-            drawThin(true);
-            sceneView.close();
+            passes::scene::foreground(sceneView, thin, opaqueStats, strips);
             EffectContext::Recorder recorder(list, *effectContext);
             states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
                                     lends(fsr ? sizeof(frame) : 0, &feedback), {.view = resolved[0]},

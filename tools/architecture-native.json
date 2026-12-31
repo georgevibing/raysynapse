@@ -222,7 +222,7 @@
     "Pipeline::Impl::pageSlices": "CreateDepthStencilView",
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
-    "Pipeline::Impl::record": "CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets SetDescriptorHeaps",
+    "Pipeline::Impl::record": "CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets SetDescriptorHeaps",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::restoreStock": "CreateRenderTargetView",

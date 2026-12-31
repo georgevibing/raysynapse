@@ -56,11 +56,11 @@ function historyLifetime(text) {
     assert.match(lend, /return fsr \? EffectContext::Lent\{\{upPart->result\(\)\}, READABLE, READABLE\} : picture\(HISTORY0 \+ 1 - historyWrite, READ\);/);
     const previous = text.indexOf('sceneView.lent(Loan::history)');
     const trace = text.indexOf('reflect.record(');
-    const scratch = text.indexOf('const auto copyScene =');
+    const scratch = text.indexOf('passes::scene::front(sceneView,');
     const encode = text.indexOf('unsent.upscaleTicket = upPart->encode(');
     assert.ok(previous >= 0 && previous < trace && trace < scratch && scratch < encode,
               'previous sharp history is consumed before glass scratch and current FSR output');
-    const transmission = body(text, 'const auto copyScene =');
+    const transmission = body(text, '[&](tx::Version, bool distance)');
     assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->result\(\) : surface/);
     assert.match(transmission, /fsr \? upPart->resultView\(\) : rtv\(HISTORY0 \+ historyWrite\)/);
     // The glass draws read it where it rests, so only the copy itself changes its state.
