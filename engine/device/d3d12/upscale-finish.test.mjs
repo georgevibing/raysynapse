@@ -59,7 +59,8 @@ test('native finish consumers read the sharp physical depth with balanced resour
 });
 
 function foreground(text) {
-    assert.match(text, /mr::solids\(thin, thinOverlay,/);
+    assert.match(text, /\.thin = thin,\s*\.overlay = thinOverlay,/);
+    assert.match(readFileSync(new URL('../passes/frame-steps.hpp', import.meta.url), 'utf8'), /material::solids\(on\.thin, on\.overlay,/);
     assert.equal(text.match(/po::foreground\(!thin\.features\.empty\(\), packet\.temporal\.scale != TemporalScale::off, fsr\)/g)?.length, 1);
     assert.match(text, /Feedback::foreground\(frame, viewWidth, viewHeight,\s*!thin\.radialCoverage && !effects\.continuousLighting\)/);
     const shared = readFileSync(new URL('../passes/temporal.hpp', import.meta.url), 'utf8');
@@ -85,7 +86,7 @@ test('native marked foreground is drawn once at output size with private coverag
     assert.throws(() => foreground(record.replace(
         'packet.temporal.scale != TemporalScale::off, fsr)', 'packet.temporal.scale != TemporalScale::off, false)')));
     assert.throws(() => foreground(record.replace(
-        'mr::solids(thin, thinOverlay,', 'mr::solids(thin, false,')));
+        '.overlay = thinOverlay,', '.overlay = false,')));
     assert.throws(() => foreground(record.replace(
         '(upscaleForeground ? 2 : 1) * sizeof(frame)', 'sizeof(frame)')));
     assert.throws(() => foreground(record.replace(

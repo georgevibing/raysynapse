@@ -5,7 +5,7 @@
 #include "scene-steps.hpp"
 #include "visibility.hpp"
 
-// The step of frame-order.hpp that a trace for reflections starts from.
+// The step of frame-order.hpp that a trace for reflections starts from, and the trace.
 namespace engine::gpu::passes::scene {
 
 // What differs between the adapters in surfaces(), by name.
@@ -108,6 +108,22 @@ template<SceneView View, class Holes, class Live, class Packet, class Sky>
         return mixed::Producer::none;
     // A light point needs the depth of its surface alone, which a whole draw does not leave.
     return (!has.points || parts.whole.empty()) && keeps ? mixed::Producer::reflection : mixed::Producer::partial;
+}
+
+// What those surfaces reflect. `kept` is what the trace has of this view, and `turn` the history that this frame writes. In a
+// frame with a mirrored view `mirror(loans)` lends that one too.
+template<RunsEffects View, class Trace, class Now, class Packet, class Effects, class Mirror>
+void reflections(View& view, const Trace& pass, typename Trace::View& kept, const Now& now, const Packet& packet, const Effects& effects, unsigned turn,
+                 Mirror&& mirror) {
+    auto numbers = now.reflection.constants(kept.past, packet.camera, effects.screenReflections, {packet.temporal.width, packet.temporal.height},
+                                            kept.before.levels, packet.view.sampling == render::Sampling::temporal, now.air.camera.work.ground);
+    typename Trace::Loans loans{view.lent(Image::colour), view.lent(Image::motion), view.lent(Image::history)};
+    if (packet.mirror.index != UINT32_MAX) {
+        mirrorTrace(numbers, packet.mirror, now.frame, effects.reflections);
+        mirror(loans);
+    }
+    auto recorder = view.recorder();
+    pass.record(view.gpu(), recorder, kept, loans, numbers, turn);
 }
 
 } // namespace engine::gpu::passes::scene

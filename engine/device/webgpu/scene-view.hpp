@@ -84,6 +84,7 @@ class SceneView : public Lends {
         close();
         return typename Lends::Gpu::Recorder(from.encoder);
     }
+    [[nodiscard]] auto scene() const { return typename Lends::Gpu::Scene{marks}; }
 
   private:
     void start(const ScenePlace& place) {

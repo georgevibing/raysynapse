@@ -3,6 +3,7 @@
 
 #include "scene-view.hpp"
 #include "transparency.hpp"
+#include <optional>
 
 // The steps that draw what stands in front of the solid scene: surfaces that look at the scene behind them, smoke, what
 // blends, and the thin parts over the picture.
@@ -101,6 +102,33 @@ void front(View& view, const Front& of, Reads&& reads, Copied&& copied, Copy&& c
             if (of.copies.first && !of.blended.empty())
                 reads(Behind{.light = true, .distance = of.copies.blendedDistance});
         });
+}
+
+// The picture that the next resolve writes. While glass reflects, it keeps until then how the copied surfaces move. Without
+// reflections there is none.
+template<class Gpu>
+struct Travel {
+    std::optional<typename Gpu::Lent> image{};
+    typename Gpu::Target target{}; // The same.
+    rhi::Extent size{};
+};
+// The solid scene for what looks at it from in front. `area` is the part of its images that the camera draws.
+template<RunsEffects View, class Copies>
+void copy(View& view, Copies& copies, const typename Copies::Picture& picture, rhi::Extent area, const Travel<typename View::Gpu>& travel, bool distance) {
+    const transparency::Pyramid chain(picture.size, area, picture.levels, travel.size);
+    auto recorder = view.recorder();
+    copies.record(view.gpu(), recorder, view.slot(), view.samples(), picture, chain,
+                  {.frame = view.frame(), .colour = view.lent(Image::colour), .motion = view.lent(Image::motion), .depth = view.lent(Image::depth),
+                   .travel = travel.image, .beside = travel.target}, distance);
+}
+// The smoke of the jobs [first, last) over what has drawn so far. `air`: this frame has some in front of it.
+template<RunsEffects View, class Smoke>
+void gas(View& view, Smoke& volumes, bool air, const typename View::Gpu::Target& picture, std::size_t first, std::size_t last) {
+    typename Smoke::Scene over{.frame = view.frame(), .colour = view.lent(Image::colour), .depth = view.lent(Image::depth), .target = picture};
+    if (air)
+        over.air = view.lent(Image::air).source;
+    auto recorder = view.recorder();
+    volumes.draw(view.gpu(), recorder, view.slot(), first, last, over);
 }
 
 // The thin parts of a scene, a detail::ThinDraws: with Look::thin the strips that cover a part of a pixel, and with another

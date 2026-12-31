@@ -82,7 +82,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     Image environment, atmosphere;
     wgpu::Buffer pageTable, pageMatrices;
     // What clouds leave of the sun, for the hits of rays. Null where the staged programs do not know clouds.
-    wgpu::Buffer noClouds, cloudsOnBounce;
+    wgpu::Buffer noClouds;
     // Quality::virtualGeometry: the meshes and the passes that pick from them.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
@@ -572,7 +572,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             lightBuffer.reserve(shared(), quality.diffuseGrid ? triangleBegin + detail::DiffuseReservation{}.bytes() : render::lights::MAX_BYTES);
             if (quality.diffuseGrid) {
                 if (names(shaderDirectory, "diffuse-field", "@binding(2)")) // The map of cloud shadow. The npm package shortens its name.
-                    cloudsOnBounce = noClouds = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No clouds");
+                    noClouds = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No clouds");
                 bounce.create(shared(), "", bool(noClouds));
                 bounce.add(shared(), false), bounce.add(shared(), true);
             }
@@ -2499,8 +2499,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 break;
             case fo::lights:
                 passes::scene::lights(sceneView, lightBuffer, packet, pointsBegin, uniforms.reserved[0].w);
-                if (noClouds)
-                    cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
                 break;
             case fo::smoke:
                 passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
@@ -2599,8 +2597,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case fo::nextAmbient:
                 passes::scene::ambientOcclusion(sceneView, cameraWork, occlusion,
                                                 occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
-                                                                         occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0),
-                                                {.buffer = cloudsOnBounce ? cloudsOnBounce : localData()});
+                                                                         occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0));
                 break;
             case fo::opaque: {
                 split = needColour || blurs || smoke.any() || cloudy || (fsr && !packet.transparent.empty());

@@ -41,6 +41,7 @@ struct TestView {
             return {};
         return {image == Image::sky ? device.source(shares) : source(image), written};
     }
+    [[nodiscard]] Recorded::Scene scene() { return {device, samples()}; }
     [[nodiscard]] const Recorded::Source& frame() const { return constants; }
     [[nodiscard]] unsigned slot() const { return 2; }
     [[nodiscard]] unsigned samples() const { return 4; }

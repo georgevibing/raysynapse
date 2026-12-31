@@ -81,6 +81,7 @@ class SceneView : public Lends {
         close();
         return typename Lends::Gpu::Recorder(from.list, this->gpu());
     }
+    [[nodiscard]] auto scene() const { return typename Lends::Gpu::Scene{from.list, from.sources.object, from.sources.materials}; }
 
   private:
     void start(const ScenePlace& next) {

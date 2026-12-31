@@ -194,7 +194,7 @@ struct Corners : Frame {
     void darken() {
         detail::Constants constants{};
         constants.vp = glm::mat4(1), constants.bounce.w = -32;
-        steps::ambientOcclusion(view, work, field, field.pending().lens(constants, true, false, 4096, 1 << 26), {-50});
+        steps::ambientOcclusion(view, work, field, field.pending().lens(constants, true, false, 4096, 1 << 26));
     }
 };
 
@@ -209,8 +209,20 @@ void corners() {
         now.view.loans.clear();
         now.darken();
         require(now.labels() == Labels{"Depth", "Light points", "Ambient occlusion"}, "Rays start at the points of this view");
-        require(lends(now.view, Loans{{depth, false}, {motion, false}, {light, false}}), "Occlusion only reads what the view lends");
+        require(lends(now.view, Loans{{depth, false}, {motion, false}, {light, false}, {clouds, false}}), "Occlusion only reads what the view lends");
         refuse<std::logic_error>("Unexpected or repeated early lighting pass", [&] { now.darken(); });
+    }
+    // Rays ask what the clouds leave of the sun. Without clouds the sky is clear, and without a sky any buffer serves.
+    const std::pair<std::vector<steps::Image>, Loans> skies[]{
+        {{clouds}, {{clouds, false}, {clearSky, false}}}, {{clouds, clearSky}, {{clouds, false}, {clearSky, false}, {light, false}}}};
+    for (auto [absent, wanted] : skies) {
+        Corners under(true);
+        under.view.absent = absent;
+        under.wholeDepth(), under.shine();
+        under.view.loans.clear();
+        under.darken();
+        wanted.insert(wanted.end(), {{depth, false}, {motion, false}, {light, false}});
+        require(lends(under.view, wanted), "Occlusion misses the light under a clear sky");
     }
     // For the next view it comes last, when the depth schedule has gone on to the scene.
     Corners next(false);

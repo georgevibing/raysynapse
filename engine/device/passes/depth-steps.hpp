@@ -65,14 +65,19 @@ void lightPoints(View& view, mixed::Recording& work, lighting::PointPass<typenam
 }
 
 // Darkness in corners: before the solid surfaces for this view, or after everything for the next one. `lens` comes from
-// pending(), and `clouds` and `trees` are those of FieldPass::Loans.
+// pending(), and `trees` are those of FieldPass::Loans.
 template<RunsEffects View>
 void ambientOcclusion(View& view, mixed::Recording& work, occlusion::FieldPass<typename View::Gpu>& field, const detail::OcclusionFrame& lens,
-                      const typename View::Gpu::Source& clouds, std::span<const typename View::Gpu::Source> trees = {}) {
+                      std::span<const typename View::Gpu::Source> trees = {}) {
     const auto record = [&] {
+        // Rays take what the clouds leave of the sun. Without a sky the program does not look there, and any buffer serves.
+        auto clouds = view.lent(Image::clouds);
+        for (const auto other : {Image::clearSky, Image::light})
+            if (!given(clouds))
+                clouds = view.lent(other);
         auto recorder = view.recorder();
         field.record(view.gpu(), recorder, view.slot(),
-                     {.depth = view.lent(Image::depth), .motion = view.lent(Image::motion), .light = view.lent(Image::light), .clouds = clouds, .scene = trees}, lens);
+                     {.depth = view.lent(Image::depth), .motion = view.lent(Image::motion), .light = view.lent(Image::light), .clouds = clouds.source, .scene = trees}, lens);
     };
     if (field.current())
         work.sample(view.inputs(), mixed::Reader::ambient, record);

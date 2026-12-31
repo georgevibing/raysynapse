@@ -76,6 +76,8 @@ concept RunsEffects = rhi::EffectDevice<typename View::Gpu> && requires(View& vi
     { view.gpu() } -> std::same_as<typename View::Gpu&>;
     // One for each effect, which names its pass itself. An effect has passes of its own, so this ends the open place.
     { view.recorder() } -> std::same_as<typename View::Gpu::Recorder>;
+    // For an effect that draws in the open place, as the sky and the fog do behind everything.
+    { view.scene() } -> std::same_as<typename View::Gpu::Scene>;
     // `written`: the effect stores into the image, as it can into the light, the volume of the air and the samples of the fog.
     { view.lent(image, written) } -> std::same_as<typename View::Gpu::Lent>;
     { view.frame() } -> std::same_as<const typename View::Gpu::Source&>; // The constants of the camera.
@@ -85,7 +87,7 @@ concept RunsEffects = rhi::EffectDevice<typename View::Gpu> && requires(View& vi
     { view.binding() } -> std::same_as<mixed::Binding>;                  // For contact shadows.
 };
 
-// All of that but the recorder, for an adapter to inherit. The functions are those of the frame and outlive the view.
+// All of that but the recorder and the scene, for an adapter to inherit. The functions are those of the frame and outlive the view.
 template<class Context, class Attached, class Bound, class Images>
 struct Lends {
     using Gpu = Context;

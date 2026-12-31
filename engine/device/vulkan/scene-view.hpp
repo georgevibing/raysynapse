@@ -85,6 +85,7 @@ class SceneView : public Lends {
         close();
         return typename Lends::Gpu::Recorder(from.commands, &from.timing);
     }
+    [[nodiscard]] auto scene() const { return typename Lends::Gpu::Scene{from.commands}; }
 
   private:
     const SceneFrame from;

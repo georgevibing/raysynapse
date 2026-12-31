@@ -20,6 +20,7 @@ function body(source, signature) {
     assert.fail(`Unclosed ${signature}`);
 }
 const record = body(transport, 'bool record(const Packet&');
+const order = /constexpr std::array shared\{([^}]+)\}/.exec(read('../passes/frame-order.hpp'))[1].split(',').map(step => step.trim());
 const prepare = body(transport, 'upscaling::Choice Pipeline::prepareUpscale(');
 
 function generations(text) {
@@ -54,17 +55,16 @@ function historyLifetime(text) {
     assert.match(lend, /constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
     assert.match(lend, /return EffectContext::Lent\{\{surface\(\*raster, attachment, offscreen\)\}, rests, READABLE\};/);
     assert.match(lend, /return fsr \? EffectContext::Lent\{\{upPart->result\(\)\}, READABLE, READABLE\} : picture\(HISTORY0 \+ 1 - historyWrite, READ\);/);
-    const previous = text.indexOf('sceneView.lent(Loan::history)');
-    const trace = text.indexOf('reflect.record(');
-    const scratch = text.indexOf('passes::scene::front(sceneView,');
-    const encode = text.indexOf('unsent.upscaleTicket = upPart->encode(');
-    assert.ok(previous >= 0 && previous < trace && trace < scratch && scratch < encode,
+    const step = body(read('../passes/capture-steps.hpp'), 'void reflections(');
+    const previous = step.indexOf('view.lent(Image::history)'), trace = step.indexOf('pass.record(');
+    const steps = text.indexOf('fo::record<fo::d3d12>(sceneView,'), encode = text.indexOf('unsent.upscaleTicket = upPart->encode(');
+    assert.ok(previous >= 0 && previous < trace && order.indexOf('reflections') < order.indexOf('front') && steps >= 0 && steps < encode,
               'previous sharp history is consumed before glass scratch and current FSR output');
-    const transmission = body(text, '[&](tx::Version, bool distance)');
-    assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->result\(\) : surface/);
+    const transmission = text.slice(text.indexOf('if (reflecting && lobeProgram >= 0)'), steps);
+    assert.match(transmission, /travel = \{EffectContext::Lent\{\{fsr \? upPart->result\(\) : surface/);
     assert.match(transmission, /fsr \? upPart->resultView\(\) : rtv\(HISTORY0 \+ historyWrite\)/);
     // The glass draws read it where it rests, so only the copy itself changes its state.
-    assert.match(transmission, /lent.travel = \{\{travel\}, fsr \? READABLE : READ, DRAWN\}/);
+    assert.match(transmission, /, fsr \? READABLE : READ, DRAWING\},/);
     assert.doesNotMatch(text.slice(0, encode), /transition\([^;]*upPart->result\(\)/);
 }
 
@@ -81,9 +81,9 @@ test('reflection trace and temporary opaque motion close the sharp image state b
     assert.ok(lent >= 0 && lent < copy.indexOf('lent.beside') && copy.lastIndexOf('lent.beside') < back, 'motion is copied while it is lent');
     assert.match(body(effects, 'void borrow('), /move\(\*lent->source.resource.Get\(\), lent->rest, lent->use\)/);
     assert.match(body(effects, 'void give(std::span'), /move\(\*lent->source.resource.Get\(\), lent->use, lent->rest\)/);
-    assert.throws(() => historyLifetime(record.replace('fsr ? READABLE : READ, DRAWN}', 'READ, DRAWN}')));
+    assert.throws(() => historyLifetime(record.replace('fsr ? READABLE : READ, DRAWING}', 'READ, DRAWING}')));
     assert.throws(() => historyLifetime(record.replace('{{upPart->result()}, READABLE, READABLE}', '{{upPart->result()}, compute, compute}')));
-    assert.throws(() => historyLifetime(record.replace('sceneView.close();', 'sceneView.close(); transition(list, *upPart->result(), READ, DRAWN);')));
+    assert.throws(() => historyLifetime(record.replace('if (!fo::record<', 'transition(list, *upPart->result(), READ, DRAWN); if (!fo::record<')));
     assert.throws(() => historyLifetime(record.replace('fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite)', 'rtv(HISTORY0 + historyWrite)')));
 });
 
@@ -104,7 +104,7 @@ test('reflection masks reuse the composite snapshot and restore native states', 
     assert.match(shared, /snapshot\{frame, colour, motion, stores\(Resource::before, 3\)\}/);
     assert.match(effects, /if \(layer \|\| light\)\s*over\.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED\s*\|\s*D3D12_COLOR_WRITE_ENABLE_GREEN\s*\|\s*D3D12_COLOR_WRITE_ENABLE_BLUE/);
     assert.match(shared, /Image\{"Upscale composite snapshot", rhi::Format::rgba16f, false, true, true\}/);
-    assert.match(record, /maskPlan.emplace\(passes::bridge::masks\(fsr, needColour, cloudy, smoke.any\(\), reflecting,/);
+    assert.match(record, /auto maskPlan = passes::bridge::masks\(fsr, needColour, opened && pictured && openSky\.marched\(\), smoke.any\(\), reflecting,/);
     const masks = read('../passes/upscale-bridge.hpp');
     assert.match(masks, /snapshot\(reconstruct && \(compare \|\| save\)\)/);
     assert.match(masks, /!biasHint && \(copies \|\| cloudy \|\| smoke\), !biasHint && reflecting/);
@@ -119,14 +119,14 @@ test('cold, cut and renderer-reset frames cannot sample the previous reflection 
     assert.match(plan, /attempt.index = cut \? 0u : previous.frame/);
     assert.match(plan, /reflectionConstants\(previous.source, usable,/);
     assert.match(record, /const auto& trace = prepared\.reflection;/);
-    assert.match(record, /prepared\.mirrored\(packet\.mirror, kept\.trace\.past\)/);
+    assert.match(record, /prepared\.mirrored\(packet\.mirror, kept->trace\.past\)/);
     assert.match(prepared, /return mirrorConstants\(frame, mirror, past\.source, cut\);/);
-    assert.match(record, /maskPlan->begin\(trace\.usable, opened && pictured,\s*\[&\] \{ upPart->steps\(\)\.reflections\(list, \{slot\.upload\}\)/);
-    const mask = record.indexOf('upPart->steps().reflections('), opaque = record.indexOf('solids.end()');
+    assert.match(record, /maskPlan\.begin\(trace\.usable, opened && pictured,\s*\[&\] \{ upPart->steps\(\)\.reflections\(list, \{slot\.upload\}\)/);
+    const mask = record.indexOf('upPart->steps().reflections(');
     const snapshot = record.indexOf('upPart->steps().snapshot('), compare = record.indexOf('upPart->steps().composite(');
     const store = record.indexOf('upPart->steps().remember('), encode = record.indexOf('upPart->encode(');
-    assert.ok(opaque < mask && mask < snapshot && snapshot < compare && compare < store && store < encode);
-    assert.match(record, /maskPlan->finish\([^;]*upPart->steps\(\)\.composite\(list, \{slot\.upload\}\); \},\s*\[&\] \{ upPart->steps\(\)\.remember\(list, \{slot\.upload\}\)/);
+    assert.ok(order.indexOf('opaque') < order.indexOf('snapshot') && 0 <= mask && mask < snapshot && snapshot < compare && compare < store && store < encode);
+    assert.match(record, /maskPlan\.finish\([^;]*upPart->steps\(\)\.composite\(list, \{slot\.upload\}\); \},\s*\[&\] \{ upPart->steps\(\)\.remember\(list, \{slot\.upload\}\)/);
     const submit = record.indexOf('context.submit(list)');
     assert.ok(submit > encode && submit < record.indexOf('reflect.submitted(reflectionView(outputSlot).trace, trace)'));
     assert.match(body(reflect, 'static void submitted('), /attempt.submitted\(view.past\)/);

@@ -35,6 +35,7 @@ class RecordedView : public RecordedScene {
         made.disjoint = atomics;
         return made;
     }
+    [[nodiscard]] Gpu::Scene scene() { return {card, camera.samples}; }
     [[nodiscard]] Gpu::Lent lent(Image image, bool written = false) {
         require(!written || image == Image::light || image == Image::air, "An effect writes into a picture of the camera");
         require(image != Image::depth || depth, "An effect reads a depth that no pass has kept");

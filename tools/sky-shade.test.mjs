@@ -59,7 +59,7 @@ test('sky recovery requires a confirmed blocker and preserves the lamp and lock 
   assert.match(read('../CMakeLists.txt'), /option\(RAYSYNAPSE_EXPERIMENTAL_SKY_HISTORY "[^"]+" OFF\)/);
   assert.match(read('../compile.cmake'), /RAYSYNAPSE_EXPERIMENTAL_SKY_HISTORY AND shaderTarget STREQUAL "dxil" AND\s+NOT RAYSYNAPSE_EXPERIMENTAL_PANEL_GI/);
   const driver = read('../d3d12/transport.cpp');
-  assert.match(driver, /atPoints.probes && samples == 1 && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\) &&\s+frame.reserved\[0\].w == 0 && !reflecting\)\s+constants.view.temporal.z = 1/);
+  assert.match(driver, /atPoints.probes && samples == 1 && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\) &&\s+frame.reserved\[0\].w == 0 && !reflecting\)\s+numbers.view.temporal.z = 1/);
   const point = read('light-points.slang');
   assert.match(point, /occlusion.temporal.z>0\..*pointData\[base\+3u\]==0u/);
   assert.match(point, /if\(id<miss-1u && gap>0\. && original>0\.\)/);
@@ -181,12 +181,12 @@ test('directional contact reuse needs a filled receiver, valid histories and no 
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
   assert.match(read('CMakeLists.txt'), /option\(RAYSYNAPSE_EXPERIMENTAL_CONTACT_REUSE "[^"]+" OFF\)/);
   const host = read('d3d12/transport.cpp');
-  assert.match(host, /queryContact && atPoints.probes && samples == 1 && !reflecting && lens.temporal.z > 0/);
+  assert.match(host, /queryContact && atPoints.probes && samples == 1 && !reflecting && numbers.temporal.z > 0/);
   assert.match(host, /frame.temporal.x > 0 && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\)/);
   // The step of the points comes first, and no step hands the changed lens to another one.
   assert.match(read('passes/frame-order.hpp'), /Rule\{points, ambient, every, /);
-  const reuse = host.slice(host.indexOf('case fo::nextAmbient: {'), host.indexOf('passes::scene::ambientOcclusion(sceneView, cameraWork, occlusion, lens,'));
-  assert.match(reuse, /auto lens = occlusion\.pending\(\)\.lens\([^]+lens\.control\.x = -1\.f;/);
+  assert.match(host, /std::same_as<decltype\(numbers\), detail::OcclusionFrame&>\)[^;]+numbers\.control\.x = -1\.f;/);
+  assert.match(read('passes/frame-steps.hpp'), /case Step::nextAmbient: \{[^}]*auto lens = field\.pending\(\)\.lens\([^}]*on\.adjust\(lens\);[^}]*scene::ambientOcclusion\(view, on\.work, field, lens,/);
   const query = read('shaders/ambient-occlusion.slang');
   assert.match(query, /occlusion.control.x<0. && lightSet\[base\+3u\]==0u/);
   assert.match(query, /field=fromPoint\(pointStart\(\)\+pointStride\*index,n\)/);

@@ -198,7 +198,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     passes::resolve::ResolvePass<EffectContext> post;
     ThinGeometry& thin;
     std::unique_ptr<ThinForeground> thinForeground;
-    Buffer noOcclusion; // Zeros, for a camera without a field and for rays without clouds.
+    Buffer noOcclusion; // Zeros, for a camera without a field.
     bool canPoint = false; // Quality::diffuseGrid or ambientOcclusion.
     detail::PointDepthCoverage depthCoverage;
     detail::ReceiverDraws receivers; // Of the capture for reflections.
@@ -1860,7 +1860,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         case fo::ambient:
         case fo::nextAmbient:
-            passes::scene::ambientOcclusion(sceneView, cameraWork, p.occlusion, lens, sceneView.gpu().source(media.shadow ? *media.shadow : p.noOcclusion));
+            passes::scene::ambientOcclusion(sceneView, cameraWork, p.occlusion, lens);
             break;
         case fo::opaque: {
             depthStays = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
