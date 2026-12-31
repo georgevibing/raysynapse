@@ -404,7 +404,7 @@ struct Recorded {
             auto& take = world.items.at(to.id);
             world.require(!inside, "Strokes inside a scope");
             world.require(take.alive && take.copied && take.shape == rhi::Shape::flat && take.written(), "Strokes go over a flat picture that was made to change");
-            world.require(take.used != world.frame && take.rests(), "Strokes go over a picture that the frame has used");
+            world.require(take.fresh(world.frame) && take.rests(), "Strokes go over a picture that the frame has used");
             if (strokes.empty())
                 return;
             Work next{.kernel = "strokes", .writes = {to.id}};
@@ -422,7 +422,7 @@ struct Recorded {
                 const auto row = std::span(room).subspan(std::size_t(at), std::size_t(stroke.row()));
                 next.constants.insert(next.constants.end(), row.begin(), row.end());
             });
-            world.use(take);
+            world.use(take), take.cleared = never;
             work.push_back(std::move(next));
         }
         void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {

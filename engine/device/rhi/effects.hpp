@@ -312,7 +312,7 @@ class PerPiece {
     [[nodiscard]] Value& operator[](std::size_t i) { return many.empty() ? few[i] : many[i]; }
 
   private:
-    std::array<Value, 16> few{};
+    std::array<Value, 48> few{};
     std::vector<Value> many;
 };
 // For an API where the processor fills memory of the frame first: `store` puts a piece into it, and `copy` records a copy from
