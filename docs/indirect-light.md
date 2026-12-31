@@ -67,7 +67,7 @@ In the [light room](../examples/light-room/README.md) press **6** twice for prob
 
 [Check sky leaks](../examples/sponza-gi/README.md#look-under-the-arcade) beneath [small skylights](progress.md#check-the-support-for-a-small-skylight). [Disagreement limits spill](progress.md#blend-sky-under-small-openings). [Brightness steps](progress.md#keep-the-ceiling-shadow-steady) remain. [Test sky history](../examples/sponza-gi/README.md#check-the-sky-above-the-arch). Views share unbaked probes for `Lighting::ambient` and environment light. Updates pause after 400 idle frames. [Long jumps](progress.md#keep-light-in-its-own-room) can dim until probes refill.
 
-**Light points** share probes across nearby pixels. Everything else keeps full resolution. `pipeline.lightPoints()` reports the active path, in a browser once its program has compiled. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
+**Light points** share probes across nearby pixels. Everything else keeps full resolution. `pipeline.lightPoints()` reports the path, in a browser once its program has compiled. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
 
 ### Try hardware tracing for probes
 
