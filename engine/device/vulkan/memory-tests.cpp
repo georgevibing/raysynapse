@@ -294,7 +294,7 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
         (void)draw(0);
         scene.clusters.meshes = {gpu::test::clusterPanel()};
         scene.clusters.draws.assign(all, 0);
-        run(draw, edit, picture);
+        run(pipeline, draw, edit, picture);
         full = Full::no;
     };
     const auto whole = [](const gpu::GeometryState& g, unsigned draws) {
@@ -307,7 +307,7 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
                                   g.reason.find("more draws with clusters") != std::string::npos;
     };
     std::array<std::string, 2> right; // With `few` and with `all`.
-    play("Clusters, enough memory", [&](const auto& draw, const auto&, const auto& picture) {
+    play("Clusters, enough memory", [&](gpu::Pipeline&, const auto& draw, const auto&, const auto& picture) {
         for (const unsigned draws : {few, all}) {
             const auto g = draw(draws);
             require(whole(g, draws), "Some panels do not draw from clusters. " + g.reason);
@@ -315,7 +315,21 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
         }
         require(right[0] != right[1], "Clusters look like triangles");
     });
-    play("Clusters, each buffer", [&](const auto& draw, const auto& edit, const auto& picture) {
+    // Two views share the lists, and neither waits for the other. The small one starts, so the lists grow between them.
+    play("Clusters, two views", [&](gpu::Pipeline& pipeline, const auto& draw, const auto&, const auto& picture) {
+        const gpu::RenderTarget beside{config.width, config.height};
+        pipeline.setTargets({&beside, 1});
+        Wall wall;
+        wall.clustered = few;
+        for (unsigned i = 0; i < 24; ++i) {
+            step = "Clusters, two views, frame " + std::to_string(i);
+            pipeline.renderTo(0, gpu::test::camera(config), {.clear = {0, 0, 0, 1}}, {.feedback = 0, .reflections = 0}, wall);
+            const auto g = draw(all);
+            require(whole(g, all) && whole(pipeline.virtualGeometry(0), few), "Some panels do not draw from clusters. " + g.reason);
+            require(i % 8 != 7 || picture() == right[1], "Another view changes the picture"); // It waits, so not in each frame.
+        }
+    });
+    play("Clusters, each buffer", [&](gpu::Pipeline&, const auto& draw, const auto& edit, const auto& picture) {
         std::array<unsigned, 2> times{};
         for (const unsigned draws : {few, all}) {
             const std::uint64_t before = taken;
@@ -344,7 +358,7 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
         std::printf("Clusters: %u times no to the first buffers, %u times to longer ones\n", times[0], times[1]);
         require(times[0] >= 16 && times[1] >= 6, "Some buffers were never refused");
     });
-    play("Clusters, after the rest", [&](const auto& draw, const auto&, const auto& picture) {
+    play("Clusters, after the rest", [&](gpu::Pipeline&, const auto& draw, const auto&, const auto& picture) {
         for (const unsigned draws : {few, all}) {
             step = "Clusters, " + std::to_string(draws) + " panels, the rest";
             spare = draws == few ? 4 : 1, full = Full::soon;

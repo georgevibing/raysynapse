@@ -88,8 +88,6 @@ class TransportPasses {
         bool ownsDeform = false;
         bool hasHud = false;
         bool hasTrace = false;
-        bool hasPicks = false;
-        bool hasFeed = false;
         bool enlarged = false;
         bool hasDrops = false;
         bool hasShelter = false;

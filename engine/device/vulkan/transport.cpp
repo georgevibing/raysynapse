@@ -520,8 +520,6 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
                           (impl_->quality.skinning && pose.owns(impl_->quality.skinning->vertices())),
             .hasHud = directView && !impl_->hud.empty(),
             .hasTrace = impl_->trace != nullptr,
-            .hasPicks = picks != nullptr,
-            .hasFeed = feeds,
             .enlarged = enlarged,
             .hasDrops = packet.weather.drops.count != 0,
             .hasShelter = packet.weather.shelter != nullptr,

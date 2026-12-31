@@ -526,6 +526,96 @@ void growth() {
     require(gpu.fills > fills && gpu.alive() == alive, "A view that comes back binds what it let go of, or takes new memory");
 }
 
+bool refused(auto&& run) {
+    try {
+        run();
+    } catch (const std::logic_error&) {
+        return true;
+    }
+    return false;
+}
+
+// Two views share the lists, and the card still works on the first one when the second one records.
+void together() {
+    Picking all;
+    auto& [gpu, picks, farthest, store, scene, instances, choices, lists, vp, work, objects, depth, looks, cut, blind] = all;
+    for (unsigned i = 0; i < 2 * Recorded::flights; ++i)
+        all.frame(2), all.frame(1, 1);
+    const auto prepare = [&](Picking& one, unsigned pages, unsigned view) {
+        require(one.reserve(view) == Fit::yes, "There is memory for the lists");
+        one.collect(pages), one.begin(view), one.record(view);
+    };
+    // The second one orders all that either of them writes, before it goes on there.
+    const auto touched = [&] {
+        std::map<int, bool> out; // Whether it was written.
+        for (const auto& one : work) {
+            for (const auto id : one.reads)
+                out[id];
+            for (const auto id : one.writes)
+                out[id] = true;
+        }
+        return out;
+    };
+    const auto fills = gpu.fills;
+    prepare(all, 2, 0);
+    clusters::Counts left{}, right{};
+    left[clusters::PICTURE][clusters::TRIANGLES] = 100, right[clusters::PICTURE][clusters::TRIANGLES] = 200;
+    all.finds(left), all.send();
+    const auto before = touched();
+    prepare(all, 1, 1);
+    unsigned shared = 0;
+    for (const auto& [id, wrote] : touched()) {
+        const auto same = before.find(id);
+        if (id < 0 || same == before.end() || !(wrote || same->second))
+            continue;
+        ++shared;
+        require(gpu.world->items.at(id).opened == gpu.world->frame, "The second view goes on in a list without an order");
+    }
+    require(shared == 7 && gpu.fills == fills, "The views share the objects, the counters, the queues, what they begin with and three lists for the draws");
+    all.finds(right), all.send();
+    require(!gpu.waits, "A view waited for the other one");
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        prepare(all, 1, i % 2), all.finds(i % 2 ? right : left), all.send();
+    prepare(all, 1, 0), all.send(), prepare(all, 1, 1), all.send();
+    require(picks.last(0)[clusters::PICTURE][clusters::TRIANGLES] == 100 && picks.last(1)[clusters::PICTURE][clusters::TRIANGLES] == 200,
+            "A view reads the counters of the other one");
+
+    // The control: a write without an order, and both views in one list.
+    const rhi::Slot slot{.access = rhi::BindingAccess::storageWrite};
+    const auto program = gpu.kernel({.file = "control", .entry = "control", .label = "Control", .slots = {&slot, 1}});
+    auto tables = gpu.tables({.tables = 1, .slots = {&slot, 1}});
+    gpu.fill(tables, 0, program, std::array{gpu.source(picks.drawn.buffer())});
+    const auto writes = [&](bool ordered) {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Control");
+        if (ordered)
+            recorder.order(std::array{rhi::Change<Recorded>{.buffer = &picks.drawn.buffer(), .from = rhi::State::none, .to = rhi::State::write}});
+        recorder.dispatch(program, tables, 0, rhi::Groups{1, 1});
+    };
+    require(refused([&] { writes(false); }) && !refused([&] { writes(true); }), "Nothing notices a write that does not wait for the first view");
+    gpu.abandon();
+    Picking one;
+    one.frame(1), one.frame(1, 1);
+    prepare(one, 1, 0);
+    require(refused([&] { prepare(one, 1, 1); }), "Nothing notices two views in one list");
+
+    // Longer lists for the second view. The old ones stay until the card is done with the first, however soon that is.
+    for (const bool done : {false, true}) {
+        Picking grows;
+        auto& card = grows.gpu;
+        grows.frame(1), grows.frame(1, 1), grows.frame(1);
+        const auto old = grows.picks.indices.buffer().id;
+        if (done)
+            card.idle();
+        require(grows.picks.holds(card, 200000, 4) > 4 * 4096u && grows.picks.indices.buffer().id != old, "Longer lists come at once where the memory does");
+        grows.frame(1, 1);
+        require(card.world->items.at(old).held == !done, done ? "The old lists stay without a reason" : "The old lists are gone while the card reads them");
+        for (unsigned i = 0; i < Recorded::flights; ++i)
+            grows.frame(1, i % 2);
+        require(!card.world->items.at(old).held && card.waits == int(done), "The old lists stay for ever, or somebody waited");
+    }
+}
+
 // A card with too little memory: views go on without clusters, rest, and ask again.
 void refusals() {
     Picking all;
@@ -667,11 +757,12 @@ int main() try {
     turns();
     rounds();
     growth();
+    together();
     refusals();
     unsent();
     answers();
     early();
-    std::cout << "Cluster pages, turns, rounds, growth, lost frames and full cards passed\n";
+    std::cout << "Cluster pages, turns, rounds, growth, two views, lost frames and full cards passed\n";
     return 0;
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';
