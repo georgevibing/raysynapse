@@ -3158,17 +3158,17 @@ struct Pipeline::Impl final : MapScene {
             if (opened)
                 volumes.around(encoder, smoke, openSky->shares(), webgpu::OpenSkyPart::EVERYWHERE);
         }
-        steps(fo::bounce);
-        if (packet.diffuseOffset && !packet.diffuseReuse) {
-            webgpu::EffectContext::Recorder recorder(encoder);
-            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
-        }
         steps(fo::pose);
         if (skinning.count) {
             if (poseOwner)
                 (void)poseOwner->encode(queue, encoder, vertices, skin.offset(), skinning, poseView.reset, target != nullptr, packet.pose);
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
+        steps(fo::bounce);
+        if (packet.diffuseOffset && !packet.diffuseReuse) {
+            webgpu::EffectContext::Recorder recorder(encoder);
+            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
+        }
         steps(fo::pages);
         if (pageTable) {
             // Shadow pages outlive this view, so they always use the original materials.

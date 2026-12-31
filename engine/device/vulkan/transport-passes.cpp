@@ -1916,10 +1916,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         opened->encode(cmd);
     }
     if (p.diffuse) {
-        if (indirect && !advance)
-            p.timing.pass("Bounce light");
-        else
-            p.timing.pass("Light uploads");
+        p.timing.pass("Light uploads");
         steps(fo::lights);
         p.diffuse->uploadLights(cmd);
     }
@@ -1927,12 +1924,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.timing.pass("Fire and smoke");
         steps(fo::smoke);
         p.volumes->step(cmd, *packet.volumes, gasWork);
-    }
-    if (indirect) {
-        if (advance)
-            p.timing.pass("Bounce light");
-        steps(fo::bounce);
-        p.diffuse->encode(*p.effectContext, cmd, p.constants[flight], bounce);
     }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
@@ -1997,6 +1988,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (p.studio)
             p.studio->mark(cmd, StudioTimer::built);
 #endif
+    }
+    if (indirect) {
+        p.timing.pass("Bounce light");
+        steps(fo::bounce);
+        p.diffuse->encode(*p.effectContext, cmd, p.constants[flight], bounce);
     }
     if (p.pages && p.pages->changed()) {
         p.timing.pass("Shadow pages");
