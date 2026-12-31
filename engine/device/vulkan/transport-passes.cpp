@@ -1592,10 +1592,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return p.depthCoverage.complete(view != 0, p.thin.enabled, asked, source, route, p.seeing, cutOut,
                                         [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
     };
+    // Decide at full capacity, so that a later edit of the scene cannot disable light points or contact shadows.
+    const passes::lighting::Room room{scratch, bounce.fullPrefix, limit};
     const bool probed = p.diffuse && bounce.rounds;
     const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, probed);
     const auto pointPlan = passes::lighting::points(effects, {viewport.width, viewport.height}, occlude, p.canPoint, probed,
-                                                    p.occlusion.ready(), {scratch, bounce.fullPrefix, limit}, depthHolds);
+                                                    p.occlusion.ready(), room, depthHolds);
     const auto pointBytes = pointPlan.bytes;
     const auto pointFrame = detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), viewport.width, viewport.height, p.reversed,
                                                probed ? bounce.grid / 4 : 0, scratch / 4, occlude, unsigned(frame.direction.w));
@@ -1613,7 +1615,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                  : 0;
     const auto touching = passes::rays::contact(p.contacts.ready(unsigned(p.samples)), rayShadows())
                               ? mx::contactLights(detail::contactShown(effects, frame, packet.shadowWords),
-                                                  {viewport.width, viewport.height}, shadow < limit ? limit - shadow : 0)
+                                                  {viewport.width, viewport.height}, room.remaining(shadow))
                               : detail::ContactLights{};
     const auto contactPlan = touching.any() ? detail::contactView(frame, effects, touching, packet.lightWords, packet.shadowWords,
                                                                   viewport.width, viewport.height, p.reversed, shadow / 4)
