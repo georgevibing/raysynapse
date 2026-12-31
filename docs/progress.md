@@ -22,6 +22,19 @@ On an RTX 4090 every picture that existed before is unchanged on Direct3D 12 and
 
 The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) runs an effect without a device. It refuses a missing order between dispatches, a read of something unwritten, and an image or a table that goes away while submitted work can use it.
 
+## Write reflections, hidden objects, bounced light and the front of a scene once
+
+31 December 2026. Rendering. Direct3D 12, Vulkan and WebGPU now share the [trace of reflections](../engine/device/passes/reflection-trace.hpp), the [test for hidden objects](../engine/device/passes/hidden-objects.hpp) and the [solve of bounced light](../engine/device/passes/diffuse-light.hpp). The solid part of a camera's picture and everything in front of it also come in [one order](../engine/device/passes/transparency.hpp): smoke, blended surfaces, the copy, what looks through it, and glass.
+
+- **Hidden objects on Vulkan.** The test works in memory of the graphics card and copies its results back, as on the other two backends. The programs used memory that the processor reads before. A view that needs more room no longer waits for the frames before it.
+- **`CullingState`.** `bytes` counts every buffer of the test on each backend. Direct3D 12 left out the ones that the processor writes and reads, so it reports more there. On Vulkan the counts are those that the next frame of the view finds, no longer the newest at the moment of the call.
+- **Bounced light in a browser.** The solve is one compute pass, not one for each dispatch.
+- **Profiler on Direct3D 12.** "Bounce light" has two rows, the update of the trees for hardware rays and the solve. Their times add up. "Transmissive" starts after the copy.
+- **Vulkan leaves out empty passes.** After skin, clouds or a copy the scene opens again only when something draws into it. Such a view loaded and stored its images once for nothing.
+- **Mirrors of clusters.** A new case in the reflection test shows a mirror for the first time behind a low wall. The first frame is complete on all three backends.
+
+**Pictures.** Two joined runs on a GeForce RTX 4090 drew these profiles with all three backends. Every native picture of reflections (132), hidden objects (114), indirect light (108), light points (102), draw order (100), clusters (92) and lighting under upscaling (48) equals the one from before the change. Between the backends the difference is at most 1/255. The clouded pictures of the bounced light test are new: the test now has the programs of the clouds before it starts, so the time that they take no longer changes the picture.
+
 ## Write the clouds, the focus blur and the capture for reflections once
 
 31 December 2026. Rendering. The passes of the clouds run through [one graph](../engine/device/passes/sky-graph.hpp) on Direct3D 12, Vulkan and WebGPU. It makes, clears and drops their images, takes the constants and orders the passes. What a view draws for its reflections, the mirrored view and the reflecting surfaces, is [recorded once](../engine/device/passes/material.hpp) too. The [layered focus blur](../engine/device/passes/focus.hpp) records its steps from one table that names their images. A [test](../engine/device/tests/graph/focus.cpp) compares that order with a plan of the graph. [One object](../engine/device/passes/visibility.hpp) now says which clusters and objects the next draws of a view take, so no backend can draw the second round of hidden parts before the first.
