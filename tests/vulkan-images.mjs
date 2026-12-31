@@ -1917,6 +1917,11 @@ function state(folder, load) {
   checkPixel(hud, 56, 56, clear, 'feed background');
   checkPixel(hud, 32, 144, [51, 102, 153, 255], 'pipeline HUD rectangle');
   compare(hud, get('retained'), 0);
+  // The second texture that an edit added, 16 texels of four colours over 64 pixels.
+  const sprite = get('sprite');
+  for (const [x, y, colour] of [[28, 28, [255, 255, 0, 255]], [60, 28, [0, 0, 255, 255]], [28, 60, [0, 255, 0, 255]], [60, 60, [255, 0, 0, 255]]])
+    checkPixel(sprite, x, y, colour, 'sprite of an added texture');
+  white(sprite, 192, 96);
   if (['green', 'enabled', 'disabled', 'reset'].some(name => existsSync(join(folder, 'state-' + name + '.png')))) {
     const green = get('green');
     const index = 4 * (96 * green.width + 192);

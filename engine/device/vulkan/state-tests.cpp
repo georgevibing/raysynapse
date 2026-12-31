@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -293,6 +294,43 @@ void inlineGlyphUploads(render::Scene& scene, const gpu::Config& config, const f
     }
     std::puts("Inline HUD glyph uploads matched full uploads across draw, retry, present and resize");
 }
+
+// Textures that an edit adds once the HUD has drawn show as in a pipeline that had them from the start.
+void spriteOfAnEdit(render::Scene scene, const gpu::Config& config, const fs::path& output) {
+    const TempCapture scratch{output / ".state-sprite-tmp.png"};
+    gpu::Pipeline pipeline(scene, config, {.shadowResolution = 128, .photometric = true});
+    const auto show = [&](gpu::Pipeline& shown, unsigned texture) {
+        gpu::Hud hud;
+        hud.sprite(texture, {12, 12, 64, 64});
+        shown.setHud(hud);
+        shown.draw(view(), light, effects);
+        return captureBytes(shown, scratch.path);
+    };
+    const auto first = show(pipeline, 0);
+
+    // Two pictures of four colours. The second one is the first one turned by half.
+    const std::array<std::array<std::uint8_t, 4>, 4> colours{{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 255, 0, 255}}};
+    std::array<std::uint32_t, 2> added{};
+    for (unsigned turned = 0; turned != 2; ++turned) {
+        render::Texture picture{turned ? "turned" : "upright", 4, 4, 1, render::Format::srgb8, {}};
+        for (unsigned i = 0; i != 16; ++i) {
+            const auto quarter = i / 8 * 2 + i % 4 / 2;
+            const auto& colour = colours[turned ? 3 - quarter : quarter];
+            picture.bytes.insert(picture.bytes.end(), colour.begin(), colour.end());
+        }
+        added[turned] = std::uint32_t(scene.textures.size());
+        scene.textures.push_back(std::move(picture));
+    }
+    (void)pipeline.edit({.textures = added});
+    const auto upright = show(pipeline, added[0]), turned = show(pipeline, added[1]);
+    pipeline.capture(output / "state-sprite.png");
+    require(upright != first && turned != first && turned != upright, "A sprite of an added texture shows another one");
+    gpu::Pipeline fresh(scene, config, {.shadowResolution = 128, .photometric = true});
+    require(upright == show(fresh, added[0]) && turned == show(fresh, added[1]),
+            "A sprite of an added texture differs from one that was there from the start");
+    require(first == show(pipeline, 0), "An edit changed the sprite of an older texture");
+    std::puts("Sprites of textures that an edit added matched a new pipeline");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -315,6 +353,7 @@ int main(int argc, char** argv) try {
     versions(edited, config, argv[2]);
 #endif
     inlineGlyphUploads(edited, config, argv[2]);
+    spriteOfAnEdit(edited, config, argv[2]);
 #ifdef __EMSCRIPTEN__
     editAndLose(scene, config, argv[2]);
 #endif
