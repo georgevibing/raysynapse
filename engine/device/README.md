@@ -163,7 +163,7 @@ With Ninja, Slang tracks the includes used by each DXIL, SPIR-V and WGSL program
 
 ## Add effects and batching
 
-The [particle](particles.hpp) and [visibility](visibility.hpp) schedules own kernel order. After changing one, build `engine-dispatch-mirrors` in a native repository build with tests enabled. Run the executable with `--write` from the repository root, inspect the two [browser modules](webgpu/) and rerun `ctest -R 'engine-(particle-schedule-tests|dispatch-mirrors)' --output-on-failure` in the build directory. Standalone engine builds still test the C++ schedule without the generator.
+The [particle](particles.hpp) and [visibility](visibility.hpp) schedules own kernel order. After changing one, build `engine-dispatch-mirrors` in a native repository build with tests enabled. Run the executable with `--write` from the repository root, inspect the two [browser modules](webgpu/) and the [digests](../../tools/particle-batch/packed.json) of what the particle code packs, and rerun `ctest -R 'engine-(particle-schedule-tests|dispatch-mirrors)' --output-on-failure` in the build directory. A new digest means that [particles.mjs](webgpu/particles.mjs) has to pack the same: `node --test tools/particle-batch.test.mjs` compares it. Standalone engine builds still test the C++ schedule without the generator.
 
 For particle collisions and child rules, use the [interaction plan](particle-interactions.hpp). Choose [managed particle batches](../../docs/particle-batch.md), [lower-level GPU buffers](../../docs/gpu-particles.md), [grid transport](../../docs/flow.md) or [volume scattering](../../docs/medium.md) for your data. The host chooses how to composite the result.
 

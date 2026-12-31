@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {test} from 'node:test';
 import {createParticleBatch, packParticleCurve} from '../engine/device/webgpu/particles.mjs';
@@ -115,7 +116,7 @@ test('129 slots, final partial block, eight distinct step snapshots and one stab
   b.run({steps: 0, forward: [0, -1, 0]});
   assert.equal(d.commands[1].length, 26);
   assert.equal(d.commands[1][0][0], 'particleKeys');
-  assert.deepEqual([...d.commands[1][0][2].slice(64)], [0, -1, 0, 0, 129, 129, 0, 0, 0, 0, 0, 1, 0, 0, 0, 6]);
+  assert.deepEqual([...d.commands[1][0][2].slice(64)], [0, -1, 0, 0, 129, 129, 0, 8, 0, 0, 0, 1, 0, 0, 0, 6]);
   assert.equal(b.tick, 8);
   assert.deepEqual(d.writes, [15 * 512, 8 * 512]);
   assert.equal(d.buffers.length, 5);
@@ -181,7 +182,7 @@ test('empty pool, borrowed flow and idempotent cleanup through loss and reload',
   const second = await create(d, {flow});
   second.run();
   assert.deepEqual([...d.commands[0][0][2].slice(0, 7)], [2, 2, 2, .5, 4, 5, 6]);
-  assert.equal(d.commands[0][0][2][71], 1);
+  assert.equal(d.commands[0][0][2][71], 9);
   d.lose();
   await d.lost;
   assert(second.disposed);
@@ -231,7 +232,7 @@ test('opt-in family layout, bounded inputs, disabled recovery and stale counter 
   assert.equal(first[0], 'particleInteract');
   assert.equal(second[0], 'particleInteract');
   assert.deepEqual([...second[2].slice(40, 46)], [2, 5, 2, 1, .5, 1]);
-  assert.equal(second[2][71], 0);
+  assert.equal(second[2][71], 8);
   assert.equal(second[2][73], 1);
   const writes = d.writes.length;
   for (const invalid of [{triangles: [0]}, {triangles: new Float32Array(9)},
@@ -408,6 +409,65 @@ test('particle batches share one depth sort across ticks and rekey the second ca
     assert.deepEqual([entry, groups, frame[8], frame[76]], ['particleIndirect', 1, b.tick / 8, 0]);
   }
   b.dispose();
+});
+
+// tools/particle-batch/schedules.cpp has the same generator and the same cases in C++, and recorded what it packs. A case
+// that fails here means that one side changed alone: run that program with --write, and change the other side as well.
+test('constants, contact plans, moving poses and curves have the bytes that C++ packs', async () => {
+  const packed = JSON.parse(readFileSync(new URL('particle-batch/packed.json', import.meta.url), 'utf8'));
+  const digest = (data, at, bytes) => {
+    let hash = 2166136261;
+    for (const byte of new Uint8Array(data, at, bytes)) hash = Math.imul(hash ^ byte, 16777619);
+    return `${bytes} bytes ${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  };
+  const numbers = state => {
+    const next = most => {
+      state = Math.imul(state, 1103515245) + 12345 >>> 0;
+      return ((state >>> 16) % (32 * most + 1) - 16 * most) / 16;
+    };
+    const point = most => [next(most), next(most), next(most)];
+    return {next, point, width: most => point(most).map(Math.abs), mesh: count => Array.from({length: 3 * count}, () => point(40)).flat()};
+  };
+  const chain = [{trigger: 'impact', count: 3, seed: 9, velocity: [.1, 2, .3], variation: [.5, .1, 0], radius: .07, lifetime: .9,
+    style: [.1, .2, .3, 1], minImpactSpeed: .4}, {trigger: 'death', count: 2}];
+  const found = {};
+  for (const count of [1, 128, 129, 1000]) {
+    const d = mock(), n = numbers(count);
+    const b = await create(d, {capacity: 1000, interactions: true, maxTriangles: 1000, moving: true});
+    const rules = d.buffers.find(buffer => buffer.label === 'Particle interactions').data;
+    b.setInteractions({triangles: n.mesh(count), chain, friction: .3});
+    found[`plan ${count}`] = digest(rules, 0, d.writes.at(-2));
+    const before = n.mesh(count), after = n.mesh(count);
+    b.setMovingCollider(before, after);
+    found[`poses ${count}`] = digest(rules, 45 * 16, d.writes.at(-1));
+    b.dispose();
+  }
+  for (let test = 0; test < 18; test++) {
+    const d = mock(), n = numbers(test + 1), contact = test % 2 === 1;
+    const flow = {buffer: {usage: GPUBufferUsage.STORAGE, size: 960}, grid: [3, 4, 5], origin: [.1, .2, .3], spacing: .7};
+    const b = await create(d, {capacity: 1000, interactions: contact, moving: contact, maxTriangles: 200, ...(test & 8 ? {flow} : {})});
+    const triangles = contact ? n.mesh(test % 4 === 1 ? 4 : 200) : [];
+    if (contact) b.setInteractions({triangles, friction: .3});
+    b.load(new Float32Array(16).fill(-1, 3, 4));
+    if (contact) b.setMovingCollider(triangles, triangles);
+    // In the order in which C++ draws its numbers.
+    const input = {steps: test % 9, seed: 7 * test, vertices: 3 + test, active: 900 + test, rate: .7, center: n.point(5), radius: .013,
+      spread: n.width(2), lifetime: 1.7, velocity: n.point(9), drag: .33, variation: n.width(1), style: [...n.point(1), .9],
+      acceleration: n.point(20), ...(test & 4 ? {wind: n.point(3)} : {}), ...(test % 3 ? {} : {floor: n.next(2)}),
+      restitution: .45, flowGain: .6, eye: n.point(30), forward: [[2, 3, 6], [-1, 2, -2], [0, 0, 4]][test % 3], near: .1, far: test & 2 ? 0 : 50.1};
+    b.run(input);
+    const all = new Uint8Array(d.writes.at(-1) / 512 * 320);
+    const sent = d.buffers.find(buffer => buffer.label === 'Particle snapshots').data;
+    for (let i = 0; i < all.length / 320; i++) all.set(new Uint8Array(sent, i * 512, 320), i * 320);
+    found[`frames ${test}`] = digest(all.buffer, 0, all.length);
+    b.dispose();
+  }
+  const keys = [{time: .1, scale: .3, color: [.1, .2, .3, .4]}, {time: .7, scale: 2, color: [1, 5, 9, 1]}];
+  for (let count = 0; count <= keys.length; count++) {
+    const curve = packParticleCurve(keys.slice(0, count));
+    found[`curve ${count}`] = digest(curve.buffer, 0, curve.byteLength);
+  }
+  assert.deepEqual(found, packed);
 });
 
 test('visibility keeps the prefix on empty views and reuses uploads across cameras', async () => {

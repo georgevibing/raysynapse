@@ -264,6 +264,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_CROSSCOMPILING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/particle-batch/schedules.cpp")
         add_executable(engine-dispatch-mirrors ../tools/particle-batch/schedules.cpp)
         target_compile_features(engine-dispatch-mirrors PRIVATE cxx_std_23)
+        target_link_libraries(engine-dispatch-mirrors PRIVATE engine::render)
         add_test(NAME engine-dispatch-mirrors COMMAND engine-dispatch-mirrors
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
     endif()
