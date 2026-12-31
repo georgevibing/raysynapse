@@ -4,7 +4,7 @@
 
 ## Write weather, smoke, fields and the choice of clusters once
 
-31 December 2026. Rendering. The [cells, steps and light of smoke](../engine/device/passes/smoke.hpp) [rain, snow and what shelters from them](../engine/device/passes/falling.hpp), the [air of a view](../engine/device/passes/air-volume.hpp) and the [steps and snapshots of a field](../engine/device/passes/field-simulation.hpp) are one source each for Direct3D 12, Vulkan and WebGPU now. The [choice of clusters](../engine/device/passes/clusters.hpp) with its lists, counters and retries is shared by Direct3D 12 and the browser. Vulkan still has its own.
+31 December 2026. Rendering. The [cells, steps and light of smoke](../engine/device/passes/smoke.hpp), [rain, snow and what shelters from them](../engine/device/passes/falling.hpp), the [air of a view](../engine/device/passes/air-volume.hpp) and the [steps and snapshots of a field](../engine/device/passes/field-simulation.hpp) are one source each for Direct3D 12, Vulkan and WebGPU now. The [choice of clusters](../engine/device/passes/clusters.hpp) with its lists, counters and retries is one source as well, with its lists, counters and retries.
 
 - **Snapshots of a field in a browser.** When the browser loses the bytes of a snapshot on their way back, `pollField` throws "The records of a field snapshot were lost. Ask for them again" and the field goes on. One such case ended the field before. A frame that the browser rejects, or a snapshot with the receipt of another frame, still ends it.
 - **Reset of a field.** Both states are zero after a reset on every backend, and a new field starts from memory that is zero.
