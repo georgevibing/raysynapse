@@ -9,6 +9,7 @@
 //   node check.mjs --agree <exposure directory> <exposure directory>
 // Material lobes against the CPU references written by kit-check --lobes:
 //   node check.mjs --lobes <directory>        --coats, --scatter, --eyes or --hair <directory> for the clear coats, the skin, the eyes or the hair alone
+//   Add --vulkan after --lobes or --coats for pictures of the Vulkan player, which joins the maps of a coat as a browser does.
 //   node check.mjs --lobes --web <player folder> <new directory> <native lobes directory>
 // Thin detail in motion under temporal antialiasing against a converged reference. See temporal.mjs.
 //   node check.mjs --temporal <capture directory from kit-check --temporal>
@@ -717,6 +718,8 @@ if (args[0] === '--vectors') {
   else if (args.length !== 2) throw Error('Usage: node check.mjs --options [--web <player folder>] <directory>');
   check(args.at(-1));
 } else if (args[0] === '--lobes' && args.length === 2) checkLobes(args[1]);
+else if (args[0] === '--lobes' && args[1] === '--vulkan' && args.length === 3) checkLobes(args[2], args[2], true);
+else if (args[0] === '--coats' && args[1] === '--vulkan' && args.length === 3) checkCoats(args[2], true);
 else if (args[0] === '--coats' && args.length === 2) checkCoats(args[1]);
 else if (args[0] === '--scatter' && args.length === 2) checkScatter(args[1]);
 else if (args[0] === '--eyes' && args.length === 2) checkEyes(args[1]);

@@ -716,8 +716,9 @@ function aoLobes(read, points) {
 // Clear coat with its own surface (lobe-coat.hpp). Limits frozen before the first run: every
 // sphere within TIGHT codes of the CPU model on average and no black pixels; the furnace at most
 // 1.02 times the background; a coat over a black, rough, tilted base within TIGHT codes of the
-// polished stock sphere it must look like, with its screen reflections. In a browser that has no
-// room for the coat's maps (coat-limited), or cannot join a pair of them (coat-pair), the coat draws evenly and Pipeline says so. Plain spheres
+// polished stock sphere it must look like, with its screen reflections. In a browser or on Vulkan
+// without room for the coat's maps (coat-limited), or with a pair of them that cannot be joined (coat-pair), the coat
+// draws evenly and Pipeline says so. Plain spheres
 // that get a coat without maps after the first frame draw it at once (coat-late).
 // A bumpy base turned away from the sun is measured in coat-lamp alone. Elsewhere its bumps still face
 // the sun and show what the shadow map lets through, with or without a coat. There the coat must not
@@ -731,7 +732,7 @@ function aoLobes(read, points) {
 const SPECK = 3;
 const COATS = ['follows', 'smooth', 'flakes', 'mapped', 'brushed', 'cloth', 'glass'];
 const COAT_ROWS = ['coat', 'coat-4x', 'coat-pages', 'coat-cascades', 'coat-lamp', 'coat-limited', 'coat-pair', 'coat-late'];
-function coat(read, ref, dir, browser) {
+function coat(read, ref, dir, packed) {
   const lines = [];
   const limits = JSON.parse(readFileSync(join(dir, 'coat.json'), 'utf8'));
   const mask = ref('coat.mask');
@@ -748,7 +749,7 @@ function coat(read, ref, dir, browser) {
     return results;
   };
   for (const step of COAT_ROWS) {
-    assert.equal(limits[step], browser && ['coat-limited', 'coat-pair'].includes(step), `${step}: Pipeline::coatMapsLimited says ${limits[step]}`);
+    assert.equal(limits[step], packed && ['coat-limited', 'coat-pair'].includes(step), `${step}: Pipeline::coatMapsLimited says ${limits[step]}`);
     const lamp = step === 'coat-lamp';
     const results = measure(read(step), ref(lamp ? step : limits[step] || step === 'coat-late' ? 'coat-even' : 'coat'), lamp ? mask : sunny);
     lines.push(`${step}${limits[step] ? ' (drawn evenly)' : ''}: ${show(results)}`);
@@ -820,12 +821,13 @@ export function checkLobeShade(dir) {
   for (const line of aoLobes((name) => readImage(join(dir, `${name}.png`)), points)) console.log(line);
   console.log('lobe shade: passed');
 }
-export function checkCoats(dir) {
-  const lines = coat((name) => readImage(join(dir, `${name}.png`)), (name) => readPpm(join(dir, `${name}.ppm`)), dir, false);
+export function checkCoats(dir, packed = false) {
+  const lines = coat((name) => readImage(join(dir, `${name}.png`)), (name) => readPpm(join(dir, `${name}.ppm`)), dir, packed);
   console.log(lines.join('\n'));
   console.log('coats: passed');
 }
-export function checkLobes(dir, references = dir) {
+// `packed`: these pictures come from a backend that joins maps in pairs, so some coats draw evenly.
+export function checkLobes(dir, references = dir, packed = dir !== references) {
   const lines = [];
   const read = (name) => readImage(join(dir, `${name}.png`));
   const ref = (name) => readPpm(join(references, `${name}.ppm`));
@@ -916,7 +918,7 @@ export function checkLobes(dir, references = dir) {
     lines.push(`${step}: ${kept} pixels off the reference (negative control, the post seen through the glass: ${shown})`);
     assert(kept <= 20 && shown > 100, `${step}: lookups onto the nearer post do not keep the unrefracted pixel`);
   }
-  lines.push(...coat(read, ref, dir, dir !== references));
+  lines.push(...coat(read, ref, dir, packed));
   const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
   for (const { name, message } of refusals) {
     lines.push(`refused ${name}: ${message}`);
