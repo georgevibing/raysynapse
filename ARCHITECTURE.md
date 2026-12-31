@@ -30,7 +30,6 @@ Every effect has one owner in [`engine/device/passes/`](engine/device/passes). T
 - **Memory and presenting.** This covers the first content and the edits of meshes and pictures, captures, and the pictures of a window.
 - **Small steps that lend images.** A few lines give a shared step the images that it draws into, and take them back.
 - **Culling of instances for a host.** [visibility.hpp](engine/device/d3d12/visibility.hpp) is a public helper with one copy in C++. A browser has [one in JavaScript](engine/device/webgpu/visibility.mjs), and Vulkan has none.
-- **Not shared yet.** The built-in FSR.
 
 ## Follow a recording
 

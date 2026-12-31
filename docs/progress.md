@@ -17,6 +17,7 @@
 - **Steps around the upscalers.** Vulkan marks high clouds in the first frame in which they appear without a cut. It refuses them without the picture before the blends, which it left out in silence. All rectangles of smoke and fire share "Upscale compositor coverage" in the profiler, and a browser says "Upscale reflection masks" like the others.
 - **Resolve of a host.** The program that a host puts in the place of the stock resolve, or a field with its own, has [one source](../engine/device/passes/host-resolve.hpp). On Vulkan it no longer waits for the last frame, and it takes 16-bit floats with several levels, which it refused. While such a program is off, Direct3D 12 draws the stock resolve like the other two.
 - **Standalone hardware check.** [Its draws](../tools/staging/hardware/README.md) go through the interface of the effects. The device layer that only this check used, 1,727 lines for three APIs, is gone. On an RTX 4090 its four pictures are byte-equal on Direct3D 12, Vulkan and WebGPU, also with injected failures, and 18 of 18 modes pass on each.
+- **Built-in FSR 3.1.** [One pass](../engine/device/passes/fsr31.hpp) replaces three classes. The steps, histories, constants and refusals are the same code for Direct3D 12, Vulkan and WebGPU.
 - **Culling of a forward device.** Direct3D 12 and Vulkan send the bounds of the draws only when they change. The warning about too many draws has the topic "Culling" on all three.
 - **Views that overlap on Vulkan.** A view with debug shapes, rain, snow or wet ground waits for its own last frame and no longer for all other views. The [weather test](../engine/device/vulkan/weather-tests.cpp) compares a window in the rain alone with one beside a target that has other weather, in both orders. A frame that was given up no longer clears the air that views share while another view reads it.
 - **Bounce light after a frame without a picture.** With two targets that share the store, a frame that sent its work and showed no picture could replace the bounce light of the last picture. The next frame under the light of that picture then showed the wrong one. It works the light out again now, on all three.
@@ -369,7 +370,7 @@ One shared [window frame](../engine/device/passes/deform.hpp) now decides which 
 
 ## Keep FSR uploads alive through the camera submission
 
-31 December 2026. Rendering P1.3–P1.5. The D3D12 [portable FSR adapter](../engine/device/d3d12/upscaling.hpp) rejects a flight with a pending reader and keeps the recording ticket after an impossible fence notification. The [reconstruction test](../engine/device/tests/passes/reconstruction-tests.cpp) queues transfer 9, camera 10 and unrelated work 11. Completing 9 must leave flight zero busy. Completing 10 permits reuse, including after a reset.
+31 December 2026. Rendering P1.3–P1.5. The portable FSR adapter of D3D12 rejected a flight with a pending reader and kept the recording ticket after an impossible fence notification. The [reconstruction test](../engine/device/tests/passes/reconstruction-tests.cpp) queued transfer 9, camera 10 and unrelated work 11. Completing 9 had to leave flight zero busy. Completing 10 permitted reuse, including after a reset.
 
 ## Retain the reflection sample on a refused view
 
