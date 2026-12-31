@@ -2400,6 +2400,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     leave();
 
     copied = false;
+    if (fsr)
+        maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->save(cmd, reflected); }, [] {});
     if (mixed.ambient == mx::Occlusion::next) {
         p.timing.pass("Ambient occlusion");
         drawOcclusion();
@@ -2409,7 +2411,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.studio->mark(cmd, StudioTimer::resolve);
 #endif
     if (fsr) {
-        maskPlan.finish([&] { upscale->composite(cmd); }, [&] { upscale->save(cmd, reflected); }, [] {});
         p.timing.pass("FSR 3.1");
         upscale->encode(cmd, *scale, frame, packet.camera, p.reversed, packet.view.reset || !camera.last.color());
     }
