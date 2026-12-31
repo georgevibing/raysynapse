@@ -3,6 +3,11 @@ project(RenderCore LANGUAGES CXX)
 if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
 endif()
+if(MSVC)
+    # MSVC lets a program call a constant 0 like a function, and then nothing runs. An enumerator can hide a step of the
+    # renderer that way. Clang and GCC refuse it. This holds for the targets below, not for those that link them.
+    add_compile_options(/we4353)
+endif()
 # Emscripten's Node test executables use require(). An out-of-tree build under
 # the workspace would otherwise inherit the tools' ES module package type.
 if(EMSCRIPTEN AND BUILD_TESTING AND NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
