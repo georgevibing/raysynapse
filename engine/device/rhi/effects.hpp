@@ -132,7 +132,7 @@ struct Slot {
 }
 // Of the heap for the tables of all shared effects on Direct3D 12, which cannot grow while frames read it. 32 bytes each.
 // Every effect at once in every view takes four fifths of it at most, see tables-tests.cpp.
-inline constexpr unsigned heapPlaces = 1 << 17;
+inline constexpr unsigned heapPlaces = 3 << 16;
 // Where a program is that a browser compiles in the background. The largest of several is that of all of them.
 enum class Compiled : std::uint8_t { ready, coming, refused };
 struct KernelDesc {
