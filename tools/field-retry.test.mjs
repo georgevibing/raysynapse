@@ -124,12 +124,13 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
       'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'pool->submitted(p.shared(), pool->store);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ',
       'p.finishing->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
+      'upscale->submitted(std::exchange(sharpened.ticket, 0));', // It wants the ticket of its frame, so it is not in the list.
     ]) {
       assert.ok(accept.includes(statement), statement);
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
     }
     // The effects of the view in one list, each once.
-    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlays.hud ? &p.hudPass : nullptr', 'fogWork', 'gasWork', 'field',
+    handsOver(render, ['p.trace', 'p.rays', 'overlays.hud ? &p.hudPass : nullptr', 'fogWork', 'gasWork', 'field',
       'opened', 'geometry.pictures', 'geometry.terrain', 'camera.reflection']);
     assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
@@ -137,7 +138,9 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
       'Stamp the pose before publishing it');
   }
   check(vk);
-  assert.throws(() => check(vk.replace('passes::submitted(serial, upscale, ', 'passes::submitted(serial, ')));
+  assert.throws(() => check(vk.replace('passes::submitted(serial, p.trace, ', 'passes::submitted(serial, ')));
+  assert.throws(() => check(vk.replace('passes::submitted(serial, p.trace, ', 'passes::submitted(serial, upscale, p.trace, ')));
+  assert.throws(() => check(vk.replace('upscale->submitted(std::exchange(sharpened.ticket, 0));', '')));
   assert.throws(() => check(vk.replace('camera.last = {returned, returned};', 'camera.valid = true;')));
   assert.throws(() => check(vk.replace('cameraWork.seal(true);', 'cameraWork.seal(true); p.trace->submitted();')));
   assert.throws(() => check(vk.replace('passes::deform::submitted(p.posing, view != 0,', 'passes::deform::submitted(p.posing, true,')));

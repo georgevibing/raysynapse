@@ -62,12 +62,14 @@ class UpscalePart {
     [[nodiscard]] bool hasHistory() const noexcept;
     // The FSR result carries physical axial depth in alpha at display size.
     [[nodiscard]] const Image& feedback() const noexcept;
-    void encode(VkCommandBuffer, const UpscaleFrame&, const detail::Constants&, const render::Perspective&, bool reversed, bool reset);
+    // One of submitted() and discarded() follows for each ticket, before the next frame. A stale one throws.
+    [[nodiscard]] std::uint64_t encode(VkCommandBuffer, const UpscaleFrame&, const detail::Constants&, const render::Perspective&, bool reversed, bool reset);
     void finish(VkCommandBuffer);
     // Into the picture of an output pass, which exposes it like the last frame.
     void finish(VkCommandBuffer, const Target& linear, const Source& exposure);
-    void submitted() noexcept;
-    void reset() noexcept;
+    void submitted(std::uint64_t ticket);
+    void discarded(std::uint64_t ticket);
+    void reset();
 
   private:
     struct State;

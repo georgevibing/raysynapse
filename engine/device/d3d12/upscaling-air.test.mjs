@@ -80,10 +80,25 @@ test('all bridges treat inactive clouds as ready and commit previous state only 
     assert.throws(() => hands('webgpu', webBridge.replaceAll(`view->${call};`, '')), { message: /^webgpu / });
     assert.throws(() => hands('d3d12-fsr', nativeBridge.replaceAll(`view.${call};`, '')), { message: /^d3d12-fsr / });
   }
-  assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /\.submitted\(\);/);
+  assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /view\.submitted\(\);/);
   assert.match(body(vulkanBridge, 'void UpscalePart::reset('), /\.cut\(\);/);
   assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?around->discarded\(\);/);
   assert.match(nativeTransport, /if \(vendor\) \{\s*upPart->submitted\(\{\}\);/);
+});
+
+test('Vulkan names the frame of the upscaler that the queue took or that was given up', () => {
+  const named = (bridge, transport) => {
+    for (const [name, word] of [['submitted', 'submitted'], ['discarded', 'discarded']])
+      assert.match(body(bridge, `void UpscalePart::${name}(`), new RegExp(`if \\(!(?:p\\.|state->)fsr\\.${word}\\(ticket\\)\\)\\s*throw std::invalid_argument`), `stale ${name}`);
+    assert.doesNotMatch(bridge, /fsr\.pending\(\)/, 'whatever waits is not the answer');
+    const keep = transport.indexOf('~Sharpened()'), make = transport.indexOf('sharpened.ticket = upscale->encode('), sent = transport.indexOf('upscale->submitted(std::exchange(sharpened.ticket, 0));');
+    assert.ok(keep > 0 && make > keep && sent > make, 'the ticket of the frame');
+    assert.match(body(transport, '~Sharpened()'), /if \(ticket\)\s*try \{ part->discarded\(ticket\); \}/, 'given up');
+  };
+  named(vulkanBridge, vulkanTransport);
+  assert.throws(() => named(vulkanBridge.replace('fsr.submitted(ticket)', 'fsr.submitted(p.fsr.pending())'), vulkanTransport), /stale submitted/);
+  assert.throws(() => named(vulkanBridge, vulkanTransport.replace('part->discarded(ticket);', '')), /given up/);
+  assert.throws(() => named(vulkanBridge, vulkanTransport.replace('sharpened.ticket = upscale->encode(', '(void)upscale->encode(')), /the ticket of the frame/);
 });
 
 test('clouds borrow the snapshot only after the preceding reflections were compared', () => {

@@ -1289,6 +1289,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     auto& camera = view ? *p.feeds.cameras.at(view - 1) : *p.window;
     const auto extent = camera.color.extent;
     auto* upscale = scale ? camera.upscale.get() : nullptr;
+    // The frame of the upscaler until the queue has it. A list that ends before gives it up, and the next one can begin.
+    struct Sharpened {
+        UpscalePart* part;
+        std::uint64_t ticket = 0;
+        ~Sharpened() {
+            if (ticket)
+                try { part->discarded(ticket); } catch (...) {}
+        }
+    } sharpened{upscale};
     const bool fsr = scale && scale->fsr;
     if (scale && (!upscale || upscale->active() != fsr))
         throw std::logic_error("Prepare the Vulkan upscaling bridge before drawing");
@@ -1992,7 +2001,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto drawResolve = [&] {
         if (fsr) {
             p.timing.pass("FSR 3.1");
-            upscale->encode(cmd, *scale, frame, packet.camera, p.reversed, packet.view.reset || !camera.last.color());
+            sharpened.ticket = upscale->encode(cmd, *scale, frame, packet.camera, p.reversed, packet.view.reset || !camera.last.color());
         }
         if (upscale)
             p.timing.pass(fsr ? render::ProfileName("Upscale finish") : render::ProfileName("Spatial upscale"));
@@ -2123,7 +2132,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
-        passes::submitted(serial, upscale, p.trace, p.rays, overlays.hud ? &p.hudPass : nullptr, fogWork, gasWork, field,
+        if (sharpened.ticket)
+            upscale->submitted(std::exchange(sharpened.ticket, 0));
+        passes::submitted(serial, p.trace, p.rays, overlays.hud ? &p.hudPass : nullptr, fogWork, gasWork, field,
                           opened, geometry.pictures, geometry.terrain, camera.reflection);
         if (pool)
             pool->submitted(p.shared(), pool->store);

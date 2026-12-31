@@ -264,8 +264,8 @@ void UpscalePart::remember(VkCommandBuffer cmd) {
     p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.remember(recorder, lend, {p.effects.over(hdr), p.kept}, p.area()); });
 }
 
-void UpscalePart::encode(VkCommandBuffer cmd, const UpscaleFrame& plan, const detail::Constants& frame,
-                         const render::Perspective& eye, bool reversed, bool reset) {
+std::uint64_t UpscalePart::encode(VkCommandBuffer cmd, const UpscaleFrame& plan, const detail::Constants& frame,
+                                  const render::Perspective& eye, bool reversed, bool reset) {
     auto& p = *state;
     const auto size = viewport();
     p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.compose(recorder, lend, p.area()); });
@@ -275,12 +275,11 @@ void UpscalePart::encode(VkCommandBuffer cmd, const UpscaleFrame& plan, const de
     const auto constants = passes::temporal::camera(p.next, reset ? p.next : p.last, plan.clipPlanes,
                                                      eye.halfExtent(), plan.phase, reversed, reset);
     using Picture = State::Picture;
-    (void)p.fsr.discarded(p.fsr.pending()); // Of a list that was given up. Nobody says so here.
     const EffectContext::Lent composed = p.lent(Picture::composed, false), mask = p.lent(Picture::mask, false),
                               result = p.lent(Picture::result, true), depth{p.depth}, motion{p.motion};
     EffectContext::Recorder recorder(cmd);
-    (void)p.fsr.record(p.effects, recorder, p.programs.fsr,
-                       {.color = composed, .depth = depth, .motion = motion, .masks = mask, .result = result, .scene = p.sceneSize}, constants);
+    return p.fsr.record(p.effects, recorder, p.programs.fsr,
+                        {.color = composed, .depth = depth, .motion = motion, .masks = mask, .result = result, .scene = p.sceneSize}, constants);
 }
 
 void UpscalePart::finish(VkCommandBuffer cmd) {
@@ -292,17 +291,21 @@ void UpscalePart::finish(VkCommandBuffer cmd, const Target& linear, const Source
     p.record(cmd, [&](auto& recorder, const auto& lend) { p.view.finish(recorder, lend, linear, p.area(), true); }, exposure);
 }
 
-void UpscalePart::submitted() noexcept {
+void UpscalePart::submitted(std::uint64_t ticket) {
     auto& p = *state;
-    if (p.fsr.submitted(p.fsr.pending())) {
-        p.view.submitted();
-        p.last = p.next;
-        p.valid = true;
-    }
+    if (!p.fsr.submitted(ticket))
+        throw std::invalid_argument("FSR: stale submitted ticket");
+    p.view.submitted();
+    p.last = p.next;
+    p.valid = true;
 }
-void UpscalePart::reset() noexcept {
+void UpscalePart::discarded(std::uint64_t ticket) {
+    if (!state->fsr.discarded(ticket))
+        throw std::invalid_argument("FSR: stale discarded ticket");
+    state->view.discarded();
+}
+void UpscalePart::reset() {
     state->view.cut();
-    (void)state->fsr.discarded(state->fsr.pending());
     state->fsr.reset();
     state->valid = false;
 }
