@@ -1548,10 +1548,12 @@ function upscalePlanar(load) {
       if (lit < 80) throw new Error(`${image.path} only ${lit} burner pixels above the mirror`);
     }
   }
-  // Everything below the sheet is red or black, also in the first picture after a browser dropped frames.
+  // Everything below the sheet is red or black, also in the first picture after dropped frames. Such a picture has no
+  // reflections, so it is the same in two programs only where both dropped frames.
   for (const name of ['before', 'first', 'after']) {
     const image = load('upscale-planar-late-' + name);
-    if (name !== 'first') checkMirror(image, -1, -1);
+    if (name === 'first') image.alone = true;
+    else checkMirror(image, -1, -1);
     for (let y = 100; y < image.height; ++y)
       for (let x = 0; x < image.width; ++x) {
         const i = 4 * (y * image.width + x);
@@ -2636,11 +2638,12 @@ try {
       throw new Error('Match the captured tests and ENGINE_MATERIAL_MAPS in the two builds');
     compareHdr(actual, expected, browser);
     let worst = 0;
-    for (const [name, image] of actual) {
+    const shared = [...actual].filter(([, image]) => !image.alone);
+    for (const [name, image] of shared) {
       const native = expected.get(name);
       worst = Math.max(worst, compare(image, browser && native.blends ? blendInCodes(native) : native, 2));
     }
-    console.log(`Compared all RGBA channels in ${actual.size} image pairs. Maximum difference ${worst}/255.`);
+    console.log(`Compared all RGBA channels in ${shared.length} image pairs. Maximum difference ${worst}/255.`);
   }
 } catch (error) {
   console.error(error.message);

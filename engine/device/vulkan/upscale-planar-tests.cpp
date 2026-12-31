@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace {
 namespace gpu = engine::gpu;
@@ -120,9 +121,9 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     draw("warm", true, Technique::planar, false);
 }
 
-// A sheet over the scene begins to blend during play. A browser compiles a program for it first and drops the frames that
-// it began in the meantime. Those had already copied the scene for the glass. The floor may lose its reflections after
-// that, but it must not show what the copy left in the image of the last picture.
+// A sheet over the scene begins to blend during play. Direct3D 12 and browsers compile a program for it first and drop the
+// frames of the meantime, some of which had already copied the scene for the glass. The next picture starts its history
+// again, so its floor has no reflections. It must not show what the copy left in the image of the last picture.
 void late(const gpu::Config& config, const fs::path& output) {
     auto scene = gpu::test::markerOverFloor();
     scene.materials.push_back({.name = "glass", .roughness = .05f});
@@ -152,6 +153,7 @@ void late(const gpu::Config& config, const fs::path& output) {
     unsigned frame = 0;
     const auto draw = [&](const char* name, unsigned frames) {
         unsigned waited = 0;
+        bool dropped = false;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
         for (unsigned shown = 0; shown < frames;) {
             view.time = float(frame + 1) / 60;
@@ -162,12 +164,15 @@ void late(const gpu::Config& config, const fs::path& output) {
             if (!up.preparing && stats.views) {
                 if (up.active != gpu::UpscaleActive::fsr31 || pipeline.reflectionState().technique != Technique::screen)
                     throw std::runtime_error(std::string("The late sheet drew another way in ") + name);
+                if (std::exchange(dropped, false) && !up.reset)
+                    throw std::runtime_error(std::string("The late sheet kept its history after dropped frames in ") + name);
                 ++shown, ++frame;
                 continue;
             }
             if (!up.preparing || std::chrono::steady_clock::now() >= deadline)
                 throw std::runtime_error(std::string("The late sheet failed in ") + name + ". " + up.detail);
             ++waited;
+            dropped = true;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         std::printf("Late sheet %s after %u frames that did not show\n", name, waited);
