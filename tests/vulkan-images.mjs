@@ -1065,6 +1065,8 @@ function upscaleLighting(load) {
     }
     readsPoints(get('trace'), get('pixel'));
   }
+  // Red light from a shelf, on the wall above it. Another view worked out light of its own in between.
+  toggled(['kept', 'kept-off', 'kept-again'].map(name => load(`upscale-lighting-${name}`)), [142, 134, 242, 156], 8);
 }
 
 function lightPoints(load) {

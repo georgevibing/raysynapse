@@ -2,6 +2,7 @@
 // With FSR the scene attachments are larger than their populated viewport.
 // Match fog attenuation, camera-only sun blockers and automatic point lighting.
 #include "test-scene.hpp"
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -140,12 +141,96 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     effects.ambientOcclusion.quality = gpu::OcclusionQuality::traced;
     draw("trace", {.probes = true}, true);
 }
+
+// Draws the small card as a blended one. Nothing asks for that program before.
+struct Faded : render::ScenePolicy {
+    bool on = false;
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+        style.blend = on && id == 2;
+    }
+};
+
+// Two views beside the window share the store of bounce light, and the first keeps what it worked out there while
+// nothing changes. Then the second one draws once under another sun, with a program that a browser still has to compile.
+// The browser sends its list, bounce light and all, and shows no picture. The first view must not take that light for
+// its own. The other APIs compile at once and draw both.
+void keptLight(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials[1] = {.name = "shelf", .base = {.9f, .05f, .02f, 1}};
+    scene.nodes[1].local = {{.9f, 0, 0, 0}, {0, 0, -.5f, 0}, {0, 1, 0, 0}, {0, -.45f, .55f, 1}};
+    scene.materials.push_back({.name = "card"});
+    scene.nodes.push_back({"card", -1, {{.2f, 0, 0, 0}, {0, .2f, 0, 0}, {0, 0, .2f, 0}, {1.1f, .5f, .3f, 1}}});
+    scene.draws.push_back({2, 2, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .diffuseGrid = true,
+                            .diffuseDraws = 8,
+                            .upscale = gpu::Upscale{gpu::UpscaleMode::off, gpu::UpscaleTechnique::fsr}});
+    const gpu::RenderTarget feed{.width = config.width, .height = config.height, .clearHint = {0, 0, 0, 1}};
+    pipeline.setTargets(std::array{feed, feed});
+    pipeline.setUpscale(1, {gpu::UpscaleMode::quality, gpu::UpscaleTechnique::fsr});
+    gpu::Hud panel;
+    panel.target(0, {0, 0, float(config.width), float(config.height)});
+    const auto view = gpu::test::camera(config);
+    auto beside = view;
+    beside.sampling = render::Sampling::temporal;
+    beside.cut = true;
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .direction = {0, 1, .15f}, .radiance = glm::vec3(2)};
+    auto other = light;
+    other.radiance = {0, 0, 12};
+    gpu::Effects effects{.indirect = 1, .reflections = 0, .shadows = false, .diffuseLight = gpu::DiffuseLight::shared, .diffuseSamples = 4};
+    Faded faded;
+    unsigned tick = 0;
+    // One frame of the window. The answer tells whether every view that it asked for has a new picture.
+    const auto frame = [&](bool both) {
+        gpu::FrameStats::Totals first{}, second{};
+        pipeline.renderTo(0, view, light, effects, render::ScenePolicy{}, &first);
+        if (first.views && both) {
+            beside.time = float(++tick) / 60;
+            pipeline.renderTo(1, beside, other, effects, faded, &second);
+        }
+        if (first.views)
+            pipeline.present(panel);
+        gpu::test::nextFrame();
+        return first.views && (!both || second.views);
+    };
+    const auto keep = [&](const char* name) {
+        if (!frame(false) || !frame(false))
+            throw std::runtime_error(std::string("The first view did not draw in ") + name);
+        const auto technique = effects.indirect > 0 ? gpu::DiffuseTechnique::surface : gpu::DiffuseTechnique::off;
+        if (pipeline.diffuseLight() != technique || pipeline.diffuseLimited())
+            throw std::runtime_error(std::string("Unexpected bounce light in ") + name);
+        pipeline.capture(output / (std::string("upscale-lighting-") + name + ".png"));
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+    while (!frame(true) || pipeline.upscaleState(1).preparing || pipeline.upscaleState(1).active != gpu::UpscaleActive::fsr31) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            throw std::runtime_error("The second view could not finish preparation. " + pipeline.upscaleState(1).detail);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    keep("kept");
+    faded.on = true;
+    const bool drew = frame(true);
+    std::printf("Kept bounce light: the second view %s\n", drew ? "drew" : pipeline.upscaleState(1).detail.c_str());
+#ifdef __EMSCRIPTEN__
+    if (drew || !pipeline.upscaleState(1).preparing)
+        throw std::runtime_error("The second view had to wait for a program");
+#endif
+    keep("kept-again");
+    effects.indirect = 0;
+    keep("kept-off");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     for (bool reverse : {false, true})
         check(config, argv[2], reverse);
+    keptLight(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Upscaling lighting failed. %s\n", e.what());

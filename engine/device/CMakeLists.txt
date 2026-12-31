@@ -1047,6 +1047,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_ambient_occlusion(engine-vulkan-light-points)
     engine_stage_diffuse_grid(engine-vulkan-light-points)
     _engine_compare_pipeline(upscale-lighting upscale-lighting)
+    engine_stage_hud(engine-vulkan-upscale-lighting)
     engine_stage_ambient_occlusion(engine-vulkan-upscale-lighting)
     engine_stage_contact_shadows(engine-vulkan-upscale-lighting)
     engine_stage_fog(engine-vulkan-upscale-lighting)
