@@ -29,6 +29,7 @@ class AirVolume {
     bool begin(Gpu& gpu, const detail::AirTable& table, bool froxels) {
         shows = froxels || table.bits;
         count = 0;
+        cleared = false;
         const bool replaced = shows && size < table.bytes;
         if (replaced)
             reserve(gpu, table.bytes);
@@ -53,7 +54,7 @@ class AirVolume {
     }
     // Before the passes that write froxels and the far air, and before the scene. A buffer rests as for a copy there.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder) {
-        if (std::exchange(blank, false))
+        if ((cleared = std::exchange(blank, false)))
             recorder.zero(volume);
         if (count)
             recorder.load(gpu, volume, std::span(pieces).first(count));
@@ -61,7 +62,8 @@ class AirVolume {
         sources = {}; // Another view may let go of them.
     }
     // The commands of the last view never ran.
-    void lost() noexcept { blank = marked = true; }
+    // Only a clear among them comes again: other views can still read what an earlier one left.
+    void lost() noexcept { blank |= cleared, marked = true; }
 
   private:
     void reserve(Gpu& gpu, std::uint64_t bytes) {
@@ -83,6 +85,7 @@ class AirVolume {
     bool shows = false;
     bool marked = false; // The header names parts, or nobody knows what it holds.
     bool blank = false;  // Nobody wrote it.
+    bool cleared = false; // This view did.
 };
 
 } // namespace engine::gpu::passes::weather

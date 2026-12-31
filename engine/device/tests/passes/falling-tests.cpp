@@ -218,9 +218,10 @@ struct Player {
         gpu.next();
         std::ranges::for_each(memory, &test::Contents::next);
     }
-    void lose() {
+    void lose(bool waits = true) {
         card = replaced ? Card{} : before;
-        gpu.idle();
+        if (waits)
+            gpu.idle();
         gpu.abandon();
         std::ranges::for_each(memory, &test::Contents::abandon);
         air.lost(), pass.lost();
@@ -303,6 +304,32 @@ void turns() {
     player.views[1].plan.place.middle.x += 8; // Another view, whose plan counts from the start.
     const auto again = player.play(1);
     check(std::ranges::contains(again.labels, std::string("Shelter")), "A view that comes back has no map");
+}
+
+// Vulkan clears without waiting for anybody. So a list that never ran must not bring back a clear that the air of a view on its
+// way has already had, and has to bring back its own.
+void clears() {
+    Player player(2);
+    for (auto& view : player.views)
+        view.now.ground = view.now.misty = true;
+    const auto cleared = [&](unsigned index) { return std::ranges::contains(steps(player.record(index)), "zero"); };
+    for (unsigned i = 0; i < 2; ++i) {
+        check(cleared(0), "Nobody cleared the first air");
+        player.lose(false);
+    }
+    check(cleared(0), "A clear that never ran did not come back");
+    player.sent();
+    (void)player.record(1);
+    player.lose(false);
+    check(!cleared(1), "The air was cleared while another view could read it");
+    player.sent();
+    // A larger one is new, whoever saw the last one.
+    player.views[1].froxels = 4096;
+    check(cleared(1) && player.replaced, "Nobody cleared a larger air");
+    player.lose(false);
+    check(cleared(0), "The clear of a larger air never ran and did not come back");
+    player.sent();
+    check(player.gpu.waits == 0, "The air waited for the graphics card");
 }
 
 void drops() {
@@ -403,6 +430,7 @@ int main() {
     try {
         storm();
         turns();
+        clears();
         drops();
         refusals();
         std::puts("Air volume, shelter, lightning and drops passed");
