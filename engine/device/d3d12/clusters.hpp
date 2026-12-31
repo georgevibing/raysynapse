@@ -5,6 +5,7 @@
 #include "../clusters.hpp"
 #include "../output.hpp"
 #include "../passes/visibility.hpp"
+#include "draws.hpp"
 #include "pipeline.hpp"
 #include <algorithm>
 #include <array>
@@ -291,14 +292,12 @@ class ClusterPass {
         now.asked = true;
     }
 
-    // Draw one bin with the program that is set.
-    void draw(List& list, UINT64 offset) const {
-        list.ExecuteIndirect(indexed.Get(), 1, args.Get(), offset, nullptr, 0);
+    // The triangles and a command for each bin.
+    void lend(DrawSources& to) const {
+        to.collected = {indices->GetGPUVirtualAddress(), UINT(indices->GetDesc().Width), DXGI_FORMAT_R32_UINT};
+        to.gathered = {indexed.Get(), args.Get()};
     }
     [[nodiscard]] UINT64 argumentBytes() const { return args->GetDesc().Width; }
-    [[nodiscard]] D3D12_INDEX_BUFFER_VIEW indexView() const {
-        return {indices->GetGPUVirtualAddress(), UINT(indices->GetDesc().Width), DXGI_FORMAT_R32_UINT};
-    }
     // Root views for the vertex programs.
     [[nodiscard]] GpuAddress drawnAddress() const { return drawn->GetGPUVirtualAddress(); }
     [[nodiscard]] GpuAddress poolAddress() const { return pool->GetGPUVirtualAddress(); }

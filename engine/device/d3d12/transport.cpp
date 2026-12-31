@@ -3212,8 +3212,6 @@ struct Pipeline::Impl {
         const auto instances = upscaleForeground ? base + 3 * sizeof(frame) : resolveBase + sizeof(frame);
         if (picking || culling)
             farthest.open(list, outputSlot);
-        geometry.counting = culling ? &packet.hidden : nullptr;
-        geometry.counted = &hiding;
         if (feed)
             picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.address(outputSlot) : 0);
         const d3d12::GpuAddress cloudsOnBounce = airName.empty() ? 0 : shade ? shade->GetGPUVirtualAddress() : air.none();
@@ -3228,13 +3226,18 @@ struct Pipeline::Impl {
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
-        UINT pointsWord = 0;
+        d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .slot = d3d12::Geometry::NUMBERS,
+                                       .triangles = geometry.ibv, .numbers = geometry.numbersView};
+        if (culling)
+            hiding.lend(drawSources);
+        if (picking)
+            picks.lend(drawSources);
         const auto setPoints = [&](UINT value) {
-            pointsWord = value;
+            drawSources.flags = value;
             list.SetGraphicsRoot32BitConstant(DRAW, value, 2);
         };
         const auto clearDrawFlags = [&] {
-            pointsWord = 0;
+            drawSources.flags = 0;
             list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
         };
         clearDrawFlags();
@@ -3288,44 +3291,24 @@ struct Pipeline::Impl {
         };
         bindPictures(active);
         geometry.bind(list);
-        geometry.chosen = packet.ranges;
-        const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
+        using Recorder = d3d12::SceneRecorder<>;
+        const std::span<const render::Draw> triangles = packet.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : packet.ranges;
+        auto* const tested = culling ? &packet.hidden : nullptr;
+        const passes::GatheredDraws gathered{standing, unsigned(packet.picked.parts[clusters::PICTURE].bins.size()),
+                                             picking ? picks.argumentBytes() : 0, own, stand};
+        const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
+        const auto drawWith = [&](const d3d12::Descriptors& maps, std::span<const unsigned> ids, const TransportStates::Sides& pipelines,
                                   FrameStats::Pass* counts = nullptr, std::span<const render::Draw> ranges = {}) {
-            const auto ordinary = [&](std::span<const unsigned> some) {
-                geometry.draw(list, maps, some, DRAW, MATERIAL,
-                              [&](unsigned, unsigned, unsigned side) {
-                                  return Binding{states.upscaleCameras ? states.upscaleCameras->pick(pipelines[side]) : pipelines[side].Get()};
-                              }, counts, ranges);
-            };
-            if (!standing.any())
-                return ordinary(ids);
-            if (passes::selection::split(standing, ids, culling, own, stand))
-                ordinary(own);
-            if (stand.empty())
-                return;
-            const auto triangles = picks.indexView();
-            const auto argumentBytes = picks.argumentBytes();
-            list.IASetIndexBuffer(&triangles);
-            const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
-            bool clusterFlag = false;
-            for (const auto id : stand) {
-                const auto material = scene.draws[id].material;
-                auto* const base = pipelines[geometry.twoSided.at(material) ? 1 : 0].Get();
-                const bool showClusters = clusterView && states.hasClusterLayer(base);
-                if (showClusters != clusterFlag) {
-                    list.SetGraphicsRoot32BitConstant(DRAW, pointsWord | (showClusters ? 2u : 0u), 2);
-                    clusterFlag = showClusters;
-                }
-                const auto& program = showClusters ? states.clusterLayer(context, shaderDirectory, base)
-                                                   : states.clustered.at(base);
-                list.SetPipelineState(states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get());
-                list.SetGraphicsRootDescriptorTable(MATERIAL, maps.gpu(geometry.materialOffset[material]));
-                passes::selection::draw(standing.bin(id), unsigned(packet.picked.parts[clusters::PICTURE].bins.size()),
-                                        standing.rounds, argumentBytes, [&](UINT64 offset) { picks.draw(list, offset); });
-            }
-            if (clusterFlag)
-                list.SetGraphicsRoot32BitConstant(DRAW, pointsWord, 2);
-            list.IASetIndexBuffer(&geometry.ibv);
+            Recorder to(list, drawSources);
+            passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, counts, &gathered}, ids,
+                           [&](unsigned material, bool collected) -> rhi::Surface<Recorder> {
+                const auto& base = pipelines[geometry.twoSided.at(material) ? 1 : 0];
+                const bool layer = collected && clusterView && states.hasClusterLayer(base.Get());
+                const auto& program = !collected ? base : layer ? states.clusterLayer(context, shaderDirectory, base.Get())
+                                                                : states.clustered.at(base.Get());
+                return {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), layer},
+                        maps.gpu(geometry.materialOffset[material])};
+            });
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
             drawWith(active, ids, pipelines, counts);
@@ -3896,9 +3879,11 @@ struct Pipeline::Impl {
         const auto splitDraw = [&](const auto& ids, const auto& pipelines, const auto& ranges) {
             if (splitIndices)
                 list.IASetIndexBuffer(&splitView);
-            geometry.draw(list, active, ids, DRAW, MATERIAL,
-                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; },
-                          opaqueStats, ranges);
+            Recorder to(list, drawSources);
+            passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, ids,
+                           [&](unsigned material, bool) -> rhi::Surface<Recorder> {
+                return {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, active.gpu(geometry.materialOffset[material])};
+            });
             if (splitIndices)
                 list.IASetIndexBuffer(&geometry.ibv);
         };

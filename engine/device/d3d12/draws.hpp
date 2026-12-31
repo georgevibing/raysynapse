@@ -15,6 +15,7 @@ struct DrawSources {
         ID3D12Resource* arguments = nullptr;
     };
     UINT object, materials, slot; // Root parameters of the object number and the material, and the slot of the numbers.
+    UINT flags = 0;               // What the pass has in word 2 of the object number's parameter. See Draw::points.
     // Geometry::bind left these on the list.
     D3D12_INDEX_BUFFER_VIEW triangles;
     D3D12_VERTEX_BUFFER_VIEW numbers;
@@ -30,7 +31,10 @@ struct DrawSources {
 template<class Commands = List>
 class SceneRecorder {
   public:
-    using Program = ID3D12PipelineState*;
+    struct Program {
+        ID3D12PipelineState* state = nullptr;
+        bool layer = false; // Shows the clusters themselves, as word 2 says beside the flags of the pass.
+    };
     using Table = D3D12_GPU_DESCRIPTOR_HANDLE;
 
     SceneRecorder(Commands& commands, const DrawSources& sources)
@@ -38,11 +42,14 @@ class SceneRecorder {
     SceneRecorder(Commands&, const DrawSources&&) = delete; // Both have to stay.
 
     bool program(Program next) {
-        if (next && state != next) {
+        if (!next.state)
+            return false;
+        if (state != next.state) {
             flush();
-            list.SetPipelineState(state = next);
+            list.SetPipelineState(state = next.state);
         }
-        return next != nullptr;
+        show(next.layer);
+        return true;
     }
     void table(Table next) {
         if (!next.ptr || maps.ptr == next.ptr)
@@ -73,6 +80,7 @@ class SceneRecorder {
     void end() {
         flush();
         bind(from.triangles, from.numbers);
+        show(false);
     }
 
   private:
@@ -82,17 +90,24 @@ class SceneRecorder {
         if (std::exchange(triangles, &indices) != &indices)
             list.IASetIndexBuffer(&indices);
     }
+    void show(bool next) {
+        if (std::exchange(layer, next) == next)
+            return;
+        flush();
+        list.SetGraphicsRoot32BitConstant(from.object, from.flags | (next ? 2u : 0u), 2);
+    }
     void flush() {
         if (const auto many = std::exchange(waiting, 0u))
             list.ExecuteIndirect(from.tested.signature, many, from.tested.arguments, hidden::Storage::stride * first, nullptr, 0);
     }
     Commands& list;
     const DrawSources& from;
-    Program state = nullptr;
+    ID3D12PipelineState* state = nullptr;
     Table maps{};
     const D3D12_VERTEX_BUFFER_VIEW* numbers;
     const D3D12_INDEX_BUFFER_VIEW* triangles;
     unsigned first = 0, waiting = 0;
+    bool layer = false;
 };
 static_assert(rhi::DrawRecorder<SceneRecorder<>>);
 

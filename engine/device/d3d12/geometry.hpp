@@ -1,9 +1,7 @@
 #pragma once
 
 #include "context.hpp"
-#include "hidden.hpp"
 #include "map-cost.hpp"
-#include "../frame-stats.hpp"
 
 namespace engine::gpu::d3d12 {
 
@@ -26,11 +24,6 @@ struct Layout {
     // Quality::lobes: each material table holds its six lobe maps (space 2) after its three.
     std::span<const render::LobeMaps> lobes;
     bool writableVertices = false; // Fixed GPU poses write directly into the scene tail.
-};
-
-struct Binding {
-    ID3D12PipelineState* state;
-    bool maps = true;
 };
 
 // Synchronous one-level RGBA16F or RGBA8 upload. The caller retains the CPU data.
@@ -198,59 +191,6 @@ struct Geometry {
         }
         list.IASetVertexBuffers(NUMBERS, 1, &numbersView);
         list.IASetIndexBuffer(&ibv);
-    }
-
-    // FramePacket::ranges of the frame being drawn. Empty for the scene's own triangles.
-    std::span<const render::Draw> chosen;
-    // Quality::occlusionCulling: the draws of this view and the pass that counts their copies, or null.
-    hidden::Plan* counting = nullptr;
-    const HiddenPass* counted = nullptr;
-
-    // One policy selection per consecutive material run. The root constant
-    // remains the original scene ID, even when the pass was culled and sorted.
-    template <class Select>
-    void draw(List& list, const Descriptors& heap, std::span<const unsigned> ids, UINT drawRoot,
-              UINT materialRoot, Select&& select, FrameStats::Pass* stats = nullptr,
-              std::span<const render::Draw> ranges = {}) const {
-        ID3D12PipelineState* previous = nullptr;
-        // Counted draws that follow each other go in one call.
-        unsigned first = 0, waiting = 0;
-        auto bound = numbersView.BufferLocation;
-        const auto objects = [&](const D3D12_VERTEX_BUFFER_VIEW& view) {
-            if (std::exchange(bound, view.BufferLocation) != view.BufferLocation)
-                list.IASetVertexBuffers(NUMBERS, 1, &view);
-        };
-        const auto flush = [&] {
-            if (waiting)
-                counted->draw(list, first, std::exchange(waiting, 0));
-        };
-        FrameStats::encode(
-            !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
-            [&](unsigned id, unsigned material) {
-                const Binding binding = select(id, material, twoSided.at(material) ? 1u : 0u);
-                if (binding.maps || previous != binding.state)
-                    flush();
-                if (previous != binding.state) {
-                    list.SetPipelineState(binding.state);
-                    previous = binding.state;
-                }
-                if (binding.maps)
-                    list.SetGraphicsRootDescriptorTable(materialRoot, heap.gpu(materialOffset[material]));
-            },
-            [&](unsigned id, unsigned start, unsigned count, unsigned copies) {
-                hidden::encode(counting, id, start, count, copies, [&](hidden::Plan::Way way, unsigned base, unsigned many) {
-                    flush();
-                    list.SetGraphicsRoot32BitConstant(drawRoot, id, 0);
-                    objects(way == hidden::Plan::Way::listed ? counted->listed() : numbersView);
-                    list.DrawIndexedInstanced(count, many, start, 0, base);
-                }, [&](unsigned command, UINT64, UINT64) {
-                    objects(counted->counted());
-                    if (!waiting++)
-                        first = command;
-                });
-            });
-        flush();
-        objects(numbersView);
     }
 };
 } // namespace engine::gpu::d3d12

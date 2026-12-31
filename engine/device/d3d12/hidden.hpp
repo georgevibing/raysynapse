@@ -5,6 +5,7 @@
 #include "../hidden.hpp"
 #include "../hud.hpp"
 #include "../output.hpp"
+#include "draws.hpp"
 #include "pipeline.hpp"
 #include <algorithm>
 #include <array>
@@ -157,13 +158,12 @@ class HiddenPass {
         std::memcpy(mapped.data() + now->list, plan.list.data(), 4 * plan.list.size());
     }
     void lost(UINT slot, UINT flight) { eyes[slot].flights[flight].words = 0; } // No results come from this frame.
-    // Draws that follow each other in the plan and share a program and a material.
-    void draw(List& list, UINT command, UINT many) const {
-        list.ExecuteIndirect(indexed.Get(), many, args.Get(), hidden::Storage::stride * command, nullptr, 0);
+    // The commands of the plan, the numbers that the graphics card writes for them, one for each copy, and Plan::list.
+    void lend(DrawSources& to) const {
+        to.tested = {indexed.Get(), args.Get()};
+        to.counted = {objects->GetGPUVirtualAddress(), UINT(objects->GetDesc().Width), 4};
+        to.expected = {now->upload->GetGPUVirtualAddress() + now->list, 4 * now->places, 4};
     }
-    // The objects of those draws, one number for each copy, and those that Plan::list names.
-    [[nodiscard]] D3D12_VERTEX_BUFFER_VIEW counted() const { return {objects->GetGPUVirtualAddress(), UINT(objects->GetDesc().Width), 4}; }
-    [[nodiscard]] D3D12_VERTEX_BUFFER_VIEW listed() const { return {now->upload->GetGPUVirtualAddress() + now->list, 4 * now->places, 4}; }
     // What the last finished frame of a view left out. See hidden::Count.
     [[nodiscard]] const std::array<UINT, hidden::COUNTS>& last(UINT slot) const { return eyes[slot].last; }
 
