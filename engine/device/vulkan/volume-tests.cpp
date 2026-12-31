@@ -667,7 +667,7 @@ void sparksOutside(const gpu::Config& config, const fs::path& output, unsigned s
                      .turbulence = 0,
                      .roll = 0,
                      .flame = {.haze = 0},
-                     .sparks = {.size = .012f, .life = .6f, .ash = 0},
+                     .sparks = {.size = .012f, .life = .6f, .ash = 0, .brightness = .1f}, // Brighter ones turn the rounding of an edge into colour.
                      .steady = true};
     const auto prefix = "volume-sparks-" + std::to_string(samples) + "-";
     const auto make = [&] {
