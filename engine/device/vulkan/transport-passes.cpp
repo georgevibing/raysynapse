@@ -1797,16 +1797,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                fsr && clusters != &p.gatheredDepth};
         passes::record(to, {split.empty() ? std::span<const render::Draw>(ranges) : split, geometry.runs,
                             test ? plan : nullptr, counts, clusters ? &gathered : nullptr}, ids,
-                       [&](unsigned material, bool collected) {
+                       [&](unsigned material, bool collected, auto& bound) {
             if (collected)
-                return clusters->surface(*picks, geometry, materials, material, selection);
-            auto bound = surface(programs, layout, geometry, materials, material, lobes, prepassed);
+                return clusters->surface(bound, *picks, geometry, materials, material, selection);
+            surface(bound, programs, layout, geometry, materials, material, lobes, prepassed);
             const auto& m = source.materials.at(material);
             if (copied)
                 bound.table.scene = camera.copy->set(glass(m), behind(m));
             if (&programs == &scatter)
                 bound.table.more = geometry.lobes->sets.at(material);
-            return bound;
         });
     };
     // A list with a recorder of its own, for a pass that has no other.
@@ -2043,8 +2042,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                               marks.bind(p.context.device, cmd, flight, page, activeInstances);
                                               const DrawSources sources{.triangles = geometry.indices.buffer};
                                               SceneRecorder<> to(p.context, cmd, sources);
-                                              passes::record(to, {.draws = above->ranges, .runs = geometry.runs}, above->draws, [&](unsigned material, bool) {
-                                                  return surface(marks.programs, marks.layout, geometry, geometry.current(), material, !effects.disableLobes);
+                                              passes::record(to, {.draws = above->ranges, .runs = geometry.runs}, above->draws, [&](unsigned material, bool, auto& bound) {
+                                                  surface(bound, marks.programs, marks.layout, geometry, geometry.current(), material, !effects.disableLobes);
                                               });
                                           });
                 if (airPlan.sharing()) {

@@ -101,7 +101,8 @@ struct DrawLists {
     void record(To& to, std::span<const unsigned> ids, Select&& select, bool tested = false, bool collected = false) {
         counts = {};
         const passes::GatheredDraws gathered{now, 2, argumentBytes, own, stand};
-        passes::record(to, {scene.draws, true, tested ? &plan : nullptr, &counts, collected ? &gathered : nullptr}, ids, select);
+        passes::record(to, {scene.draws, true, tested ? &plan : nullptr, &counts, collected ? &gathered : nullptr}, ids,
+                       [&](unsigned material, bool stands, auto& surface) { surface = select(material, stands); });
     }
 };
 

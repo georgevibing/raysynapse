@@ -1406,16 +1406,16 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
     std::array<const Prepared*, 2> sides{};
     gpu::passes::record(
         to, {!ranges.empty() ? ranges : !chosen.empty() ? chosen : draws, instanceRuns, showing.plan, stats, &gathered}, ids,
-        [&](unsigned material, bool collects) -> gpu::rhi::Surface<SceneRecorder> {
+        [&](unsigned material, bool collects, auto& bound) {
             const auto& m = materials.at(material);
             const unsigned side = m.doubleSided ? 1 : 0;
             if (!sides[side])
                 sides[side] = &layered(pipelineSet[side]);
             const auto& program = *sides[side];
             if (!program || program.refused(collects)) // The driver does not take the program of these.
-                return {};
+                return;
             const RenderPipeline& pipeline = collects ? program.collecting() : static_cast<const RenderPipeline&>(program);
-            return {&pipeline, {&m.maps, lobed ? &m.lobes : collects && program.blank ? &collected.none : nullptr}};
+            bound = {&pipeline, {&m.maps, lobed ? &m.lobes : collects && program.blank ? &collected.none : nullptr}};
         });
 }
 

@@ -58,7 +58,7 @@ class ClusterDraw {
         bool upscale = false;
     };
     // For the draws that stand for others.
-    [[nodiscard]] rhi::Surface<SceneRecorder<>> surface(ClusterPass&, const Geometry&, std::span<const VkDescriptorSet> materials,
-                                                        unsigned material, const Selection&);
+    void surface(rhi::Surface<SceneRecorder<>>&, ClusterPass&, const Geometry&, std::span<const VkDescriptorSet> materials,
+                 unsigned material, const Selection&);
 };
 } // namespace engine::gpu::vk

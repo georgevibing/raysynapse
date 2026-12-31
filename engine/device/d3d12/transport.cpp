@@ -3090,13 +3090,13 @@ struct Pipeline::Impl {
                                   FrameStats::Pass* counts = nullptr, std::span<const render::Draw> ranges = {}) {
             Recorder to(list, drawSources);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, counts, &gathered}, ids,
-                           [&](unsigned material, bool collected) -> rhi::Surface<Recorder> {
+                           [&](unsigned material, bool collected, auto& bound) {
                 const auto& base = pipelines[geometry.twoSided.at(material) ? 1 : 0];
                 const bool layer = collected && clusterView && states.hasClusterLayer(base.Get());
                 const auto& program = !collected ? base : layer ? states.clusterLayer(context, shaderDirectory, base.Get())
                                                                 : states.clustered.at(base.Get());
-                return {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), layer},
-                        maps.gpu(geometry.materialOffset[material])};
+                bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), layer},
+                         maps.gpu(geometry.materialOffset[material])};
             });
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
@@ -3266,8 +3266,8 @@ struct Pipeline::Impl {
                 list.IASetIndexBuffer(&splitView);
             Recorder to(list, drawSources);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, marked ? thin.features : thin.remainders,
-                           [&](unsigned material, bool) -> rhi::Surface<Recorder> {
-                return {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, active.gpu(geometry.materialOffset[material])};
+                           [&](unsigned material, bool, auto& bound) {
+                bound = {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, active.gpu(geometry.materialOffset[material])};
             });
             if (splitIndices)
                 list.IASetIndexBuffer(&geometry.ibv);

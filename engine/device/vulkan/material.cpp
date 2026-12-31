@@ -182,17 +182,18 @@ void MaterialPass::warm(const render::Scene& scene, bool packed, bool blend, boo
     }
 }
 
-rhi::Surface<SceneRecorder<>> surface(const MaterialPass& of, VkPipelineLayout layout, const Geometry& geometry,
-                                      std::span<const VkDescriptorSet> maps, unsigned material, bool lobes, bool prepassed) {
+void surface(rhi::Surface<SceneRecorder<>>& bound, const MaterialPass& of, VkPipelineLayout layout, const Geometry& geometry,
+             std::span<const VkDescriptorSet> maps, unsigned material, bool lobes, bool prepassed) {
     using DepthWrite = SceneRecorder<>::DepthWrite;
     const auto& m = geometry.source.materials.at(material);
     const bool lobed = lobes && of.usesLobes(m);
     const auto& sides = of.select(m, lobed, lobed && of.lobeLayout && geometry.lobes->packed);
-    rhi::Surface<SceneRecorder<>> bound{
-        {sides.get(m.doubleSided), layout,
-         !of.dynamicDepthWrite ? DepthWrite::fixed : prepassed ? DepthWrite::off : DepthWrite::on},
-        {.maps = of.needsMaterialMaps(m) ? maps[material] : VK_NULL_HANDLE}};
-    auto& table = bound.table;
+    auto& [program, table] = bound;
+    program.pipeline = sides.get(m.doubleSided);
+    program.layout = layout;
+    program.writes = !of.dynamicDepthWrite ? DepthWrite::fixed : prepassed ? DepthWrite::off : DepthWrite::on;
+    if (of.needsMaterialMaps(m))
+        table.maps = maps[material];
     if (lobed) {
         if (of.lobeLayout)
             table.more = geometry.lobes->sets.at(material), table.moreLayout = of.lobeLayout;
@@ -200,6 +201,5 @@ rhi::Surface<SceneRecorder<>> surface(const MaterialPass& of, VkPipelineLayout l
         table.more = geometry.terrain->set(material);
     else if (m.shader >= 0 && geometry.pictures)
         table.more = geometry.pictures->set;
-    return bound;
 }
 } // namespace engine::gpu::vk

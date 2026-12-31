@@ -383,9 +383,11 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
                 ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
             SceneRecorder<> to(geometry.owner, cmd, sources);
             passes::record(to, {.draws = ranges, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr}, ids,
-                           [&](unsigned material, bool collected) {
-                return collected ? p.collected.surface(taken->picks, geometry, materials, material, {p.programs, lobes})
-                                 : surface(p.programs, p.layout, geometry, materials, material, lobes);
+                           [&](unsigned material, bool collected, auto& bound) {
+                if (collected)
+                    p.collected.surface(bound, taken->picks, geometry, materials, material, {p.programs, lobes});
+                else
+                    surface(bound, p.programs, p.layout, geometry, materials, material, lobes);
             });
             vkCmdEndRenderPass(cmd);
         };

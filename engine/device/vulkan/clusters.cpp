@@ -152,9 +152,8 @@ void ClusterDraw::configure(Graphics profile, VkDescriptorSetLayout frame, const
         p.camera = MaterialPass::camera(quality, profile.rayShadows).name({});
 }
 
-rhi::Surface<SceneRecorder<>> ClusterDraw::surface(ClusterPass& picks, const Geometry& geometry,
-                                                   std::span<const VkDescriptorSet> materials, unsigned material,
-                                                   const Selection& selection) {
+void ClusterDraw::surface(rhi::Surface<SceneRecorder<>>& bound, ClusterPass& picks, const Geometry& geometry,
+                          std::span<const VkDescriptorSet> materials, unsigned material, const Selection& selection) {
     const auto& m = geometry.source.materials.at(material);
     const bool lobed = selection.lobes && selection.programs.usesLobes(m);
     const bool mapped = state->profile.scatterSurface || (lobed && selection.programs.lobeLayout);
@@ -164,8 +163,8 @@ rhi::Surface<SceneRecorder<>> ClusterDraw::surface(ClusterPass& picks, const Geo
     const VkPipeline program =
         state->pipeline(picks.context, picks.directory, geometry, picks.layout, m.shader, m.doubleSided,
                         selection.layer && !state->profile.depthOnly, variant, selection.upscale);
-    return {{program, state->layouts[mapped]},
-            {.scene = selection.copy ? selection.copy->set(lobed && m.lobes.transmission > 0,
+    bound = {{program, state->layouts[mapped]},
+             {.scene = selection.copy ? selection.copy->set(lobed && m.lobes.transmission > 0,
                                                            detail::seesBehind(selection.seeing, m.shader))
                                      : VK_NULL_HANDLE,
              .maps = materials[material],
