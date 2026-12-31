@@ -308,7 +308,6 @@ Program graphics(const Context& context, const Graphics& g) {
     info.pDynamicState = &dynamic;
     info.layout = g.layout;
     info.renderPass = g.pass;
-    info.subpass = g.subpass;
     return Program::make(context.device, "Create graphics pipeline", vkCreateGraphicsPipelines,
                          context.pipelineCache(), 1u, &info);
 }
@@ -393,13 +392,10 @@ Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout, VkSampleCoun
     return Pass::make(d, "Create Vulkan overlay pass", vkCreateRenderPass, &info);
 }
 Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat first, bool dual,
-               VkSampleCountFlagBits samples, bool split, bool invalidate, bool readDepth, bool loadDepth,
-               Attachments options) {
+               VkSampleCountFlagBits samples, bool readDepth, bool loadDepth, Attachments options) {
     const uint32_t colorCount = dual ? 2 : 1;
-    if (split && !dual)
-        throw std::invalid_argument("Split blending requires two color attachments");
-    if (invalidate && !split)
-        throw std::invalid_argument("Motion replay requires split blending");
+    const auto rests = readDepth ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                 : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; // Where a pass leaves its depth.
     VkAttachmentDescription attachments[] = {
         {0, first, samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -408,16 +404,15 @@ Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat f
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {0, depth, samples, loadDepth ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
-         readDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+         readDepth || options.keepDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
-         loadDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-         readDepth ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                   : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}};
+         loadDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, rests}};
     if (options.resume) {
         for (auto& attachment : attachments) {
             attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             attachment.initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
+        attachments[2].initialLayout = rests;
     }
     const VkAttachmentReference color[] = {{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
                                            {1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
@@ -427,42 +422,20 @@ Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat f
     subpass.colorAttachmentCount = colorCount;
     subpass.pColorAttachments = color;
     subpass.pDepthStencilAttachment = depth == VK_FORMAT_UNDEFINED ? nullptr : &z;
-    std::array subpasses{subpass, subpass, subpass};
-    constexpr uint32_t keepMotion = 1, keepColor = 0;
-    subpasses[1].colorAttachmentCount = 1;
-    subpasses[1].preserveAttachmentCount = 1;
-    subpasses[1].pPreserveAttachments = &keepMotion;
-    subpasses[2].pColorAttachments = &color[1];
-    subpasses[2].colorAttachmentCount = 1;
-    subpasses[2].preserveAttachmentCount = 1;
-    subpasses[2].pPreserveAttachments = &keepColor;
     auto ready = drawn;
     if (readDepth) {
         ready.srcStageMask |=
             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         ready.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     }
-    const VkSubpassDependency load{0,
-                                   1,
-                                   rasterStages,
-                                   rasterStages,
-                                   rasterWrites,
-                                   rasterWrites | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-                                       VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-                                   VK_DEPENDENCY_BY_REGION_BIT};
-    std::array dependencies{reuse, ready, load, ready, load, load, ready};
-    dependencies[3].srcSubpass = 1;
-    dependencies[4].dstSubpass = 2;
-    dependencies[5].srcSubpass = 1;
-    dependencies[5].dstSubpass = 2;
-    dependencies[6].srcSubpass = 2;
+    const std::array dependencies{reuse, ready};
     const std::array single{attachments[0], attachments[2]};
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     info.attachmentCount = colorCount + (depth != VK_FORMAT_UNDEFINED);
     info.pAttachments = dual ? attachments : single.data();
-    info.subpassCount = invalidate ? 3 : split ? 2 : 1;
-    info.pSubpasses = subpasses.data();
-    info.dependencyCount = invalidate ? 7 : split ? 4 : 2;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = uint32_t(dependencies.size());
     info.pDependencies = dependencies.data();
     return Pass::make(d, "Create Vulkan render pass", vkCreateRenderPass, &info);
 }

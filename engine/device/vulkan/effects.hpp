@@ -122,6 +122,7 @@ class EffectContext {
         VkDescriptorSetLayout bindings;
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
         bool reversed = false; // Its depth.
+        VkRenderPass over = VK_NULL_HANDLE; // For what blends over the colour alone, where that takes a pass of its own.
     };
     struct Backdrop {
         SetLayout bindings;
@@ -672,9 +673,8 @@ class EffectContext {
             bindTexture(d, made.beside, 0, beside->view);
         }
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
-        // Without independentBlend a second subpass blends into the colour alone.
-        const bool alone = desc.over && !context.features.independentBlend;
-        made.program = graphics(context, {.pass = scene.pass,
+        const bool alone = desc.over && scene.over;
+        made.program = graphics(context, {.pass = alone ? scene.over : scene.pass,
                                           .layout = beside ? VkPipelineLayout(made.layout) : scene.layout,
                                           .vs = vs,
                                           .ps = ps,
@@ -685,8 +685,7 @@ class EffectContext {
                                           .premultiplied = desc.over,
                                           .dual = !alone,
                                           .samples = scene.samples,
-                                          .compare = VK_COMPARE_OP_EQUAL,
-                                          .subpass = alone ? 1u : 0u});
+                                          .compare = VK_COMPARE_OP_EQUAL});
         return made;
     }
     [[nodiscard]] Kernel cover(const SceneLayout& scene, const rhi::CoverDesc& desc) {
@@ -967,8 +966,7 @@ class EffectContext {
         if (!known)
             known = keeps ? overlayPass(context.device, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, samples)
                           : colorPass(context.device, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, format,
-                                      second != VK_FORMAT_UNDEFINED, samples, false, false, false, false,
-                                      {.second = second});
+                                      second != VK_FORMAT_UNDEFINED, samples, false, false, {.second = second});
         return known;
     }
     [[nodiscard]] const Marking& marking(unsigned samples, bool stencil) {

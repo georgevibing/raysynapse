@@ -80,7 +80,6 @@ struct Graphics {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkSampleMask mask = ~0u;
     VkCompareOp compare = VK_COMPARE_OP_LESS;
-    uint32_t subpass = 0;
     bool depthOnly = false;
     bool countLayers = false;
     bool preserveAlpha = false;
@@ -109,16 +108,14 @@ constexpr VkFormat hdr = VK_FORMAT_R16G16B16A16_SFLOAT;
 DepthSupport depthSupport(const Context&, VkFormat, VkImageUsageFlags);
 VkFormat depthFormat(const Context&, DepthProfile = {});
 // The optional second attachment stores motion, light flux or temporal history.
-// Without independentBlend, a second subpass blends into the first attachment alone.
-// An optional third subpass masks stale motion on blended emitters.
 struct Attachments {
     VkFormat second = hdr;
     bool resume = false; // Load after sampling an earlier pass on the same images.
+    bool keepDepth = false; // The next pass on the same images tests this depth.
 };
 Pass colorPass(VkDevice device, VkFormat depth, VkImageLayout finalLayout, VkFormat first = output,
-               bool dual = false, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool split = false,
-               bool invalidate = false, bool readDepth = false, bool loadDepth = false,
-               Attachments attachments = {});
+               bool dual = false, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool readDepth = false,
+               bool loadDepth = false, Attachments attachments = {});
 Pass overlayPass(VkDevice, VkFormat, VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                  VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool clears = false);
 Framebuffer framebuffer(VkDevice, VkRenderPass, VkExtent2D, std::span<const VkImageView>);
@@ -126,7 +123,7 @@ void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, const g
                bool dual = false, float clearDepth = 1);
 
 // Stack-local graphics bind tracker scoped strictly to a single render pass or
-// draw loop. Never persist across render passes, subpasses, external callbacks,
+// draw loop. Never persist across render passes, external callbacks,
 // views or frames.
 struct DrawBindings {
     VkPipeline pipeline = VK_NULL_HANDLE;

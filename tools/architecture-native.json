@@ -532,7 +532,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*4 vkCmdEndRenderPass*6 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*4 vkCmdEndRenderPass*7 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },

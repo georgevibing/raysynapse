@@ -218,18 +218,21 @@ test('ARC-05: every Vulkan pass that draws only colour has the same dependencies
   const makers = 'engine/device/vulkan/graphics.cpp';
   const faults = all => [...all].flatMap(([file, text]) => !file.startsWith('engine/device/vulkan/') ? [] :
     text.split('vkCreateRenderPass').slice(0, -1).filter(made => file === makers
-      ? !(/std::array dependencies\{reuse, drawn\};/.test(made) && /dependencyCount = uint32_t\(dependencies\.size\(\)\);/.test(made) ||
-          /auto ready = drawn;\s+if \(readDepth\) \{/.test(made) && /std::array dependencies\{reuse, ready, load,/.test(made) &&
-          /dependencyCount = invalidate \? 7 : split \? 4 : 2;/.test(made)) || !/pDependencies = dependencies\.data\(\);/.test(made)
+      ? !(/std::array dependencies\{reuse, drawn\};/.test(made) ||
+          /auto ready = drawn;\s+if \(readDepth\) \{/.test(made) && /std::array dependencies\{reuse, ready\};/.test(made)) ||
+        !/dependencyCount = uint32_t\(dependencies\.size\(\)\);/.test(made) || !/pDependencies = dependencies\.data\(\);/.test(made)
       : !/pDepthStencilAttachment = /.test(made)).map(() => file));
   assert.equal(files.get(makers).split('vkCreateRenderPass').length, 3, 'colorPass and overlayPass');
   assert.deepEqual(faults(files), [], 'make a pass without depth with colorPass or overlayPass');
+  assert.deepEqual([...files].filter(([, text]) => /vkCmdNextSubpass|subpassCount = (?!1;)/.test(text)).map(([file]) => file), [],
+    'a step cannot tell which part of a pass is open, so give each part a pass');
   const changed = (file, from, to) => {
     const text = files.get(file) ?? '';
     assert.ok(text.includes(from), from);
     return faults(new Map(files).set(file, text.replace(from, () => to)));
   };
   assert.deepEqual(changed(makers, 'dependencies{reuse, drawn}', 'dependencies{drawn}'), [makers]);
+  assert.deepEqual(changed(makers, 'dependencies{reuse, ready}', 'dependencies{ready}'), [makers]);
   assert.deepEqual(changed(makers, 'pDependencies = dependencies.data();\n    return Pass::make(d, "Create Vulkan render pass"',
     'pDependencies = dependencies.data() + 1;\n    return Pass::make(d, "Create Vulkan render pass"'), [makers]);
   assert.deepEqual(changed('engine/device/vulkan/scatter.cpp', 'subpass.pDepthStencilAttachment = &z;', ''), ['engine/device/vulkan/scatter.cpp']);

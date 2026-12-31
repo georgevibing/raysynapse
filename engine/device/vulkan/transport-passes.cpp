@@ -175,7 +175,7 @@ struct TransportPasses::State {
     VkFormat depthType{};
     VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     VkSampleCountFlagBits samples;
-    bool lit, reversed, split;
+    bool lit, reversed;
     std::array<Buffer, flights> constants, pendingStage;
     Buffer extraInstances;
     InstanceUploads uploads;
@@ -185,6 +185,9 @@ struct TransportPasses::State {
     std::array<glm::vec3, 4> around{};
     Sampler wrap, clamp;
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
+    // Only without independentBlend. All targets of a pass blend alike there, so what blends over the colour and what drops
+    // the motion behind an emitter each draw in this pass, with one target. The kept ones store the depth for the next.
+    Pass apartPass, apartKept, sceneKept, afterKept;
     Pass windowOverlay, feedOverlay;
     Pass windowClear; // As windowOverlay, for a present with its own background.
     mx::ContactPass<EffectContext> contacts;
@@ -217,6 +220,7 @@ struct TransportPasses::State {
     gpu::clusters::Current standing;
     std::vector<unsigned> own, stand; // Memory to sort a list in. See passes::GatheredDraws.
     std::optional<Sides> cutouts, integrated, alternate, invalidated, layers, maskedLayers;
+    std::optional<Sides> motionAlone; // `invalidated` for apartPass.
     std::optional<Sides> depth, holes, pointSolids;
     passes::resolve::ResolvePass<EffectContext> post;
     passes::sky::PicturePass<EffectContext> skyPicture; // Quality::sky or the atmosphere for FSR.
@@ -273,6 +277,7 @@ struct TransportPasses::State {
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
         std::unique_ptr<CopySets> copy;
+        Framebuffer blending, moving; // Its colour and its motion for apartPass.
         Framebuffer skin, over; // For the surfaces of the skin light, and for what an effect blends into the picture.
         std::unique_ptr<ReflectionPass::Camera> reflection;
         std::array<Framebuffer, 2> frames;
@@ -293,6 +298,10 @@ struct TransportPasses::State {
             const auto extent = scene.a.extent;
             if (state.depthPass)
                 prepass = framebuffer(device, state.depthPass, extent, std::array{scene.depth.view});
+            if (state.apartPass) {
+                blending = framebuffer(device, state.apartPass, extent, std::array{scene.a.view, scene.depth.view});
+                moving = framebuffer(device, state.apartPass, extent, std::array{scene.b.view, scene.depth.view});
+            }
             const bool show = desc.material != UINT32_MAX;
             color = Image(ctx, extent, output,
                           display ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
@@ -383,7 +392,7 @@ struct TransportPasses::State {
           const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
         : context(ctx), effectContext(&effects), farthest(depths), hiding(hidden), bends(bent), skins(poses), pages(shadows), trace(tracing), directory(config.shaderDirectory),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
-          lit(quality.photometric), reversed(quality.reversedDepth), split(!ctx.features.independentBlend),
+          lit(quality.photometric), reversed(quality.reversedDepth),
           wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
                        quality.photometric && ctx.features.samplerAnisotropy
                            ? (std::min)(8.f, ctx.properties.limits.maxSamplerAnisotropy)
@@ -411,6 +420,7 @@ struct TransportPasses::State {
         const bool copies = quality.lobes || !seeing.empty();
         const bool readDepth = quality.ambientOcclusion || quality.volumes || copies || quality.openSky ||
                                (quality.upscale && samples == VK_SAMPLE_COUNT_1_BIT);
+        const bool split = !ctx.features.independentBlend;
         const auto airPrefix = quality.openSky ? (quality.weather ? "weather-" : "sky-") : "";
         if (quality.openSky && split)
             throw std::invalid_argument("Vulkan open sky requires independentBlend");
@@ -437,10 +447,16 @@ struct TransportPasses::State {
         if (readDepth || early)
             depthUsage |= VK_IMAGE_USAGE_SAMPLED_BIT;
         depthType = depthFormat(ctx, {depthUsage, samples, reversed});
-        scenePass = colorPass(d, depthType, sampled, hdr, true, samples, split, split && lit, readDepth);
+        scenePass = colorPass(d, depthType, sampled, hdr, true, samples, readDepth);
+        if (split) {
+            apartPass = colorPass(d, depthType, sampled, hdr, false, samples, readDepth, true, {.resume = true});
+            if (!readDepth) { // Otherwise each of them keeps it anyway.
+                apartKept = colorPass(d, depthType, sampled, hdr, false, samples, false, true, {.resume = true, .keepDepth = true});
+                sceneKept = colorPass(d, depthType, sampled, hdr, true, samples, false, false, {.keepDepth = true});
+            }
+        }
         if (quality.volumes || copies || quality.openSky)
-            resumeScene = colorPass(d, depthType, sampled, hdr, true, samples, split, split && lit, readDepth,
-                                    false, {.resume = true});
+            resumeScene = colorPass(d, depthType, sampled, hdr, true, samples, readDepth, false, {.resume = true});
         if (early) {
             depthPass = depthOnlyPass(d, depthType, samples);
             if (hiding.ready())
@@ -448,9 +464,11 @@ struct TransportPasses::State {
         }
         if (quality.contactShadows)
             contacts.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples));
-        if (hiding.ready() || quality.contactShadows || canPoint || queries)
-            afterDepth =
-                colorPass(d, depthType, sampled, hdr, true, samples, split, split && lit, readDepth, true);
+        if (hiding.ready() || quality.contactShadows || canPoint || queries) {
+            afterDepth = colorPass(d, depthType, sampled, hdr, true, samples, readDepth, true);
+            if (sceneKept)
+                afterKept = colorPass(d, depthType, sampled, hdr, true, samples, false, true, {.keepDepth = true});
+        }
         const auto shows = [&](VkImageLayout layout) {
             return colorPass(d, VK_FORMAT_UNDEFINED, layout, output, true);
         };
@@ -610,11 +628,11 @@ struct TransportPasses::State {
         if (quality.weather) {
             if (pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                 throw std::invalid_argument("Vulkan paged weather needs five compute storage buffers");
-            falling.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, po::viewSlots, pages != nullptr);
+            falling.create(shared(), {scenePass, sceneLayout, sceneBindings, samples, reversed, apartPass}, po::viewSlots, pages != nullptr);
             shelterMarks = std::make_unique<PageMarks>(ctx, config, quality, geometry, wrap, shared().marks(1, false), VK_SAMPLE_COUNT_1_BIT, false);
         }
         if (quality.fogTile)
-            fog.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, 1 + unsigned(maxTargets),
+            fog.create(shared(), {scenePass, sceneLayout, sceneBindings, samples, reversed, apartPass}, 1 + unsigned(maxTargets),
                        quality.weather ? "weather-" : airPrefix, pages != nullptr, quality.fogTile, quality.fogSlices);
         if (quality.screenReflections)
             reflections = std::make_unique<ReflectionPass>(ctx, shared(), quality, emptyReflection.view, sceneBindings, sceneSets,
@@ -752,10 +770,10 @@ struct TransportPasses::State {
         }
         program.blended = true;
         program.emitter = lit;
-        program.dual = !split;
-        program.subpass = split ? 1 : 0;
+        if (apartPass)
+            program.pass = apartPass, program.dual = false;
         if (quality.separateCoverage) {
-            program.invalidateMotion = !split;
+            program.invalidateMotion = !apartPass;
             program.mask = 0xau;
             alternate = pair(program);
             program.mask = 0x5u;
@@ -766,11 +784,10 @@ struct TransportPasses::State {
             solids.warm(geometry.source, packed, false, quality.screenReflections);
             blends.warm(geometry.source, packed, true);
         }
-        if (lit && (split || !alternate)) {
-            program.subpass = split ? 2 : 0;
+        if (lit && (apartPass || !alternate)) {
             program.invalidateMotion = true;
             program.mask = ~0u;
-            invalidated = pair(program);
+            (apartPass ? motionAlone : invalidated) = pair(program);
         }
         if (quality.sky)
             skyPicture.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, *quality.sky);
@@ -1089,7 +1106,7 @@ void TransportPasses::makeDetail(unsigned slot, uint64_t perField) {
 }
 
 bool TransportPasses::supportsUpscale() const noexcept {
-    return !state->split && state->depthType == VK_FORMAT_D32_SFLOAT;
+    return !state->apartPass && state->depthType == VK_FORMAT_D32_SFLOAT;
 }
 
 uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render,
@@ -1102,7 +1119,7 @@ uint64_t TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render
         displaySize.width != camera.shape.width || displaySize.height != camera.shape.height ||
         render.width > displaySize.width || render.height > displaySize.height)
         throw std::invalid_argument("Vulkan upscaling requires a current single-sample photometric view");
-    if (fsr && (p.split || p.depthType != VK_FORMAT_D32_SFLOAT || !upscaling::fsrSize(render, displaySize)))
+    if (fsr && (p.apartPass || p.depthType != VK_FORMAT_D32_SFLOAT || !upscaling::fsrSize(render, displaySize)))
         throw std::invalid_argument("Vulkan FSR requires independentBlend, D32 depth and a supported render size");
     snapshot &= fsr;
     const auto required = fsr ? upscaling::memory(render, displaySize, tier, snapshot).totalBytes : 0;
@@ -1881,6 +1898,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
     };
     auto maskPlan = passes::bridge::masks(fsr, bool(copy), cloudy, smoke, reflecting);
+    // What blends on a device that blends all targets alike. Colour and motion take a pass each, if something is in it.
+    const bool lost = p.motionAlone && !inspect &&
+                      std::ranges::any_of(packet.transparent, [&](unsigned id) { return p.alternate || packet.instances[id].detail.w == 2; });
+    const bool apart = p.apartPass && (fogged || airPlan.work.misty || (!inspect && !packet.transparent.empty()));
     bool inside = false; // A pass over the scene is open.
     const auto leave = [&] {
         if (std::exchange(inside, false))
@@ -1892,6 +1913,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             return;
         if (marks)
             upscale->beginMasks(cmd, true);
+        else if (p.apartPass)
+            beginPass(cmd, lost && p.apartKept ? p.apartKept : p.apartPass, camera.blending, viewport, {});
         else
             beginPass(cmd, p.resumeScene, camera.scene.frame, viewport, {}, true);
         bindScene();
@@ -2110,10 +2133,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                         beginPass(cmd, p.scenePass, camera.scene.frame, viewport, {}, true, p.reversed ? 0.f : 1.f);
                     }
                     emit(cmd);
-                    if (p.split) {
-                        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-                        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-                    }
                     vkCmdEndRenderPass(cmd);
                 },
                 [&](VkCommandBuffer, mr::Target target) {
@@ -2214,8 +2233,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 restoreDepth(cmd, camera.scene.depth);
             startScene();
             p.timing.pass("Opaque");
-            beginPass(cmd, opaqueDepth.load == graph::Load::load ? p.afterDepth : p.scenePass, camera.scene.frame,
-                      viewport, {}, true, opaqueDepth.clear);
+            const bool resumes = opaqueDepth.load == graph::Load::load, kept = apart && p.sceneKept;
+            beginPass(cmd, kept ? (resumes ? p.afterKept : p.sceneKept) : (resumes ? p.afterDepth : p.scenePass),
+                      camera.scene.frame, viewport, {}, true, opaqueDepth.clear);
             inside = true;
             mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
                 [&] {
@@ -2250,8 +2270,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                         p.timing.pass("Transparent");
                     if (inspect)
                         blended(packet.transparent, p.layers.value());
-                    if (p.split)
-                        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                    if (apart)
+                        leave(), enter(false);
                 },
                 [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.falling.background({cmd}, p.reversed); });
             break;
@@ -2308,11 +2328,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 const auto emitBlend = [&](std::span<const unsigned> part, const State::Sides& pair) {
                     drawWith(to, part, p.sceneLayout, pair, stats ? &stats->transparent : nullptr);
                 };
-                const bool apart = !p.split && p.invalidated;
-                materialPass.blended(ids, std::span(std::as_const(packet.instances)), apart,
+                const bool emitters = p.invalidated.has_value();
+                materialPass.blended(ids, std::span(std::as_const(packet.instances)), emitters,
                                      [&](auto part) { emitBlend(part, fsr ? p.scaled->emitters : *p.invalidated); },
-                                     [&](auto part, mr::Program) { emitBlend(part, apart && fsr ? p.scaled->blends : p.blends); });
-                if (!apart && p.alternate)
+                                     [&](auto part, mr::Program) { emitBlend(part, emitters && fsr ? p.scaled->blends : p.blends); });
+                if (!emitters && p.alternate)
                     emitBlend(ids, *p.alternate);
             };
             const auto currentCopy = [&] {
@@ -2353,8 +2373,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 [&](auto ids) { enter(fsr), transparent(ids); },
                 [&](size_t from, size_t to) { leave(), drawGas(from, to); }, [&] { p.volumes.depthChanged(); },
                 [&] {
-                    if (p.split) // Its other subpasses follow.
-                        enter(false);
                     if (!fsr)
                         return;
                     leave();
@@ -2364,22 +2382,21 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                     bindScene();
                     inside = true;
                 });
-            if (p.split && p.lit && layered)
-                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-            if (!inspect && p.split && p.lit) {
-                // Devices without independentBlend replay only the motion invalidation.
+            leave();
+            if (lost) {
                 // The zero/zero blend keeps the depth lane and drops the stale velocity.
-                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                beginPass(cmd, p.apartPass, camera.moving, viewport, {});
+                bindScene();
                 if (p.alternate)
-                    blended(packet.transparent, *p.invalidated);
+                    blended(packet.transparent, *p.motionAlone);
                 else
                     detail::splitEmitters(packet.transparent, std::span(packet.instances),
                                           [&](auto ids, bool emitter) {
                                               if (emitter)
-                                                  blended(ids, *p.invalidated);
+                                                  blended(ids, *p.motionAlone);
                                           });
+                vkCmdEndRenderPass(cmd);
             }
-            leave();
             copied = false;
             break;
         }
