@@ -736,7 +736,7 @@ Task aliasing(bool control) {
 Task attachments(bool control) {
     Lab lab;
     const Programs programs(lab);
-    const auto triangle = lab.raster("indexed-vs", "indexed-ps", 0, true);
+    const auto triangle = lab.raster("attributes-vs", "indexed-ps", 0, true);
     const Mesh mesh(lab);
     constexpr rhi::Extent size{127, 73};
     Set set(lab);

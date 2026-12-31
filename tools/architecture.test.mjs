@@ -215,8 +215,8 @@ test('ARC-05: adding a native command to each existing stock lowering fails inde
 // Vulkan allows a program only in passes with the dependencies of the pass that it is made for. A picture does not show
 // the fault, and a driver may refuse the draw.
 test('ARC-05: every Vulkan pass that draws only colour has the same dependencies', () => {
-  const makers = 'engine/device/vulkan/graphics.cpp', separate = 'engine/device/vulkan/rhi.cpp'; // The latter draws with its own programs only.
-  const faults = all => [...all].flatMap(([file, text]) => !file.startsWith('engine/device/vulkan/') || file === separate ? [] :
+  const makers = 'engine/device/vulkan/graphics.cpp';
+  const faults = all => [...all].flatMap(([file, text]) => !file.startsWith('engine/device/vulkan/') ? [] :
     text.split('vkCreateRenderPass').slice(0, -1).filter(made => file === makers
       ? !(/std::array dependencies\{reuse, drawn\};/.test(made) && /dependencyCount = uint32_t\(dependencies\.size\(\)\);/.test(made) ||
           /auto ready = drawn;\s+if \(readDepth\) \{/.test(made) && /std::array dependencies\{reuse, ready, load,/.test(made) &&

@@ -200,17 +200,5 @@
       "vulkan/capture.cpp", "vulkan/pass-timing.cpp", "vulkan/studio-timer.hpp",
       "webgpu/timing.hpp"
     ]
-  },
-  {
-    "name": "Standalone hardware draw",
-    "native": "The scene-independent draw in tools/staging/hardware owns its device. The stock renderer does not use these files.",
-    "owner": ["engine/device/rhi/adapter.hpp", "engine/device/rhi/device.hpp"],
-    "tests": ["engine/device/tests/rhi/recording-tests.cpp", "engine/device/tests/rhi/storage-tests.cpp", "engine/device/tests/rhi/imports-tests.cpp", "engine/device/tests/rhi/graphics-tests.cpp"],
-    "review": "The first renderer pass that records through it, or a second allocator that copies it.",
-    "files": [
-      "d3d12/rhi.cpp",
-      "vulkan/rhi.cpp",
-      "webgpu/rhi.cpp"
-    ]
   }
 ]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "modes.hpp"
-#include "triangle.hpp"
+#include "offscreen.hpp"
 
 #include <iostream>
 #ifdef __EMSCRIPTEN__
@@ -16,7 +16,6 @@ namespace {
 using namespace engine::gpu::rhi;
 using namespace hardware;
 
-constexpr Color clear{background[0], background[1], background[2], background[3]};
 constexpr std::array cases{
     Case{{127, 73}, true, "odd.rgba"},
     Case{{127, 73}, false, "clear.rgba"},
@@ -25,55 +24,22 @@ constexpr std::array cases{
 };
 
 class Example {
-    Device device;
-    Graphics graphics;
+    Offscreen device;
     Ticket ticket{};
     std::size_t index = 0;
     std::vector<std::byte> pixels, initial;
 
     void start(Case test) {
-        const auto layout = device.footprint(test.size);
-        const auto image = device.create(test.size);
-        const auto output = device.create(BufferDesc{BufferUse::readback, layout.size});
-        pixels.assign(std::size_t(layout.rowBytes) * test.size.height, std::byte{0x5a});
-        std::vector<std::byte> poison(static_cast<std::size_t>(layout.size), std::byte{0xcd});
-        const auto vertices = std::as_bytes(std::span(geometry));
-        const auto indices = std::as_bytes(std::span(order));
-        Buffer vb{}, ib{};
-        if (test.draw) {
-            vb = device.create(BufferDesc{BufferUse::vertex, vertices.size()});
-            ib = device.create(BufferDesc{BufferUse::index16, indices.size()});
-        }
-
-        device.begin(test.draw ? 9 : 4);
-        device.upload(output, poison);
-        if (test.draw) {
-            device.upload(vb, vertices);
-            device.upload(ib, indices);
-        }
-        device.beginColor(image, clear);
-        if (test.draw)
-            device.drawIndexed(graphics, vb, sizeof(Vertex), ib, static_cast<std::uint32_t>(order.size()));
-        device.endColor();
-        device.copy(image, output);
-        ticket = device.submit();
-        device.release(output);
-        device.release(image);
-        if (test.draw) {
-            device.release(vb);
-            device.release(ib);
-        }
-        if (index + 1 == cases.size()) device.release(graphics);
+        const Offscreen::Frame frame{device.target(test.size), device.output(test.size), device.corners(std::as_bytes(std::span(geometry))),
+                                     device.order(order), test.draw};
+        pixels.assign(std::size_t(4) * test.size.width * test.size.height, std::byte{0x5a});
+        ticket = device.submit(frame);
+        device.release(frame.target);
+        for (const auto buffer : {frame.output, frame.corners, frame.order}) device.release(buffer);
     }
 
   public:
-#ifdef RHI_TEST_FAILURES
     explicit Example(Fault fault = Fault::none) : device(fault) {
-#else
-    Example() {
-#endif
-        const auto vs = load(RHI_VS), fs = load(RHI_PS);
-        graphics = device.create(GraphicsDesc{vs, fs, sizeof(Vertex), attributes});
         std::cout << "Hardware adapter " << device.name() << '\n';
     }
 
@@ -101,7 +67,7 @@ class Example {
         device.abandon();
         if (device.state() != QueueState::uncertain) throw std::logic_error("Recycled uncertain work");
         try {
-            device.begin(1);
+            (void)device.submit({});
         } catch (const std::logic_error&) {
             return;
         }

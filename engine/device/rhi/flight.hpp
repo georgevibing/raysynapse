@@ -137,7 +137,7 @@ class Flight final {
             throw std::invalid_argument("Resource belongs to another submission domain");
         auto pin = storage.get(ref);
         auto& object = *pin;
-        pinResolved(pin);
+        pins.emplace_back(std::move(pin)); // begin() reserved the room, so this cannot throw.
         return object;
     }
 
@@ -171,17 +171,6 @@ class Flight final {
     }
 
   private:
-    // Only Device can supply objects resolved by its own live storage tables.
-    // Test the whole binding set before retaining anything. Capacity was
-    // reserved at begin, and these shared ownership conversions cannot throw.
-    friend class Device;
-    template<class... T>
-    void pinResolved(const std::shared_ptr<const T>&... refs) {
-        if (state() != QueueState::preparing || sizeof...(T) > budget - pins.size())
-            throw std::logic_error("Reserve all references before recording");
-        (pins.emplace_back(refs), ...);
-    }
-
     std::vector<std::shared_ptr<const void>> pins;
     std::size_t budget = 0;
     SubmissionState submission;

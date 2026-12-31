@@ -43,6 +43,8 @@ void descriptions() {
     rejects([&]{ (void)rgba8Footprint({0,1}, limits, 1); });
     rejects([&]{ (void)rgba8Footprint({8193,1}, limits, 1); });
     rejects([&]{ (void)rgba8Footprint({127,73}, limits, 3); });
+    rejects([&]{ (void)rgba8Footprint({127,73}, limits, 0); });
+    rejects([&]{ (void)rgba8Footprint({127,73}, {}, 256); });
     rejects([&]{ (void)rgba8Footprint({127,129}, limits, 256); });
     limits.rgba8Samples = 4;
     rejects([&]{ (void)rgba8Footprint({64,64}, limits, 4); });

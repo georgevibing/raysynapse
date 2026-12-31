@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "lab.hpp"
+#include "offscreen.hpp"
 
 namespace hardware {
 namespace {
@@ -77,7 +78,7 @@ template<class Draw> Data triangle(Frame& frame, const Program& program, const M
 Task indirect(bool control) {
     Lab lab;
     const auto write = lab.kernel("arguments", 0, 0, 2);
-    const auto program = lab.raster("indexed-vs", "indexed-ps", 0, true);
+    const auto program = lab.raster("attributes-vs", "indexed-ps", 0, true);
     const Mesh mesh(lab);
     // An index count of zero draws nothing at all.
     const std::vector<unsigned> request{control ? 0u : unsigned(order.size()), 1, 0, 0, 0, 0, 0, 0};
@@ -166,7 +167,7 @@ Task queries(bool control) {
     Pixels pictures[2];
     for (const bool timed : {true, false}) {
         Lab lab({.clock = timed});
-        const auto program = lab.raster("indexed-vs", "indexed-ps", 0, true);
+        const auto program = lab.raster("attributes-vs", "indexed-ps", 0, true);
         const Mesh mesh(lab);
         const auto image = lab.shot(odd);
         const auto resolved = lab.words(Memory::device, 256), stamps = lab.words(Memory::readback, 256);
@@ -217,68 +218,52 @@ Task queries(bool control) {
     save("queries.rgba", pictures[1].bytes);
 }
 
-// The remaining checks use the shared device itself.
+// The remaining checks use the interface of the effects.
 struct Scene {
-    explicit Scene(rhi::Device& owner) : device(owner) {
-        const auto vs = load(std::string("indexed-vs") + RHI_FORMAT), fs = load(std::string("indexed-ps") + RHI_FORMAT);
-        program = device.create(rhi::GraphicsDesc{vs, fs, sizeof(Vertex), attributes});
-    }
-    rhi::Buffer vertices() const { return device.create(rhi::BufferDesc{rhi::BufferUse::vertex, sizeof(geometry)}); }
-    // Leaves the pass open.
+    explicit Scene(Offscreen& owner) : device(owner) {}
+    [[nodiscard]] rhi::Buffer corners() const { return device.corners(std::as_bytes(std::span(geometry))); }
     void start() {
-        rows = device.footprint(odd);
-        image = device.create(odd);
-        output = device.create(rhi::BufferDesc{rhi::BufferUse::readback, rows.size});
-        vb = vertices();
-        ib = device.create(rhi::BufferDesc{rhi::BufferUse::index16, sizeof(order)});
-        pixels.assign(std::size_t(rows.rowBytes) * odd.height, std::byte{0x5a});
-        device.begin(9);
-        device.upload(output, std::vector(std::size_t(rows.size), std::byte{0xcd}));
-        device.upload(vb, std::as_bytes(std::span(geometry)));
-        device.upload(ib, std::as_bytes(std::span(order)));
-        device.beginColor(image, {background[0], background[1], background[2], background[3]});
+        frame = {device.target(odd), device.output(odd), corners(), device.order(order)};
+        pixels.assign(std::size_t(odd.width) * odd.height * 4, std::byte{0x5a});
     }
-    void draw(rhi::Buffer from) { device.drawIndexed(program, from, sizeof(Vertex), ib, unsigned(order.size())); }
+    void draw(rhi::Buffer from) {
+        auto changed = frame;
+        changed.corners = from;
+        ticket = device.submit(changed);
+    }
     // The caller lets go of everything while the work is still pending.
     void submit() {
-        device.endColor();
-        device.copy(image, output);
-        ticket = device.submit();
-        device.release(image);
-        device.release(output);
-        device.release(vb);
-        device.release(ib);
+        draw(frame.corners);
+        device.release(frame.target);
+        for (const auto buffer : {frame.output, frame.corners, frame.order}) device.release(buffer);
     }
     [[nodiscard]] bool poll() {
         if (device.poll(ticket, pixels)) return true;
         require(std::ranges::all_of(pixels, [](auto c) { return c == std::byte{0x5a}; }), "Pending readback modified the destination");
         return false;
     }
-    rhi::Device& device;
-    rhi::Graphics program;
-    rhi::Image image;
-    rhi::Buffer output, vb, ib;
-    rhi::Footprint rows{};
+    Offscreen& device;
+    Offscreen::Frame frame;
     rhi::Ticket ticket;
     std::vector<std::byte> pixels;
 };
 
 Task stale(bool control) {
-    rhi::Device device, other;
+    Offscreen device, other;
     std::cout << "Hardware adapter " << device.name() << '\n';
     Scene scene(device);
-    const auto old = scene.vertices();
+    const auto old = scene.corners();
     device.release(old);
-    const auto foreign = other.create(rhi::BufferDesc{rhi::BufferUse::vertex, sizeof(geometry)});
+    const auto foreign = other.corners(std::as_bytes(std::span(geometry)));
     (void)witness::take();
     scene.start();
     // The next buffer took the free slot of the released one.
-    require(old.id.slot == scene.output.id.slot && old.id.generation != scene.output.id.generation, "The slot was not reused");
+    const auto next = scene.frame.output;
+    require(old.id.slot == next.id.slot && old.id.generation != next.id.generation, "The slot was not reused");
     const auto before = count(witness::take(), Kind::draw);
-    const auto expired = refused<std::invalid_argument>([&] { scene.draw(control ? scene.vb : old); }, "Accepted an expired handle");
+    const auto expired = refused<std::invalid_argument>([&] { scene.draw(control ? scene.frame.corners : old); }, "Accepted an expired handle");
     const auto away = refused<std::invalid_argument>([&] { scene.draw(foreign); }, "Accepted a handle of another device");
     require(!before && work(witness::take()).empty(), "A refused handle reached the native device");
-    scene.draw(scene.vb);
     scene.submit();
     const auto events = witness::take();
     require(count(events, Kind::draw) == 1, "Expected one native draw");
@@ -300,14 +285,11 @@ Task unsupported(bool control) {
     require(native.empty(), "An unsupported request made a native object");
     std::cout << "Storage for sRGB is absent and was refused: " << format << '\n';
 
-    rhi::Device device;
+    Offscreen device;
     const auto widest = device.limits().maxTexture2D;
     (void)witness::take();
-    const auto extent = refused<std::invalid_argument>([&] { (void)device.create(rhi::Extent{widest + 1, 1}); }, "Accepted an oversized target");
-    const auto stride = refused<std::invalid_argument>([&] {
-        const std::byte code[4]{};
-        (void)device.create(rhi::GraphicsDesc{code, code, 4096, attributes});
-    }, "Accepted an oversized stride");
+    const auto extent = refused<std::invalid_argument>([&] { (void)device.target({widest + 1, 1}); }, "Accepted an oversized target");
+    const auto stride = refused<std::invalid_argument>([&] { (void)device.corners(std::array<std::byte, 4096>{}, 4096); }, "Accepted an oversized stride");
     require(witness::take().empty(), "An oversized request made a native object");
     std::cout << "Width " << widest + 1 << " refused: " << extent << "\nStride 4096 refused: " << stride << '\n';
     (void)bench.picture({64, 64}, Format::rgba8);
@@ -318,7 +300,7 @@ Task unsupported(bool control) {
 Task presentation(bool control) {
     Lab lab({.surface = true});
     auto& bench = *lab.bench;
-    const auto program = lab.raster("indexed-vs", "indexed-ps", 0, true);
+    const auto program = lab.raster("attributes-vs", "indexed-ps", 0, true);
     const Mesh mesh(lab);
     const auto surface = bench.surface(odd);
     const auto show = [&](Frame& frame, bool draw) {
@@ -369,11 +351,10 @@ Task presentation(bool control) {
 
 Task loss(bool control) {
     {
-        rhi::Device device;
+        Offscreen device;
         std::cout << "Hardware adapter " << device.name() << '\n';
         Scene scene(device);
         scene.start();
-        scene.draw(scene.vb);
         witness::hold();
         scene.submit();
         for (unsigned i = 0; i < 20; ++i) {
@@ -390,19 +371,19 @@ Task loss(bool control) {
             }
             co_yield 0;
         }
-        witness::open(); // Let the native queue drain before the owner goes away.
+        witness::open(); // Let the native queue drain before the owner goes away, and a page make the calls that it held back.
+        co_yield 0;
         require(!reason.empty(), "The device did not report its loss");
         require(device.state() == rhi::QueueState::uncertain, "A lost device released its pending work");
-        (void)refused<std::logic_error>([&] { (void)device.create(odd); }, "Created a target on a lost device");
+        (void)refused<std::logic_error>([&] { (void)device.target(odd); }, "Created a target on a lost device");
         std::cout << "Lost with work pending: " << reason << '\n';
     }
     witness::renew();
     while (!witness::ready()) co_yield 0;
-    rhi::Device device;
+    Offscreen device;
     std::cout << "Hardware adapter " << device.name() << '\n';
     Scene scene(device);
     scene.start();
-    scene.draw(scene.vb);
     scene.submit();
     while (!scene.poll()) co_yield 0;
     compare(shape[0], scene.pixels);
@@ -411,11 +392,10 @@ Task loss(bool control) {
 }
 
 Task completion(bool control) {
-    rhi::Device device;
+    Offscreen device;
     std::cout << "Hardware adapter " << device.name() << '\n';
     Scene scene(device);
     scene.start();
-    scene.draw(scene.vb);
     witness::hold();
     scene.submit();
     (void)witness::take();
@@ -434,7 +414,7 @@ Task completion(bool control) {
     while (!scene.poll()) co_yield 0;
     require(device.state() == rhi::QueueState::idle, "The flight stayed occupied");
     compare(shape[0], scene.pixels);
-    // Target, readback, vertices and indices. Their handles were released before the first poll.
+    // Target, packed and returned picture, corners and their order. Their handles were released before the first poll.
     const auto retired = count(witness::take(), Kind::destroy);
     require(retired >= 4, "Only " + std::to_string(retired) + " objects were released after completion");
     save("completion.rgba", scene.pixels);

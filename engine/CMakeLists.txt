@@ -214,13 +214,10 @@ if(BUILD_TESTING)
     add_executable(engine-rhi-graphics-tests device/tests/rhi/graphics-tests.cpp)
     add_executable(engine-rhi-compute-tests device/rhi/compute.cpp device/tests/rhi/compute-tests.cpp)
     add_executable(engine-rhi-storage-tests device/tests/rhi/storage-tests.cpp)
-    add_executable(engine-rhi-recording-tests device/tests/rhi/recording-tests.cpp)
-    add_executable(engine-rhi-address-tests device/tests/rhi/address-tests.cpp)
     add_executable(engine-render-graph-tests device/graph/plan.cpp device/output.cpp device/tests/graph/tests.cpp device/tests/graph/focus.cpp
                    device/tests/graph/display.cpp device/tests/graph/resolve.cpp device/tests/graph/scatter.cpp
                    device/tests/graph/upscale.cpp)
     target_link_libraries(engine-render-graph-tests PRIVATE engine::render)
-    target_compile_definitions(engine-rhi-recording-tests PRIVATE RHI_TEST_FAILURES=1)
     add_executable(engine-forward-schedule-tests device/tests/passes/forward-tests.cpp)
     if(TARGET engine-device)
         target_link_libraries(engine-forward-schedule-tests PRIVATE engine::device)
@@ -271,8 +268,15 @@ if(BUILD_TESTING)
         add_test(NAME engine-dispatch-mirrors COMMAND engine-dispatch-mirrors
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
     endif()
+    # The handles and the frame of the standalone hardware check, which a copy of the engine alone does not have.
+    set(offscreen)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/staging/hardware/offscreen-tests.cpp")
+        set(offscreen engine-rhi-offscreen-tests)
+        add_executable(${offscreen} ../tools/staging/hardware/offscreen.cpp ../tools/staging/hardware/offscreen-tests.cpp)
+        target_compile_definitions(${offscreen} PRIVATE CARD="card-recorded.hpp")
+    endif()
     foreach(test IN ITEMS engine-rhi-import-tests engine-rhi-compute-tests engine-rhi-graphics-tests
-                          engine-rhi-storage-tests engine-rhi-recording-tests engine-rhi-address-tests engine-render-graph-tests engine-marker-tests
+                          engine-rhi-storage-tests ${offscreen} engine-render-graph-tests engine-marker-tests
                           engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests
                           engine-particle-schedule-tests engine-particle-batch-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests

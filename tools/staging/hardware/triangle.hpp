@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../../../engine/device/rhi/device.hpp"
+#include "../../../engine/device/rhi/types.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -33,8 +34,6 @@ inline constexpr std::array geometry{
     Vertex{0, 0.75f, 0, 1, 0}, Vertex{0.75f, -0.75f, 0, 0, 1},
 };
 inline constexpr std::array<std::uint16_t, 3> order{1, 2, 3};
-inline constexpr std::array attributes{engine::gpu::rhi::Attribute{engine::gpu::rhi::Attribute::Type::float2, 0},
-                                       engine::gpu::rhi::Attribute{engine::gpu::rhi::Attribute::Type::float3, 8}};
 inline constexpr std::array background{8.0f / 255, 16.0f / 255, 32.0f / 255, 64.0f / 255};
 struct Case { engine::gpu::rhi::Extent size; bool draw; const char* file; };
 
