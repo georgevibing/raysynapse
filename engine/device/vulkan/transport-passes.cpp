@@ -2124,7 +2124,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                     },
                     effects.jointFiltering ? &p.integrated.value() : nullptr);
             };
-            // The first depth of this view follows and replaces that of the capture. See fo::captureLeads.
+            // Later steps never read this depth. A whole one replaces it, or the solid surfaces start with none.
             (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
                 [&](mr::Target target, const auto& emit, const auto&) {
                     if (target == mr::Target::mirror) {
@@ -2144,7 +2144,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 [&](VkCommandBuffer, mr::Target target) {
                     const bool mirror = target == mr::Target::mirror;
                     startScene();
-                    if (!mirror) { // Neither the second round of the clusters nor the object test of this view has run yet.
+                    if (!mirror && !recovery.clusters) { // The object test of this view has not run yet. See fo::captureLeads.
                         rounds.camera(gpu::clusters::Current::Rounds::first);
                         rounds.untested();
                     }
@@ -2412,9 +2412,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
         return true;
     };
-    (void)fo::record<fo::vulkan>({.sky = opened != nullptr, .lights = bounced, .bounce = indirect, .pages = p.pages && p.pages->changed(),
-                                    .sun = !p.trace, .clusters = picks != nullptr, .reflections = reflecting,
-                                    .skin = blur, .clouds = cloudy}, mixed, recordStep); // It never ends early.
+    const fo::Has has{.sky = opened != nullptr, .lights = bounced, .bounce = indirect, .pages = p.pages && p.pages->changed(),
+                      .sun = !p.trace, .clusters = picks != nullptr, .reflections = reflecting, .skin = blur, .clouds = cloudy};
+    if (recovery.clusters) // Neither ends early.
+        (void)fo::record<fo::vulkanAgain>(has, mixed, recordStep);
+    else
+        (void)fo::record<fo::vulkan>(has, mixed, recordStep);
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
         p.studio->mark(cmd, StudioTimer::resolve);

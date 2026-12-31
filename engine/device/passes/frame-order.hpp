@@ -50,12 +50,13 @@ inline constexpr std::array<std::string_view, 28> names{
     "skin", "snapshot", "clouds", "front", "masks", "nextAmbient"};
 static_assert(names.size() == std::size_t(Step::nextAmbient) + 1 && names[std::size_t(Step::opaque)] == "opaque" && names.back() == "nextAmbient");
 
-enum Api : std::uint8_t { d3d12 = 1, webgpu = 2, vulkan = 4, every = 7 };
+enum Api : std::uint8_t { d3d12 = 1, webgpu = 2, vulkan = 4, vulkanAgain = 8, every = 15 };
 
 // Where the capture for reflections stands to the first depth of the view. After it, short programs shade only what is
 // in front. But glass in the capture writes into that depth, and later steps then need a whole one drawn again. Vulkan has
-// no such programs. Its capture comes first with a depth of its own, and what the first depth draws stays good.
-inline constexpr Api depthLeads = Api(d3d12 | webgpu), captureLeads = vulkan;
+// no such programs. Its capture comes first with a depth of its own, and what the first depth draws stays good. But where
+// clusters look again (vulkanAgain), that depth finds the ones that an older one had hidden, and the capture needs them.
+inline constexpr Api depthLeads = Api(d3d12 | webgpu | vulkanAgain), captureLeads = vulkan;
 static_assert((depthLeads | captureLeads) == every && (depthLeads & captureLeads) == 0);
 
 struct Rule {
@@ -149,7 +150,7 @@ template <Api api> inline constexpr auto order = [] {
     return steps;
 }();
 static_assert(shared.size() == names.size() && broken(order<d3d12>, d3d12).empty() && broken(order<webgpu>, webgpu).empty() &&
-              broken(order<vulkan>, vulkan).empty());
+              broken(order<vulkan>, vulkan).empty() && broken(order<vulkanAgain>, vulkanAgain).empty());
 
 // What a view has. A step that is not here comes in every view, and its adapter knows whether there is work.
 struct Has {

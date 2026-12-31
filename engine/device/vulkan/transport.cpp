@@ -572,7 +572,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         const auto plain =
             packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque);
         picks->prepare(slot, packet.picked, g, frame.vp, plain, activeRaster.sceneSamples, reversedDepth, seen,
-                       farthest.texels(slot), !impl_->quality.screenReflections);
+                       farthest.texels(slot));
     } else if (feeds) {
         impl_->picks->feed();
     }

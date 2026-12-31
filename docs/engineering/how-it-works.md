@@ -16,7 +16,7 @@ The [graph compiler](../../engine/device/graph/plan.cpp) handles ordering separa
 
 | Difference | Why |
 | --- | --- |
-| Vulkan captures reflecting surfaces and traces them before the first depth, the others after it | The Vulkan capture clears the camera depth. On the others it starts from the first depth |
+| Vulkan captures reflecting surfaces and traces them before the first depth, the others after it | The Vulkan capture clears the camera depth. On the others it starts from the first depth. Where clusters look again, Vulkan captures after it too, because the capture needs the clusters that this depth finds |
 | Edited vertices are a step on Vulkan alone | The others copy them before the view |
 
 To add a step, give it a name, its rules and its place in the list there, then a case in each adapter. An order that breaks a rule does not compile. The [order test](../../engine/device/tests/passes/frame-order-tests.cpp) records every combination of what a view can have without a graphics card, and checks that wrong orders fail.

@@ -244,14 +244,7 @@ void appears(const gpu::Config& config, const fs::path& output, bool mirror) {
             throw std::runtime_error(std::string("Unexpected mirror of clusters ") + name + " " + g.reason + g.error);
         pipeline.capture(output / ("reflection-clusters-" + std::string(name) + ".png"));
     };
-#ifdef ENGINE_VULKAN
-    // With Quality::screenReflections Vulkan never tests clusters against the depth of a view, so it also draws those that
-    // the wall hides. Its capture comes before that depth and would miss them in the first frame that shows them.
-    const unsigned hidden = mirror ? 1 : 0;
-#else
-    const unsigned hidden = 0;
-#endif
-    draw(mirror ? "behind" : "covered", 8, hidden);
+    draw(mirror ? "behind" : "covered", 8, 0);
     view.camera.eye = {0, 1, 3};
     view.camera.forward = glm::normalize(middle - view.camera.eye);
     if (mirror)

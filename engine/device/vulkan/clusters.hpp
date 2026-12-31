@@ -40,7 +40,7 @@ class ClusterPass {
     // Without memory the pages that come stay with the store.
     [[nodiscard]] bool rests() const noexcept { return memory.rests(); }
     void prepare(unsigned view, const clusters::Lists&, const Geometry&, const glm::mat4& vp, uint64_t plain,
-                 unsigned samples, bool reversed, const pyramid::Seen&, const Buffer& pyramid, bool test);
+                 unsigned samples, bool reversed, const pyramid::Seen&, const Buffer& pyramid);
     void shadow(VkCommandBuffer, size_t change);
     void camera(VkCommandBuffer);
     // The commands for the collected triangles, and the buffers that the draws read.

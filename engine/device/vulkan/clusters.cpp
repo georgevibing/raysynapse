@@ -232,12 +232,12 @@ struct ClusterPass::State {
             (copy.pool ? pool : tree).write(copy.bytes.data(), copy.bytes.size(), size_t(copy.to));
         store.copies.clear();
     }
-    void begin(const Geometry&, const glm::mat4&, uint64_t, unsigned, bool, Store&);
+    void begin(const Geometry&, const glm::mat4&, uint64_t, unsigned, Store&);
     void run(VkCommandBuffer, unsigned turn, bool again = false);
 };
 
 void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, uint64_t plain, unsigned samples,
-                               bool test, Store& store) {
+                               Store& store) {
     auto& eye = eyes.at(slot);
     const auto pixels = glm::uvec2(screen);
     if (seen.cut)
@@ -261,7 +261,7 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
         turn.plan = lists->plan(i, store, room, all.views, eye.last[i]);
         if (i == PICTURE) {
             wanted = std::max(wanted, turn.plan.triangles);
-            both = passes::selection::Walk<Program>::again(i, turn.plan.tries, test, part.hides,
+            both = passes::selection::Walk<Program>::again(i, turn.plan.tries, true, part.hides,
                                                            [&] { return eye.second.looks(store.streams()); });
             looked = both && seen.fresh;
             screen.w = looked ? 1.f : 0.f;
@@ -425,7 +425,7 @@ void ClusterPass::feed() {
 }
 void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geometry, const glm::mat4& vp,
                           uint64_t plain, unsigned samples, bool reverse, const pyramid::Seen& seen,
-                          const Buffer& pyramid, bool test) {
+                          const Buffer& pyramid) {
     auto& p = *state;
     memory.refuse(); // Unless this returns.
     p.told.clear(); // Shadow pages have learned from these.
@@ -435,7 +435,7 @@ void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geo
     p.screen.z = reverse ? 1.f : 0.f;
     p.seen = seen;
     p.farthest = &pyramid;
-    p.begin(geometry, vp, plain, samples, test, store);
+    p.begin(geometry, vp, plain, samples, store);
     memory.retry();
 }
 void ClusterPass::shadow(VkCommandBuffer cmd, size_t change) {

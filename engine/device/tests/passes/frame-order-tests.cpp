@@ -139,6 +139,7 @@ int main() try {
     order<fo::d3d12>("Direct3D 12");
     order<fo::webgpu>("WebGPU");
     order<fo::vulkan>("Vulkan");
+    order<fo::vulkanAgain>("Vulkan where clusters look again");
     camera();
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
