@@ -180,6 +180,7 @@ struct TransportPasses::State {
     Sampler wrap, clamp;
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
     Pass windowOverlay, feedOverlay;
+    Pass windowClear; // As windowOverlay, for a present with its own background.
     mx::ContactPass<EffectContext> contacts;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
@@ -440,6 +441,7 @@ struct TransportPasses::State {
         };
         outputPass = shows(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), feedPass = shows(sampled);
         windowOverlay = overlayPass(d, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), feedOverlay = overlayPass(d, output);
+        windowClear = overlayPass(d, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_SAMPLE_COUNT_1_BIT, true);
         if (!trace) {
             const VkExtent2D size{quality.shadowResolution, quality.shadowResolution};
             sun = std::make_unique<LightSurfaces>(ctx, size, sunPass, sunDepth, VK_SAMPLE_COUNT_1_BIT);
@@ -815,7 +817,7 @@ struct TransportPasses::State {
     }
 
     void prepareHud(const Hud& overlay, const Geometry& geometry) {
-        if (!hud.ready())
+        if (!overlay.empty() && !hud.ready())
             hud.create(shared(), 1);
         const auto& high = window->high;
         const auto size = window->color.extent;
@@ -2551,8 +2553,7 @@ void TransportPasses::present(const Hud& hud, glm::vec4 clear, const Geometry& g
     p.context.wait();
     auto& effects = p.shared();
     effects.begin(0);
-    if (!hud.empty())
-        p.prepareHud(hud, geometry);
+    p.prepareHud(hud, geometry);
     const auto& picture = display();
     const po::Surface target{std::bit_cast<std::uint64_t>(picture.image),
                              {picture.extent.width, picture.extent.height}, std::uint32_t(picture.format),
@@ -2561,25 +2562,15 @@ void TransportPasses::present(const Hud& hud, glm::vec4 clear, const Geometry& g
     const auto cmd = p.timing.begin();
     effects.open();
     p.timing.pass(hud.empty() ? render::ProfileName("Clear") : render::ProfileName("HUD"));
-    if (const auto& high = window.high) {
-        beginPass(cmd, high->pass, high->frame, high->color.extent, clear, false, -1.f);
-    } else {
-        // The unused history on the write side can be cleared here. The last
-        // resolved picture stays on the read side until the next camera draw.
-        beginPass(cmd, p.outputPass, window.frames[window.write], window.color.extent, clear, true, -1.f);
-    }
-    vkCmdEndRenderPass(cmd);
-    if (!hud.empty()) {
-        const auto& high = window.high;
-        EffectContext::Recorder recorder(cmd);
-        p.hud.record(effects, recorder, {high ? high->overlay : p.windowOverlay, high ? high->over : window.overlayFrame});
-    }
+    const auto& high = window.high;
+    EffectContext::Recorder recorder(cmd);
+    p.hud.record(effects, recorder, {.pass = high ? high->clear : p.windowClear, .frame = high ? high->over : window.overlayFrame, .background = &clear});
     // Presentation may fail after the queue has started reading the HUD.
     p.timing.submitChecked(display().image, window.color.extent,
         [&](std::uint64_t serial, bool) {
             window.lastSerial = serial;
             p.posing.presented();
-            passes::submitted(serial, effects, hud.empty() ? nullptr : &p.hud);
+            passes::submitted(serial, effects, p.hud);
             p.nextFlight = 1 % State::flights;
         },
         [] {});

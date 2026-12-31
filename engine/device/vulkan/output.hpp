@@ -12,7 +12,7 @@ namespace engine::gpu::vk {
 // and histories while the output encoding changes.
 struct HdrOutput {
     Image color;
-    Pass pass, overlay;
+    Pass pass, overlay, clear;
     Framebuffer frame, over;
     float white{}, headroom{};
     HdrOutput(Context&, VkExtent2D);

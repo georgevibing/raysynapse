@@ -10,7 +10,7 @@ HdrOutput::HdrOutput(Context& ctx, VkExtent2D size) {
     color = Image(ctx, size, hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     pass = colorPass(device, VK_FORMAT_UNDEFINED, layout, hdr, false, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
                      {.reused = true});
-    overlay = overlayPass(device, hdr, layout);
+    overlay = overlayPass(device, hdr, layout), clear = overlayPass(device, hdr, layout, VK_SAMPLE_COUNT_1_BIT, true);
     frame = framebuffer(device, pass, size, std::array{color.view});
     over = framebuffer(device, overlay, size, std::array{color.view});
 }

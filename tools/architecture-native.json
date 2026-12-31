@@ -613,7 +613,6 @@
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
-    "TransportPasses::present": "vkCmdEndRenderPass",
     "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*5 vkCmdEndRenderPass*8 vkCmdNextSubpass*5 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
