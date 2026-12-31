@@ -1584,6 +1584,19 @@ function outline(load) {
     checkPixel(target, 112, 64, green, 'visible fill on the target');
     checkPixel(target, 131, 64, yellow, 'visible line on the target');
     checkPixel(target, 137, 64, black, 'outside the line on the target');
+    // A red wire of half a pixel at x=160 stands in front of a blue card from (128,88) to (256,168). It is drawn after
+    // the resolve, or into the linear picture of an HDR display, and the line of the card covers it.
+    for (const display of ['wire-', 'wire-hdr-']) {
+      const lined = get(display + 'on'), bare = get(display + 'off');
+      toggled([lined, bare, get(display + 'again')], [130, 90, 254, 166], 40);
+      for (const y of [60, 85, 171]) {
+        const [r, g, b] = bare.data.subarray(4 * (y * bare.width + 160));
+        if (r < 100 || g || b) throw new Error(`${bare.path} no red wire at (160,${y}): ${r},${g},${b}`);
+        if (y === 60) checkPixel(lined, 160, y, [r, g, b, 255], 'wire beyond the line', 0);
+        else checkPixel(lined, 160, y, yellow, 'line over the wire');
+      }
+      checkPixel(lined, 200, 85, yellow, 'line beside the wire');
+    }
     if (samples === 1) single = on;
     else {
       let changed = 0;

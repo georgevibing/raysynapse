@@ -16,30 +16,11 @@ render::Scene wires(bool marked) {
     render::Scene scene;
     scene.materials = {{.name = "wire", .base = {1, 0, 0, 1}, .unlit = true},
                        {.name = "screen", .base = {0, 1, 1, 1}, .unlit = true}};
-    const auto quad = [&](float x, float y, float width, float height, float z, unsigned axes) {
-        const auto start = unsigned(scene.vertices.size());
-        const float scale = (3 - z) / 256;
-        const auto corner = [&](float sx, float sy) {
-            const glm::vec3 p{(x - 192 + sx * .5f * width) * scale, (128 - y + sy * .5f * height) * scale, z};
-            scene.vertices.push_back({p, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, glm::vec4(1)});
-            render::ThinFeature feature{};
-            if (axes)
-                feature.across = {sx, 0, 0, width * scale};
-            if (axes == 2)
-                feature.secondary = {0, sy, 0, height * scale};
-            scene.thin.push_back(feature);
-        };
-        corner(-1, -1);
-        corner(1, -1);
-        corner(1, 1);
-        corner(-1, 1);
-        scene.indices.insert(scene.indices.end(), {start, start + 1, start + 2, start, start + 2, start + 3});
-    };
-    quad(80, 128, .1875f, 160, 0, 1);
-    quad(97, 44, 44, 8, 0, 0);
-    quad(114.5f, 128, .375f, 160, 0, 1);
-    quad(150, 68, .25f, .375f, 0, 2);
-    quad(97, 128, 84, 40, .6f, 0);
+    gpu::test::rectangle(scene, {80, 128}, {.1875f, 160}, 0, 1);
+    gpu::test::rectangle(scene, {97, 44}, {44, 8}, 0, 0);
+    gpu::test::rectangle(scene, {114.5f, 128}, {.375f, 160}, 0, 1);
+    gpu::test::rectangle(scene, {150, 68}, {.25f, .375f}, 0, 2);
+    gpu::test::rectangle(scene, {97, 128}, {84, 40}, .6f, 0);
     scene.nodes = {{"wire"}, {"copy"}, {"screen"}};
     scene.nodes[1].local[3].x = 160 * unit;
     scene.draws = {{0, 0, 0, 24, {-1.4f, -1, 0}, {-.4f, 1.1f, 0}},

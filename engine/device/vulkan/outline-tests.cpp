@@ -142,6 +142,43 @@ void hostShapes(const gpu::Config& config, const fs::path& output, unsigned samp
     pipeline.capture(output / ("outline-" + std::to_string(samples) + "-hosts.png"));
 }
 
+// Thin wires go over the picture after the resolve, and an outline lies over both. In HDR they go into a linear picture
+// first, and the outline has a program of its own.
+void overWire(const gpu::Config& config, const fs::path& output, unsigned samples) {
+    render::Scene scene;
+    scene.materials = {{.name = "card", .base = {0, 0, 1, 1}, .unlit = true},
+                       {.name = "wire", .base = {1, 0, 0, 1}, .unlit = true}};
+    gpu::test::rectangle(scene, {192, 128}, {128, 80}, -.5f, 0);
+    gpu::test::rectangle(scene, {160.5f, 128}, {.5f, 160}, 0, 1);
+    scene.nodes = {{"card"}, {"wire"}};
+    scene.draws = {{0, 0, 0, 6, {-.9f, -.6f, -.5f}, {.9f, .6f, -.5f}}, {1, 1, 6, 6, {-.4f, -1, 0}, {-.3f, 1, 0}}};
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .sceneSamples = samples,
+                            .photometric = true,
+                            .outputPass = true,
+                            .outlineSamples = samples});
+    auto view = gpu::test::camera(config);
+    view.sampling = render::Sampling::temporal;
+    view.cut = true;
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}};
+    gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    effects.outlines.back() = {.line = {1, 1, 0, 1}, .fill = {0, 1, 0, .5f}, .width = 6};
+    Selected selected;
+    for (const char* name : {"on", "off", "again", "hdr-on", "hdr-off", "hdr-again"}) {
+        const std::string wanted(name);
+        const bool hdr = wanted.starts_with("hdr");
+        if (hdr != pipeline.output().hdr)
+            pipeline.setOutput({.hdr = gpu::Hdr::always, .paperWhite = 160, .peak = 800});
+        selected.enabled = !wanted.ends_with("off");
+        pipeline.draw(view, light, effects, selected);
+        if (pipeline.outlineState().draws != unsigned(selected.enabled) || pipeline.output().hdr != hdr)
+            throw std::runtime_error("Unexpected outline count or display over a thin wire");
+        pipeline.capture(output / ("outline-" + std::to_string(samples) + "-wire-" + name + ".png"));
+    }
+}
+
 struct TempCapture {
     fs::path path;
     ~TempCapture() {
@@ -266,6 +303,7 @@ int main(int argc, char** argv) try {
     for (const auto samples : {1u, 4u}) {
         check(config, argv[2], samples);
         hostShapes(config, argv[2], samples);
+        overWire(config, argv[2], samples);
     }
     overlapOutline(config, argv[2]);
     return 0;

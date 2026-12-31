@@ -1013,6 +1013,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     _engine_compare_pipeline(outline outline)
     engine_stage_hud(engine-vulkan-outline)
     engine_stage_outlines(engine-vulkan-outline)
+    engine_stage_output(engine-vulkan-outline)
     engine_stage_material(engine-vulkan-outline NAME outline_shift SOURCE vulkan/outline-shift.slang VERTEX)
     engine_stage_material(engine-vulkan-outline NAME outline_hole SOURCE vulkan/outline-hole.slang)
     _engine_compare_pipeline(upscale-display upscale-display)

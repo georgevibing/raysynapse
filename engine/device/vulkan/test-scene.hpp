@@ -43,6 +43,25 @@ inline render::Scene receiverAndBlocker() {
     return scene;
 }
 
+// A rectangle at depth z whose place and size are pixels of camera(). A thin one names the axes that may be narrower than
+// a pixel: one for its width, two for its height as well.
+inline void rectangle(render::Scene& scene, glm::vec2 centre, glm::vec2 size, float z, unsigned axes) {
+    const auto start = unsigned(scene.vertices.size());
+    const float scale = (3 - z) / 256;
+    for (const auto& side : {glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(1, 1), glm::vec2(-1, 1)}) {
+        const glm::vec3 p{(centre.x - 192 + side.x * .5f * size.x) * scale,
+                          (128 - centre.y + side.y * .5f * size.y) * scale, z};
+        scene.vertices.push_back({p, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, glm::vec4(1)});
+        render::ThinFeature feature{};
+        if (axes)
+            feature.across = {side.x, 0, 0, size.x * scale};
+        if (axes == 2)
+            feature.secondary = {0, side.y, 0, size.y * scale};
+        scene.thin.push_back(feature);
+    }
+    scene.indices.insert(scene.indices.end(), {start, start + 1, start + 2, start, start + 2, start + 3});
+}
+
 inline render::ViewInput camera(const Config& config) {
     return {
         .camera = {{0, 0, 3}, {0, 0, -1}, 2 * std::atan(.5f), 1.5f, .1f, 10},
