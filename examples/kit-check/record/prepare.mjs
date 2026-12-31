@@ -110,8 +110,8 @@ ${settled}`);
   web('        camera.samples = quality.sceneSamples;',
       '        camera.samples = quality.sceneSamples;\n' +
       '        observations = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, ' + allocation + ');');
-  const lending = '.exposure = linear ? mapping.state(*effectContext, outputSlot) : Source{}};';
-  web(lending, lending.replace('Source{}};', 'Source{}, .recorded = {.buffer = observations}};'));
+  const lending = '.exposure = exposure};';
+  web(lending, lending.replace('};', ', .recorded = {.buffer = observations}};'));
   const sealing = '        timed.seal(encoder);\n        cameraWork.seal(true);';
   web(sealing, `        const auto probe = kit_record::prefix(packet, uniforms, linear ? mapping.settings(outputSlot) : detail::OutputFrame{}, viewWidth, viewHeight,
                                               camera.samples, linear);
