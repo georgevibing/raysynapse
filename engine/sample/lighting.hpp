@@ -59,7 +59,8 @@ class LightingStudio {
                            .shaderDirectory = dir / "shaders",
                            .canvas = "#proof",
                            .debug = debug,
-                           .softwareAdapter = software};
+                           .softwareAdapter = software,
+                           .repeatable = true}; // The pictures are compared, also the first one after a change of size.
         quality.shadowResolution = 512;
         quality.tracing = tracing;
         quality.computeBend = compute;
