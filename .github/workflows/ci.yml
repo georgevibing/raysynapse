@@ -628,6 +628,7 @@ jobs:
             ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
 
+      # The last two are the small program of the hardware checks. It names the sources that it links, so it can fall behind.
       - name: Compile the Vulkan device and every test program
         shell: bash
         run: |
@@ -639,6 +640,10 @@ jobs:
             for (const step of [
               ["-S", "engine", "-B", "out/vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DENGINE_MATERIAL_MAPS=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
               ["--build", "out/vulkan", "--target", "device/all", "engine-hardware-tests"],
+              ["-S", "tools/staging/hardware", "-B", "out/hardware-vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
+              ["--build", "out/hardware-vulkan"],
+              ["-S", "tools/staging/hardware", "-B", "out/hardware-d3d12", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"],
+              ["--build", "out/hardware-d3d12"],
             ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
 
