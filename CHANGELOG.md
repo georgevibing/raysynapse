@@ -45,6 +45,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - `OutputState` has the `width` and `height` at which the scene draws. In a browser they stay at the [earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) for a frame or two after a resize, and for longer where `imagesReason` says why.
 - In a browser without memory for larger [sun shadow pages](docs/sun-shadows.md) a higher level of quality ended the pipeline. The earlier pages [go on](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, and `OutputState::imagesReason` says why. Pages of another size draw a few frames after `selectRaster`.
 - Some helpers of the renderer moved. The body of `webgpu/bend.hpp` is in `engine::device` now, so link that library if you used the header alone. `environmentMean` and `environmentLobes` stand in `fog-environment.hpp`, `checkHud` has other arguments, and `HudPass` is no longer in an installed header.
+- [Picking](docs/gameplay.md#pick-actors) a triangle of a large mesh takes less than half of the processor time. `Picker::raycast`, `Picker::linear` and `render::raycast` find the same triangle as before.
+- In a browser, materials with the same maps share one bind group. A scene with hundreds of materials and few pictures needs less processor time in every pass.
 
 ### Fixed
 

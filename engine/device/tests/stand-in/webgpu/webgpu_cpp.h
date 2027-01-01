@@ -9,6 +9,7 @@
 namespace wgpu {
 struct Handle {
     std::uint64_t id = 0;
+    [[nodiscard]] std::uint64_t Get() const { return id; }
 };
 struct Buffer : Handle {};
 struct BindGroup : Handle {};
