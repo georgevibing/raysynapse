@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- **Rebuild your player and its shaders together.** Some shaders read more from the program than before, skinning on Direct3D 12 among them. An old program with the new shader folder can stop the graphics card. A build or a package made as [the guide says](docs/distribution.md) always has the matching pair.
 - Most effects are one source for Direct3D 12, Vulkan and WebGPU now. The public calls stay. Headers inside `device/d3d12`, `device/vulkan` and `device/webgpu` that only the renderer used are no longer installed. A host that included `webgpu/field-copies.hpp` sets `FieldFrame::copy` and calls [`Pipeline::pollField`](docs/fields.md) instead.
 - On Direct3D 12 [`ParticleBatch`](docs/particle-batch.md) is part of `engine::device`. Link that library if you used the header alone. An unresolved symbol of the class means that it is missing. New collision rules and moving poses go to the graphics card with the next `run`.
 - On Vulkan [virtual geometry](docs/virtual-geometry.md), [rain and snow](docs/rain-and-snow.md) and [debug shapes](docs/debug-draw.md) no longer make a view wait for all other views. A [pixel shader of your own](docs/fields.md) no longer does either, and it takes 16-bit images with several levels.
