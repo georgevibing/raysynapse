@@ -331,7 +331,7 @@ One source of a picture test builds for all three APIs. [Compare the pictures](C
 
 ## Rules for every change
 
-The **architecture test** is [architecture.test.mjs](tools/architecture.test.mjs). It reads the source, needs no graphics card and runs in CI.
+The **architecture test** is [architecture.test.mjs](tools/architecture.test.mjs). It reads the source and runs in CI.
 
 ### ARC-01 · Dependencies and API
 
@@ -350,11 +350,11 @@ When a feature runs, in which order, what it binds, how often it dispatches and 
 
 **Why.** Three copies of a decision drift apart, and a repair reaches one of them.
 
-- An effect that uses existing operations needs no new command in an adapter. A missing operation becomes one entry of the interface with a test, for all adapters.
-- Shared code asks for an ability, never for the name of a game or a preferred graphics card. Only code outside `passes`, `graph` and `rhi` may ask which API or platform is built, in [listed places](tools/architecture.mjs): for the name of a file, a limit of a browser, a native type or a measured cost.
+- An effect that uses existing operations needs no new command in an adapter. A missing operation becomes one entry of the interface with a test for all adapters.
+- Shared code asks for an ability, never for the name of a game or a preferred graphics card. Outside `passes`, `graph` and `rhi` a few [listed places](tools/architecture.mjs) ask for the built API or platform: for a file name, a browser limit, a native type or a measured cost.
 - Only the common path in `transport.cpp` and `view.cpp` publishes the results of a view.
 
-**Checked by** the architecture test. It finds a file without an owner, an adapter that names a program of the engine, results published elsewhere, and shared code that asks for an API or platform in a new place. The way out is a [trait or a hook](#something-that-only-one-api-can-do).
+**Checked by** the architecture test. It finds a file without an owner, an adapter that names an engine program, results published elsewhere, and a new place that asks for an API or platform. Use a [trait or a hook](#something-that-only-one-api-can-do) instead.
 
 ### ARC-03 · Declare what a pass does
 
@@ -394,8 +394,8 @@ A feature works on all three APIs where it applies. Native code and the librarie
 
 - Ask the device for its limits, formats and sample counts, and keep the lowest device that works today. When a choice falls back, report the technique and the reason. When a game requires what is missing, refuse with a message that says what to do.
 - A browser uses WebGPU only. Check for it before the game downloads.
-- A game can borrow native handles for one declared operation, as `LastPass` does. The contract states what is borrowed, for how long, which calls are allowed and in which state it comes back. Do not widen it in passing.
-- The native register and the native groups list what an adapter calls and why. Remove the entries of calls that are gone.
+- A game can borrow native handles for one declared operation, as `LastPass` does. The contract states what is borrowed, for how long, which calls are allowed and in which state it comes back. Do not widen it.
+- The native register and the native groups list what an adapter calls and why. An entry without a call fails.
 
 **Checked by** the architecture test. A change that adds a call also writes its own line, so CI lists every new one for the reviewer.
 
