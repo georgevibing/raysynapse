@@ -69,6 +69,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - On Direct3D 12 a window that refuses the change between [SDR and HDR](docs/hdr-display.md#when-it-fails) goes on with the old output, as on Vulkan. The next frame crashed before, and `setOutput` did not try again.
 - On Direct3D 12 a scene edit that finds no memory for the materials of a [render target](docs/display.md) changes nothing. The targets could not be drawn any more before.
 - On Direct3D 12 the software adapter could crash when a game destroyed its pipeline after a [lost device](docs/graphics-failures.md#go-on-after-a-failure).
+- On Direct3D 12 a new `Pipeline` beside another one of a [lost device](docs/graphics-failures.md#go-on-after-a-failure) says that you have to destroy every `Pipeline` of it first. It started on another graphics card before, or said that there was none.
 - In a browser, water and other surfaces whose [shader looks behind them](docs/shaders.md) stayed without [traced reflections](docs/reflections.md) when a player turned those on during play.
 - In a browser with [screen reflections](docs/reflections.md), the shadows of a sun without [cascades](docs/sun-shadows.md) stood still or went missing after a player changed the shadow quality in play, until the window got another size. They follow the scene now.
 - On Vulkan a scene edit with two kinds of [baked light](docs/baked-light.md) at once is refused before it uploads a picture. The last scene stayed before too, but the pictures were uploaded for nothing.

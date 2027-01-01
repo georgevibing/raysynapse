@@ -189,6 +189,25 @@ void loseRead() {
     require(next.buffer != edit.buffer || next.offset != edit.offset, "a scene edit fills memory that a frame on its way reads");
 }
 
+// Windows gives a program one device for each card, and no new one while somebody holds one that was lost. Another card
+// must not take its place without a word.
+void loseShared() {
+    const Context::Choice choice{.software = true};
+    auto first = std::make_unique<Context>(choice), second = std::make_unique<Context>(choice);
+    first->gpu->RemoveDevice();
+    first.reset();
+    std::string said;
+    try {
+        const Context early(choice);
+    } catch (const std::runtime_error& error) {
+        said = error.what();
+    }
+    std::printf("Beside a lost device: %s\n", said.c_str());
+    require(said.contains("Destroy every Pipeline of the lost device first"), "a new device names the lost one that is still held");
+    second.reset();
+    require(!Context(choice).lost(), "a new device works once the lost one is gone");
+}
+
 // What a device draws into goes before its context, so the queue has to be gone by then. A window holds it as well.
 void loseShown(bool window) {
     constexpr UINT size = 64;
@@ -1312,6 +1331,7 @@ int main(int argc, char** argv) {
         lose(true);
         loseBusy();
         loseRead();
+        loseShared();
         for (const bool window : {false, true})
             loseShown(window);
         ownCulling();

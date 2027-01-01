@@ -276,6 +276,10 @@ Context::Context(const Choice& choice) {
         if (title.empty())
             throw std::runtime_error("Invalid DXGI adapter name");
         const HRESULT made = D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&gpu));
+        // Windows gives a program one device for each card. The next card would not be the one that the game had.
+        if (made == DXGI_ERROR_DEVICE_REMOVED || made == DXGI_ERROR_DEVICE_HUNG || made == DXGI_ERROR_DEVICE_RESET)
+            throw std::runtime_error(std::format("{} has stopped, and this program still holds its lost device (0x{:08X}). Destroy every Pipeline of the lost device first",
+                                                 title, static_cast<unsigned>(made)));
         if (FAILED(made)) {
             // A busy card can refuse. Another one is slower and draws a slightly different picture.
             render::writeLog(render::LogLevel::warning, "gpu",

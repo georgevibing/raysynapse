@@ -40,11 +40,9 @@ A browser always checks. Its errors go to the same log.
 
 A capture, resize, resource upload or readback can be the first call to report a stopped device. Catch `DeviceLost` around the render loop and its resource changes. The first report stays available through `Pipeline::lost()` until you destroy the pipeline. Later GPU operations on it throw the same report. A lost window surface raises `VulkanSurfaceLost` separately. Recreate the surface and renderer on a live window.
 
-Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. The list describes submitted work. It cannot identify the command that stopped the GPU.
+Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. The list describes submitted work and cannot identify the command that stopped the GPU.
 
 Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the renderer log. Errors also surface as exceptions at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer and check the log for actual coverage. If instance creation fails, check the layer and extensions or turn validation off.
-
-To [record a frame](frame-capture.md), start the player from RenderDoc.
 
 ### Try it
 
@@ -52,7 +50,7 @@ To [record a frame](frame-capture.md), start the player from RenderDoc.
 
 ### Go on after a failure
 
-Every frame throws now, and so do changes such as `setTargets`. Destroy the old `Pipeline` and make a new one with the same scene. Your game, its bodies and its sounds are not touched. In a browser, the page must ask for a new `GPUDevice` first, so a reload is simpler. [Save](saving.md) before.
+Every frame throws now, and so do changes such as `setTargets`. Destroy every `Pipeline` of the lost device first, then make a new one with the same scene. Your game, its bodies and its sounds stay. In a browser, the page must ask for a new `GPUDevice` first, so a reload is simpler. [Save](saving.md) before.
 
 ### Go on after a frame without memory
 
@@ -87,7 +85,7 @@ The old and new images need room together for a moment. Without it, make a new `
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
 - **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md). The steps have the same names there.
 - **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [another window size or view profile](#resize-without-memory-in-a-browser) waits for its answer.
-- **It stays on the computer.** Nothing is sent. Ask your players before your game sends it.
+- **Nothing is sent.** Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.
 
@@ -97,7 +95,8 @@ The old and new images need room together for a moment. Without it, make a new `
 - **`The graphics card has too little free memory for a window of ...` in a browser.** The scene [keeps the earlier size](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
 - **`WebGPU refused the images of the window`.** The first images of a new `Pipeline` did not fit. Choose a smaller size.
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
-- **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise please [report it](https://github.com/georgevibing/raysynapse/issues) with the text.
+- **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise please [report it](https://github.com/georgevibing/raysynapse/issues).
+- **`... still holds its lost device`.** Destroy every `Pipeline` of the lost device first. A library of your game can hold it too.
 - **The report has no step on Windows.** `markPasses` was off, or the card cannot mark its work.
 - **It took longer than Windows allows.** Look for a loop without an end in your own shader, or for a setting that is far too high for this card. Then lower the [quality](reach.md).
 - **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
