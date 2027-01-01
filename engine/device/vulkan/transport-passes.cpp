@@ -797,7 +797,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
         return;
     const auto shares = p.shareViews(targets, p.profile);
     const auto make = [&] {
-        p.context.wait();
+        // The frames that read the old set can still run. begin() and settle() wait for them.
         auto next = std::make_unique<State::Feeds>();
         next->drawn.resize(targets.size());
         for (size_t i = 0; i < targets.size(); ++i)

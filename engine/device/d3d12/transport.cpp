@@ -47,6 +47,7 @@
 #include "page-view.hpp"
 #include "scene-view.hpp"
 #include "lobes.hpp"
+#include "material-table.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include "timing.hpp"
@@ -452,6 +453,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     // Optional offscreen views, created by the first configureTargets or presentTargets.
     std::unique_ptr<d3d12::TargetSet> views;
     std::vector<render::MaterialMaps> bound; // Scene textures per material. Empty with live maps.
+    d3d12::MaterialTable materialTable; // Their views, for the next render targets.
     bool bent = false;
     passes::deform::Frame posing;
     std::filesystem::path shaderDirectory;
@@ -1008,7 +1010,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         (void)geometry.collect(context);
         const auto vertices = geometry.vbv.SizeInBytes / sizeof(render::Vertex);
         const auto indices = geometry.ibv.SizeInBytes / sizeof(std::uint32_t);
+        if (!change.textures.empty())
+            materialTable.forget(); // Before the edit, because one that fails can already have replaced an image.
         auto result = geometry.edit(context, heap, scene, change, views ? views->targets.size() : 0);
+        if (!change.textures.empty() || !result.materials.empty() || geometry.materialOffset.size() != bound.size())
+            materialTable.forget();
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
         // New streams need not obey the original alpha bounds. Avoid a full scan on edits.
         if (!change.vertices.empty() || !change.textures.empty())
@@ -1123,8 +1129,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         return next;
     }
     // Give prospective targets what the view profile keeps. Their pictures are charged already and resident, unless only the
-    // profile changes. The card may have less room than the budget leaves.
-    void furnish(std::vector<d3d12::TargetView>& next, std::span<passes::view::Share> shares, UINT64 leaving) {
+    // profile changes. The card may have less room than the budget leaves. `holds` is for the images of a mirrored camera. The
+    // caller clears them unless they are zeroed.
+    void furnish(std::vector<d3d12::TargetView>& next, std::span<passes::view::Share> shares, UINT64 leaving, d3d12::NewMemory holds) {
         using namespace d3d12;
         if (profile.screenReflections)
             for (auto& view : next)
@@ -1145,7 +1152,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 pair.plan = {share.history, passes::temporal::pairBytes(share.history, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)};
             }
             if (share.mirror)
-                next[i].reflection.addMirror(context, shared(), reflect, shape.width, shape.height, primary.profile.sceneSamples, reverse);
+                next[i].reflection.addMirror(context, shared(), reflect, shape.width, shape.height, primary.profile.sceneSamples, reverse, holds);
             next[i].imageBytes = share.pictures + pair.plan.charge + pair.allocationBytes + share.mirror;
         }
     }
@@ -1189,7 +1196,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                         if (upscalePrepared && !views->targets[i].images[image])
                             shares[i].bare = true, shares[i].pictures -= sizes.of(list[image]);
                 }
-                furnish(parts, shares, leaving);
+                furnish(parts, shares, leaving, NewMemory::zeroed); // No list runs here that could clear them.
                 return made;
             };
             const auto forget = [&] {
@@ -1363,11 +1370,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto shape = image->GetDesc();
         return {{UINT(shape.Width), shape.Height}, shape.SampleDesc.Count};
     }
+    // With upscaling prepared, an image of the window can be freed before the commands of clearWindow() have run.
+    d3d12::NewMemory windowMemory() const { return upscalePrepared ? d3d12::NewMemory::zeroed : d3d12::NewMemory::unknown; }
     bool windowImages(WindowImages& next, unsigned w, unsigned h, UINT samples, bool optional = false) {
         using namespace d3d12;
         next.stockColorBytes = 0;
         const auto list = passes::view::pictures({w, h}, samples);
-        const Drawn how{.reverse = reverse, .readableDepth = readableDepth, .optional = optional};
+        const Drawn how{.reverse = reverse, .readableDepth = readableDepth, .optional = optional, .holds = windowMemory()};
         next.depth = drawnImage(context, list[passes::view::Picture::depth], how);
         if (!next.depth) {
             if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The graphics card refused Upscale raster depth; the previous picture is retained");
@@ -1475,6 +1484,29 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             colorViews(set, i);
         postViews(set, heap);
     }
+    // Fills the new images of the window, unless they came zeroed. Call it after windowViews() and before the first view.
+    void clearWindow() {
+        using namespace d3d12;
+        if (windowMemory() == NewMemory::zeroed)
+            return;
+        auto& list = context.ahead();
+        const auto clearImages = [&](const Raster& set) {
+            constexpr std::array<float, 4> none{};
+            for (UINT i = HDR; i < COUNT; ++i) {
+                auto& image = *set.window.color[i - HDR].Get();
+                transition(list, image, READ, DRAWING);
+                list.ClearRenderTargetView(rtvs.cpu(set.rtv + i), none.data(), 0, nullptr);
+                transition(list, image, DRAWING, READ);
+            }
+            list.ClearDepthStencilView(dsv.cpu(set.dsv), D3D12_CLEAR_FLAG_DEPTH, emptyDepth(reverse), 0, 0, nullptr);
+        };
+        clearImages(primary);
+        // Profiles with the same number of samples share the images.
+        if (alternate && alternate->window.depth != primary.window.depth)
+            clearImages(*alternate);
+        // At once, because a scene edit that is refused drops the commands that wait.
+        context.wait(context.flush()); // A constructor that fails later can then free the images.
+    }
     void resize(unsigned w, unsigned h) {
         using namespace d3d12;
         if (w == width && h == height)
@@ -1504,6 +1536,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             next.reflection = reflectWindow(w, h, leaving, planned);
             if (sceneUsesColour() && !colour->fits(w, h))
                 next.colour = colour->prepare(shared(), w, h);
+            (void)context.ahead(); // clearWindow() then allocates nothing.
             return next;
         };
         // Only presentTargets clears the window. The hint matches its usual opaque black.
@@ -1528,6 +1561,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 }
             }
             windowViews(lazyRaster() ? *raster : primary);
+            clearWindow();
             // Retain the explicit drain, because Display::resize only drains when it had images.
             adoptColour(std::move(next.colour));
             // Spare tables get a fresh prefix on the next edit.
@@ -1624,10 +1658,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
 
         // The commands clear the new images.
-        std::vector<UINT> feeds(offsets.size(), UINT32_MAX);
-        for (UINT i = 0; i < list.size(); ++i)
-            if (list[i].material != UINT32_MAX)
-                feeds[list[i].material] = i;
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<List> commands;
         std::vector<uint8_t> drawn(list.size(), 0);
@@ -1643,21 +1673,17 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 mx::checkAttachments({list[i].width, list[i].height}, samples, attachmentShape(images[TargetView::DEPTH]),
                                      attachmentShape(images[TargetView::HDR]), attachmentShape(images[TargetView::MOTION]));
             }
-            furnish(next, shares, leaving);
+            furnish(next, shares, leaving, NewMemory::unknown); // clearTarget() fills them.
             const auto albedo = feedView(true);
             for (auto& target : next) {
                 reservedViews(target.heap, &target);
                 // A monitor's own view keeps the scene textures, so it never samples its attachment.
                 const bool monitors = target.shape.material == UINT32_MAX;
-                for (UINT m = 0; m < offsets.size(); ++m)
-                    for (UINT j = 0; j < geometry.stride; ++j) {
-                        const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
-                        const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
-                        auto* source = feed ? next[feeds[m]].images[TargetView::COLOR].Get()
-                                            : geometry.textures.at(image).Get();
-                        context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
-                                                              target.heap.cpu(offsets[m] + j));
-                    }
+                materialTable.copy(*context.gpu.Get(), geometry, bound, target.heap);
+                for (const auto& feed : next)
+                    if (monitors && feed.shape.material != UINT32_MAX)
+                        context.gpu->CreateShaderResourceView(feed.images[TargetView::COLOR].Get(), &albedo,
+                                                              target.heap.cpu(offsets[feed.shape.material]));
             }
             allocator = context.allocator();
             commands = context.commandList(*allocator.Get());

@@ -13,7 +13,10 @@ struct Drawn {
     bool readableDepth = false; // Programs read it, so it has no type. The driver can compress one with a type better.
     bool optional = false;      // A card without memory for it is an answer.
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; // Of a colour.
+    NewMemory holds = NewMemory::zeroed;
 };
+// The depth where nothing was drawn.
+[[nodiscard]] constexpr float emptyDepth(bool reverse) { return reverse ? 0.f : 1.f; }
 // The shown picture has no type either, because materials read it as sRGB.
 [[nodiscard]] inline D3D12_RESOURCE_DESC described(const rhi::ImageDesc& wanted, bool readableDepth = false) {
     auto desc = EffectContext::described(wanted);
@@ -28,15 +31,15 @@ struct Drawn {
     D3D12_CLEAR_VALUE clear{};
     clear.Format = deep ? DEPTH_FORMAT : shown ? OUTPUT_FORMAT : HDR_FORMAT;
     if (deep)
-        clear.DepthStencil = {how.reverse ? 0.f : 1.f, 0};
+        clear.DepthStencil = {emptyDepth(how.reverse), 0};
     else if (shown)
         clear.Color[3] = 1;
     const auto desc = described(wanted, how.readableDepth);
     const auto state = deep ? D3D12_RESOURCE_STATE_DEPTH_WRITE : how.state;
     const std::string_view label = wanted.label;
     const std::wstring name(label.begin(), label.end());
-    return how.optional ? context.tryCreate(desc, state, D3D12_HEAP_TYPE_DEFAULT, name, &clear)
-                        : context.create(desc, state, D3D12_HEAP_TYPE_DEFAULT, name, &clear);
+    return how.optional ? context.tryCreate(desc, state, D3D12_HEAP_TYPE_DEFAULT, name, &clear, how.holds)
+                        : context.create(desc, state, D3D12_HEAP_TYPE_DEFAULT, name, &clear, how.holds);
 }
 
 // The card's own allocation sizes, which are larger than the texels.

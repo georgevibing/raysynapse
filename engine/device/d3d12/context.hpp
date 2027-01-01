@@ -84,7 +84,9 @@ class PassMarks {
 
 class Descriptors {
   public:
-    void create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count);
+    // Who reads a heap of image views. One that shaders see cannot be the source of a copy.
+    enum class Use : std::uint8_t { shaders, copies };
+    void create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count, Use use = Use::shaders);
     [[nodiscard]] ID3D12DescriptorHeap* get() const { return heap.Get(); }
     [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT index) const { return {first.ptr + SIZE_T(within(index)) * stride}; }
     // Only of a heap that shaders see. Every change of material asks for it.
@@ -101,6 +103,13 @@ class Descriptors {
     D3D12_CPU_DESCRIPTOR_HANDLE first{}; // Where the heap starts. It never moves.
     D3D12_GPU_DESCRIPTOR_HANDLE shown{};
     UINT stride = 0, size = 0;
+};
+
+// What a new image or buffer holds before its first write.
+enum class NewMemory : std::uint8_t {
+    zeroed, // Zeros. Windows clears the memory before it gives it out.
+    // Anything. Clear the full image on the graphics card before any other use of it. Zeros where Windows does not offer this.
+    unknown,
 };
 
 // Only Pipeline supplies a session. Device and standalone D3D12 users can
@@ -194,7 +203,7 @@ class Context {
     void stopVendors() noexcept;
     [[nodiscard]] Resource create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state,
                                   D3D12_HEAP_TYPE heap, std::wstring_view label,
-                                  const D3D12_CLEAR_VALUE* clear = nullptr) const;
+                                  const D3D12_CLEAR_VALUE* clear = nullptr, NewMemory holds = NewMemory::zeroed) const;
     // What buffer() adds to the size that it is asked for. See CONSTANT_REACH.
     [[nodiscard]] UINT64 reach(D3D12_HEAP_TYPE heap) const { return software && heap == D3D12_HEAP_TYPE_UPLOAD ? CONSTANT_REACH : 0; }
     // The buffer can be larger than `bytes`. Copy the size that you asked for, not the one of its description.
@@ -203,7 +212,8 @@ class Context {
                                   D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) const;
     // The same, or nothing without memory for it. Anything else that goes wrong throws. For what a frame can do without.
     [[nodiscard]] Resource tryCreate(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
-                                     std::wstring_view label, const D3D12_CLEAR_VALUE* clear = nullptr) const;
+                                     std::wstring_view label, const D3D12_CLEAR_VALUE* clear = nullptr,
+                                     NewMemory holds = NewMemory::zeroed) const;
     [[nodiscard]] Resource tryBuffer(UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
                                      std::wstring_view label, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) const;
     [[nodiscard]] ComPtr<ID3D12CommandAllocator> allocator() const;

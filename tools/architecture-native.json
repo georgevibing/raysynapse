@@ -125,6 +125,10 @@
   "engine/device/d3d12/map-cost.hpp": {
     "measureMaps": "GetCopyableFootprints GetDescriptorHandleIncrementSize GetResourceAllocationInfo*2"
   },
+  "engine/device/d3d12/material-table.hpp": {
+    "MaterialTable::copy": "CopyDescriptorsSimple",
+    "MaterialTable::make": "CreateShaderResourceView"
+  },
   "engine/device/d3d12/open-sky.hpp": {
     "OpenSkyPass::over": "CreateDepthStencilView OMSetRenderTargets",
     "OpenSkyPass::views": "CreateShaderResourceView"
@@ -179,7 +183,8 @@
     "Rays::indexAddress": "GetGPUVirtualAddress"
   },
   "engine/device/d3d12/reflections.hpp": {
-    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2"
+    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2",
+    "ReflectionView::clearMirror": "ClearDepthStencilView ClearRenderTargetView*2"
   },
   "engine/device/d3d12/scene-view.hpp": {
     "SceneView::start": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets"
@@ -190,7 +195,7 @@
     "Slot::updateVertices": "CopyBufferRegion"
   },
   "engine/device/d3d12/targets.hpp": {
-    "clearTarget": "ClearRenderTargetView",
+    "clearTarget": "ClearDepthStencilView ClearRenderTargetView",
     "createTarget": "CreateRenderTargetView",
     "depthStencilView": "CreateDepthStencilView*2 GetDesc",
     "openCommands": "Reset*2"
@@ -208,6 +213,7 @@
   },
   "engine/device/d3d12/transport.cpp": {
     "Pipeline::Impl::attachmentShape": "GetDesc",
+    "Pipeline::Impl::clearWindow": "ClearDepthStencilView ClearRenderTargetView",
     "Pipeline::Impl::colorViews": "CreateRenderTargetView CreateShaderResourceView",
     "Pipeline::Impl::configureTargets": "CreateShaderResourceView",
     "Pipeline::Impl::edit": "CreateShaderResourceView",

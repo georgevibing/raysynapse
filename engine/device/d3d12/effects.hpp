@@ -935,12 +935,13 @@ class EffectContext {
         made.program = build(context, compute, "Create " + std::string(desc.label));
         return made;
     }
+    // Zeroed, because Recorder::zero leaves that to the creation.
     [[nodiscard]] Image image(const rhi::ImageDesc& desc, decltype(&Context::create) make) {
         const bool alone = desc.format == rhi::Format::depth;
         D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};
         if (!rhi::deep(desc.format))
             clear.Color[3] = desc.alpha;
-        return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn || desc.either ? &clear : nullptr),
+        return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn || desc.either ? &clear : nullptr, NewMemory::zeroed),
                 desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN, desc.alpha};
     }
     // Or nothing.

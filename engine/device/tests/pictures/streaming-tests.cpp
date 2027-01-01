@@ -407,6 +407,68 @@ void emptyStart(const gpu::Config& config, const fs::path& output) {
     require(added != nothing, "The first mesh of an empty scene does not show");
     std::puts("An empty scene starts, and its first mesh looks like the scene loaded whole");
 }
+// Render targets that come after an edit show the same images as those that were there during it.
+void newTargets(const gpu::Config& config, const fs::path& output) {
+    const TempCapture temp{output / ".new-targets-tmp.png"};
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.textures = {{"changing", 1, 1, 1, render::Format::srgb8, {255, 0, 0, 255}},
+                      {"kept", 1, 1, 1, render::Format::srgb8, {0, 255, 0, 255}}};
+    scene.materials = {{.name = "left", .albedo = 0, .unlit = true}, {.name = "right", .albedo = 1, .unlit = true}};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& transform = scene.nodes[i].local;
+        transform = glm::mat4(1);
+        transform[0][0] = transform[1][1] = .5625f;
+        transform[3].x = i ? 1.125f : -1.125f;
+    }
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config, {.shadowResolution = 128, .photometric = true});
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}};
+    const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    const gpu::RenderTarget feed{96, 64};
+    const std::array both{feed, gpu::RenderTarget{64, 64}};
+    const auto view = gpu::test::camera(config);
+    auto monitor = view;
+    monitor.width = feed.width;
+    monitor.height = feed.height;
+    pipeline.setTargets({&feed, 1});
+    gpu::Hud hud;
+    hud.target(0, {8, 8, 96, 64});
+    pipeline.setHud(hud);
+    const auto picture = [&] {
+        pipeline.renderTo(0, monitor, light, effects);
+        pipeline.draw(view, light, effects);
+        return captureBytes(pipeline, temp.path);
+    };
+    std::vector<std::uint8_t> last;
+    const auto compare = [&](const char* unchanged, const char* different) {
+        auto now = picture();
+        require(now != last, unchanged);
+        pipeline.setTargets(both); // Made while the old set is alive, so it cannot get the memory of its tables.
+        require(picture() == now, different);
+        pipeline.setTargets({&feed, 1});
+        require(picture() == now, different);
+        last = std::move(now);
+    };
+    compare("The first picture is empty", "New render targets differ without an edit");
+
+    const std::uint32_t changing = 0;
+    scene.textures[0].bytes = {0, 0, 188, 255};
+    pipeline.edit({.textures = {&changing, 1}});
+    compare("A replaced image does not show", "New render targets show an image that an edit replaced");
+
+    scene.materials[0].albedo = 1;
+    pipeline.edit({});
+    compare("Another map does not show", "New render targets show the map that a material had before");
+
+    const auto added = std::uint32_t(scene.textures.size());
+    scene.textures.push_back({"new", 1, 1, 1, render::Format::srgb8, {255, 255, 0, 255}});
+    scene.materials.push_back({.name = "new", .albedo = int(added), .unlit = true});
+    scene.draws[1].material = std::uint32_t(scene.materials.size() - 1);
+    const Range right{1, 1};
+    pipeline.edit({.textures = {&added, 1}, .draws = {&right, 1}});
+    compare("A new material does not show", "New render targets miss a material that an edit added");
+    std::puts("Render targets made after an edit matched those made before it");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -414,6 +476,7 @@ int main(int argc, char** argv) try {
     check(config, argv[2]);
     overlapPair(config, argv[2]);
     emptyStart(config, argv[2]);
+    newTargets(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Scene streaming: %s\n", e.what());

@@ -46,6 +46,7 @@ struct TargetView {
     UINT64 stockColorBytes = 0; // The resident HISTORY0/1 subset of imageBytes.
     TemporalPair temporal;
     std::array<Resource, IMAGES> images;
+    float farthest = 1; // What a clear writes into the depth.
     ReflectionView reflection; // Quality::screenReflections.
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.
@@ -102,11 +103,13 @@ inline void depthStencilView(ID3D12Device& gpu, ID3D12Resource& depth, D3D12_CPU
     gpu.CreateDepthStencilView(&depth, &view, at);
 }
 
-// The descriptor table is left empty. Its layout belongs to the pipeline.
+// The descriptor table is left empty. Its layout belongs to the pipeline. The images are not zeroed, so submit clearTarget()
+// before any other use of them.
 inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT samples, bool reverse,
                                UINT descriptors, bool readableDepth = false) {
     TargetView result;
     result.shape = shape;
+    result.farthest = emptyDepth(reverse);
     auto& gpu = *context.gpu.Get();
     result.rtvs.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, TargetView::DEPTH);
     result.dsv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
@@ -118,7 +121,7 @@ inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT
     // The clear values match clearTarget and the scene pass. The resolve covers every display
     // pixel, so RenderTarget::clearHint has nothing to speed up here.
     for (UINT i = 0; i < TargetView::IMAGES; ++i) {
-        result.images[i] = drawnImage(context, list[i], {.reverse = reverse, .readableDepth = readableDepth});
+        result.images[i] = drawnImage(context, list[i], {.reverse = reverse, .readableDepth = readableDepth, .holds = NewMemory::unknown});
         if (i != TargetView::DEPTH)
             gpu.CreateRenderTargetView(result.images[i].Get(), i == TargetView::COLOR ? &encoded : nullptr, result.rtvs.cpu(i));
     }
@@ -127,9 +130,10 @@ inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT
     return result;
 }
 
-// A monitor shows black until its first view, and empty history can never be reused.
+// Fills every image of a new target and of its mirrored camera. A view that is skipped or draws only a part of an image then
+// never shows what the memory held before. A monitor shows black until its first view, and empty history can never be reused.
 inline void clearTarget(List& list, const TargetView& view) {
-    for (const UINT i : {TargetView::HISTORY0, TargetView::HISTORY1, TargetView::COLOR}) {
+    for (UINT i = 0; i < TargetView::DEPTH; ++i) {
         auto& image = *view.images[i].Get();
         const float value[4]{0, 0, 0, i == TargetView::COLOR ? 1.f : 0.f};
         transition(list, image, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -138,6 +142,8 @@ inline void clearTarget(List& list, const TargetView& view) {
         transition(list, image, D3D12_RESOURCE_STATE_RENDER_TARGET,
                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     }
+    list.ClearDepthStencilView(view.dsv.cpu(0), D3D12_CLEAR_FLAG_DEPTH, view.farthest, 0, 0, nullptr);
+    view.reflection.clearMirror(list);
 }
 
 // Start a list that needs no frame constants. Waits only for this slot's previous use.

@@ -190,11 +190,11 @@ bool Context::any() {
     return !living().all.empty();
 }
 
-void Descriptors::create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) {
+void Descriptors::create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count, Use use) {
     D3D12_DESCRIPTOR_HEAP_DESC desc{};
     desc.Type = type;
     desc.NumDescriptors = count;
-    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && use == Use::shaders)
         desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     check(device.CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)), "Create descriptor heap");
     first = heap->GetCPUDescriptorHandleForHeapStart();
@@ -553,20 +553,21 @@ UINT64 Context::allocated() const {
 }
 
 Resource Context::create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
-                         std::wstring_view label, const D3D12_CLEAR_VALUE* clear) const {
-    auto result = tryCreate(desc, state, heap, label, clear);
+                         std::wstring_view label, const D3D12_CLEAR_VALUE* clear, NewMemory holds) const {
+    auto result = tryCreate(desc, state, heap, label, clear, holds);
     if (!result)
         throw NoMemory("The graphics card has no memory left for: " + utf8(std::wstring(label).c_str()));
     return result;
 }
 
 Resource Context::tryCreate(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
-                            std::wstring_view label, const D3D12_CLEAR_VALUE* clear) const {
+                            std::wstring_view label, const D3D12_CLEAR_VALUE* clear, NewMemory holds) const {
     Resource result;
     D3D12_HEAP_PROPERTIES props{};
     props.Type = heap;
     props.CreationNodeMask = props.VisibleNodeMask = 1;
-    const auto made = gpu->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, state, clear, IID_PPV_ARGS(&result));
+    const auto flags = notZeroed && holds == NewMemory::unknown ? D3D12_HEAP_FLAG_CREATE_NOT_ZEROED : D3D12_HEAP_FLAG_NONE;
+    const auto made = gpu->CreateCommittedResource(&props, flags, &desc, state, clear, IID_PPV_ARGS(&result));
     if (FAILED(made) && followed) {
         const std::lock_guard guard(followed->mutex);
         ++followed->failed;
