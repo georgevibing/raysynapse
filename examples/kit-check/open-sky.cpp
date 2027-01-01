@@ -40,6 +40,12 @@ namespace {
 using namespace engine;
 namespace fs = std::filesystem;
 
+// A pass of the game that throws over its frame, for `lost=24`.
+struct LosingPass final : gpu::LastPass {
+    enum class Lost { yes };
+    void draw(const Frame&) override { throw Lost::yes; }
+};
+
 struct Settings {
     std::map<std::string, float> values;
     explicit Settings(const std::string& line = {}) {
@@ -471,13 +477,10 @@ struct Check {
                 pipeline->renderTo(i, look, l, e, policy...);
             }
             if (s("lost") && k == int(s("lost"))) { // `lost=24`: a pass of the game throws over that frame, which then draws once more.
-                struct Pass final : gpu::LastPass {
-                    enum class Lost { yes };
-                    void draw(const Frame&) override { throw Lost::yes; }
-                } pass;
+                LosingPass pass;
                 e.lastPass = &pass;
                 bool lost = false;
-                try { pipeline->draw(view, l, e, policy...); } catch (Pass::Lost) { lost = true; }
+                try { pipeline->draw(view, l, e, policy...); } catch (LosingPass::Lost) { lost = true; }
                 e.lastPass = nullptr;
                 if (!lost)
                     throw std::runtime_error("The pass of the game did not run");

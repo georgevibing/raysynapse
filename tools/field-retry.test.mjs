@@ -287,6 +287,8 @@ test('WebGPU keeps the earlier render targets until it has the images of others,
     assert.match(settle, /if \(next\.views != profile\) \{\s*dropTargets\(\);\s*return \{\};/, 'Images for an earlier view profile');
     assert.match(settle, /dropTargets\(\);\s*if \(finer\) \{\s*askTargets\(false\);\s*return \{\};\s*\}\s*webgpu::explain\(targetReason,[^;]+;\s*targetWait\.refuse\(\);\s*return false;/, 'No refusal stays without a reason');
     assert.match(settle, /next\.set\.monitor = monitorMaterials\(next\.set\.items\);/, 'The materials of before an edit');
+    assert.match(body('void dropTargets() {'), /for \(const auto& target : nextTargets\.set\.items\)\s*target\.destroy\(\);/, 'No frame has used them, so their memory is free at once');
+    assert.match(body('void acceptTargets('), /if \(!lazyRaster && !repeatable && !next\.items\.empty\(\)\)\s*leaving\.begin\(queue\);$/, 'The next question waits for the memory of the earlier ones');
     assert.match(body('SceneStorage edit(const render::SceneEdit& change) {'), /targetWait\.retry\(\);/, 'An edit asks at once');
     assert.match(text, /if \(!targetReason\.empty\(\)\)\s*now\.imagesReason \+= [^;]+targetReason;/);
     const draws = text.slice(text.indexOf('bool Pipeline::prepareTarget('));
@@ -301,6 +303,8 @@ test('WebGPU keeps the earlier render targets until it has the images of others,
     ['if (next.views != profile) {', 'if (false) {'],
     ['targetWait.refuse();\n', ''],
     ['next.set.monitor = monitorMaterials(next.set.items);', ''],
+    ['items)\n            target.destroy();', 'items)\n            target.retire(gpu, true);'],
+    ['!repeatable && !next.items.empty())\n            leaving.begin(queue);', '!repeatable && !next.items.empty())\n            ;'],
     ['targetWait.retry();', ''],
     ['batch.missed(target, impl_->targetReason.empty());', ''],
   ]) {
