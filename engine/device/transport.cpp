@@ -915,12 +915,15 @@ void Pipeline::initializeUpscale(const Quality& quality, bool sceneReaders) {
     upscaling::PlanInput input;
     input.request = photometric ? Upscale{} : *upscaleInitial; // Query the complete menu without creating active histories.
     input.photometric = photometric;
-    input.compositeSnapshot = hasLobes() || !lobedHosts.empty() || upscaleSceneReaders || volumePlan.capacity() || activeViews.screenReflections || upscaleClouds;
+    input.compositeSnapshot = compositeSnapshot();
     input.output = {width, height};
     input.requestedSamples = upscaleRequestedSamples;
     input.offSamples = activeRaster.sceneSamples;
     input.temporalSampling = false; // No view asks for a history yet.
     (void)planUpscale(UINT32_MAX, input, view);
+}
+bool Pipeline::compositeSnapshot() const noexcept {
+    return hasLobes() || !lobedHosts.empty() || upscaleSceneReaders || volumePlan.capacity() || activeViews.screenReflections || upscaleClouds;
 }
 upscaling::Choice Pipeline::planUpscale(unsigned target, const upscaling::PlanInput& input, upscaling::View& view) {
     return photometric ? prepareUpscale(target, input, view) : passes::temporal::UpscalePolicy::plain(input, view.state);
@@ -972,7 +975,7 @@ upscaling::PlanInput Pipeline::upscaleInput(const render::ViewInput& view, const
     input.offSamples = activeRaster.sceneSamples;
     input.jitterEnabled = view.jitter;
     input.temporalSampling = view.sampling == render::Sampling::temporal;
-    input.compositeSnapshot = hasLobes() || !lobedHosts.empty() || upscaleSceneReaders || volumePlan.capacity() || activeViews.screenReflections || upscaleClouds;
+    input.compositeSnapshot = compositeSnapshot();
     // These combinations keep the existing renderer until each has its own path.
     // Colour grading/display encoding remain supported on the plain finish.
     if (activeRaster.sceneSamples != 1 && (!spareRaster || spareRaster->sceneSamples != 1)) {
@@ -1147,7 +1150,9 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     configureTargets(list);
 #else
     const bool retirePair = upscaleInitial && !list.empty() && spareRaster;
-    const bool switchPair = retirePair && activeRaster.sceneSamples != 1 && spareRaster->sceneSamples == 1 && switchRaster(true);
+    const bool wantsPair = retirePair && activeRaster.sceneSamples != 1 && spareRaster->sceneSamples == 1;
+    const bool switchPair = wantsPair && switchRaster(true);
+    const bool refusedPair = wantsPair && !switchPair && direct.upscale->state.reason == UpscaleReason::memoryRefused;
     if (switchPair) {
         std::swap(activeRaster, *spareRaster);
     }
@@ -1161,6 +1166,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     }
     if (retirePair) {
         spareRaster.reset();
+        oneSampleRefused = refusedPair;
         upscaleOffRaster = activeRaster;
         preparedOptions[detail::Option::Quality_alternateRaster] = false;
         reset();
@@ -1177,7 +1183,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
             upscaling::PlanInput input;
             input.request = photometric ? Upscale{} : view->requested;
             input.photometric = photometric;
-            input.compositeSnapshot = hasLobes() || !lobedHosts.empty() || upscaleSceneReaders || volumePlan.capacity() || activeViews.screenReflections || upscaleClouds;
+            input.compositeSnapshot = compositeSnapshot();
             input.output = {targets[i].width, targets[i].height};
             input.requestedSamples = upscaleRequestedSamples;
             input.offSamples = activeRaster.sceneSamples;

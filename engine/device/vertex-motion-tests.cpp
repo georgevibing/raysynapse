@@ -2,6 +2,7 @@
 // programs (vertex-motion.hpp), which shaders are detected as moving and which combinations
 // are refused (transport.hpp), and the bounds padding by Material::displacement.
 #include "transport.hpp"
+#include "tests/temporary-folder.hpp"
 #include "vertex-motion.hpp"
 #include "../render/mesh.hpp"
 #include "../render/primitives.hpp"
@@ -87,7 +88,7 @@ void motion() {
 }
 
 void detection() {
-    const auto dir = std::filesystem::temp_directory_path() / "engine-vertex-motion-tests";
+    const auto dir = gpu::test::temporaryFolder("engine-vertex-motion-tests");
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     const auto stage = [&](const std::string& program) { std::ofstream(dir / (program + gpu::detail::programEnding)) << ""; };
@@ -124,7 +125,7 @@ void detection() {
 
 // A build that finds behind() in a shader leaves a mark beside its programs, and those surfaces draw late.
 void looking() {
-    const auto dir = std::filesystem::temp_directory_path() / "engine-looking-behind-tests";
+    const auto dir = gpu::test::temporaryFolder("engine-looking-behind-tests");
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     std::ofstream(dir / "material-water-behind.txt") << "";
@@ -155,7 +156,7 @@ void looking() {
 
 // Shaders staged with LOBES keep the lobes of their materials, through programs of their own.
 void keeping() {
-    const auto dir = std::filesystem::temp_directory_path() / "engine-kept-lobes-tests";
+    const auto dir = gpu::test::temporaryFolder("engine-kept-lobes-tests");
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
 #ifdef __EMSCRIPTEN__

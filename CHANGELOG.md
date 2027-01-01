@@ -86,6 +86,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
 - On Direct3D 12 and in a browser [mist and rain](docs/rain-and-snow.md) took no light from a [picture of the sky](docs/sky.md) in a game without [fog](docs/fog.md) or [smoke](docs/volumes.md), so the haze was too dark. It is as bright as on Vulkan now.
 - In a browser with [mist](docs/rain-and-snow.md) in the air, a game with four samples lost its whole picture when a player turned [upscaling](docs/upscaling.md) on or off. On Direct3D 12 the sky could lose its mist.
+- When a game adds its first [render targets](docs/display.md) and the graphics card has no memory to change the scene from four samples to one, `UpscaleState::detail` says so now.
 
 ## [0.1.0-alpha.14](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) · 2026-12-30
 

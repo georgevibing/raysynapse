@@ -3362,7 +3362,7 @@ bool Pipeline::prepareDetail(unsigned target) {
     const auto free = impl_->localHeadroom();
     const auto room = impl_->viewRoom(free);
     auto left = std::min(pending, free.value_or(pending));
-    const auto shares = passes::temporal::shareTargets(waiting, left, impl_->profile.temporalHistory, room.limit, room.unit);
+    const auto shares = passes::temporal::shareTargets(waiting, left, room.history, room.limit, room.unit);
     return view.prepareDetail(passes::temporal::pairBytes(shares[target], D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT),
                               [&](UINT64 bytes) { return impl_->historyPair(bytes, true); });
 }

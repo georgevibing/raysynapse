@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../picture-file.hpp"
+#include "temporary-folder.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,7 +25,7 @@ void require(bool condition, const std::string& message) {
         throw std::runtime_error(message);
 }
 
-const fs::path folder = fs::temp_directory_path() / "raysynapse-picture-file-tests";
+const fs::path folder = engine::gpu::test::temporaryFolder("raysynapse-picture-file-tests");
 
 Bytes load(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);

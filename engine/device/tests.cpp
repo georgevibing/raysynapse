@@ -2,6 +2,7 @@
 #include "d3d12/scene-traits.hpp"
 #include "passes/view-constants.hpp"
 #include "raster-options.hpp"
+#include "tests/temporary-folder.hpp"
 #include "diffuse-cache.hpp"
 #include "diffuse-material.hpp"
 #include "panel.hpp"
@@ -1292,7 +1293,7 @@ void cameraVersions() {
     require((PART_ALL & PART_CLUSTERS) == 0 && (surfaceParts(PART_CLUSTERS) & PART_CLUSTERS) == 0,
             "The finished picture and reflection pass never carry the cluster layer");
     {
-        const auto dir = std::filesystem::temp_directory_path() / "engine-cluster-layer-obstacle-tests";
+        const auto dir = engine::gpu::test::temporaryFolder("engine-cluster-layer-obstacle-tests");
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         engine::gpu::Quality q;

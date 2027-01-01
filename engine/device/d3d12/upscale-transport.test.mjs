@@ -96,7 +96,7 @@ test('Off and back again retries a refusal, also when Off was never drawn', () =
       new RegExp(`${memory}\\.ask\\(\\{\\{width, height\\}, ${edits}->edits, targetTries, viewSet\\}\\)`), `${adapter} asks the shared memory`);
   // The one try of the first render targets counts as a new one.
   const set = body(requests, 'void Pipeline::setTargets(');
-  assert.match(set, /\+\+targetTries;[\s\S]*?sceneSamples == 1 && switchRaster\(true\);[\s\S]*?configureTargets\(list\);\s*\} catch/);
+  assert.match(set, /\+\+targetTries;[\s\S]*?sceneSamples == 1;\s*const bool switchPair = wantsPair && switchRaster\(true\);[\s\S]*?configureTargets\(list\);\s*\} catch/);
 });
 
 test('history charges are cached at creation and cleared with their images', () => {

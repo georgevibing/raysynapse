@@ -154,7 +154,7 @@ test('air camera recipes admit clouds and atmosphere; only clouds below 256 pixe
   assert.doesNotMatch(refused, /atmosphereHeight > 0/, 'atmosphere draws through FSR rather than refusing');
   assert.doesNotMatch(refused, /const bool clouded|clouded \|\| (?:activeViews\.)?screenReflections/);
   assert.doesNotMatch(refused, /[^.]screenReflections/, 'reflections prepared for another level draw nothing in this one');
-  assert.match(shared, /input\.compositeSnapshot = [^;]*\|\| upscaleClouds;/);
+  assert.match(shared, /bool Pipeline::compositeSnapshot\(\) const noexcept \{\s*return [^;]*\|\| upscaleClouds;/);
 });
 
 test('atmosphere FSR sky reuses the scene atlas and sampler on both backends and stages only with atmosphere', () => {

@@ -1010,8 +1010,8 @@ void firstTargets(const Lab& lab) {
             for (unsigned i = 2; i < 4; ++i) frame(i);
             require(p.rasterProfile().sceneSamples == 4, "A refused change took effect");
             for (const auto& state : {p.upscaleState(), p.upscaleState(0)})
-                require(state.active == single && state.reason == gpu::UpscaleReason::combinationUnsupported && !state.detail.empty() &&
-                        !state.heldLastPicture && !state.preparing, "A view does not draw by itself or gives no reason");
+                require(state.active == single && state.reason == gpu::UpscaleReason::combinationUnsupported && state.detail.starts_with("No memory") &&
+                        !state.heldLastPicture && !state.preparing, "A view does not draw by itself or does not name the memory: " + state.detail);
             return Picture{};
         }
         const auto ready = [&](const gpu::UpscaleState& state) { return state.active == fsr31 && !state.preparing; };

@@ -1377,6 +1377,8 @@ class Pipeline final {
     RasterProfile upscaleOffRaster{}; // Explicit selectRaster edits change the saved off profile.
     ViewProfile upscaleNativeProfile{};
     void initializeUpscale(const Quality& quality, bool sceneReaders = false);
+    // Blended surfaces or composited layers can draw. Super resolution then keeps the scene from before them.
+    bool compositeSnapshot() const noexcept;
     // Every view asks planUpscale. An implementation then prepares only a photometric one.
     upscaling::Choice planUpscale(unsigned target, const upscaling::PlanInput& input, upscaling::View& view);
     upscaling::Choice prepareUpscale(unsigned target, upscaling::PlanInput input, upscaling::View& view);
@@ -1386,6 +1388,7 @@ class Pipeline final {
     detail::RasterOptions preparedOptions;
     bool simpleLobes = false; // plainLobes().
     std::optional<RasterProfile> spareRaster;
+    bool oneSampleRefused = false; // The first render targets drop the spare profile. There was no memory to change to it.
     // False while an optional profile prepares; the submitted picture stays. With `wait` a window frame in flight ends
     // first, for a caller that has no later try.
     bool switchRaster(bool wait = false);

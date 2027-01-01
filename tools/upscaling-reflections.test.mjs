@@ -194,7 +194,7 @@ test('webgpu reflection views own all rebound handles and track profile and glas
   assert.match(transport,/upscaleHistory\.Get\(\) != view\.part->resultView\(\)\.Get\(\)\) \{\s*images\.reflect->history\(view\.part->resultView\(\)\);/);
   assert.match(transport,/temporalMirror = mirrorFrame && plan\.history;/);
   assert.match(read('engine/device/effect-plan.cpp'),/history = q\.temporalScale != TemporalScale::off \|\| \(q\.photometric && q\.upscale\.has_value\(\)\);/);
-  assert.match(shared,/input\.compositeSnapshot = [^;]*\|\| activeViews\.screenReflections \|\| upscaleClouds;/);
+  assert.match(shared,/bool Pipeline::compositeSnapshot\(\) const noexcept \{\s*return [^;]*\|\| activeViews\.screenReflections \|\| upscaleClouds;/);
   assert.match(shared,/input\.spatialNeedsDepth = [^;]*activeViews\.screenReflections/);
   assert.match(shared,/packet\.upscalePrepared && packet\.upscale\.active == UpscaleActive::fsr31 &&[\s\S]*scene\.x <= mirrorCap\.x && scene\.y <= mirrorCap\.y/);
 });

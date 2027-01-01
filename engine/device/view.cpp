@@ -78,7 +78,9 @@ bool Pipeline::prepareProvider(ViewRequest& view) {
     }
     if (photometric && up->requested.mode != UpscaleMode::off && activeRaster.sceneSamples != 1 && !up->state.preparing) {
         output.upscale.reason = UpscaleReason::combinationUnsupported;
-        up->state.detail = "The retained raster profile has four samples and cannot provide one-sample upscaling inputs";
+        up->state.detail = oneSampleRefused
+            ? "No memory for one scene sample, so the scene keeps four samples and cannot provide upscaling inputs"
+            : "The retained raster profile has four samples and cannot provide one-sample upscaling inputs";
     }
     if (!output.upscale.draw) {
         // A failed replacement retains the preceding submitted image.
