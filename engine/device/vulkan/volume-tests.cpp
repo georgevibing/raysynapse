@@ -738,13 +738,20 @@ void still(const gpu::Config& config, const fs::path& output) {
         for (unsigned i = 0; i < frames; ++i) {
             pipeline.setVolumes(volumes, seconds);
             gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+            view.cut = false;
         }
         const bool averaged = pipeline.temporalState().coverage != gpu::TemporalCoverage::none;
-        std::printf("volume-still-%s averages %d, %u volumes, %u steps\n", name, averaged, pipeline.volumeState().volumes, pipeline.volumeState().steps);
+        std::printf("volume-still-%s averages %d, %u volumes, %u steps, %u frames\n", name, averaged, pipeline.volumeState().volumes,
+                    pipeline.volumeState().steps, pipeline.temporalState().historyFrames);
         if (averaged != averages)
             throw std::runtime_error(std::string("volume-still-") + name + (averaged ? " averages a fire that burns" : " no longer averages a still view"));
         pipeline.capture(output / (std::string("volume-still-") + name + ".png"));
     };
+    // A browser takes some frames to say whether it has memory for the gas. They come before the cut, so that every device draws
+    // as many after it and averages the same samples.
+    pipeline.setVolumes(list, 0);
+    gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+    view.cut = true;
     draw("empty", {}, 1. / 60, 4, true);
     draw("fire", list, 1. / 60, 16, false);
     draw("gone", {}, 1. / 60, 12, true);
