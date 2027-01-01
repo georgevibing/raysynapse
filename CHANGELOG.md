@@ -38,6 +38,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
   | Browser | `Transmissive and transparent` | `Transmission`, `Transparent` |
 
 - `ParticleInput` and `ParticleFlow` of the native [particle batches](docs/particle-batch.md) are names of types that Direct3D 12 and Vulkan share now. Code that uses them stays as it is. If you declared one of them ahead as a `struct`, include `d3d12/particles.hpp` or `vulkan/particles.hpp` instead, because that declaration no longer compiles.
+- In a browser a new [fire](docs/volumes.md#limits), smoke or heat haze starts some frames later, because the browser first says whether it has the memory. `VolumeState::waiting` counts what is not lit yet, and `hazeWaiting` what draws before its haze. Wait until both are 0 before you save a picture or measure.
+- `OutputState` has the `width` and `height` at which the scene draws. In a browser they stay at the [earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) for a frame or two after a resize, and for longer where `imagesReason` says why.
+- Some helpers of the renderer moved. The body of `webgpu/bend.hpp` is in `engine::device` now, so link that library if you used the header alone. `environmentMean` and `environmentLobes` stand in `fog-environment.hpp`, `checkHud` has other arguments, and `HudPass` is no longer in an installed header.
 
 ### Fixed
 

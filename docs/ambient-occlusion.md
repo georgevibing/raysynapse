@@ -59,7 +59,7 @@ To combine reflections with occlusion in the [starter](../examples/starter/templ
 
 ### How it works
 
-After a depth prepass, **light points** spread nearby shade across the picture. Check `pipeline.lightPoints().occlusion` after drawing. Direct3D 12 [shares samples between neighbours](progress.md#share-light-points-within-a-group). WebGPU reads them directly. Both keep your ray count.
+After a depth prepass, **light points** spread nearby shade across the picture. Check `pipeline.lightPoints().occlusion` after drawing. Direct3D 12 [shares samples between neighbours](progress.md#share-light-points-within-a-group). Vulkan and WebGPU read them directly. All three keep your ray count.
 
 Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare [one-frame-late](#limits) filtering. Traced light points also retain a field. After a cut, a full depth prepass lets the renderer refresh it immediately.
 
