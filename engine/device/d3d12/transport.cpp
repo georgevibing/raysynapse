@@ -2087,7 +2087,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const bool picking = packet.store && packet.picked.active();
         auto* const feed = picking ? packet.store : packet.feed;
         bool culling = packet.hidden.active();
-        pyramid::Seen seen;
         const bool gas = packet.volumes && !packet.volumes->empty();
         if (feed || hiding.ready() || poseOwner || overlays.hud || overlays.debug || opened || gas)
             context.wait(slot.serial);
@@ -2109,20 +2108,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const bool bending = packet.bend.count;
         if (bending)
             bends.prepare(shared(), outputSlot, packet.bend, skin.offset(), geometry.vertices->GetDesc().Width);
-        if (hiding.ready())
-            hiding.collect(shared(), outputSlot);
-        const bool looks = (picking || culling) &&
-                           reservePyramid(outputSlot, [&] { return farthest.reserve(shared(), outputSlot, pixels); }) == rhi::Fit::yes;
-        if (culling && !(looks && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
-            hideWaits.of(outputSlot).refuse(packet.hidden); // Every object draws.
-            culling = false;
-        }
-        if (picking || culling)
-            seen = farthest.begin(shared(), outputSlot, pixels, reverse, frame.vp, packet.view.reset, looks);
-        if (culling)
-            hiding.begin(shared(), outputSlot, packet.hidden, frame.vp, pixels, reverse, seen);
+        const auto hides = passes::visibility::lookAtOnce(shared(), farthest, hiding, hideWaits,
+            {outputSlot, pixels, reverse, packet.view.reset, picking, frame.vp, packet.hidden},
+            [&] { return reservePyramid(outputSlot, [&] { return farthest.reserve(shared(), outputSlot, pixels); }); });
+        culling = hides.culling;
         if (picking)
-            picks.begin(shared(), *packet.store, farthest, {outputSlot, packet.picked, frame.vp, pixels, samples, reverse, seen, 0, looks});
+            picks.begin(shared(), *packet.store, farthest, {outputSlot, packet.picked, frame.vp, pixels, samples, reverse, hides.seen, 0, hides.looks});
         else if (feed)
             picks.feed(shared(), *feed, outputSlot);
         const bool upscaleForeground = fsr && widths;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "../hidden.hpp"
-#include "../rhi/effects.hpp"
+#include "depth-pyramid.hpp"
+#include "visibility.hpp"
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -242,5 +242,46 @@ class HiddenObjects {
     Now now;
     bool unread = false;
 };
+
+// A view that hides what stands behind something, by the depth of its last frame.
+struct LookView {
+    unsigned view;
+    glm::uvec2 pixels;
+    bool reversed, cut;
+    bool picking; // It draws from clusters, which look at that depth too.
+    const glm::mat4& vp;
+    hidden::Plan& plan;
+};
+struct Look {
+    pyramid::Seen seen;
+    bool culling = false; // It tests objects.
+    bool looks = false;   // It has a depth pyramid of its size. Without one nothing is hidden.
+};
+
+// Once for each frame of a view, before it records and before ClusterPass::begin(). `depth` asks for the memory of the pyramid.
+// `tests` hears whether that came, asks for the memory of the object test, and after a no has told the plan that every object draws.
+template<rhi::EffectDevice Gpu, class Depth, class Tests>
+[[nodiscard]] Look look(Gpu& gpu, DepthPyramid<Gpu>& farthest, HiddenObjects<Gpu>& hiding, const LookView& at, Depth&& depth, Tests&& tests) {
+    if (hiding.ready())
+        hiding.collect(gpu, at.view);
+    Look now{.culling = at.plan.active()};
+    now.looks = (at.picking || now.culling) && depth() == rhi::Fit::yes;
+    now.culling = now.culling && tests(now.looks);
+    if (at.picking || now.culling)
+        now.seen = farthest.begin(gpu, at.view, at.pixels, at.reversed, at.vp, at.cut, now.looks);
+    if (now.culling)
+        hiding.begin(gpu, at.view, at.plan, at.vp, at.pixels, at.reversed, now.seen);
+    return now;
+}
+// The same on an API that knows at once whether it has the memory. After a no the view rests before it asks again.
+template<rhi::EffectDevice Gpu, class Depth>
+[[nodiscard]] Look lookAtOnce(Gpu& gpu, DepthPyramid<Gpu>& farthest, HiddenObjects<Gpu>& hiding, ViewWaits& waits, const LookView& at, Depth&& depth) {
+    return look(gpu, farthest, hiding, at, depth, [&](bool looks) {
+        const bool fits = looks && hiding.reserve(gpu, at.view, at.plan.boxes.size(), at.plan.words()) == rhi::Fit::yes;
+        if (!fits)
+            waits.of(at.view).refuse(at.plan);
+        return fits;
+    });
+}
 
 } // namespace engine::gpu::passes::visibility

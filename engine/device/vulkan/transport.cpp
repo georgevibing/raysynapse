@@ -486,23 +486,15 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     if (impl_->pages)
         impl_->pages->prepare(packet.shadowWords, packet.changes, flightPlan.flight);
     auto& farthest = impl_->farthest;
-    auto& hiding = impl_->hiding;
     auto& shared = impl_->effects;
     const glm::uvec2 pixels(packet.view.screen);
-    if (hiding.ready())
-        hiding.collect(shared, slot);
-    const bool looks = (picks || packet.hidden.active()) && farthest.reserve(shared, slot, pixels) == rhi::Fit::yes;
-    if (packet.hidden.active() && !(looks && hiding.reserve(shared, slot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes))
-        impl_->hideWaits.of(slot).refuse(packet.hidden); // Every object draws.
-    pyramid::Seen seen;
-    if (picks || packet.hidden.active())
-        seen = farthest.begin(shared, slot, pixels, reversedDepth, frame.vp, packet.view.reset, looks);
-    if (packet.hidden.active())
-        hiding.begin(shared, slot, packet.hidden, frame.vp, pixels, reversedDepth, seen);
+    const auto hides = passes::visibility::lookAtOnce(shared, farthest, impl_->hiding, impl_->hideWaits,
+        {slot, pixels, reversedDepth, packet.view.reset, picks != nullptr, frame.vp, packet.hidden},
+        [&] { return farthest.reserve(shared, slot, pixels); });
     if (picks)
         picks->begin(shared, picks->store, farthest,
-                     {slot, packet.picked, frame.vp, pixels, activeRaster.sceneSamples, reversedDepth, seen,
-                      packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque), looks});
+                     {slot, packet.picked, frame.vp, pixels, activeRaster.sceneSamples, reversedDepth, hides.seen,
+                      packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque), hides.looks});
     else if (feeds)
         impl_->picks->feed(shared, impl_->picks->store, slot);
     impl_->passes->render(

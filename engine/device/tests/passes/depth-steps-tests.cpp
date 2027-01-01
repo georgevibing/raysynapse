@@ -143,6 +143,54 @@ void whatHides() {
     require(!once.work.hasDepth(), "A part of the depth passes for all of it");
 }
 
+// What a view prepares, in the one order for all APIs, with and without memory.
+void prepares() {
+    constexpr glm::uvec2 pixels{whole.width, whole.height};
+    const auto matrix = glm::mat4(2);
+    Frame frame({});
+    auto& gpu = frame.gpu;
+    vis::DepthPyramid<Recorded> farthest;
+    vis::HiddenObjects<Recorded> hiding;
+    farthest.add(gpu, 3, 1, false);
+    hiding.add(gpu, 3, false);
+    hidden::Plan plan;
+    vis::ViewWaits waits;
+    const auto fill = [&] {
+        plan.begin(65);
+        for (unsigned id = 0; id < 65; ++id)
+            plan.add(id, {glm::vec3(0), glm::vec3(1)}, 1000);
+    };
+    unsigned asked = 0;
+    const auto look = [&](bool picking, rhi::Fit room) {
+        return vis::lookAtOnce(gpu, farthest, hiding, waits, {0, pixels, true, false, picking, matrix, plan}, [&] {
+            ++asked;
+            return room == rhi::Fit::yes ? farthest.reserve(gpu, 0, pixels) : room;
+        });
+    };
+    plan.begin(65);
+    auto now = look(false, rhi::Fit::yes);
+    require(!now.culling && !now.looks && !asked && !farthest.has(0), "A view that hides nothing asks for memory");
+    fill();
+    now = look(true, rhi::Fit::no);
+    require(!now.culling && !now.looks && now.seen.cut && !now.seen.fresh, "Something is hidden without a depth to look at");
+    require(!plan.active() && plan.refused() == std::string_view(vis::MemoryWait::noMemory) && waits.of(0).rests(), "A view without memory does not say so");
+    fill();
+    now = look(false, rhi::Fit::yes);
+    require(now.culling && now.looks && plan.active() && asked == 2, "A view with memory tests its objects");
+    plan.begin(65);
+    now = look(true, rhi::Fit::yes);
+    require(!now.culling && now.looks && asked == 3, "Clusters look at the depth without an object test");
+    // A browser answers later and says why itself.
+    fill();
+    bool told = false;
+    now = vis::look(gpu, farthest, hiding, {0, pixels, true, false, false, matrix, plan}, [] { return rhi::Fit::later; }, [&](bool looks) {
+        told = !looks;
+        plan.refuse("later");
+        return false;
+    });
+    require(told && !now.culling && plan.refused() == std::string_view("later"), "The API hears that the pyramid is not there yet");
+}
+
 void shade() {
     mx::ContactPass<Recorded> marches;
     {
@@ -247,6 +295,7 @@ void places() {
 
 int main() try {
     whatHides();
+    prepares();
     shade();
     corners();
     places();

@@ -2430,27 +2430,25 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         const bool picking = packet.store && packet.picked.active();
         auto* const feed = picking ? packet.store : packet.feed;
-        bool culling = packet.hidden.active();
-        if (culling && !covers(outputSlot, viewSize, packet.hidden.boxes.size(), packet.hidden.words())) {
-            packet.hidden.refuse(uncovered[outputSlot].why); // Every object draws.
-            culling = false;
-        }
-        pyramid::Seen seen;
-        const bool looks = (picking || culling) && farthest.reserve(shared(), outputSlot, viewSize) == rhi::Fit::yes;
-        if (picking || culling)
-            seen = farthest.begin(shared(), outputSlot, viewSize, reverse, uniforms.vp, packet.view.reset, looks);
+        const auto hides = passes::visibility::look(shared(), farthest, hiding,
+            {outputSlot, viewSize, reverse, packet.view.reset, picking, uniforms.vp, packet.hidden},
+            [&] { return farthest.reserve(shared(), outputSlot, viewSize); },
+            [&](bool) { // covers() asks for both and knows which one has no memory.
+                const bool fits = covers(outputSlot, viewSize, packet.hidden.boxes.size(), packet.hidden.words());
+                if (!fits)
+                    packet.hidden.refuse(uncovered[outputSlot].why); // Every object draws.
+                return fits;
+            });
+        const bool culling = hides.culling;
         showing = {};
-        if (hiding.ready())
-            hiding.collect(shared(), outputSlot);
         if (culling) {
-            hiding.begin(shared(), outputSlot, packet.hidden, uniforms.vp, viewSize, reverse, seen);
             const auto [listed, objects, commands] = hiding.drawn(shared(), outputSlot);
             showing = {&packet.hidden, listed.buffer, objects.buffer, commands.buffer};
         }
         collected.bins = picking ? unsigned(packet.picked.parts[clusters::PICTURE].bins.size()) : 0;
         if (picking) {
             const auto plain = packet.picked.plain(packet.ranges.empty() ? scene.draws : packet.ranges, packet.opaque);
-            picks.begin(shared(), *packet.store, farthest, {outputSlot, packet.picked, uniforms.vp, viewSize, camera.samples, reverse, seen, plain, looks});
+            picks.begin(shared(), *packet.store, farthest, {outputSlot, packet.picked, uniforms.vp, viewSize, camera.samples, reverse, hides.seen, plain, hides.looks});
             bindCollected({picks.drawn.buffer().buffer, picks.pool.tree.buffer().buffer}, picks.pool.pages.buffer().buffer, picks.indices.buffer().buffer,
                           picks.args.buffer().buffer);
         } else if (feed) {
