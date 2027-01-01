@@ -112,6 +112,59 @@ void memory() {
     }
 }
 
+// A window that finds no memory for its object test, beside a monitor that does.
+void viewMemory() {
+    constexpr unsigned window = 0, monitor = 1, pause = vis::MemoryWait::pause;
+    struct Views {
+        vis::ViewWaits waits;
+        bool full = true; // For the window. The monitor always finds room.
+        std::array<unsigned, 2> asked{}, tested{};
+        // As the native APIs: one frame of a view. Returns why it tests nothing, or null.
+        const char* view(unsigned slot) {
+            if (const auto* const why = waits.of(slot).next())
+                return why;
+            ++asked[slot];
+            hidden::Plan plan;
+            plan.begin(1);
+            plan.add(0, {}, hidden::LEAST);
+            if (full && slot == window)
+                waits.of(slot).refuse(plan);
+            tested[slot] += plan.active();
+            return plan.refused();
+        }
+    } views;
+    const auto frames = [&](unsigned count) {
+        for (unsigned i = 0; i < count; ++i) {
+            require(views.view(window) == std::string_view(vis::MemoryWait::noMemory), "The refused view must say why in every frame");
+            require(!views.view(monitor), "A refusal of one view must not reach another");
+        }
+    };
+    frames(pause);
+    require(views.asked[window] == 1 && views.tested[monitor] == pause, "The refused view rests alone");
+    frames(1);
+    require(views.asked[window] == 2, "The refused view must ask again after its rest");
+    frames(9);
+    views.waits.retry();
+    frames(1);
+    require(views.asked[window] == 3, "The refused view must ask again after a scene edit");
+    frames(pause - 1);
+    require(views.asked[window] == 3, "A scene edit must not shorten the next rest");
+    views.full = false;
+    require(!views.view(window) && views.tested[window] == 1, "The view must test again once there is memory");
+
+    // Another target in the place of a refused one starts without its rest.
+    views.waits.of(monitor).refuse();
+    views.waits.of(window).refuse();
+    views.waits.release(monitor);
+    require(!views.view(monitor) && views.view(window), "A new target must not take over the rest of the last one");
+
+    // As a browser, which remembers a no until somebody asks again.
+    vis::ViewWaits late;
+    for (unsigned i = 0; i < pause; ++i)
+        require(!late.of(window).again(true) && !late.of(monitor).again(false), "A browser asked again too early");
+    require(late.of(window).again(true) && !late.of(monitor).again(false), "Only the refused view has to ask again");
+}
+
 // A window whose images come from a browser. Sizes above `room` are refused, and an answer takes two views.
 void lateImages() {
     struct Window {
@@ -1141,6 +1194,7 @@ int main() try {
     ranges();
     pyramids();
     memory();
+    viewMemory();
     fullCard();
     lateImages();
     rounds();

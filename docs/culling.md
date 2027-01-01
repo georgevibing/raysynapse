@@ -133,7 +133,7 @@ For contributors, [visibility recording](../engine/device/passes/visibility.hpp)
 - **`technique` is `view`.** Read `reason`. Change the setting it names, or leave it: the picture is complete either way.
 - **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_occlusion_culling` to CMakeLists.txt and build again.
 - **`reason` says that the browser is still compiling, or that the memory is on its way.** Wait a moment. It starts by itself.
-- **`reason` says that the graphics card has too little free memory.** Every object in view draws. It tries again after 300 frames or a scene edit.
+- **`reason` says that the graphics card has too little free memory.** Every object in that view draws, and the other views go on. The view tries again after 300 of its frames or a scene edit.
 - **An object vanishes behind a wall that it reaches past, or near the edge of the screen.** Its box is smaller than what it draws. Enlarge the `Draw` bounds, or raise `Material::displacement` for a shader that moves vertices.
 - **`Only Device::render with Config::gpuCulling accepts gpuDriven frames`.** Set `gpuCulling`, or prepare a direct packet.
 - **`cullingReason()` says that the scene has no draws.** The device was made before the first content. Create it again when that is there. The number of draws of a device never changes.

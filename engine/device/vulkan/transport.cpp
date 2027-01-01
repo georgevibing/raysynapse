@@ -264,7 +264,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
                 pages->rebind(*geometry);
             if (picks)
                 picks->edited(farthest);
-            hideWait.retry();
+            hideWaits.retry();
             if (!change.levelsOnly)
                 skins.edited();
             update.storage.skinning = skins.reserved();
@@ -493,7 +493,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         hiding.collect(shared, slot);
     const bool looks = (picks || packet.hidden.active()) && farthest.reserve(shared, slot, pixels) == rhi::Fit::yes;
     if (packet.hidden.active() && !(looks && hiding.reserve(shared, slot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes))
-        impl_->hideWait.refuse(packet.hidden); // Every object draws.
+        impl_->hideWaits.of(slot).refuse(packet.hidden); // Every object draws.
     pyramid::Seen seen;
     if (picks || packet.hidden.active())
         seen = farthest.begin(shared, slot, pixels, reversedDepth, frame.vp, packet.view.reset, looks);
@@ -575,8 +575,8 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
 bool Pipeline::geometryBegun() const {
     return true; // Its buffers come together.
 }
-const char* Pipeline::cullingWaits(unsigned) {
-    if (const auto* const wait = impl_->hideWait.next())
+const char* Pipeline::cullingWaits(unsigned slot) {
+    if (const auto* const wait = impl_->hideWaits.of(slot).next())
         return wait;
     impl_->farthest.retry(), impl_->hiding.retry();
     return nullptr;

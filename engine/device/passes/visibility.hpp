@@ -5,6 +5,7 @@
 #include "../hidden.hpp"
 #include "../rhi/storage.hpp"
 #include "../visibility.hpp"
+#include "output.hpp"
 
 namespace engine::gpu::passes::visibility {
 
@@ -174,6 +175,22 @@ class MemoryWait {
             return false;
         }
     }
+};
+
+// The same for each view, the window and then the render targets. One of them can need more than the others, so a refusal
+// costs only the view that got it.
+class ViewWaits {
+    std::array<MemoryWait, output::viewSlots> views;
+
+  public:
+    [[nodiscard]] MemoryWait& of(unsigned view) { return views.at(view); }
+    // A scene edit changes what every view needs.
+    void retry() noexcept {
+        for (auto& view : views)
+            view.retry();
+    }
+    // The view went away. The next one in its place has not asked yet.
+    void release(unsigned view) { of(view).retry(); }
 };
 
 // Another set of images for a view that must not lose the one it has, on an API that answers about memory later. The view

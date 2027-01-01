@@ -39,7 +39,7 @@ template <class Context, class Clusters = passes::selection::ClusterPass<Context
     passes::deform::Skins<Context> skins;                          // Moves skinned vertices with their joints. Quality::skinning.
     passes::visibility::DepthPyramid<Context> farthest;            // The farthest depth of an area, which the next two test against.
     passes::visibility::HiddenObjects<Context> hiding;             // Leaves out objects behind others. Quality::occlusionCulling.
-    passes::visibility::MemoryWait hideWait;                       // How long culling rests after it found no memory.
+    passes::visibility::ViewWaits hideWaits;                       // How long culling of a view rests after it found no memory.
     Clusters picks;                                                // Picks the clusters that a view draws. Quality::virtualGeometry.
     std::unique_ptr<passes::field::Simulation<Context>> field;     // Steps the records of a game's own simulation. Quality::field.
     std::unique_ptr<passes::resolve::HostResolve<Context>> hosted; // Draws them, or runs the resolve of a game. Quality::resolve.

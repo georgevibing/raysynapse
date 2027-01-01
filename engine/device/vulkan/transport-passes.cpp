@@ -812,7 +812,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
         for (unsigned i = 1; i <= p.feeds.cameras.size(); ++i) {
             if (p.finishing)
                 p.finishing->forget(i);
-            passes::releaseView(i, p, p.openSky, p.falling, p.farthest, p.hiding, p.post);
+            passes::releaseView(i, p, p.openSky, p.falling, p.farthest, p.hiding, p.kept.hideWaits, p.post);
         }
     };
     passes::view::replace(make, settle, forget, [&](std::unique_ptr<State::Feeds> next) { p.feeds = std::move(*next); });

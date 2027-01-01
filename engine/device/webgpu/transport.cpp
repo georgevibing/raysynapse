@@ -127,7 +127,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     };
     std::array<Uncovered, po::viewSlots> uncovered; // The window, then each render target.
     void askCulling() {
-        farthest.retry(), hiding.retry(), hideWait.retry();
+        farthest.retry(), hiding.retry(), hideWaits.retry();
         for (auto& view : uncovered)
             view.refused = false;
     }
@@ -135,10 +135,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     const char* cullingWaits(unsigned slot) {
         if (!pyramidReady() || hiding.state(shared()) != rhi::Compiled::ready)
             return "The browser is still compiling its shaders";
-        if (hideWait.again(std::ranges::any_of(uncovered, &Uncovered::refused)))
-            askCulling();
         const auto& view = uncovered[slot];
-        if (view.why)
+        const bool again = hideWaits.of(slot).again(view.refused);
+        if (again)
+            farthest.retry(), hiding.retry();
+        if (view.why && (again || !view.refused)) // Another view may have asked again meanwhile. This one rests.
             (void)covers(slot, view.pixels, view.tested, view.words);
         return view.why;
     }
@@ -1881,7 +1882,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         for (unsigned i = 1; i < po::viewSlots; ++i) {
             if (mapping.ready())
                 mapping.forget(*effectContext, i);
-            passes::releaseView(i, *this, openSky, falling, farthest, hiding, picks, camera.post);
+            passes::releaseView(i, *this, openSky, falling, farthest, hiding, hideWaits, picks, camera.post);
+            uncovered[i] = {};
             if (spareCamera)
                 spareCamera->post.release(i);
         }

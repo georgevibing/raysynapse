@@ -1007,7 +1007,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     SceneStorage edit(const render::SceneEdit& change) {
         using namespace d3d12;
         requireUsable();
-        hideWait.retry();
+        hideWaits.retry();
         picks.retry(farthest);
         (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
         skins.follows(scene);
@@ -1591,7 +1591,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             adaptive.release(i);
 #endif
-            passes::releaseView(i, *this, openSky, falling, farthest, hiding, picks);
+            passes::releaseView(i, *this, openSky, falling, farthest, hiding, hideWaits, picks);
             unbindResolve(i);
         }
         hudPass.forget();
@@ -2126,7 +2126,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const bool looks = (picking || culling) &&
                            reservePyramid(outputSlot, [&] { return farthest.reserve(shared(), outputSlot, pixels); }) == rhi::Fit::yes;
         if (culling && !(looks && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
-            hideWait.refuse(packet.hidden); // Every object draws.
+            hideWaits.of(outputSlot).refuse(packet.hidden); // Every object draws.
             culling = false;
         }
         if (picking || culling)
@@ -3313,8 +3313,8 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     return fit == rhi::Fit::yes ? nullptr : clusters::SHORT;
 }
 bool Pipeline::geometryBegun() const { return impl_->picks.begun(); }
-const char* Pipeline::cullingWaits(unsigned) {
-    if (const auto* const wait = impl_->hideWait.next())
+const char* Pipeline::cullingWaits(unsigned slot) {
+    if (const auto* const wait = impl_->hideWaits.of(slot).next())
         return wait;
     impl_->farthest.retry(), impl_->hiding.retry();
     return nullptr;
