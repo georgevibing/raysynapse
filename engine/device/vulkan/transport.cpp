@@ -509,9 +509,6 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();
-    auto rays = impl_->passes->rayShadows();
-    if (effects.rayShadows.enabled && !impl_->quality.rayShadows)
-        rays.reason = "Quality::rayShadows is off";
     const auto* sky = impl_->passes->sky();
     return passes::Submission::Picture{
         .diffuseBytes = impl_->passes->diffuseTail(),
@@ -519,7 +516,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .contact = impl_->passes->contactShadows(),
         .lamps = impl_->passes->contactLamps(),
         .outlined = impl_->passes->outlined(),
-        .rays = std::move(rays),
+        .rays = impl_->passes->rayShadows(),
         .scatter = impl_->passes->scatterMode(),
         .layer = PictureLayer(effects.finish.debug),
         .volumeScale = impl_->passes->volumeScale(),
@@ -577,10 +574,9 @@ bool Pipeline::geometryBegun() const {
     return true; // Its buffers come together.
 }
 const char* Pipeline::cullingWaits(unsigned) {
-    auto& hiding = impl_->hiding;
-    if (const auto* const wait = hiding.ready() ? impl_->hideWait.next() : impl_->cullingFallback.c_str())
+    if (const auto* const wait = impl_->hideWait.next())
         return wait;
-    impl_->farthest.retry(), hiding.retry();
+    impl_->farthest.retry(), impl_->hiding.retry();
     return nullptr;
 }
 bool Pipeline::resizePages(unsigned count, unsigned size, bool optional) {

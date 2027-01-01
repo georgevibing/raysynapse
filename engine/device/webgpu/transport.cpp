@@ -2022,8 +2022,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         watch.errors();
         if (const auto& stopped = watch.lost(adapterName()))
             throw DeviceLost(*stopped);
-        if (packet.upscalePrepared && !packet.upscale.draw)
-            return false;
         layer = {};
         if (field) {
             field->confirm(shared());

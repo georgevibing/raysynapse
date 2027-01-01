@@ -1520,14 +1520,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         camera.copy->prepare(sceneSet, camera.write, reflecting);
     const po::Overlays overlays(view, packet.outline.active(), packet.debug.active(), hud && !hud->empty(), effects.lastPass != nullptr);
     p.lastOutlined = overlays.outline;
-    if (overlays.debug) {
-        if (!p.debugShapes.ready())
-            throw std::invalid_argument("Effects::debugDraw requires Quality::debugDraw");
+    if (overlays.debug)
         p.debugShapes.prepare(p.shared(), view, packet.debug, high != nullptr, white);
-    }
     if (overlays.outline) {
-        if (!p.outlines.ready())
-            throw std::invalid_argument("Effects::outlines requires Quality::outlineSamples");
         glm::uvec2 largest(p.window->shape.width, p.window->shape.height);
         for (const auto& feed : p.feeds.cameras)
             largest = glm::max(largest, glm::uvec2(feed->shape.width, feed->shape.height));
