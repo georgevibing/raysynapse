@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "passes/scene-programs.hpp"
 #include "passes/submission.hpp"
 #include "passes/temporal.hpp"
 #include "passes/weather.hpp"
@@ -292,7 +293,8 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     renderer.output().casters.resize(scene.draws.size());
 }
 
-const char* detail::geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders) {
+const char* detail::geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders,
+                                     const passes::programs::Traits& traits) {
     if (!quality.photometric || quality.tracing != Tracing::raster)
         return "It needs photometric raster";
     if (!quality.shadowPages)
@@ -310,29 +312,7 @@ const char* detail::geometryObstacle(const Quality& quality, const render::Scene
     for (const auto& [set, name] : others)
         if (set)
             return name;
-#ifdef __EMSCRIPTEN__
-    if (!std::filesystem::exists(shaders / "cluster-records.wgsl"))
-        return "Its shaders are not staged. Call engine_stage_virtual_geometry";
-    if (quality.bakedLight && !std::filesystem::exists(shaders / "baked-cluster-scene-vs.wgsl"))
-        return "Its shaders for Quality::bakedLight are not staged. Call engine_stage_baked_light after engine_stage_virtual_geometry";
-#elif defined(ENGINE_VULKAN)
-    for (const char* name : {"cluster-records", "cluster-groups", "cluster-later", "cluster-step",
-                             "cluster-plan", "cluster-again", "cluster-retry", "cluster-bins",
-                             "cluster-indices", "cluster-draws", "cluster-scene-vs", "cluster-page-vs",
-                             "depth-pyramid", "depth-pyramid4", "depth-pyramid-reduce"})
-        if (!std::filesystem::exists(shaders / (std::string(name) + ".spv")))
-            return "Its shaders are not staged. Call engine_stage_virtual_geometry";
-    if (quality.bakedLight && !std::filesystem::exists(shaders / "baked-cluster-scene-vs.spv"))
-        return "Its shaders for Quality::bakedLight are not staged. Call engine_stage_baked_light after engine_stage_virtual_geometry";
-#else
-    if (!std::filesystem::exists(shaders / "cluster-records.dxil") ||
-        !std::filesystem::exists(shaders / "cluster-layer-vs.dxil"))
-        return "Its shaders are not staged. Call engine_stage_virtual_geometry";
-    if (quality.bakedLight && (!std::filesystem::exists(shaders / "baked-cluster-scene-vs.dxil") ||
-                               !std::filesystem::exists(shaders / "baked-cluster-layer-vs.dxil")))
-        return "Its shaders for Quality::bakedLight are not staged. Call engine_stage_baked_light after engine_stage_virtual_geometry";
-#endif
-    return nullptr;
+    return passes::programs::missingClusterFile({.quality = quality, .traits = traits}, [&](const std::string& name) { return hasProgram(shaders, name); });
 }
 
 const char* detail::cullingObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders) {
@@ -352,14 +332,7 @@ const char* detail::cullingObstacle(const Quality& quality, const render::Scene&
     for (const auto& [set, name] : others)
         if (set)
             return name;
-#ifdef __EMSCRIPTEN__
-    const char* const program = "hidden-draws.wgsl";
-#elif defined(ENGINE_VULKAN)
-    const char* const program = "hidden-draws.spv";
-#else
-    const char* const program = "hidden-draws.dxil";
-#endif
-    return std::filesystem::exists(shaders / program) ? nullptr : "Its shaders are not staged. Call engine_stage_occlusion_culling";
+    return hasProgram(shaders, "hidden-draws") ? nullptr : "Its shaders are not staged. Call engine_stage_occlusion_culling";
 }
 
 void Pipeline::prepareLobes(Packet& packet, const render::Scene& scene) {

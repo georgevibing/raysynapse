@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "d3d12/scene-traits.hpp"
 #include "passes/view-constants.hpp"
 #include "raster-options.hpp"
 #include "diffuse-cache.hpp"
@@ -8,6 +9,8 @@
 #include "scatter.hpp"
 #include "../materials/sky.hpp"
 #include "../render/atmosphere.hpp"
+#include "vulkan/scene-traits.hpp"
+#include "webgpu/scene-traits.hpp"
 #ifdef __EMSCRIPTEN__
 #include "webgpu/scene-pass.hpp"
 #endif
@@ -1316,44 +1319,28 @@ void cameraVersions() {
                 "Missing shadow pages come first");
         require(has(hidden([](auto&) {}), "engine_stage_occlusion_culling"), "Missing culling shaders must be named");
         q.occlusionCulling = false;
-#ifdef __EMSCRIPTEN__
-        require(has(engine::gpu::detail::geometryObstacle(q, empty, dir), "engine_stage_virtual_geometry"),
-                "Missing cluster shaders must be refused upfront");
-        std::ofstream(dir / "cluster-records.wgsl") << "";
-        require(engine::gpu::detail::geometryObstacle(q, empty, dir) == nullptr, "Staged cluster shaders pass");
-        q.bakedLight = true;
-        require(has(engine::gpu::detail::geometryObstacle(q, empty, dir), "engine_stage_baked_light"),
-                "Missing baked cluster shader must be refused upfront");
-        std::ofstream(dir / "baked-cluster-scene-vs.wgsl") << "";
-        require(engine::gpu::detail::geometryObstacle(q, empty, dir) == nullptr, "Staged baked cluster shaders pass");
-#elif defined(ENGINE_VULKAN)
-        for (const char* name : {"cluster-records", "cluster-groups", "cluster-later", "cluster-step",
-                                 "cluster-plan", "cluster-again", "cluster-retry", "cluster-bins",
-                                 "cluster-indices", "cluster-draws", "cluster-scene-vs", "cluster-page-vs",
-                                 "depth-pyramid", "depth-pyramid4", "depth-pyramid-reduce"}) {
-            require(has(engine::gpu::detail::geometryObstacle(q, empty, dir), "engine_stage_virtual_geometry"),
-                    "Incomplete Vulkan cluster staging must be refused upfront");
-            std::ofstream(dir / (std::string(name) + ".spv")) << "";
-        }
-        require(engine::gpu::detail::geometryObstacle(q, empty, dir) == nullptr, "Staged cluster shaders pass");
-        q.bakedLight = true;
-        require(has(engine::gpu::detail::geometryObstacle(q, empty, dir), "engine_stage_baked_light"),
-                "Missing baked cluster shader must be refused upfront");
-        std::ofstream(dir / "baked-cluster-scene-vs.spv") << "";
-        require(engine::gpu::detail::geometryObstacle(q, empty, dir) == nullptr, "Staged baked cluster shaders pass");
-#else
-        std::ofstream(dir / "cluster-records.dxil") << "";
-        require(has(engine::gpu::detail::geometryObstacle(q, empty, dir), "engine_stage_virtual_geometry"),
-                "Missing cluster-layer-vs.dxil must be refused upfront");
-        std::ofstream(dir / "cluster-layer-vs.dxil") << "";
-        require(engine::gpu::detail::geometryObstacle(q, empty, dir) == nullptr, "Staged cluster shaders pass");
-        q.bakedLight = true;
-        std::ofstream(dir / "baked-cluster-scene-vs.dxil") << "";
-        require(has(engine::gpu::detail::geometryObstacle(q, empty, dir), "engine_stage_baked_light"),
-                "Missing baked-cluster-layer-vs.dxil must be refused upfront");
-        std::ofstream(dir / "baked-cluster-layer-vs.dxil") << "";
-        require(engine::gpu::detail::geometryObstacle(q, empty, dir) == nullptr, "Staged baked cluster shaders pass");
-#endif
+        // Without any one of its programs nothing draws from clusters, and the reason names the call that stages it. The files have
+        // the ending of this build, and their names are those of each API.
+        for (const auto& traits : {engine::gpu::d3d12::sceneTraits, engine::gpu::vk::sceneTraits(true), engine::webgpu::sceneTraits})
+            for (const bool baked : {false, true}) {
+                q.bakedLight = baked;
+                const auto missing = [&] { return engine::gpu::detail::geometryObstacle(q, empty, dir, traits); };
+                const auto file = [&](const std::string& name) { return dir / (name + engine::gpu::detail::programEnding); };
+                const auto names = engine::gpu::passes::programs::clusterFiles({.quality = q, .traits = traits});
+                for (const auto& name : names) {
+                    require(has(missing(), "engine_stage_"), "Missing cluster shaders must be refused upfront");
+                    std::ofstream(file(name)) << "";
+                }
+                require(!missing(), "Staged cluster shaders pass");
+                for (const auto& name : names) {
+                    std::filesystem::remove(file(name));
+                    require(has(missing(), name.starts_with("baked-") ? "engine_stage_baked_light" : "engine_stage_virtual_geometry"),
+                            "One missing cluster shader must be refused upfront");
+                    std::ofstream(file(name)) << "";
+                }
+                for (const auto& name : names)
+                    std::filesystem::remove(file(name));
+            }
         std::filesystem::remove_all(dir);
     }
     require(one([](auto& f) { f.reserved[0].y = 1; }) == PART_RARE, "Light meter");

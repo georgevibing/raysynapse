@@ -463,7 +463,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                             " sampled textures, " + std::to_string(storageBuffers) +
                                             " storage buffers and 3 bind groups on WebGPU. Use a stock ground material instead.");
         }
-        moving = detail::movingShaders(cfg.shaderDirectory, quality);
+        moving = detail::movingShaders(cfg.shaderDirectory, quality, webgpu::sceneTraits.layerVertices);
         seeing = detail::seeingShaders(cfg.shaderDirectory, quality);
         lobedHosts = detail::lobedShaders(cfg.shaderDirectory, quality);
         detail::checkPicturesRead(cfg.shaderDirectory, quality);
@@ -475,7 +475,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                        .binding = picks.most(limits), .groups = limits.maxComputeWorkgroupsPerDimension, .invocations = limits.maxComputeInvocationsPerWorkgroup,
                        .streams = limits.maxVertexBuffers, .attributes = limits.maxVertexAttributes},
             .seeing = !seeing.empty(),
-            .clusters = detail::geometryObstacle(quality, scene, cfg.shaderDirectory),
+            .clusters = detail::geometryObstacle(quality, scene, cfg.shaderDirectory, webgpu::sceneTraits),
             .hiding = detail::cullingObstacle(quality, scene, cfg.shaderDirectory)});
         for (const unsigned samples : {1u, 4u})
             depthSamples[samples == 4] = plan.draws(samples);

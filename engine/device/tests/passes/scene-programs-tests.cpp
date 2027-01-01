@@ -343,6 +343,42 @@ const std::vector<Api>& apis() {
         {"A browser", engine::webgpu::sceneTraits, noted}};
     return all;
 }
+// Nothing draws from clusters without all of their programs, and a reason says what to stage. A name too many would switch them
+// off in every game, and one too few ends in a program that cannot be loaded. tools/staging.test.mjs compares the same names
+// with what the build stages.
+void clustersNeedEachOfTheirPrograms() {
+    for (const auto& api : apis())
+        for (const bool baked : {false, true}) {
+            const Quality quality{.photometric = true, .shadowPages = 4, .bakedLight = baked};
+            const pr::Settings settings{.quality = quality, .traits = api.traits, .depth = true, .clusters = true};
+            const auto names = pr::clusterFiles(settings);
+            std::set<std::string> files(names.begin(), names.end()), drawn;
+            require(files.size() == names.size(), "A program of the clusters is named twice");
+            // What draws them is what the list of the scene asks for.
+            for (const auto& one : pr::list(settings, [](const std::string&) { return false; }))
+                if (one.version.corners != pr::Corners::list)
+                    drawn.insert(one.vertex);
+            std::set<std::string> others{"cluster-again", "cluster-retry", "cluster-later", "cluster-step", "cluster-records", "cluster-plan", "cluster-groups",
+                                         "cluster-bins", "cluster-indices", "cluster-draws", "depth-pyramid", "depth-pyramid4", "depth-pyramid-reduce"};
+            const std::string camera = baked ? "baked-" : "";
+            std::set<std::string> vertex{"cluster-page-vs", camera + "cluster-scene-vs"};
+            if (api.traits.layerVertices)
+                vertex.insert(camera + "cluster-layer-vs");
+            require(drawn == vertex, "The list of the scene draws clusters with other programs");
+            others.insert(vertex.begin(), vertex.end());
+            require(files == others, "The clusters need other programs than they ask for");
+            const auto missing = [&] { return pr::missingClusterFile(settings, [&](const std::string& name) { return files.contains(name); }); };
+            require(!missing(), "Clusters draw when all of their programs are there");
+            for (const auto& name : names) {
+                files.erase(name);
+                const auto* const reason = missing();
+                const std::string call = name.starts_with("baked-") ? "Call engine_stage_baked_light" : "Call engine_stage_virtual_geometry";
+                if (!reason || !std::string(reason).contains(call))
+                    throw std::runtime_error(std::string(api.name) + " does not say what stages " + name);
+                files.insert(name);
+            }
+        }
+}
 std::vector<pr::Program> list(const Api& api, const Quality& quality) {
     return pr::list({.quality = quality, .traits = api.traits, .depth = true}, [&](const std::string& name) { return api.files.contains(name); });
 }
@@ -438,6 +474,7 @@ int main() {
         anAdapterHasItsOwnPrograms();
         aViewGetsTheShortestProgram();
         noProgramComesUnnoticed();
+        clustersNeedEachOfTheirPrograms();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

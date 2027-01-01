@@ -8,6 +8,7 @@
 #include "transport-passes.hpp"
 #include "device-watch.hpp"
 #include "raster-switch.hpp"
+#include "scene-traits.hpp"
 #include "scene-update.hpp"
 #include <type_traits>
 #include "ray-shadow-pass.hpp"
@@ -132,13 +133,14 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             tier = vk::upscaleTier(context);
             compute = vk::upscaleLimits(context);
         }
+        const auto traits = vk::sceneTraits(context.features.independentBlend);
         const auto plan = passes::effects::plan(quality, {.limits = vk::largest(context),
-                                                          .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory),
+                                                          .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory, traits),
                                                           .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
         // The passes plan again from this quality, without the limits and the obstacles. What they refuse is turned off here.
         clusterFallback = plan.noClusters ? plan.noClusters : "", cullingFallback = plan.noHiding ? plan.noHiding : "";
         quality.occlusionCulling = plan.hiding;
-        moving = detail::movingShaders(config.shaderDirectory, quality);
+        moving = detail::movingShaders(config.shaderDirectory, quality, traits.layerVertices);
         if (plan.picks)
             picks = std::make_unique<vk::ClusterPass>(context, effects, quality);
         else

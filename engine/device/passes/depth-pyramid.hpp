@@ -25,6 +25,10 @@ inline constexpr std::array<rhi::Slot, 3> reduceSlots{{
     {.number = 3, .access = rhi::BindingAccess::uniform, .place = 1}, // The level that it reads.
 }};
 
+// The programs: the first level from depth with one sample or with four, and the levels after it.
+inline constexpr std::array<const char*, 2> coverPrograms{"depth-pyramid", "depth-pyramid4"};
+inline constexpr const char* reduceProgram = "depth-pyramid-reduce";
+
 // The farthest depth of every square of a picture, one pyramid for each view, for what tests against it: clusters and hidden
 // objects. Without memory for it a view draws everything. See ../depth-pyramid.hpp and shaders/depth-pyramid.slang.
 template<rhi::EffectDevice Gpu>
@@ -40,13 +44,13 @@ class DepthPyramid {
             return gpu.kernel({.file = file, .entry = "depthPyramid", .label = "Depth pyramid", .slots = slots, .constantBytes = bytes, .later = later});
         };
         if (!reduce)
-            reduce = program("depth-pyramid-reduce", reduceSlots, sizeof(glm::uvec4));
+            reduce = program(reduceProgram, reduceSlots, sizeof(glm::uvec4));
         if (!ready()) {
             covers.create(gpu, views, 1, coverSlots<true>, 0);
             levels.create(gpu, views, pyramid::MIPS - 1, reduceSlots, sizeof(glm::uvec4));
         }
         if (auto& first = cover[samples > 1]; !first)
-            first = samples > 1 ? program("depth-pyramid4", coverSlots<true>, 0) : program("depth-pyramid", coverSlots<false>, 0);
+            first = samples > 1 ? program(coverPrograms[1], coverSlots<true>, 0) : program(coverPrograms[0], coverSlots<false>, 0);
     }
     [[nodiscard]] bool ready() const { return levels.ready(); } // The last that all kinds of depth share.
     // Whether a view with this many samples has its programs, and why it never will.

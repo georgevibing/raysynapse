@@ -45,6 +45,19 @@ inline constexpr std::array<rhi::Slot, 8> indexSlots{{
     {.number = 12, .access = rhi::BindingAccess::storageRead, .place = 7},
 }};
 
+// The programs that pick clusters, in the order in which add() makes them. What draws the clusters: programs::clusterFiles.
+struct ClusterProgram {
+    const char *file, *entry;
+    std::span<const rhi::Slot> slots;
+};
+inline constexpr std::array<ClusterProgram, 10> clusterPrograms{{
+    {"cluster-again", "clusterAgain", planSlots},     {"cluster-retry", "clusterRetry", planSlots},
+    {"cluster-later", "clusterLater", walkSlots},     {"cluster-step", "clusterStep", planSlots},
+    {"cluster-records", "clusterRecords", walkSlots}, {"cluster-plan", "clusterPlan", planSlots},
+    {"cluster-groups", "clusterGroups", walkSlots},   {"cluster-bins", "clusterBins", planSlots},
+    {"cluster-indices", "clusterIndices", indexSlots}, {"cluster-draws", "clusterDraws", planSlots},
+}};
+
 using visibility::Short;
 
 // A view in one frame.
@@ -82,18 +95,11 @@ class ClusterPass {
     }
     // With `later` a browser compiles the programs in the background.
     void add(Gpu& gpu, bool later) {
-        struct Row {
-            const char *file, *entry;
-            std::span<const rhi::Slot> slots;
-        };
-        const Row rows[]{{"cluster-again", "clusterAgain", planSlots},     {"cluster-retry", "clusterRetry", planSlots},
-                         {"cluster-later", "clusterLater", walkSlots},     {"cluster-step", "clusterStep", planSlots},
-                         {"cluster-records", "clusterRecords", walkSlots}, {"cluster-plan", "clusterPlan", planSlots},
-                         {"cluster-groups", "clusterGroups", walkSlots},   {"cluster-bins", "clusterBins", planSlots},
-                         {"cluster-indices", "clusterIndices", indexSlots}, {"cluster-draws", "clusterDraws", planSlots}};
-        static_assert(std::size(rows) == std::tuple_size_v<decltype(programs)>);
-        for (std::size_t i = 0; i < programs.size(); ++i)
-            programs[i] = gpu.kernel({.file = rows[i].file, .entry = rows[i].entry, .label = CLUSTERS, .slots = rows[i].slots, .later = later});
+        static_assert(clusterPrograms.size() == std::tuple_size_v<decltype(programs)>);
+        for (std::size_t i = 0; i < programs.size(); ++i) {
+            const auto& [file, entry, slots] = clusterPrograms[i];
+            programs[i] = gpu.kernel({.file = file, .entry = entry, .label = CLUSTERS, .slots = slots, .later = later});
+        }
         const auto views = unsigned(eyes.size());
         walks.create(gpu, views, clusters::TURNS, walkSlots, 0);
         plans.create(gpu, views, clusters::TURNS, planSlots, 0);

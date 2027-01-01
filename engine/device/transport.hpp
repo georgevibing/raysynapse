@@ -11,7 +11,22 @@
 #include <optional>
 #include <bit>
 
+namespace engine::gpu::passes::programs {
+struct Traits;
+}
 namespace engine::gpu::detail {
+// The ending of a program file, which says for which API the build made it.
+#ifdef __EMSCRIPTEN__
+inline constexpr const char* programEnding = ".wgsl";
+#elif defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
+inline constexpr const char* programEnding = ".spv";
+#else
+inline constexpr const char* programEnding = ".dxil";
+#endif
+// Whether the build staged a program, by its name without the ending.
+inline bool hasProgram(const std::filesystem::path& directory, const std::string& name) {
+    return std::filesystem::exists(directory / (name + programEnding));
+}
 // Whole megabytes, rounded so that the need always reads as more than the limit.
 inline void requireBuffer(std::uint64_t bytes, std::uint64_t most, const std::string& what) {
     constexpr std::uint64_t mega = 1u << 20;
@@ -115,7 +130,8 @@ void validateResolve(bool staged, const Effects& effects);
 Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 ambient);
 
 // What keeps Quality::virtualGeometry from drawing, or null.
-const char* geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders);
+const char* geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders,
+                             const passes::programs::Traits& traits);
 // What keeps Quality::occlusionCulling from drawing, or null.
 const char* cullingObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders);
 // Both backends run this before Impl creates a context, a surface or a queue.
@@ -173,29 +189,16 @@ inline std::vector<uint8_t> seeingShaders(const std::filesystem::path& directory
 // Host shaders staged with LOBES, whose surfaces keep their MaterialLobes. One entry per Quality::shaders entry, or
 // empty when none does or without Quality::lobes.
 inline std::vector<uint8_t> lobedShaders(const std::filesystem::path& directory, const Quality& quality) {
-#ifdef __EMSCRIPTEN__
-    const char* const program = "-lobes-scene-ps.wgsl";
-#elif defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
-    const char* const program = "-lobes-scene-ps.spv";
-#else
-    const char* const program = "-lobes-scene-ps.dxil";
-#endif
     std::vector<uint8_t> lobed;
     if (quality.lobes)
         for (const auto& name : quality.shaders)
-            lobed.push_back(std::filesystem::exists(directory / ("material-" + name + program)));
+            lobed.push_back(hasProgram(directory, "material-" + name + "-lobes-scene-ps"));
     if (std::ranges::find(lobed, 1) == lobed.end())
         lobed.clear();
     return lobed;
 }
 inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
-#ifdef __EMSCRIPTEN__
-    return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".wgsl"));
-#elif defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
-    return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".spv"));
-#else
-    return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".dxil"));
-#endif
+    return hasProgram(directory, materialVertexProgram(name, "scene"));
 }
 // Whether such a shader can also move what Quality::virtualGeometry draws, with or without Quality::bakedLight. It takes
 // every program for that, or none: without one of them its surfaces draw from their triangles. `staged(name)` tells of a
@@ -206,27 +209,15 @@ bool movesClusters(const std::string& name, bool baked, bool layers, const Stage
     return staged(camera + materialVertexProgram(name, "cluster-scene")) && staged(materialVertexProgram(name, "cluster-page")) &&
            (!layers || staged(camera + materialVertexProgram(name, "cluster-layer")));
 }
-inline bool movesClusters(const std::filesystem::path& directory, const std::string& name, bool baked) {
-#ifdef __EMSCRIPTEN__
-    constexpr auto ending = ".wgsl";
-    constexpr bool layers = false;
-#elif defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
-    constexpr auto ending = ".spv";
-    constexpr bool layers = false;
-#else
-    constexpr auto ending = ".dxil";
-    constexpr bool layers = true;
-#endif
-    return movesClusters(name, baked, layers, [&](const std::string& program) { return std::filesystem::exists(directory / (program + ending)); });
-}
 // One entry per Quality::shaders entry, or empty when none moves vertices: 1 when it does and 2 when it
-// also moves clusters. Throws before any
+// also moves clusters. `layers`: see movesClusters. Throws before any
 // GPU work for a combination the vertex programs do not support.
-inline std::vector<uint8_t> movingShaders(const std::filesystem::path& directory, const Quality& quality) {
+inline std::vector<uint8_t> movingShaders(const std::filesystem::path& directory, const Quality& quality, bool layers) {
+    const auto staged = [&](const std::string& program) { return hasProgram(directory, program); };
     std::vector<uint8_t> moving;
     bool any = false;
     for (const auto& name : quality.shaders) {
-        moving.push_back(!movesVertices(directory, name) ? 0 : movesClusters(directory, name, quality.bakedLight) ? 2 : 1);
+        moving.push_back(!movesVertices(directory, name) ? 0 : movesClusters(name, quality.bakedLight, layers, staged) ? 2 : 1);
         if (moving.back() && quality.computeBend)
             throw std::invalid_argument("Quality::computeBend cannot be combined with host shader " + name +
                                         ", which moves vertices with materialVertex");

@@ -164,6 +164,14 @@ const configure = async (folder, ...options) => {
   return Object.fromEntries([...made.stdout.matchAll(/^-- (\w+): (\S+\.(?:dxil|wgsl) .*)$/gm)].map(([, name, files]) => [name, files.trim().split(' ')]));
 };
 
+// The files without which nothing draws from clusters: those that the two passes load, and the vertex programs, which
+// engine/device/tests/passes/scene-programs-tests.cpp compares with what a pipeline asks for. One that the build does not stage
+// would switch Quality::virtualGeometry off in every game.
+const passes = name => readFileSync(new URL(`../engine/device/passes/${name}.hpp`, import.meta.url), 'utf8').replace(/\/\/.*/g, '');
+const picks = [...passes('clusters').matchAll(/\{"(cluster-[\w-]+)", "\w+", \w+\}/g), ...passes('depth-pyramid').matchAll(/"(depth-pyramid[\w-]*)"/g)].map(([, name]) => name);
+assert.equal(picks.length, 13, 'the programs that pick clusters and keep the farthest depth');
+const clusterFiles = (backend, baked) => [...picks, 'cluster-page-vs', `${baked}cluster-scene-vs`, ...(backend === 'D3D12' ? [`${baked}cluster-layer-vs`] : [])];
+
 // The SDK fixture touches the producer's selected files without compiling.
 // Compare the actual final list, including the browser packer's inputs.
 for (const [backend, ext, options] of [
@@ -208,6 +216,12 @@ for (const [backend, ext, options] of [
         }
       };
       check();
+      for (const dir of [source, installed]) {
+        const staged = list => files(dir, list).map(path => basename(path, '.' + ext)), alone = clusterFiles(backend, '');
+        assert.deepEqual(staged('virtual_geometry.txt').sort(), alone.sort(), 'engine_stage_virtual_geometry stages what clusters need, and no more');
+        const baked = staged('baked_light.txt');
+        assert.deepEqual([...alone, ...clusterFiles(backend, 'baked-')].filter(name => !baked.includes(name)), [], 'clusters with baked light');
+      }
       if (backend === 'D3D12') {
         const front = 'points-grid-physical-occlusion-center-pages-ps.dxil';
         for (const dir of [source, installed]) assert.ok(files(dir, 'grid.txt').some(path => basename(path) === front), front);

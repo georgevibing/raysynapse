@@ -90,46 +90,32 @@ void detection() {
     const auto dir = std::filesystem::temp_directory_path() / "engine-vertex-motion-tests";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
-#ifdef __EMSCRIPTEN__
-    std::ofstream(dir / "material-wave-scene-vs.wgsl") << "";
-#else
-    std::ofstream(dir / "material-wave-scene-vs.dxil") << "";
-#endif
+    const auto stage = [&](const std::string& program) { std::ofstream(dir / (program + gpu::detail::programEnding)) << ""; };
+    stage("material-wave-scene-vs");
     gpu::Quality quality;
     quality.shaders = {"toon", "wave"};
-    require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 1}, "wave moves, toon does not");
+    require(gpu::detail::movingShaders(dir, quality, true) == std::vector<uint8_t>{0, 1}, "wave moves, toon does not");
     // Clusters have camera programs of their own, and others with baked light.
-#ifdef __EMSCRIPTEN__
-    const std::array programs{"material-wave-cluster-page-vs.wgsl", "material-wave-cluster-scene-vs.wgsl", "baked-material-wave-cluster-scene-vs.wgsl"};
-    for (const auto* program : programs) {
-        quality.bakedLight = program == programs.back();
-        require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 1}, "clusters need every program");
-        std::ofstream(dir / program) << "";
+    for (const char* const program : {"material-wave-cluster-page-vs", "material-wave-cluster-scene-vs", "material-wave-cluster-layer-vs"}) {
+        require(gpu::detail::movingShaders(dir, quality, true) == std::vector<uint8_t>{0, 1}, "clusters need every program");
+        stage(program);
     }
-#else
-    const std::array unbaked{"material-wave-cluster-page-vs.dxil", "material-wave-cluster-scene-vs.dxil", "material-wave-cluster-layer-vs.dxil"};
-    for (const auto* program : unbaked) {
-        quality.bakedLight = false;
-        require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 1}, "clusters need every program");
-        std::ofstream(dir / program) << "";
+    require(gpu::detail::movingShaders(dir, quality, true) == std::vector<uint8_t>{0, 2}, "wave moves clusters");
+    quality.bakedLight = true;
+    for (const char* const program : {"baked-material-wave-cluster-scene-vs", "baked-material-wave-cluster-layer-vs"}) {
+        require(gpu::detail::movingShaders(dir, quality, true) == std::vector<uint8_t>{0, 1}, "baked clusters need every program");
+        stage(program);
+        require(gpu::detail::movingShaders(dir, quality, false) == std::vector<uint8_t>{0, 2}, "without a program for the colours there is none to miss");
     }
-    require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 2}, "wave moves clusters");
-    const std::array baked{"baked-material-wave-cluster-scene-vs.dxil", "baked-material-wave-cluster-layer-vs.dxil"};
-    for (const auto* program : baked) {
-        quality.bakedLight = true;
-        require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 1}, "baked clusters need every program");
-        std::ofstream(dir / program) << "";
-    }
-#endif
-    require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 2}, "wave moves clusters with baked light");
+    require(gpu::detail::movingShaders(dir, quality, true) == std::vector<uint8_t>{0, 2}, "wave moves clusters with baked light");
     quality.bakedLight = false;
-    require(gpu::detail::movingShaders(dir, quality) == std::vector<uint8_t>{0, 2}, "wave moves clusters");
+    require(gpu::detail::movingShaders(dir, quality, true) == std::vector<uint8_t>{0, 2}, "wave moves clusters");
     quality.shaders = {"toon"};
-    require(gpu::detail::movingShaders(dir, quality).empty(), "no moving shader means no motion state");
+    require(gpu::detail::movingShaders(dir, quality, true).empty(), "no moving shader means no motion state");
     quality.computeBend = true;
-    require(gpu::detail::movingShaders(dir, quality).empty(), "the bend works with surface-only shaders");
+    require(gpu::detail::movingShaders(dir, quality, true).empty(), "the bend works with surface-only shaders");
     quality.shaders = {"toon", "wave"};
-    const auto message = throws<std::invalid_argument>([&] { (void)gpu::detail::movingShaders(dir, quality); },
+    const auto message = throws<std::invalid_argument>([&] { (void)gpu::detail::movingShaders(dir, quality, true); },
                                                        "computeBend with a moving shader is refused");
     require(message.find("Quality::computeBend") != std::string::npos && message.find("wave") != std::string::npos,
             "the refusal names both settings");

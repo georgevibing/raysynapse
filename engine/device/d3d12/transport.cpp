@@ -523,7 +523,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
           scene(scene), skin(scene) {
         using namespace d3d12;
         detail::checkSkinSource(scene, quality.skinning, quality.computeBend);
-        moving = detail::movingShaders(config.shaderDirectory, quality);
+        moving = detail::movingShaders(config.shaderDirectory, quality, sceneTraits.layerVertices);
         seeing = detail::seeingShaders(config.shaderDirectory, quality);
         lobedHosts = detail::lobedShaders(config.shaderDirectory, quality);
         readableDepth = !seeing.empty();
@@ -561,7 +561,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             splitView = {splitIndices->GetGPUVirtualAddress(), UINT(split.size_bytes()), DXGI_FORMAT_R32_UINT};
         });
         const auto plan = passes::effects::plan(quality, {.traces = trace, .seeing = !seeing.empty(),
-                                                          .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory),
+                                                          .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory, sceneTraits),
                                                           .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
         clusterReason = plan.noClusters ? plan.noClusters : "", cullingReason = plan.noHiding ? plan.noHiding : "";
         if (plan.picks) {

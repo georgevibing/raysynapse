@@ -154,6 +154,12 @@ class Names {
 // a pass does not include the pipeline.
 [[nodiscard]] std::vector<Program> list(const Settings& of, const std::function<bool(const std::string& name)>& staged);
 
+// Every file that Quality::virtualGeometry needs for surfaces without a shader of the game: what picks the clusters, the depth
+// that hides them, and the vertex programs that draw them. Without one of them nothing draws from clusters.
+[[nodiscard]] std::vector<std::string> clusterFiles(const Settings& of);
+// The reason for a game when one of these files is missing, with the call that stages it. Otherwise null.
+[[nodiscard]] const char* missingClusterFile(const Settings& of, const std::function<bool(const std::string& name)>& staged);
+
 // What an adapter makes of the list, found by what it draws. One place holds a look of a surface in all its forms: both
 // sides, the clusters, and the version for an upscaler. `Made` says how. Looking one up reads one number and allocates nothing.
 template <class Made>

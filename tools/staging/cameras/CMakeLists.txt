@@ -69,6 +69,16 @@ if(UPSCALE_PROBE)
     # A browser lists the pack inputs separately in probe-upscaling/programs.txt.
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/selected.txt"
         CONTENT "$<JOIN:$<TARGET_PROPERTY:probe,LINK_DEPENDS>,\n>\n")
+    # What draws from clusters, alone and with baked light.
+    foreach(steps IN ITEMS virtual_geometry "photometric;baked_light")
+        list(GET steps -1 name)
+        add_executable(${name} "${CMAKE_BINARY_DIR}/main.c")
+        foreach(step IN LISTS steps)
+            cmake_language(CALL engine_stage_${step} ${name})
+        endforeach()
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/${name}.txt"
+            CONTENT "$<JOIN:$<TARGET_PROPERTY:${name},LINK_DEPENDS>,\n>\n")
+    endforeach()
     if(RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE)
         add_executable(grid "${CMAKE_BINARY_DIR}/main.c")
         engine_stage_photometric(grid)

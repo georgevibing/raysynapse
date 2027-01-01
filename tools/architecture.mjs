@@ -165,7 +165,7 @@ const graphics = /\b(?:Vk[A-Z]\w*|vk(?:Cmd|Create|Destroy|Allocate|Free|Queue|Ge
 const platform = /\b(?:ENGINE_(?:EXPERIMENTAL_)?(?:VULKAN|D3D12|WEBGPU|WEB)(?:_\w+)?|__EMSCRIPTEN\w*__|_WIN(?:32|64)|__(?:ANDROID|linux|APPLE|unix)__)(?!\w)/;
 // Policy and processor code ask for it in these places only, each with the number of its switches.
 export const platformPlaces = [
-  ['the ending of a program file', { 'device/transport.hpp': 6, 'device/transport.cpp': 4 }],
+  ['the ending of a program file', { 'device/transport.hpp': 2 }],
   ['what a browser cannot do, or finishes some frames later', { 'device/transport.cpp': 4, 'device/view.cpp': 3, 'device/diffuse.cpp': 1,
     'device/transcode.cpp': 1, 'device/pipeline.hpp': 6, 'device/device.hpp': 1 }],
   ['the types and tools of the built API', { 'device/device.hpp': 2, 'device/last-pass.hpp': 4, 'device/capture-tool.hpp': 1 }],
