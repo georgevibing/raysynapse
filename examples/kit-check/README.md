@@ -527,7 +527,7 @@ cmake --build out/kit-check --target kit-check-refusals
 out/kit-check/refusals-player/kit-check-refusals.exe out/refusals --debug
 ```
 
-It fails when one of the next ten frames does not draw, the error does not name what was missing, or the picture differs in any byte from a run without the refusal. A frame that did not draw starts the history and the gas again, so there the other run gives the same frame up before the renderer begins. Where a state says that an effect does with less, its picture is not compared. `--only fire` plays one scene, and `--tell` lists what each frame says without judging it.
+It fails when one of the next ten frames does not draw, the error does not name what was missing, or the picture differs in any byte from a run without the refusal. Only the next frame under an open sky may have up to eight pixels that are one step of 255 apart, and the line then says so: one or two did in 12 of 804 runs, and nobody has found out why. A frame that did not draw starts the history and the gas again, so there the other run gives the same frame up before the renderer begins. Where a state says that an effect does with less, its picture is not compared. `--only fire` plays one scene, and `--tell` lists what each frame says without judging it.
 
 ## A game that does not use a change
 

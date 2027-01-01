@@ -261,13 +261,13 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
         set(refusalFolder "${CMAKE_CURRENT_BINARY_DIR}/refusals-player")
         add_executable(kit-check-refusals refusals.cpp)
         set_target_properties(kit-check-refusals PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${refusalFolder}")
-        target_link_libraries(kit-check-refusals PRIVATE engine::device engine::stage d3d12 dxgi)
+        target_link_libraries(kit-check-refusals PRIVATE engine::device engine::stage d3d12 dxgi windowscodecs ole32)
         if(ENGINE_UPSCALE_TESTING)
             target_sources(kit-check-refusals PRIVATE vendor-refusals.cpp)
             target_compile_definitions(kit-check-refusals PRIVATE ENGINE_UPSCALE_TESTING=1
                 $<$<BOOL:${ENGINE_ENABLE_STREAMLINE}>:ENGINE_ENABLE_STREAMLINE=1>
                 $<$<BOOL:${ENGINE_ENABLE_FSR_SIGNED}>:ENGINE_ENABLE_FSR_SIGNED=1>)
-            target_link_libraries(kit-check-refusals PRIVATE d3dcompiler user32 bcrypt windowscodecs ole32)
+            target_link_libraries(kit-check-refusals PRIVATE d3dcompiler user32 bcrypt)
         endif()
         if(COMMAND engine_stage_upscale_notices)
             engine_stage_upscale_notices(kit-check-refusals)
