@@ -780,7 +780,7 @@ void TransportPasses::resize(VkExtent2D extent) {
             p.finishing->forget(0);
         // The window keeps its sky sequence across resizes. CloudWork resizes
         // the per-view images and decides which histories can still contribute.
-        passes::released(0, p.falling, p.fog, p.occlusion, p.farthest, p.hiding, p.sceneCopy, p.scatter, p.post, p.volumes);
+        passes::releaseView(0, p, p.falling, p.farthest, p.hiding, p.post);
     };
     passes::view::replace(make, settle, forget, [&](std::unique_ptr<State::Camera> next) { p.window = std::move(next); });
 }
@@ -817,7 +817,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
         for (unsigned i = 1; i <= p.feeds.cameras.size(); ++i) {
             if (p.finishing)
                 p.finishing->forget(i);
-            passes::released(i, p.openSky, p.falling, p.fog, p.occlusion, p.lightPoints, p.contacts, p.outlines, p.farthest, p.hiding, p.sceneCopy, p.scatter, p.post, p.volumes);
+            passes::releaseView(i, p, p.openSky, p.falling, p.farthest, p.hiding, p.post);
         }
     };
     passes::view::replace(make, settle, forget, [&](std::unique_ptr<State::Feeds> next) { p.feeds = std::move(*next); });

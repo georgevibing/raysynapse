@@ -51,11 +51,32 @@ void profiles() {
     pipeline.view = std::make_unique<passes::ViewEffects<Recorded>>();
     require(pipeline.scene.hiding.ready() && !pipeline.view->hudPass.ready(), "Another profile lost an effect of the scene or kept one of a view");
 }
+
+// The images of one view go, and those of another stay. An effect that nobody asked for has none.
+void views() {
+    Recorded gpu;
+    Effects set;
+    set.scatter.create(gpu, 2, 1), set.focus.create(gpu, 2);
+    passes::scatter::ScatterPass<Recorded> own; // What an adapter keeps beside the set.
+    own.create(gpu, 2, 1);
+    const auto programs = gpu.alive();
+    const auto fill = [&](unsigned view) {
+        set.scatter.reserve(gpu, view, {64, 40}), set.focus.prepare(gpu, view, {64, 40}), own.reserve(gpu, view, {64, 40});
+    };
+    fill(0);
+    const auto one = gpu.alive();
+    fill(1);
+    passes::releaseView(1, set, own);
+    require(one > programs && gpu.alive() == one, "A view that went away kept images, or took those of another");
+    passes::releaseView(0, set, own);
+    require(gpu.alive() == programs, "The last view kept images");
+}
 } // namespace
 
 int main() try {
     alone();
     profiles();
+    views();
     std::cout << "The set of effects starts empty and keeps the two lifetimes apart\n";
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';

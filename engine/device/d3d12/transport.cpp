@@ -1603,10 +1603,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             adaptive.release(i);
 #endif
-            passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, picks);
+            passes::releaseView(i, *this, openSky, falling, farthest, hiding, picks);
             unbindResolve(i);
-            if (colour)
-                sceneCopy.release(i);
         }
         hudPass.forget();
     }

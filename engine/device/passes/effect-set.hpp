@@ -27,6 +27,7 @@
 #include "skinning.hpp"
 #include "sky-picture.hpp"
 #include "smoke.hpp"
+#include "submission.hpp"
 #include "visibility.hpp"
 #include <memory>
 
@@ -67,4 +68,9 @@ template <class Context> struct ViewEffects {
 // Both, for an API that keeps them for as long as the pipeline lives.
 template <class Context, class Clusters = passes::selection::ClusterPass<Context>>
 struct EffectSet : SceneEffects<Context, Clusters>, ViewEffects<Context> {};
+
+// A view goes away or gets other images, and no work that reads the old ones is left. `more` is what an adapter adds.
+template <class Context, class... More> void releaseView(unsigned view, ViewEffects<Context>& set, More&... more) {
+    released(view, set.lightPoints, set.contacts, set.occlusion, set.fog, set.volumes, set.scatter, set.sceneCopy, set.focus, set.outlines, more...);
+}
 } // namespace engine::gpu::passes
