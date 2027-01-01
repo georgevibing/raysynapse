@@ -45,11 +45,12 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - `OutputState` has the `width` and `height` at which the scene draws. In a browser they stay at the [earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) for a frame or two after a resize, and for longer where `imagesReason` says why.
 - In a browser without memory for larger [sun shadow pages](docs/sun-shadows.md) a higher level of quality ended the pipeline. The earlier pages [go on](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, and `OutputState::imagesReason` says why. Pages of another size draw a few frames after `selectRaster`.
 - Some helpers of the renderer moved. The body of `webgpu/bend.hpp` is in `engine::device` now, so link that library if you used the header alone. `environmentMean` and `environmentLobes` stand in `fog-environment.hpp`, `checkHud` has other arguments, and `HudPass` is no longer in an installed header.
-- [Picking](docs/gameplay.md#pick-actors) a triangle of a large mesh takes less than half of the processor time. `Picker::raycast`, `Picker::linear` and `render::raycast` find the same triangle as before.
+- [Picking](docs/gameplay.md#pick-actors) a triangle of a large mesh takes less than half of the processor time.
 - In a browser, materials with the same maps share one bind group. A scene with hundreds of materials and few pictures needs less processor time in every pass.
 
 ### Fixed
 
+- `Picker::raycast`, `Picker::linear` and `render::raycast` could report a hit on a flat wall beside the ray when the ray lay exactly in the plane of the wall.
 - In a browser `Pipeline::outlineState()` counted [outlines](docs/outlines.md) that were not in the picture yet because their programs still compiled. It reports none until they draw.
 - On Vulkan `VolumeState::layerScale` keeps the last value that was drawn when there is no memory for the [smoke](docs/volumes.md), as on Direct3D 12 and in a browser.
 - In a Windows build with [DLSS or AMD's runtime](docs/upscaling.md#package-a-finished-windows-game), objects that had just come into view could be missing for a moment while their shadows were there. This happened while one of the two drew, with [`Quality::occlusionCulling`](docs/culling.md) on, which is the default.

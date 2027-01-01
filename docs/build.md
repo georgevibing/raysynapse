@@ -135,7 +135,7 @@ C++ exceptions work in two ways in a browser. Set `ENGINE_WEB_EXCEPTIONS` to `-f
 emcmake cmake -S . -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_WEB_EXCEPTIONS=-fwasm-exceptions
 ```
 
-The module of the starter shrinks by 15%, or 4% after compression. It calls faster too: a frame of two large scenes took [up to a tenth less processor time](progress.md#find-the-processor-time-of-two-large-scenes). Every browser with WebGPU can run it. All C++ in one module needs the same flag, so libraries that you compiled with `-fexceptions` must be compiled again. The default stays `-fexceptions`.
+The module of the starter shrinks by 15%, or 4% after compression. It calls faster too, which the test log shows in [two large scenes](progress.md#find-the-processor-time-of-two-large-scenes). Every browser with WebGPU can run it. All C++ in one module needs the same flag, so libraries that you compiled with `-fexceptions` must be compiled again. The default stays `-fexceptions`.
 
 A game that never sets `ReadOptions::deriveThinFeatures` can leave out its code with `-DENGINE_ASSETS_THIN_FEATURES=OFF`. That saves 7 kB after compression. Setting the option in such a build throws an error that names the switch.
 

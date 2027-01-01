@@ -84,6 +84,13 @@ int main() try {
     passes::record(ahead, culled, [](unsigned material, bool, auto& next) { next = surface(material, false); });
     require(pass.now.calls == test::Calls{.programs = 2, .tables = 3, .indices = 1, .indirect = 5} && pass.now.meshes == 1,
             "Commands that were counted ahead of the pass");
+    // Materials with the same maps hold one group, each in its own place.
+    const wgpu::BindGroup first{{1}}, same{{1}}, other{{2}};
+    const wgpu::RenderPassEncoder together{lists};
+    SceneRecorder shared(together, buffers);
+    for (const auto* maps : {&first, &same, &other, &same})
+        shared.table({maps, nullptr});
+    require(together.now.calls.tables == 3, "A group that is bound already was bound again");
     now = count(lists, {}, false, false);
     require(now.calls == test::Calls{} && !now.meshes, "An empty list costs nothing");
     // Terrain between surfaces of a game that read its pictures.

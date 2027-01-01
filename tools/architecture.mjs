@@ -519,13 +519,14 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
     }
     const exposed = api && installed(start);
     const seen = new Set([start]);
-    function visit(next) {
+    function visit(next, by) {
+      const through = by === start ? '' : ', which ' + by + ' includes';
       for (const to of next) {
         if (seen.has(to)) continue;
         seen.add(to);
         const dest = layer(to);
         if (helpers.has(to) || (api && backends.includes(dest) && dest !== from)) {
-          report('ARC-05', start, 'remove the native dependency on ' + to + (helpers.has(to) ? ' (' + helpers.get(to) + ')' : ''));
+          report('ARC-05', start, 'remove the native dependency on ' + to + through + (helpers.has(to) ? ' (' + helpers.get(to) + ')' : ''));
           continue;
         }
         if (exposed && to.startsWith('engine/') && !installed(to)) {
@@ -534,13 +535,13 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         }
         if (!files.has(to) || (!api && !allowed[from].includes(dest)) || tests.test(to) ||
             (from === 'policy' && /\.(?:hpp|inl|def)$/.test(start) && layers.includes(dest))) {
-          report('ARC-01', start, 'remove the dependency on ' + to);
+          report('ARC-01', start, 'remove the dependency on ' + to + through);
           continue;
         }
-        visit(edges.get(to) ?? []);
+        visit(edges.get(to) ?? [], to);
       }
     }
-    visit(refs);
+    visit(refs, start);
   }
 }
 

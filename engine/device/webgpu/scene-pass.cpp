@@ -1195,7 +1195,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     const auto view = [&](unsigned id) -> const TextureView& {
         return patch.replaced(id) ? next.images.at(id).image.view : views[id];
     };
-    // Only the new ones share. A group from before may hold live maps of its material.
+    // The materials of one edit share. Nothing looks for the group of an earlier one.
     std::map<MaterialMaps, BindGroup> shared;
     for (auto& [i, maps] : groups) {
         const auto& ids = after[i];

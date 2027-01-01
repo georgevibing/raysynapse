@@ -258,6 +258,20 @@ void picksAmongMany() {
     check(hits > 200 && misses > 50, "The rays among many triangles must hit and miss");
 }
 
+// A ray in the plane of a turned flat wall, up through the gap in it. Rounding alone would decide whether the two meet.
+void missesBesideFlatWalls() {
+    const std::vector<glm::vec3> wall{{2.1f, -1, 0}, {3.3f, -1, 0}, {3.7f, 1, 0}, {2.3f, 1, 0}, {-3.1f, -1, 0}, {-2.9f, -1, 0}, {-2.7f, 1, 0}, {-3.3f, 1, 0}};
+    const std::vector<std::uint32_t> sides{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    MeshBuilder builder;
+    builder.mesh(builder.geometry(triangles(wall, sides, std::vector<glm::vec2>(8))), builder.material({.name = "both", .doubleSided = true}));
+    auto scene = builder.finish();
+    for (int i = 1; i < 300; ++i) {
+        const auto world = glm::rotate(glm::mat4(1), .01f * float(i), glm::normalize(glm::vec3(1, 2, 3)));
+        scene.nodes[0].local = scene.nodes[0].world = world;
+        check(!raycast(scene, {{}, glm::vec3(world[1]), 20}), "A ray hit a wall beside it");
+    }
+}
+
 void repeat(bool shared, bool report) {
     constexpr unsigned count = 4096;
     auto data = triangles(positions, faces, uv);
@@ -295,6 +309,7 @@ int main() {
     malformed();
     picks();
     picksAmongMany();
+    missesBesideFlatWalls();
     repeat(true, false);
     repeat(false, false);
     for (unsigned i = 0; i < 4; ++i) {

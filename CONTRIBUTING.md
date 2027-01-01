@@ -40,6 +40,8 @@ For a quick check without a graphics card, run `pnpm lint` or `node tools/lint.m
 
 The command checks JavaScript syntax and local Markdown file links. Then it runs about 900 tests of the architecture, the release metadata, the guides, the tools, the starter and the TypeScript package. It checks tracked files in a checkout and scans the sources directly in an extracted ZIP. Expect file and link counts, then `fail 0`. A few tests are skipped when an optional tool such as `slangc` is missing.
 
+When the architecture test fails, start with its first failed test. Each line has the number of a [rule](ARCHITECTURE.md), the file, what to remove and, for an include, the file that brings it in. Repair that one. Some later tests change the same sources on purpose, so they fail along with it.
+
 | Change | What to check |
 | --- | --- |
 | Code or examples | Run `make check` for the CPU core, first frame and viewer tests. Look for `Opaque draws: 1`. |
