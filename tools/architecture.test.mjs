@@ -428,6 +428,26 @@ test('ARC-02: one set names every shared effect, all three devices hold it and n
   assert.deepEqual(changed('engine/device/d3d12/transport.cpp', text => text.replace(', passes::EffectSet<d3d12::EffectContext>', '')), ['d3d12/transport.cpp lacks the set']);
 });
 
+test('ARC-02: a view that goes away releases every effect of the set that keeps something for it', () => {
+  const home = 'engine/device/passes/effect-set.hpp';
+  const headers = [...files].filter(([file]) => /^engine\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
+  const body = name => headers.map(text => new RegExp(`^(?:class|struct) ${name} (?:final )?\\{\\n([^]*?)^\\};`, 'm').exec(text)?.[1]).find(Boolean);
+  const members = text => [.../struct ViewEffects \{\n([^]*?)^\};/m.exec(text)[1].matchAll(/^ +(?:passes::\w+::)?(\w+)<Context> (\w+);/gm)];
+  const list = text => [.../ void releaseView\([^]*?\breleased\(view, ([^;]*), more\.\.\.\);/.exec(text)[1].matchAll(/\bset\.(\w+)/g)].map(([, name]) => name);
+  // An effect with release(view) keeps images or tables of each view. The list names it, whoever adds it.
+  const missing = text => members(text).filter(([, type, name]) => {
+    const own = body(type);
+    assert.ok(own, 'Where is ' + type);
+    return /^    void release\(unsigned \w+\)/m.test(own) && !list(text).includes(name);
+  }).map(([, , name]) => name);
+  const text = files.get(home);
+  assert.deepEqual(missing(text), []);
+  for (const name of ['lightPoints', 'contacts', 'occlusion', 'fog', 'volumes', 'scatter', 'sceneCopy', 'focus', 'outlines'])
+    assert.deepEqual(missing(text.replace(` set.${name},`, '')), [name]);
+  const added = text.replace(/struct ViewEffects \{\n/, '$&    passes::scatter::ScatterPass<Context> another; // One more.\n');
+  assert.deepEqual(missing(added), ['another']);
+});
+
 test('ARC-02: one plan says which effects a pipeline has, and every device follows it', () => {
   const words = 'This device allows too few resources for a compute shader';
   const faults = all => [
