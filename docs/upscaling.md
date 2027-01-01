@@ -117,21 +117,21 @@ A changed file stops packaging and names it. Restore the locked file, or check a
 
 ## Cost
 
-Rebuilding the image takes time and memory, even when the smaller scene costs less. Each active view keeps earlier pictures; read `gpuBytes` for memory use. Prepared Off keeps programs without FSR images or histories. Browser programs compile in the background; Windows creates them with the Pipeline. In the browser the old picture keeps moving until a new mode is ready, so a change of mode does not stop the game; see [the switch measurements](engineering/upscaling.md#preparation-and-live-switches). A change allocates new images.
+Rebuilding the image takes time and memory, even when the smaller scene costs less. Each active view keeps earlier pictures; read `gpuBytes` for memory use. Prepared Off keeps programs without images or histories. Windows creates its programs with the Pipeline. A change of mode allocates new images. In the browser it does not stop the game; see [the switch measurements](engineering/upscaling.md#preparation-and-live-switches).
 
 A browser downloads the extra shaders only when your game prepares upscaling. TypeScript fetches those for the cameras your game uses; `./dev package --web` stores them in one small file. See [download sizes](engineering/upscaling.md#shader-download-size).
 
-Check `Pipeline::memory()` as well as the per-view state. Compare frame times with Off in your own game. See the [Windows results](engineering/upscaling.md#windows-dlss).
+Check `Pipeline::memory()` too. Compare frame times with Off in your game. See the [Windows results](engineering/upscaling.md#windows-dlss).
 
 ## Limits
 
 DLSS is experimental and off by default. It missed the [Windows image quality check](engineering/upscaling.md#windows-dlss). At full size (DLAA), the picture can look less steady than with built-in FSR. So can particles and a second camera shown in the HUD. When you switch to Off, NVIDIA’s library can keep some memory until the game closes.
 
-DLSS needs Direct3D 12, a supported NVIDIA card and driver, signed release files and a game identity. At most four views can use it. NVIDIA’s library chooses the preset for each mode. AMD’s experimental runtime still needs hardware testing. Browsers cannot load either runtime.
+DLSS needs Direct3D 12, a supported NVIDIA card and driver, signed release files and a game identity. At most four views can use it. NVIDIA’s library chooses the preset for each mode. After four frames that reach no window, a render target with DLSS keeps its last picture until the window shows a frame. Choose `UpscaleTechnique::fsr` if you only call `renderTo`. AMD’s experimental runtime still needs hardware testing. Browsers cannot load either runtime.
 
-Camera motion keeps the same DLSS mode and history. Quality can still differ from native on moving edges. Check `upscaleState().active`, `reason` and `detail` after changing settings.
+Camera motion keeps the DLSS mode and history. Moving edges can differ from native. Check `upscaleState().active`, `reason` and `detail` after changing settings.
 
-If a runtime is unavailable (browser, another card, missing or rejected files, fifth view, or refused memory), the renderer tries AMD’s runtime if supplied, then built-in FSR 3.1.6, existing temporal reconstruction and finally spatial enlargement. It keeps the last completed picture while a change prepares.
+If a runtime is unavailable (browser, another card, missing files, fifth view or no memory), the renderer tries AMD’s runtime if supplied, then built-in FSR 3.1.6, existing temporal reconstruction and finally spatial enlargement. It keeps the last completed picture while a change prepares.
 
 Built-in FSR draws surfaces, glass, smoke, fire, particles, the sky with its clouds, weather, reflections, mirrors, bloom and lens blur. The renderer’s earlier reconstruction draws instead, and `detail` says why, with:
 
@@ -140,9 +140,9 @@ Built-in FSR draws surfaces, glass, smoke, fire, particles, the sky with its clo
 - [wires kept visible](meshes.md#keep-a-wire-visible) together with motion blur, compact focus blur or local bloom, and solid parts of them with caps;
 - `coverageBloom`.
 
-In recorded tests, FSR comes about as close to the ideal picture as AMD’s own program. A small difference where motion reveals hidden surfaces is still open. See [the comparison](engineering/upscaling.md#browser-comparison).
+In recorded tests, FSR comes about as close to the ideal picture as AMD’s own program, except for a small difference where motion reveals hidden surfaces. See [the comparison](engineering/upscaling.md#browser-comparison).
 
-Active upscaling uses one scene sample; Off can restore four where supported. Reconstruction can soften detail; enlargement without earlier pictures can shimmer. There is no frame generation. See [techniques](features.md#upscaling-techniques) and [combinations](game-api.md#which-features-work-together).
+Active upscaling uses one scene sample; Off can restore four where supported. Reconstruction can soften detail; enlargement without earlier pictures can shimmer. There is no frame generation. See [combinations](game-api.md#which-features-work-together).
 
 ## When it fails
 
@@ -151,6 +151,6 @@ Active upscaling uses one scene sample; Off can restore four where supported. Re
 - **Not prepared:** while `preparing` is true, keep drawing and let the current technique run. If `upscale` was absent at construction, recreate with it present and the staged programs. For a bad C++ target index, use a current target.
 - **Program refused:** read the program name in `detail`; a fallback keeps drawing. Correct missing shader files or update a failing graphics driver, then choose Off and the mode again. In the browser that also repeats a failed download.
 - **Too little memory or an unsupported combination:** read `reason`, lower the size or choose Off. The renderer uses a fallback or keeps the last picture. To try again, choose Off and then the mode, or change the mode, the technique or the size. A refused history of earlier pictures also comes back by itself: the renderer asks again after 300 pictures.
-- **Device lost:** use the game’s device recovery. A browser without WebGPU shows guidance before downloading the game.
+- **Device lost:** use the game’s device recovery. DLSS stays away until the game starts again: the new `Pipeline` reports `startupTooLate` and a fallback draws.
 
 [Compiled example](recipes/upscaling.md) · [How it works](engineering/how-it-works.md#upscaling)
