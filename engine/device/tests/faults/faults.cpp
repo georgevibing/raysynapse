@@ -1693,8 +1693,8 @@ int main(int argc, char** argv) try {
         std::fflush(stdout);
     }
     require(ran, "No such case");
-    Game last(lab);
-    std::printf("%u of %u cases passed on %s\n", ran - failed, ran, last.pipeline->adapter().c_str());
+    std::printf("%u of %u cases passed on %s\n", ran - failed, ran, Game(lab).pipeline->adapter().c_str());
+    say("Every device is gone"); // A crash after this line is one at the end of the program.
     return failed ? 1 : 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Fault test failed. %s\n", error.what());
