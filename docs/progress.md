@@ -126,6 +126,19 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Pictures.** All 47 image profiles drew on Windows with an RTX 4090: Direct3D 12, Vulkan and WebGPU in Chromium. Of the pictures that existed before, 4,017 have equal pixels and 40 differ. 30 of these differ by one step of 255, on all three APIs. The other ten are browser pictures of `upscale-effects` that were wrong before: with `Config::repeatable` an upscaled view there showed them without ambient occlusion, up to 229 steps away from Vulkan. Now they agree with it within one step. Another 186 pictures are new and have no earlier version. Between the three APIs the largest difference is 2 of 255, but for two sky pictures: `open-sky-1-cut` and `upscale-air-forward-held` fail in the browser, because one ray at a torn cloud edge lands on the other side of a rounding. [Both are changed now](#repair-what-the-pictures-of-the-shared-effects-showed). The validation layers of Vulkan and Direct3D 12 ran with all 47 profiles without an error. Direct3D 12 remarks in two of them that a clear colour differs from the hint of its image.
 
+**Counted again on 1 January 2027.** The numbers above left out two profiles whose reference had been drawn again after an accepted change. Against the pictures from before this work, 3,875 of 4,070 have equal pixels, 195 differ and 341 are new. Every difference has a known cause:
+
+| Pictures | Why they differ | Largest step |
+|---:|---|---:|
+| 96 | `open-sky` and `upscale-air` show other clouds and a tinted wall. With the earlier test scenes, 265 of their 267 pictures are equal and two browser pictures differ by 1 | about 90 |
+| 33 | `reflections`, the [same noise on every backend](#write-ambient-occlusion-the-depth-pyramid-and-the-scene-copy-once) | 44 |
+| 14 | `diffuse` under clouds, where the test now starts at a fixed frame | 5 |
+| 14 | `diffuse` with shared light, the bounce light of flat sheets | 44 |
+| 34 | `upscale-effects`, the ambient occlusion above and steps of 1 | 229 |
+| 4 | `upscale-lighting` in the browser | 1 |
+
+Between the three APIs the largest difference in all 47 profiles is 2 of 255.
+
 **Speed.** One RTX 4090, processes in turn, the state before against the one after, milliseconds a frame:
 
 | Scene | API | Graphics card | Processor |
