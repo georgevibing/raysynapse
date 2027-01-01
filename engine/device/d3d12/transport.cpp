@@ -2391,7 +2391,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     }
                     break;
                 case masks: made.colours[made.count++].view = upPart->maskView(); break;
-                default: break;
+                case camera: break;
+                default: rhi::unanswered(opening.place);
                 }
                 turnCamera(true);
                 return made;

@@ -8,6 +8,7 @@
 #include "recorded.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -807,6 +808,25 @@ void finishing() {
     record(canvas, true, 2, 0, {false, false, false, true, true});
     record(feed, false, 2, 0, {true, false, false, false});
     require(trace == 1123451512, "The order of resolve, foreground, precipitation, lens and mapping changed");
+
+    // One stage after the other, so that a new member of Stages is among them. All but these three change the linear picture.
+    using Stages = po::Composition::Stages;
+    for (std::size_t i = 0; i < sizeof(Stages); ++i) {
+        std::array<bool, sizeof(Stages)> one{};
+        one[i] = true;
+        auto stages = std::bit_cast<Stages>(one);
+        const bool changes = !stages.foreground && !stages.linear && !stages.kept;
+        require(stages.needsLinear() == changes, "A stage of the composition does not say that it needs a linear picture");
+        if (!changes)
+            continue;
+        rejects([&] { record(feed, false, 2, 0, stages); });
+        stages.linear = true;
+        rejects([&] { record(feed, false, 2, 0, stages); });
+        record(feed, false, 2, 3, stages);
+        stages.foreground = true;
+        require(stages.needsLinear(), "A foreground hides that another stage needs a linear picture");
+    }
+    require(!Stages{true, false, false, true, false}.needsLinear(), "A foreground alone asks for a linear picture");
 }
 
 void composition() {

@@ -130,15 +130,26 @@ class Composition {
   public:
     struct Stages {
         bool foreground, rain, focus, linear, kept = false;
+        bool operator==(const Stages&) const = default;
+
+        // Every stage between the resolve and the display step changes the linear picture, so a new one counts here by itself.
+        // The thin foreground also draws over a picture that the resolve has mapped.
+        [[nodiscard]] constexpr bool needsLinear() const {
+            auto rest = *this;
+            rest.foreground = rest.linear = rest.kept = false;
+            return rest != Stages{};
+        }
     };
     const Surface target;
 
     Composition(Surface output, bool window, std::uint64_t feedback, std::uint64_t intermediate, Stages steps)
         : target(output), order(steps) {
         target.check(window);
+        if (order.needsLinear() && !intermediate)
+            throw std::invalid_argument("A stage before the display step needs a linear picture of its own. Count it in Mapping::linear");
         if (!feedback || target.image == feedback || target.image == intermediate ||
             feedback == intermediate || bool(intermediate) != (order.linear && !order.kept) ||
-            (order.kept && !order.linear) || ((order.rain || order.focus) && !intermediate) ||
+            (order.kept && !order.linear) ||
             (order.foreground && order.kept) || (target.hdr && !order.linear))
             throw std::invalid_argument("Missing or overlapping output picture, feedback or linear attachment");
     }

@@ -1686,7 +1686,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                 if (shadeThin)
                                     made.set = shadeThin->scene;
                                 break;
-                            default:
+                            case At::camera:
                                 if (!opening.colour.before) {
                                     if (opening.depth.before)
                                         restoreDepth(cmd, camera.scene.depth);
@@ -1694,8 +1694,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                                      : (keeps && p.sceneKept ? p.sceneKept : p.scenePass);
                                 } else if (p.apartPass)
                                     made.pass = keeps && p.apartKept ? p.apartKept : p.apartPass, made.frame = camera.blending, made.colours = 1;
-                                else
+                                else if (p.resumeScene.value != VK_NULL_HANDLE)
                                     made.pass = p.resumeScene;
+                                else
+                                    throw std::logic_error("Vulkan has no pass that goes on with the picture of the scene. Quality::volumes, "
+                                                           "Quality::openSky, Quality::lobes or a shader that looks behind its surface makes it");
+                                break;
+                            default: rhi::unanswered(opening.place);
                             }
                             return made;
                         },

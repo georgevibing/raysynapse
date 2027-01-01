@@ -2408,7 +2408,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                     made.colours[2] = {scatter.lit(outputSlot).view, true}, made.colours[3] = {scatter.pigment(outputSlot).view, true};
                                     break;
                                 case At::masks: made.colours[2].view = upPart->maskView(); break;
-                                default: break;
+                                case At::camera:
+                                case At::foreground: break;
+                                default: rhi::unanswered(opening.place);
                                 }
                                 return made;
                             },

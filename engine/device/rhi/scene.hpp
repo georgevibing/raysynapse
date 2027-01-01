@@ -4,6 +4,8 @@
 #include "types.hpp"
 #include <array>
 #include <cstddef>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 
 // What the steps that draw the scene say to an adapter: how a surface shall look, and where it draws.
@@ -59,6 +61,13 @@ enum class Place : std::uint8_t {
     sun,        // The reflective shadow map.
     layer       // One layer of the shadow pages.
 };
+inline constexpr std::array<std::string_view, 9> placeNames{"camera", "depth", "capture", "mirror", "masks", "skin", "foreground", "sun", "layer"};
+static_assert(placeNames.size() == std::size_t(Place::layer) + 1 && placeNames[std::size_t(Place::masks)] == "masks" && placeNames.back() == "layer");
+[[nodiscard]] constexpr std::string_view name(Place place) { return placeNames[std::size_t(place)]; }
+// For the switch of an adapter over the places. What falls through would draw into the images of the camera.
+[[noreturn]] inline void unanswered(Place place) {
+    throw std::logic_error("This graphics API has no images for the place \"" + std::string(name(place)) + "\"");
+}
 
 // What becomes of the content of an image around a pass.
 struct Keep {
