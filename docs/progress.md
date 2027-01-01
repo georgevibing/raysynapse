@@ -1232,7 +1232,7 @@ node tests/vulkan-run.mjs out/vk/device out/vk-proof/overlap-hidden --d3d12 out/
 
 ### Parallel Vulkan shadow recording
 
-30 December 2026 · P1.5, P3.1, P3.5 · Base `46823d62` · [Previous controls](#vulkan-draw-bindings-and-inline-transfers) · [Caster tests](../engine/device/tests/pictures/page-tests.cpp) · [Grouping](../engine/device/vulkan/page-order.hpp)
+30 December 2026 · P1.5, P3.1, P3.5 · Base `46823d62` · [Previous controls](#vulkan-draw-bindings-and-inline-transfers) · [Caster tests](../engine/device/tests/pictures/page-tests.cpp) · [Grouping](https://github.com/georgevibing/raysynapse/blob/1b525bddcb0edfabab9fed139276745686accee0/engine/device/vulkan/page-order.hpp)
 
 **Cause and change.** A dense depth page repeatedly switched materials and shaders on the thread recording the camera. The GPU spent much less time drawing that page than the CPU spent recording it. Grouping by shader, side and material within one clear or load cut redundant binds. One worker now records large updates while the camera records. The queue receives the original work in order, including deformation before shadows, in one submission. Each slot fence covers both pools. A rejected camera waits for the worker before releasing its inputs. Small pages can stay inline. Explicit order, debug shaders, instance runs and clustered paths retain their original ordering.
 

@@ -48,6 +48,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Some helpers of the renderer moved. The body of `webgpu/bend.hpp` is in `engine::device` now, so link that library if you used the header alone. `environmentMean` and `environmentLobes` stand in `fog-environment.hpp`, `checkHud` has other arguments, and `HudPass` is no longer in an installed header.
 - [Picking](docs/gameplay.md#pick-actors) a triangle of a large mesh takes less than half of the processor time.
 - In a browser, materials with the same maps share one bind group. A scene with hundreds of materials and few pictures needs less processor time in every pass.
+- A crowd of characters needs less processor time. Shadows and the depth that goes ahead of the light draw the objects of one material together, and Direct3D 12 and Vulkan send them with one call where the graphics card can. The picture is the same.
 
 ### Fixed
 

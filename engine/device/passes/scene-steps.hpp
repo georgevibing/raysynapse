@@ -89,8 +89,13 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
         const bool shades = everyone || shader.host < 0 || ((first || second) && view.programs(rhi::Look::behind, shader, run));
         const auto ready = [&](std::optional<rhi::Look> look) { return look && view.programs(*look, plain, run) && shades ? look : std::nullopt; };
         const auto solid = ready(first), cut = ready(second);
-        if (!marks)
-            return draw(view, to, solid, cut, of.holes, plain, run);
+        if (!marks) {
+            // Only inside this run. What shades it later asks for the programs of the same draws. Without runs the nearest
+            // come first, which spares the graphics card hidden surfaces.
+            const auto list = view.draws();
+            const auto grouped = list.order && list.runs ? list.order->group(run, list.draws, of.surfaces.content()) : run;
+            return draw(view, to, solid, cut, of.holes, plain, grouped);
+        }
         detail::splitCoverage(run, of.holes, solid, cut, [&](Draws part, std::optional<rhi::Look> look) {
             if (look)
                 mark(part);

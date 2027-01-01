@@ -263,6 +263,17 @@ void Buffer::read(void* dst, size_t bytes, size_t offset) const {
     std::memcpy(dst, mapped + offset, bytes);
 }
 
+void JoinedDraws::reserve(Context& context, size_t draws) {
+    if (!context.features.multiDrawIndirect || !context.features.drawIndirectFirstInstance || draws <= asked)
+        return;
+    asked = std::bit_ceil(draws);
+    try {
+        buffer = Buffer(context, asked * sizeof(VkDrawIndexedIndirectCommand), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+    } catch (const OutOfMemory&) {
+        // Draws that find no place are calls of their own.
+    }
+}
+
 bool hasPureDeviceLocal(const Context& context, VkDeviceSize minHeapBytes) noexcept {
     VkPhysicalDeviceMemoryProperties available{};
     vkGetPhysicalDeviceMemoryProperties(context.physical, &available);

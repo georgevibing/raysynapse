@@ -157,6 +157,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     VkSampleCountFlagBits samples;
     bool lit, reversed;
     std::array<Buffer, flights> constants, pendingStage;
+    std::array<JoinedDraws, flights> joinedDraws;
     Buffer extraInstances;
     passes::visibility::MemoryWait overlapWait; // How long views draw one after another after a refusal of the two above.
     InstanceUploads uploads;
@@ -193,6 +194,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     ScenePrograms programs;
     gpu::clusters::Current standing;
     std::vector<unsigned> own, stand; // Memory to sort a list in. See passes::GatheredDraws.
+    passes::DrawOrder order;
     passes::resolve::ResolvePass<EffectContext> post;
     ThinGeometry& thin;
     std::unique_ptr<ThinForeground> thinForeground;
@@ -654,6 +656,8 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             sum += s.size;
         sum += effectContext->extraBytes();
         sum += (flights - 1) * hiding.written();
+        for (unsigned k = 1; k < flights; ++k)
+            sum += joinedDraws[k].size();
         return sum;
     }
 
@@ -1552,6 +1556,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool test = plan->active();
     auto* const field = p.kept.field.get();
     const bool custom = p.kept.hosted && po::resolve(field, effects.resolve.enabled) != po::Resolve::stock;
+    auto& joined = p.joinedDraws[flight];
+    joined.reserve(p.context, passes::solidPasses * packet.opaque.size());
+    rhi::DrawMemory<VkDrawIndexedIndirectCommand> room(joined.memory());
     auto cmd = flightPlan.waitedAll ? p.timing.begin() : p.timing.beginSlot(flight);
     p.shared().open();
     Pages::Recording pageRecording(p.context, picks || last ? nullptr : p.pages, constants, geometry, lobes);
@@ -1610,7 +1617,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const passes::GatheredDraws gathered{p.standing, unsigned(packet.picked.parts[gpu::clusters::PICTURE].bins.size()),
                                          picks ? picks->args.bytes() : 0, p.own, p.stand};
     passes::scene::Behind behind; // What the next draws read of the scene behind them.
-    DrawSources drawSources{.triangles = geometry.indices.buffer};
+    DrawSources drawSources{.triangles = geometry.indices.buffer, .joined = joined.handle(), .room = &room,
+                            .most = p.context.properties.limits.maxDrawIndirectCount};
     if (test) {
         const auto [listed, objects, commands] = p.hiding.drawn(*p.effectContext, view);
         drawSources.expected = listed.buffer, drawSources.listed = listed.offset;
@@ -1669,7 +1677,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     // The steps of passes/*-steps.hpp record through this.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
-                        {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr},
+                        {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr, &p.order},
                         [&](const rhi::Opening& opening) -> ScenePlace {
                             using At = rhi::Place;
                             if (opening.place == At::sun)
@@ -1808,7 +1816,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             .above = [&](const auto&, const EffectContext::Source& page, auto&& draw) {
                 p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
                 auto roofView = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
-                                                     {.draws = ranges, .runs = geometry.runs}, lobes);
+                                                     {.draws = ranges, .runs = geometry.runs, .order = &p.order}, lobes);
                 Recorder to(p.context, cmd, drawSources);
                 draw(roofView, to);
             },

@@ -6,6 +6,7 @@
 #include "../hidden.hpp"
 #include "../rhi/draws.hpp"
 #include "cluster-walk.hpp"
+#include "draw-order.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -20,6 +21,8 @@ struct GatheredDraws {
     std::uint64_t argumentBytes;  // Of the buffer that holds them.
     std::vector<unsigned> &own, &stand; // Memory to sort a list in, kept from frame to frame.
 };
+// Each can draw all solid surfaces: depth and surfaces of a capture for reflections, depth and light of the camera.
+inline constexpr std::size_t solidPasses = 4;
 // Borrowed for one call.
 struct SceneDraws {
     std::span<const render::Draw> draws; // By their number: those of the scene, or the triangles that a view chose.
@@ -27,6 +30,7 @@ struct SceneDraws {
     hidden::Plan* plan = nullptr;        // Quality::occlusionCulling: the objects that the view tests.
     FrameStats::Pass* counts = nullptr;
     const GatheredDraws* gathered = nullptr;
+    DrawOrder* order = nullptr; // For a pass that keeps the nearest depth alone. Of the thread that records. Null: no groups.
 };
 
 // The surfaces of the materials while one recording lasts. The layers of the shadow pages take turns with the same few

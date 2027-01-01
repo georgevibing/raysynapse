@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../cull.hpp"
 #include "../hidden.hpp"
 #include "../rhi/draws.hpp"
 #include "context.hpp"
@@ -27,6 +28,9 @@ struct DrawSources {
     // ClusterPass.
     D3D12_INDEX_BUFFER_VIEW collected{};
     Commands gathered{};
+    // Slot::stageDraws. Without memory each draw is a call of its own.
+    Commands joined{};
+    rhi::DrawMemory<cull::RootIndexed>* room = nullptr;
 };
 
 // Draw::cutDone and points of the scene's shaders, behind the object number.
@@ -126,7 +130,8 @@ class SceneBindings {
     std::array<Argument, 32> arguments{}; // By root parameter.
 };
 
-// rhi::DrawRecorder. Counted draws that follow each other go in one call. A test counts the calls with a list of its own.
+// rhi::DrawRecorder. Draws that follow each other can go in one call, and so do counted ones. A test counts the calls with a
+// list of its own.
 template<class Commands = List>
 class SceneRecorder {
   public:
@@ -139,7 +144,7 @@ class SceneRecorder {
     };
 
     SceneRecorder(Commands& commands, const DrawSources& sources, Carried& left)
-        : list(commands), from(sources), carried(left), numbers(&sources.numbers), triangles(&sources.triangles) {}
+        : list(commands), from(sources), carried(left), numbers(&sources.numbers), triangles(&sources.triangles), held(sources.room) {}
     SceneRecorder(Commands&, const DrawSources&&, Carried&) = delete; // All have to stay.
 
     bool program(Program next) {
@@ -161,10 +166,14 @@ class SceneRecorder {
         point(from.beside, carried.beside, next.beside);
     }
     void draw(const rhi::SceneDraw& draw, rhi::Numbers of) {
+        const auto& objects = of == rhi::Numbers::expected ? from.expected : from.numbers;
+        if (waiting || numbers != &objects)
+            flush();
+        bind(from.triangles, objects);
+        if (held.add(draw, {draw.object, {draw.indexCount, draw.copies, draw.firstIndex, 0, draw.base}}))
+            return;
         flush();
-        bind(from.triangles, of == rhi::Numbers::expected ? from.expected : from.numbers);
-        list.SetGraphicsRoot32BitConstant(from.object, draw.object, 0);
-        list.DrawIndexedInstanced(draw.indexCount, draw.copies, draw.firstIndex, 0, draw.base);
+        direct(draw);
     }
     void counted(unsigned command, rhi::ByteRange places) {
         if (waiting && command == first + waiting) {
@@ -198,9 +207,18 @@ class SceneRecorder {
         flush();
         list.SetGraphicsRootDescriptorTable(parameter, now = next);
     }
+    void direct(const rhi::SceneDraw& draw) {
+        list.SetGraphicsRoot32BitConstant(from.object, draw.object, 0);
+        list.DrawIndexedInstanced(draw.indexCount, draw.copies, draw.firstIndex, 0, draw.base);
+    }
     void flush() {
         if (const auto many = std::exchange(waiting, 0u))
             list.ExecuteIndirect(from.tested.signature, many, from.tested.arguments, from.tested.stride * first, nullptr, 0);
+        // These bring the numbers of their objects, and the words behind that stay.
+        held.flush([&](const rhi::SceneDraw& draw) { direct(draw); },
+                   [&](std::size_t at, unsigned many) {
+                       list.ExecuteIndirect(from.joined.signature, many, from.joined.arguments, from.joined.stride * at, nullptr, 0);
+                   });
     }
     Commands& list;
     const DrawSources& from;
@@ -210,6 +228,7 @@ class SceneRecorder {
     const D3D12_VERTEX_BUFFER_VIEW* numbers;
     const D3D12_INDEX_BUFFER_VIEW* triangles;
     unsigned first = 0, waiting = 0;
+    rhi::WaitingDraws<cull::RootIndexed> held; // Counted draws and these never wait at the same time.
 };
 static_assert(sizeof(DrawWords) == 8); // Two root constants.
 static_assert(rhi::DrawRecorder<SceneRecorder<>>);

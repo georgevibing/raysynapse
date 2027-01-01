@@ -80,6 +80,22 @@ struct Buffer {
     [[nodiscard]] VkMappedMemoryRange range(size_t offset, size_t bytes) const;
 };
 
+// Indirect draws that the processor writes for one frame in flight.
+class JoinedDraws {
+  public:
+    // Once the GPU no longer reads this frame. Keeps what is there where there is no memory for more, and on a device that
+    // cannot send several commands with one call or name their first instance.
+    void reserve(Context& context, size_t draws);
+    [[nodiscard]] VkBuffer handle() const noexcept { return buffer.buffer; }
+    [[nodiscard]] VkDeviceSize size() const noexcept { return buffer.size; }
+    // Empty without coherent memory, because nothing flushes it.
+    [[nodiscard]] std::span<std::byte> memory() const noexcept { return buffer.coherentWriteRange(size_t(buffer.size)); }
+
+  private:
+    Buffer buffer;
+    size_t asked = 0; // Also where there was no memory, so that not every frame asks again.
+};
+
 constexpr VkDeviceSize maxStagingBytes = 16ull << 20;
 constexpr VkDeviceSize localVertexThreshold = 64ull << 20;
 

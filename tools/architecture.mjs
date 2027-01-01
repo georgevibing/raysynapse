@@ -91,6 +91,7 @@ const owners = new Map([
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
   ['engine/device/passes/view-images.hpp', 'Images of a view'],
   ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
+  ['engine/device/passes/draw-order.hpp', 'Scene draws'],
   ['engine/device/passes/scene-view.hpp', 'Scene draws'],
   ['engine/device/passes/scene-steps.hpp', 'Scene draws'],
   ['engine/device/passes/front-steps.hpp', 'Scene draws'],

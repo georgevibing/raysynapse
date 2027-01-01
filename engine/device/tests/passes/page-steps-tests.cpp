@@ -3,6 +3,7 @@
 #include "draw-lists.hpp"
 #include "recorded-scene.hpp"
 #include <iostream>
+#include <iterator>
 
 namespace {
 using namespace engine::gpu;
@@ -184,6 +185,61 @@ void collected() {
     require(!lists.now.any(), "The clusters of a page stay for the next pass");
 }
 
+void drawOrder() {
+    test::DrawLists lists(2);
+    passes::DrawOrder order;
+    std::ranges::reverse(lists.all); // So that no number is its place in the list, and the order is not that of the numbers.
+    const auto group = [&](std::span<const unsigned> ids) { return order.group(ids, lists.scene.draws, lists.scene); };
+    const auto stays = [&](std::span<const unsigned> ids) {
+        const auto grouped = group(ids);
+        return grouped.data() == ids.data() && grouped.size() == ids.size();
+    };
+    // All draws of these materials, one material after the other.
+    const auto follows = [&](std::initializer_list<unsigned> materials) {
+        std::vector<unsigned> expected;
+        for (const auto material : materials)
+            std::ranges::copy_if(lists.all, std::back_inserter(expected), [&](unsigned id) { return lists.scene.draws[id].material == material; });
+        return expected.size() == lists.all.size() && std::ranges::equal(group(lists.all), expected);
+    };
+    require(stays(std::span(lists.all).first(31)), "A short list needs no groups");
+    require(follows({0, 1, 2, 4, 5}), "The draws of a material keep their order");
+    auto foreign = lists.all;
+    foreign.back() = unsigned(lists.scene.draws.size());
+    require(stays(foreign), "The loop over the draws reports a number outside of the scene");
+    lists.scene.draws.front().material = unsigned(lists.scene.materials.size());
+    require(stays(lists.all), "The loop over the draws reports a material outside of the scene");
+    lists.scene.draws.front().material = 0;
+    lists.scene.materials[0].doubleSided = true;
+    lists.scene.materials[5].shader = 0;
+    require(follows({1, 2, 4, 0, 5}), "After a refused list the next one is right, and the materials of one program stand together");
+    lists.scene.preserveOpaqueOrder = true;
+    require(stays(lists.all), "A scene can keep its order");
+}
+
+// A crowd in one layer. An adapter binds each material once, whatever the number of robots.
+void crowds() {
+    for (const unsigned robots : {1u, 7u, 127u}) {
+        const test::DrawLists lists(robots);
+        const steps::Shaders shaders{lists.scene, true, {}};
+        const std::array<std::uint32_t, 4> words{256};
+        const std::vector<Update> changes{{.slot = 0, .draws = lists.all}};
+        passes::DrawOrder order;
+        for (auto* const grouping : {static_cast<passes::DrawOrder*>(nullptr), &order}) {
+            Together view(shaders, {.draws = lists.scene.draws, .runs = true, .order = grouping}, 1);
+            steps::shadowPages(view, shaders, {words, changes, 256, 1, true}, nullptr, nullptr);
+            view.done();
+            const unsigned binds = grouping && robots > 1 ? 5 : 13 * robots; // The list of one robot is too short for groups.
+            require(count(view, Kind::program) == binds && count(view, Kind::table) == binds, "Another number of materials to bind");
+            std::vector<unsigned> drawn;
+            for (const auto& call : view.passes.at(0).calls)
+                if (call.kind == Kind::scene)
+                    drawn.push_back(unsigned(call.what));
+            std::ranges::sort(drawn);
+            require(drawn == lists.all, "A caster is lost or draws twice");
+        }
+    }
+}
+
 void refusals() {
     const World world;
     const auto shaders = world.shaders();
@@ -211,6 +267,8 @@ int main() try {
     objectTest();
     marks();
     collected();
+    drawOrder();
+    crowds();
     refusals();
     std::cout << "Shadow page step tests passed\n";
     return 0;

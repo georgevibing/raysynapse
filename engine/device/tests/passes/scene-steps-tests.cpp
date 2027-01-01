@@ -3,6 +3,7 @@
 #include "draw-lists.hpp"
 #include "recorded-view.hpp"
 #include <iostream>
+#include <tuple>
 
 namespace {
 using namespace engine::gpu;
@@ -280,6 +281,44 @@ void wholeRuns() {
     require(count(Ahead::none) == 1 && count(Ahead::all) == 1 && count(Ahead::cuts) == 2, "A run is cut without need");
 }
 
+// The depth ahead can draw in groups. What a step asks, what the marks say and the order of the light stay as they are.
+void depthGroups() {
+    std::vector<unsigned> ids{1};
+    for (unsigned id = 8; id < 48; ++id)
+        ids.push_back(id);
+    const auto run = [&](passes::DrawOrder* order, bool runs = true) {
+        Surfaces lists;
+        for (unsigned id = 8; id < 48; ++id)
+            lists.scene.draws.push_back({.material = id % 2 ? 5u : 0u, .firstIndex = 0, .indexCount = 30});
+        auto& view = lists.view.emplace(lists.shaders, passes::SceneDraws{.draws = lists.scene.draws, .runs = runs, .order = order});
+        auto of = lists.solids();
+        auto& to = view.open({.label = "Test", .place = rhi::Place::camera});
+        std::vector<std::uint8_t> marks(lists.scene.draws.size());
+        steps::depth(view, to, of, ids, Ahead::all, true, &marks);
+        steps::depth(view, to, of, ids, Ahead::all, true);
+        view.open({.label = "Light", .place = rhi::Place::camera, .colour = {.before = true}, .depth = {.before = true}});
+        (void)lists.work->opaque(lists.images, {}, true);
+        transparency::Lists late;
+        late.begin();
+        of.ahead = Ahead::all;
+        steps::solid(view, to, of, ids, {late, false, false}, nullptr);
+        view.close();
+        return std::tuple(Surfaces::drawn(view.passes.at(0)), Surfaces::drawn(view.passes.at(1)), view.asked, marks);
+    };
+    passes::DrawOrder order;
+    const auto plain = run(nullptr), grouped = run(&order);
+    Drawn listed{{Look::cutDepth, 1}}, groups = listed; // 1 has holes.
+    for (unsigned id = 8; id < 48; ++id)
+        listed.emplace_back(Look::depth, id);
+    for (const unsigned first : {8u, 9u})
+        for (unsigned id = first; id < 48; id += 2)
+            groups.emplace_back(Look::depth, id);
+    require(std::get<0>(plain) == listed && std::get<0>(grouped) == groups, "The depth ahead draws one material after the other");
+    require(std::get<1>(plain) == std::get<1>(grouped) && std::get<1>(plain).size() == ids.size(), "The light keeps the order of its list");
+    require(std::get<2>(plain) == std::get<2>(grouped) && std::get<3>(plain) == std::get<3>(grouped), "Groups change what a step asks or marks");
+    require(run(&order, false) == plain, "Without runs the nearest come first");
+}
+
 // A question can start a compiler and go through the whole run. So a step asks once, and only for what will draw.
 void questions() {
     const auto asked = [](bool light, bool joint, const std::vector<unsigned>& run, int shader = -1) {
@@ -385,6 +424,7 @@ int main() try {
     refusals();
     lightFollowsDepth();
     wholeRuns();
+    depthGroups();
     questions();
     cameraDepths();
     skinPass();

@@ -22,6 +22,8 @@ ComPtr<ID3D12RootSignature> signature(ID3D12Device& device, std::span<const D3D1
                                       std::span<const D3D12_STATIC_SAMPLER_DESC> samplers);
 // Draws or dispatches whose counts are in a buffer, and nothing beside them.
 ComPtr<ID3D12CommandSignature> indirect(ID3D12Device& device, D3D12_INDIRECT_ARGUMENT_TYPE type, UINT stride);
+// Draws that each set the number of their object first, as cull::RootIndexed: the first constant of this root parameter.
+ComPtr<ID3D12CommandSignature> indirect(ID3D12Device& device, ID3D12RootSignature& root, UINT parameter);
 
 // Set target formats, optional depth bias and blend policy on the returned
 // descriptor before build(). Keep the shader bytecode alive through build().

@@ -4,7 +4,6 @@
 #include "depth-profile.hpp"
 #include "device-watch.hpp"
 #include "graphics.hpp"
-#include "page-order.hpp"
 #include "pass-timing.hpp"
 #include "raster-switch.hpp"
 #include "surface.hpp"
@@ -635,38 +634,6 @@ template <class Handle> Handle fakeHandle(std::uintptr_t value) noexcept {
         return static_cast<Handle>(value);
 }
 
-void casterGroups() {
-    gpu::vk::PageOrder order;
-    engine::render::Scene scene;
-    scene.materials.resize(4);
-    scene.materials[0].doubleSided = true;
-    scene.materials[1].shader = 1;
-    scene.materials[3].shader = 1;
-    std::vector<unsigned> source;
-    for (unsigned i = 0; i < 80; ++i) {
-        scene.draws.push_back({0, i % 4, i * 3, 3, {}, {}});
-        if (i % 5)
-            source.push_back(i);
-    }
-    const auto ids = std::span<const unsigned>(source);
-    const auto result = order.group(ids, scene.draws, scene.materials, false);
-    std::vector<unsigned> expected;
-    for (unsigned material : {2u, 0u, 1u, 3u})
-        for (auto id : ids)
-            if (scene.draws[id].material == material)
-                expected.push_back(id);
-    require(std::ranges::equal(result, expected), "Shadow grouping lost a caster or changed a material run");
-    require(order.group(ids.first(12), scene.draws, scene.materials, false).data() == ids.data(),
-            "Small shadow pages must keep their input order");
-    scene.draws[source.front()].material = 4;
-    require(order.group(ids, scene.draws, scene.materials, false).data() == ids.data(),
-            "Bad material must reach the checked encoder");
-    source.back() = 80;
-    scene.draws[source.front()].material = 0;
-    require(order.group(ids, scene.draws, scene.materials, false).data() == ids.data(),
-            "Bad draw must reach the checked encoder");
-}
-
 void drawBindings() {
     const auto p1 = fakeHandle<VkPipeline>(1);
     const auto p2 = fakeHandle<VkPipeline>(2);
@@ -748,7 +715,6 @@ int main() try {
     rasterSwitch();
     cullingMemory();
     capture();
-    casterGroups();
     drawBindings();
     std::puts("Vulkan diagnostic controls passed without a graphics device");
     return 0;

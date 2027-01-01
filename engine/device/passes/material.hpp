@@ -74,6 +74,7 @@ class Surfaces {
     Surfaces(mixed::Recording& attempt, Mesh buffers, const render::Scene& source,
              std::size_t splitPrograms, detail::LobeRoute route, std::span<const std::uint8_t> behind)
         : camera(attempt), mesh(buffers), scene(source), programs(splitPrograms), lobes(route), seeing(behind) {}
+    [[nodiscard]] const render::Scene& content() const { return scene; }
 
     // The runs of a list whose depth goes ahead, with the glass of a lobed shader apart: emit(run, program, glass).
     template<class Emit>

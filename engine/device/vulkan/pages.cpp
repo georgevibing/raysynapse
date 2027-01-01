@@ -2,7 +2,6 @@
 #include "pages.hpp"
 #include "clusters.hpp"
 #include "draws.hpp"
-#include "page-order.hpp"
 #include "scene-programs.hpp"
 #include "scene-table.hpp"
 #include "../passes/page-steps.hpp"
@@ -148,8 +147,10 @@ struct Pages::Worker {
 
 struct Pages::State {
     static constexpr unsigned flights = Context::maxFlights;
+    Context& context;
     VkDevice device;
     std::array<Buffer, flights> tables, matrices;
+    std::array<JoinedDraws, flights> joinedDraws;
     Image active, still;
     View array;
     Sampler wrap, compare, nearest;
@@ -158,7 +159,7 @@ struct Pages::State {
     Pool pool;
     Pass clear, load;
     ScenePrograms programs;
-    PageOrder order;
+    passes::DrawOrder order;
     bool groupCasters{};
     bool serial{};
     std::unique_ptr<Worker> worker;
@@ -174,7 +175,7 @@ struct Pages::State {
     std::vector<detail::PageFrame> transforms;
 
     State(Context& ctx, const Config& config, const Quality& quality, const Geometry& geometry)
-        : device(ctx.device), programs(ctx, config.shaderDirectory, quality) {
+        : context(ctx), device(ctx.device), programs(ctx, config.shaderDirectory, quality) {
         groupCasters = !config.debugShaders;
         for (unsigned k = 0; k < flights; ++k) {
             tables[k] = Buffer(ctx, render::shadows::MAX_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -272,6 +273,7 @@ void Pages::prepare(std::span<const uint32_t> words, std::span<const render::sha
     p.tables[flight].write(words.data(), words.size_bytes());
     p.transforms.resize(changes.size());
     p.batch = batch;
+    p.joinedDraws[flight].reserve(p.context, batch.draws());
 }
 bool Pages::changed() const {
     return !state->batch.empty();
@@ -339,7 +341,6 @@ struct Pages::Layers {
     const Clusters* const taken;
     const bool lobes;
     const SceneLook look{&p.programs, rhi::Look::page, {.corners = passes::programs::Corners::clusters}, lobes};
-    const bool sorts = !taken && p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder;
     VkImageLayout layout = read; // Of the layer that has begun.
     std::optional<Recorder> recorder{};
 
@@ -376,10 +377,8 @@ struct Pages::Layers {
         bound = p.surfaces.get(material, [&](auto& found) { vk::surface(found, programs, geometry, materials, material, false); });
     }
     [[nodiscard]] passes::SceneDraws draws() const {
-        return {.draws = geometry.draws, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr};
-    }
-    [[nodiscard]] std::span<const unsigned> sorted(std::span<const unsigned> ids, std::span<const render::Draw> draws) const {
-        return sorts ? p.order.group(ids, draws, geometry.source.materials, lobes) : ids;
+        return {.draws = geometry.draws, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr,
+                .order = p.groupCasters ? &p.order : nullptr};
     }
 
     void copy(const passes::pages::Batch& some) {
@@ -415,10 +414,13 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
     });
     p.matrices[p.activeSlot].write(p.transforms.data(), p.transforms.size() * sizeof(detail::PageFrame));
     p.surfaces.begin(geometry.source.materials.size());
-    DrawSources sources{.triangles = geometry.indices.buffer};
+    const auto& joined = p.joinedDraws[p.activeSlot];
+    rhi::DrawMemory<VkDrawIndexedIndirectCommand> room(joined.memory());
+    DrawSources sources{.triangles = geometry.indices.buffer, .joined = joined.handle(), .room = &room,
+                        .most = p.context.properties.limits.maxDrawIndirectCount};
     if (taken)
         taken->picks.lend(sources);
-    static_assert(passes::scene::DrawsPages<Layers> && passes::scene::EndsLayers<Layers> && passes::scene::SortsCasters<Layers>);
+    static_assert(passes::scene::DrawsPages<Layers> && passes::scene::EndsLayers<Layers>);
     Layers layers{.p = p, .cmd = cmd, .geometry = geometry, .sources = sources, .taken = taken, .lobes = lobes};
     const passes::scene::Shaders shaders{geometry.source, false, {}};
     passes::scene::shadowPages(layers, shaders, p.batch, taken ? &taken->lists : nullptr, taken ? &taken->rounds : nullptr);

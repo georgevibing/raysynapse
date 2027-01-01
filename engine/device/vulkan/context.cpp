@@ -343,6 +343,7 @@ void Context::createDevice(const Config& config) {
     if (config.debugShaders)
         features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
     features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
+    features.multiDrawIndirect = supported.multiDrawIndirect;
     features.textureCompressionBC = supported.textureCompressionBC;
     features.textureCompressionASTC_LDR = supported.textureCompressionASTC_LDR;
     features.textureCompressionETC2 = supported.textureCompressionETC2;

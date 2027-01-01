@@ -187,6 +187,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     mx::Sequence cameraOrder;
+    passes::DrawOrder drawOrder;
     unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
     const wgpu::Buffer& localData() const { return lightBuffer.buffer().buffer; }
     // Room for what the largest view so far keeps there.
@@ -2600,7 +2601,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const EffectContext::Source cameraConstants{.buffer = frame};
         // The steps of passes/*-steps.hpp record through this.
         const auto gathered = gathering();
-        SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered},
+        SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered, &drawOrder},
                             [&](const rhi::Opening& opening) -> ScenePlace {
                                 using At = rhi::Place;
                                 if (opening.place == At::sun)
@@ -2683,7 +2684,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 sceneView.pass().SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
         };
         const detail::Holes casterHoles(packet.instances);
-        PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered}, {pageImages.depth, pageImages.still, pageImages.side},
+        PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered, &drawOrder}, {pageImages.depth, pageImages.still, pageImages.side},
                           [&](const rhi::Opening& opening) -> ScenePlace {
                               return {.depth = pageImages.layers.at(opening.layer), .group = pageGroups.at(opening.change), .empty = 0};
                           },

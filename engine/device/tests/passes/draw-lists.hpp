@@ -34,6 +34,18 @@ struct DrawLists {
                                             {missing, 0u}, {4u, 4u}, {5u, 4u}})
             add(material, mesh);
     }
+    // A crowd. Each robot has 17 parts of five materials, in the order of its model, and each part is a mesh of its own.
+    static constexpr std::array robotParts{0u, 0u, 1u, 0u, 2u, 2u, 4u, 0u, 1u, 4u, 4u, 5u, 0u, 1u, 5u, 2u, 2u};
+    explicit DrawLists(unsigned robots) {
+        scene.materials.resize(6);
+        all.clear();
+        for (unsigned robot = 0; robot < robots; ++robot)
+            for (const auto material : robotParts) {
+                const auto number = unsigned(scene.draws.size());
+                scene.draws.push_back({.material = material, .firstIndex = 300 * number, .indexCount = 300});
+                all.push_back(number);
+            }
+    }
     // The object test of a view whose last frame showed `shown`.
     void test(hidden::Round round, unsigned shown) {
         plan.begin(scene.draws.size());

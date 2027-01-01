@@ -4,7 +4,9 @@
 #endif
 #include "draws.hpp"
 #include "../tests/passes/draw-lists.hpp"
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <iostream>
 
 // Counts the commands of SceneRecorder without a graphics card, and refuses a draw whose state does not fit.
@@ -30,6 +32,8 @@ struct Commands {
     UINT64 state = 0, table = 0, beside = 0, indices = triangles, objects = numbers;
     unsigned object = ~0u, commands = 0;
     d3d12::DrawWords now{};
+    std::span<const std::byte> memory{}; // Of joined draws.
+    std::vector<unsigned> drawn{};
 
     void SetPipelineState(ID3D12PipelineState* next) { state = reinterpret_cast<UINT64>(next), ++calls.programs; }
     void SetGraphicsRootDescriptorTable(UINT root, D3D12_GPU_DESCRIPTOR_HANDLE next) {
@@ -54,9 +58,26 @@ struct Commands {
         require(count == 300 && first % 300 == 0 && !vertex, "Other triangles");
         require(objects == numbers ? base == object : objects == expected && plan.list.at(base) >= object && base + copies <= plan.list.size(),
                 "A draw takes the wrong numbers");
+        drawn.push_back(object);
         ++calls.draws;
     }
+    void joined(UINT many, UINT64 offset) {
+        for (UINT i = 0; i < many; ++i, offset += sizeof(cull::RootIndexed)) {
+            require(offset + sizeof(cull::RootIndexed) <= memory.size(), "A command outside of the memory of the frame");
+            cull::RootIndexed command{};
+            std::memcpy(&command, memory.data() + offset, sizeof(command));
+            ready(command.id, false);
+            require(command.draw.indexCount == 300 && command.draw.firstIndex == 300 * command.id && !command.draw.baseVertex, "Other triangles");
+            require(objects == numbers && command.draw.firstInstance == command.id && command.draw.instances == 1,
+                    "A joined draw takes the wrong numbers");
+            drawn.push_back(command.id);
+        }
+        object = ~0u; // Such a call leaves no number behind.
+        ++calls.indirect;
+    }
     void ExecuteIndirect(ID3D12CommandSignature* by, UINT many, ID3D12Resource*, UINT64 offset, ID3D12Resource*, UINT64) {
+        if (by == signature(4))
+            return joined(many, offset);
         const bool tests = by == views.tested.signature;
         if (tests) {
             for (unsigned i = 0; i < many; ++i)
@@ -97,6 +118,38 @@ test::Calls count(test::DrawLists& lists, std::span<const unsigned> ids, bool te
     lists.record(to, ids, surface, tests, collects);
     list.done();
     return list.calls;
+}
+
+// The calls for a crowd with memory for `room` joined draws, and each of its objects drawn once.
+test::Calls crowd(unsigned robots, bool grouped, std::size_t room) {
+    test::DrawLists lists(robots);
+    std::vector<std::byte> memory(room * sizeof(cull::RootIndexed));
+    rhi::DrawMemory<cull::RootIndexed> commands(memory);
+    auto from = views;
+    from.joined = {signature(4), nullptr, sizeof(cull::RootIndexed)};
+    from.room = &commands;
+    Commands list{lists};
+    list.memory = memory;
+    d3d12::Carried carried;
+    d3d12::SceneRecorder to(list, from, carried);
+    passes::DrawOrder order;
+    lists.record(to, grouped ? order.group(lists.all, lists.scene.draws, lists.scene) : std::span<const unsigned>(lists.all), surface);
+    list.done();
+    std::ranges::sort(list.drawn);
+    require(list.drawn == lists.all, "An object of the crowd is lost or draws twice");
+    return list.calls;
+}
+void crowds() {
+    for (const unsigned robots : {1u, 7u, 127u}) {
+        const test::Calls each{.programs = 8 * robots, .tables = 13 * robots, .constants = 17 * robots, .draws = 17 * robots};
+        const test::Calls joined{.programs = 3, .tables = 5, .indirect = 5};
+        require(crowd(robots, false, 0) == each, "Without memory each draw is a call of its own");
+        require(crowd(robots, false, 17 * robots) == each, "A few draws that follow each other stay calls of their own");
+        require(crowd(robots, true, 17 * robots) == (robots == 1 ? each : joined), "A crowd takes one call for each of its materials");
+    }
+    require(crowd(7, true, 20) == test::Calls{.programs = 3, .tables = 5, .constants = 99, .draws = 99, .indirect = 1},
+            "What finds no place draws by itself");
+    require(crowd(7, true, 7) == test::Calls{.programs = 3, .tables = 5, .constants = 119, .draws = 119}, "Memory for a few draws joins none");
 }
 
 // A list that knows what the programs of the scene find. Another root signature leaves no argument, and another heap no table.
@@ -194,6 +247,7 @@ void bindings() {
 
 int main() try {
     bindings();
+    crowds();
     test::DrawLists lists;
     require(count(lists, lists.all, false, false) == test::Calls{.programs = 2, .tables = 3, .constants = 5, .draws = 5},
             "Direct draws");

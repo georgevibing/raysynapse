@@ -38,6 +38,10 @@ Every adapter builds its layout from [one list](../../engine/device/passes/scene
 
 On Vulkan and in a browser a program has room for six maps of a material with clear coat, sheen or another lobe. [lobe-maps.hpp](../../engine/device/lobe-maps.hpp) plans which two maps of a material share an image. It never resamples a map. When a pair cannot share, the whole scene draws its lobes with other programs, which have no place for the maps of a coat.
 
+### Draws that follow each other
+
+A pass that keeps only the nearest depth can draw its objects in any order. The shadow pages, the roof against rain and the depth ahead of the light therefore [group their draws](../../engine/device/passes/draw-order.hpp) by program and material, and draws of one material keep their order. The depth ahead does so only in a scene with `instanceRuns`, as every `Stage` has. Elsewhere its nearest surfaces come first, which spares the graphics card hidden ones. On Direct3D 12 and Vulkan the [recorder](../../engine/device/rhi/draws.hpp) writes eight or more draws that follow each other without a change of state into the memory of the frame and sends them with one indirect call. Fewer draws, a Vulkan device that cannot do that, full memory and a browser take a call for each draw. The passes that write colour keep their order.
+
 ### The render graph
 
 The [graph compiler](../../engine/device/graph/plan.cpp) checks a whole batch before the encoder sees any of it. A version says which contents a pass expects, and a range says which part of a buffer or texture it uses. Two views of overlapping storage can conflict even when their names differ. A pass that loads an attachment reads its previous version before it writes the new one. A discarded attachment cannot feed a later reader.

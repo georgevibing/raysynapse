@@ -22,12 +22,6 @@ concept DrawsPages = SceneView<View> && requires(View& view, const pages::Batch&
 template<class View>
 concept EndsLayers = requires(View& view, unsigned layer) { view.finish(layer); };
 
-// The largest depth of a layer stays, whatever the order of its casters. So an adapter can sort a list.
-template<class View>
-concept SortsCasters = requires(View& view, Draws ids, std::span<const render::Draw> draws) {
-    { view.sorted(ids, draws) } -> std::same_as<Draws>;
-};
-
 // An adapter with rhi::Look::solidPage gives a test of an object for holes, or null for a run that has to look for them
 // in the program.
 template<class View>
@@ -43,8 +37,8 @@ void casters(View& view, typename View::Recorder& to, const Shaders& shaders, Dr
     list.plan = nullptr; // Nothing hides a caster.
     if (!triangles.empty())
         list.draws = triangles;
-    if constexpr (SortsCasters<View>)
-        ids = view.sorted(ids, list.draws);
+    if (list.order) // The largest depth of a layer stays, whatever the order of its casters.
+        ids = list.order->group(ids, list.draws, shaders.scene);
     shaders.runs(ids, [&](Draws run, const material::Program& shader) {
         if constexpr (KnowsHoles<View>)
             if (const auto* const holes = view.holes(shader, run))
