@@ -282,15 +282,16 @@ void wholeRuns() {
 
 // A question can start a compiler and go through the whole run. So a step asks once, and only for what will draw.
 void questions() {
-    const auto asked = [](bool light, bool joint, const std::vector<unsigned>& run) {
+    const auto asked = [](bool light, bool joint, const std::vector<unsigned>& run, int shader = -1) {
         Surfaces lists;
         auto& view = *lists.view;
         const auto of = lists.solids(false, joint);
         auto& to = view.open({.label = "Test", .place = rhi::Place::camera});
-        light ? steps::shade(view, to, of, {-1, -1, false}, run, Ahead::all) : steps::depth(view, to, of, run, Ahead::all, false);
-        return std::ranges::count(view.asked, std::pair(Look::behind, -1));
+        light ? steps::shade(view, to, of, {shader, shader, false}, run, Ahead::all) : steps::depth(view, to, of, run, Ahead::all, false);
+        return std::ranges::count(view.asked, std::pair(Look::behind, shader));
     };
-    require(asked(false, false, {0, 1}) == 1 && asked(true, false, {0, 1}) == 1, "A step asks twice for what shades behind a depth");
+    require(asked(false, false, {2, 3}, 0) == 1 && asked(true, false, {2, 3}, 0) == 1 && asked(true, false, {0, 1}) == 1, "A step asks twice for what shades behind a depth");
+    require(!asked(false, false, {0, 1}), "Stock surfaces get their depth in any case, so its step has nothing to ask");
     require(!asked(true, true, {0, 7}) && asked(true, true, {0, 1}), "Only the holes of a joint surface shade behind their depth");
 }
 

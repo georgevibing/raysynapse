@@ -85,8 +85,8 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
             return marks ? mark(run) : void();
         const auto plain = withoutLobes(shader);
         const auto first = lookAhead(of, shader, false, ahead, everyone), second = lookAhead(of, shader, true, ahead, everyone);
-        // All are asked before one counts, so that a browser compiles them side by side.
-        const bool shades = everyone || ((first || second) && view.programs(rhi::Look::behind, shader, run)) || shader.host < 0;
+        // All that count are asked before one does, so that a browser compiles them side by side.
+        const bool shades = everyone || shader.host < 0 || ((first || second) && view.programs(rhi::Look::behind, shader, run));
         const auto ready = [&](std::optional<rhi::Look> look) { return look && view.programs(*look, plain, run) && shades ? look : std::nullopt; };
         const auto solid = ready(first), cut = ready(second);
         if (!marks)
