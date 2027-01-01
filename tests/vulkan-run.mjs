@@ -20,8 +20,10 @@ const nativeOnly = ['sprites'];
 // Lobes and an open sky need the feature. So clusters and weather draw only a part of their pictures.
 const alike = ['pipeline', 'temporal', 'fog', 'material', 'terrain', 'clusters'], refusedAlike = ['lobes', 'volumes', 'weather'];
 const partAlike = ['clusters', 'weather'];
+// Programs that end without a picture to compare. The same sources build for Direct3D 12.
+const faults = {workers: 'engine-vulkan-workers', memory: 'engine-vulkan-memory', calls: 'engine-fault-tests'};
 const usage = `node tests/vulkan-run.mjs <vulkan-device-dir> <new-output-dir> [--d3d12 <device-dir>]
-  [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--alike] [--keep-going] [--json]
+  [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--alike] [--faults] [--keep-going] [--json]
 Use --keep-going to finish independent checks after a failed profile.
 Setup errors stop immediately. Any failure exits nonzero. See results.json and the named logs.
 Profiles include ${profiles.join(', ')}.
@@ -32,9 +34,12 @@ Use --webgpu with the folder of the engine-web-profiles target to draw the same 
 and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH. Native only are ${nativeOnly.join(', ')}.
 Use --alike to draw ${alike.join(', ')} once more on Vulkan as on a device without independentBlend and compare
 the pictures. ${refusedAlike.join(', ')} have to name that feature there. ${partAlike.join(' and ')} draw the pictures without it.
+Use --faults alone or with --d3d12 to run ${Object.values(faults).join(', ')} and no profile.
+They close a device while it works, fill its memory and refuse its calls. They need Windows and a graphics card.
 Use --software for an offscreen Vulkan CPU diagnostic. Use --timing to check Vulkan profiler counters.`;
 const tool = file => join(import.meta.dirname, file);
-const exe = (dir, name) => join(dir, 'engine-vulkan-' + name + (process.platform === 'win32' ? '.exe' : ''));
+const target = name => faults[name] ?? 'engine-vulkan-' + name;
+const exe = (dir, name) => join(dir, target(name) + (process.platform === 'win32' ? '.exe' : ''));
 
 function run(output, id, command, args) {
   const result = spawnSync(command, args, {encoding: 'utf8', windowsHide: true});
@@ -49,7 +54,7 @@ function main() {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {
     d3d12: {type: 'string'}, webgpu: {type: 'string'}, only: {type: 'string'}, window: {type: 'boolean'},
     software: {type: 'boolean'}, alike: {type: 'boolean'}, timing: {type: 'boolean'}, 'keep-going': {type: 'boolean'},
-    json: {type: 'boolean'}, help: {type: 'boolean', short: 'h'},
+    faults: {type: 'boolean'}, json: {type: 'boolean'}, help: {type: 'boolean', short: 'h'},
   }});
   if (values.help) return console.log(usage);
   if (positionals.length !== 2 || (values.only !== undefined && !selectable.includes(values.only)))
@@ -57,8 +62,11 @@ function main() {
   if (values.alike && values.software) throw new Error('Use --alike or --software, not both.');
   if (values.alike && values.only && ![...alike, ...refusedAlike].includes(values.only))
     throw new Error(`Use --alike with ${[...alike, ...refusedAlike].join(', ')}.`);
+  if (values.faults && ['only', 'webgpu', 'window', 'software', 'alike', 'timing'].some(name => values[name] !== undefined))
+    throw new Error('Use --faults alone, or with --d3d12, --keep-going and --json.');
+  if (values.faults && process.platform !== 'win32') throw new Error('The programs of --faults require Windows.');
   const [device, output] = positionals.map(p => resolve(p));
-  const names = values.only ? [values.only] : profiles;
+  const names = values.faults ? Object.keys(faults) : values.only ? [values.only] : profiles;
   if (values.software && values.d3d12 !== undefined && rayProfiles.includes(values.only))
     throw new Error('Run ray fallback checks with --software alone. Hardware captures require different controls.');
   const builds = [['vulkan', device]];
@@ -91,7 +99,7 @@ function main() {
     }
     for (const name of api === 'vulkan' && values.window ? [...names, 'window'] : names) {
       if (!existsSync(exe(dir, name)))
-        throw new Error(`Build the missing engine-vulkan-${name} target for ${api} in ${dir}.`);
+        throw new Error(`Build the missing ${target(name)} target for ${api} in ${dir}.`);
     }
   }
   const page = values.webgpu && resolve(values.webgpu);
@@ -102,7 +110,14 @@ function main() {
   mkdirSync(output);
   const jobs = [{name: 'shaders', setup: true, check: () => run(output, 'shaders', process.execPath,
     [tool('vulkan-shaders.mjs'), join(device, 'shaders')])}];
-  for (const name of names) {
+  if (values.faults) for (const [api, dir] of builds) for (const name of names) {
+    const id = api + '-' + name;
+    jobs.push({name: id, check() {
+      const lines = run(output, id, exe(dir, name), [join(dir, 'shaders'), join(output, api, name)]).split(/\r?\n/);
+      return lines.find(line => line.includes('cases passed')) ?? lines.at(-1); // What the program has proved.
+    }});
+  }
+  for (const name of values.faults ? [] : names) {
     jobs.push({name, check() {
       const captures = [];
       for (const [api, dir] of builds) {

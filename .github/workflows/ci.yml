@@ -587,6 +587,68 @@ jobs:
           path: out/drawn
           if-no-files-found: ignore
 
+  # No other job compiles the Vulkan device, because it is a build of its own. This machine has no graphics card, so it runs the
+  # tests that need none. CONTRIBUTING.md says how to run the other programs.
+  vulkan-windows:
+    name: Vulkan and its test programs on Windows
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      # Both belong to the Vulkan SDK 1.4.328. The commit pins every file, and no installer runs.
+      - name: Build the Vulkan headers and loader from their sources
+        shell: bash
+        run: |
+          take() {
+            git init -q "out/$1"
+            git -C "out/$1" fetch -q --depth 1 "https://github.com/KhronosGroup/$1" "$2"
+            git -C "out/$1" checkout -q FETCH_HEAD
+          }
+          take Vulkan-Headers 19725e4d48082fe78e26622b15d3080ccd54112b
+          take Vulkan-Loader 0a278cc725089cb67bf6027076e5d72f97c04d86
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate } from "./tools/toolchain.mjs";
+            const env = await activate(process.env), sdk = process.cwd().replaceAll("\\", "/") + "/out/vulkan-sdk";
+            for (const name of ["Vulkan-Headers", "Vulkan-Loader"]) for (const step of [
+              ["-S", `out/${name}`, "-B", `out/${name}/build`, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", `-DCMAKE_PREFIX_PATH=${sdk}`, `-DCMAKE_INSTALL_PREFIX=${sdk}`],
+              ["--build", `out/${name}/build`, "--target", "install"],
+            ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+
+      - name: Compile the Vulkan device and every test program
+        shell: bash
+        run: |
+          export VULKAN_SDK="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/vulkan-sdk"
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate, fetchSlang } from "./tools/toolchain.mjs";
+            await fetchSlang(process.env);
+            const env = await activate(process.env);
+            for (const step of [
+              ["-S", "engine", "-B", "out/vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DENGINE_MATERIAL_MAPS=ON"],
+              ["--build", "out/vulkan", "--target", "device/all", "engine-hardware-tests"],
+            ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+
+      - name: Run the tests that need no graphics card
+        shell: bash
+        run: |
+          PATH="$PWD/out/vulkan-sdk/bin:$PATH" ctest --test-dir out/vulkan/device --timeout 120 --output-on-failure --no-tests=error
+          node tests/vulkan-shaders.mjs out/vulkan/device/shaders
+
   # vcpkg and an IDE build for debugging too. That code is larger, and MSVC has limits that a release build never meets.
   debug-windows:
     name: Games for debugging on Windows

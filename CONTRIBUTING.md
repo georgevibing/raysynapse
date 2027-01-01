@@ -87,4 +87,16 @@ An image profile is a small program that draws one feature. The same source buil
 
 Expect one line for each comparison with the largest difference. The folder keeps the pictures, the logs and `results.json`. Leave out `--d3d12` or `--webgpu` if you cannot build it, and say so in the pull request. `node tests/vulkan-run.mjs --help` lists the profiles. After a change to how Vulkan draws the scene, add `--alike`. It draws six profiles again as on a device without `independentBlend` and compares them. To see what your change does while it is off, build the unchanged revision in a second checkout and compare the picture files of both.
 
+### Check refused calls
+
+CI compiles the Vulkan device and all of its test programs, but it has no graphics card to run them on. Three of them compare no pictures. They close a device while its threads work, fill the memory of the card, and refuse, delay or lose one call at a time. Run them on Windows after a change to an adapter in `engine/device`, to memory or to the order of work. Use the folders from above.
+
+```sh
+cmake --build out/vk --target engine-vulkan-workers engine-vulkan-memory engine-fault-tests
+cmake --build out/dx --target engine-vulkan-workers engine-vulkan-memory engine-fault-tests
+node tests/vulkan-run.mjs out/vk/device out/faults --faults --d3d12 out/dx/device
+```
+
+Expect one line for each program and API. A failure names its log. To build every program that needs a card, name the target `engine-hardware-tests`.
+
 For visual changes, compare the same view in motion before and after the change. Use actual captures and identify custom shaders. For each backend, include the GPU, settings, active technique and [fallback](AGENTS.md#build-once-run-everywhere-scale-up). If you lack the hardware, list the untested cases and the commands another contributor can run.

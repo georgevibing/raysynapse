@@ -327,7 +327,7 @@ One source of a picture test builds for all three APIs. [Compare the pictures](C
 - **A lost graphics card.** [The guide](docs/graphics-failures.md) shows how to get the name of the step, from the report in `lost-device.hpp`. Direct3D 12 notices the loss in `lost` of its `context.cpp`, Vulkan in `device-watch.hpp`, WebGPU in `watch.hpp`. A browser can also refuse commands after the call has returned, which `submission-check.hpp` hears.
 - **An old picture after a resize, or a crash after a refused call.** See who hears [`released` and `lost`](#where-an-adapter-answers). In a browser some frames after a resize show the earlier size on purpose.
 
-**Tests.** [failure-tests.cpp](engine/device/d3d12/failure-tests.cpp) covers a lost card and runs on the software adapter. `engine-fault-tests` from [faults.cpp](engine/device/tests/faults/faults.cpp) refuses, delays or loses one native call at a time on Direct3D 12 and Vulkan. No other target builds it, so name it. A browser has no such test. Programs that are missing or exchanged have a [test for every API](engine/device/tests/programs/check.mjs).
+**Tests.** [failure-tests.cpp](engine/device/d3d12/failure-tests.cpp) covers a lost card and runs on the software adapter. `engine-fault-tests` from [faults.cpp](engine/device/tests/faults/faults.cpp) refuses, delays or loses one native call at a time on Direct3D 12 and Vulkan. [Run it](CONTRIBUTING.md#check-refused-calls) on a card. A browser has no such test. Programs that are missing or exchanged have a [test for every API](engine/device/tests/programs/check.mjs).
 
 ## Rules for every change
 
