@@ -128,7 +128,9 @@ class EffectContext {
     struct Set {
         std::vector<Image> images;
         std::vector<Buffer> buffers;
+        const char* refused = nullptr;
         [[nodiscard]] rhi::Fit state() const { return images.empty() && buffers.empty() ? rhi::Fit::no : rhi::Fit::yes; }
+        [[nodiscard]] const char* missing() const { return refused; }
     };
     // The graphics card cannot write where the processor does, so a patched block gets a copy.
     struct Block {
@@ -957,12 +959,12 @@ class EffectContext {
         Set made;
         for (const auto& desc : images)
             if (made.images.push_back(image(desc, &Context::tryCreate)); !made.images.back().resource)
-                return {};
+                return {.refused = desc.label};
         for (const auto& desc : buffers) {
             const auto of = kind(desc);
             made.buffers.push_back({context.tryBuffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest, of.gives});
             if (!made.buffers.back().resource)
-                return {};
+                return {.refused = desc.label};
         }
         return made;
     }

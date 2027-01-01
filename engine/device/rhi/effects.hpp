@@ -468,9 +468,11 @@ concept EffectDevice =
         { request.state() } -> std::same_as<Fit>;
         // Images and buffers that are of use only together, in the order of what was asked. There is one answer for all of
         // them, and after a no nothing of them is left on a native API. A browser answers later. What uses them before that
-        // comes to nothing when it says no.
+        // comes to nothing when it says no. `missing` is then the label of the first one that found no memory, or nothing when
+        // the API does not ask for each of them.
         { gpu.request(std::span<const ImageDesc>{}, std::span<const BufferDesc>{}) } -> std::same_as<typename Gpu::Set>;
         { set.state() } -> std::same_as<Fit>;
+        { set.missing() } -> std::same_as<const char*>;
         gpu.retire(std::move(request.buffer));
         gpu.retire(gpu.image(ImageDesc{}));
         gpu.retire(gpu.block(BufferDesc{}));

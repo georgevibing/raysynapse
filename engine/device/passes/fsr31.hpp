@@ -167,9 +167,11 @@ class View {
         }
         const auto answer = next->memory.state();
         if (answer == rhi::Fit::no)
-            next.reset();
+            refused = next->memory.missing(), next.reset();
         return answer;
     }
+    // What the last no was about, as far as the API says it.
+    [[nodiscard]] const char* missing() const { return refused; }
     // Frames go with the size of the last yes from now on, and start without a history.
     void accept(Gpu& gpu) {
         idle("Another size of FSR");
@@ -383,6 +385,7 @@ class View {
     std::array<rhi::LiveTables<Gpu>, std::size(fsr::passes)> tables; // For both turns of the histories.
     typename Gpu::Block block;
     Recording recording;
+    const char* refused = nullptr;
 };
 
 } // namespace engine::gpu::passes::reconstruction

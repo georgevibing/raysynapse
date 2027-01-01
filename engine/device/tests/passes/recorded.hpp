@@ -193,8 +193,9 @@ struct Recorded {
         std::vector<Buffer> buffers;
         std::shared_ptr<World> world;
         long asked = never;
-        bool fits = false;
-        rhi::Fit state() const { return world->owes(asked) ? rhi::Fit::later : fits ? rhi::Fit::yes : rhi::Fit::no; }
+        const char* refused = nullptr;
+        rhi::Fit state() const { return world->owes(asked) ? rhi::Fit::later : refused ? rhi::Fit::no : rhi::Fit::yes; }
+        const char* missing() const { return refused; }
     };
     // One buffer for each frame in flight.
     struct Block {
@@ -968,13 +969,17 @@ struct Recorded {
     }
     Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
         ++requests;
+        Set made{.world = world, .asked = world->frame};
         std::uint64_t all = 0;
+        const auto add = [&](std::uint64_t bytes, const char* label) {
+            if (all += bytes; !made.refused && (all > world->room || !roomFor(all)))
+                made.refused = label;
+        };
         for (const auto& desc : images)
-            all += bytesOf(desc);
+            add(bytesOf(desc), desc.label);
         for (const auto& desc : buffers)
-            all += desc.bytes;
-        Set made{.world = world, .asked = world->frame, .fits = all <= world->room && roomFor(all)};
-        if (!made.fits && !world->slow) // A slow one does not know that yet.
+            add(desc.bytes, desc.label);
+        if (made.refused && !world->slow) // A slow one does not know that yet.
             return made;
         for (const auto& desc : images)
             made.images.push_back(image(desc));

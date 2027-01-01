@@ -268,10 +268,11 @@ void refusals() {
         pictures += Recorded::bytesOf(image);
     all.gpu.world->room = pictures - 1;
     all.ask(middle);
-    all.refused(Reason::memoryRefused, "The graphics card refused the images around FSR 3.1", "No memory for the images"), still("A refusal takes memory");
+    const auto last = up::wanted(middle, full, true).back().label;
+    all.refused(Reason::memoryRefused, std::string("no memory left for: ") + last, "No memory for the last image"), still("A refusal takes memory");
     all.gpu.world->room = pictures;
     all.ask(small);
-    all.refused(Reason::memoryRefused, "The graphics card refused the histories of FSR 3.1", "No memory for the histories");
+    all.refused(Reason::memoryRefused, "no memory left for: FSR ", "No memory for one of the histories");
     all.gpu.world->room = UINT64_MAX;
     view.release();
     require(view.status().state == State::empty, "The end of a wish ends its refusal");

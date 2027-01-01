@@ -4,6 +4,7 @@
 #include "../rhi/effects.hpp"
 #include "scene-pass.hpp"
 #include "timing.hpp"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <emscripten.h>
@@ -125,8 +126,17 @@ class EffectContext {
     struct Set {
         std::vector<Image> images;
         std::vector<Buffer> buffers;
-        std::shared_ptr<gpu::rhi::Fit> answer; // Likewise.
-        [[nodiscard]] gpu::rhi::Fit state() const { return *answer; }
+        std::vector<std::pair<const char*, std::shared_ptr<gpu::rhi::Fit>>> answers; // Likewise, for each of them.
+        [[nodiscard]] gpu::rhi::Fit state() const {
+            auto all = gpu::rhi::Fit::yes;
+            for (const auto& [label, fit] : answers)
+                all = std::max(all, *fit);
+            return all;
+        }
+        [[nodiscard]] const char* missing() const {
+            const auto at = std::ranges::find_if(answers, [](const auto& each) { return *each.second == gpu::rhi::Fit::no; });
+            return at == answers.end() ? nullptr : at->first;
+        }
     };
     struct Block {
         struct Turn {
@@ -576,12 +586,10 @@ class EffectContext {
     }
     [[nodiscard]] Set request(std::span<const gpu::rhi::ImageDesc> images, std::span<const gpu::rhi::BufferDesc> buffers) {
         Set made;
-        made.answer = asks([&] {
-            for (const auto& desc : images)
-                made.images.push_back(image(desc));
-            for (const auto& desc : buffers)
-                made.buffers.push_back(buffer(desc));
-        });
+        for (const auto& desc : images)
+            made.answers.emplace_back(desc.label, asks([&] { made.images.push_back(image(desc)); }));
+        for (const auto& desc : buffers)
+            made.answers.emplace_back(desc.label, asks([&] { made.buffers.push_back(buffer(desc)); }));
         return made;
     }
     // The queue writes ahead of the next submission, so frames in flight can share the bytes.

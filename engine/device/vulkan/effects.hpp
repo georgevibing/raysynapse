@@ -84,7 +84,9 @@ class EffectContext {
     struct Set {
         std::vector<Image> images;
         std::vector<Buffer> buffers;
+        const char* refused = nullptr;
         [[nodiscard]] rhi::Fit state() const { return images.empty() && buffers.empty() ? rhi::Fit::no : rhi::Fit::yes; }
+        [[nodiscard]] const char* missing() const { return refused; }
     };
     struct Block {
         Buffer buffer;
@@ -773,14 +775,14 @@ class EffectContext {
     }
     [[nodiscard]] Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
         const auto all = [&]() -> Set {
-            Set made;
+            Set made, none;
             try {
                 for (const auto& desc : images)
-                    made.images.push_back(image(desc));
+                    none.refused = desc.label, made.images.push_back(image(desc));
                 for (const auto& desc : buffers)
-                    made.buffers.push_back(fresh(desc));
+                    none.refused = desc.label, made.buffers.push_back(fresh(desc));
             } catch (const OutOfMemory&) {
-                return {};
+                return none;
             }
             return made;
         };

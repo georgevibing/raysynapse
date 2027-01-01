@@ -278,9 +278,12 @@ class Upscaler {
                 next.emplace(asked, cost, gpu.request(wanted(asked.render, asked.output, asked.compares), {}));
             }
             const auto here = next->memory.state(), beside = histories.prepare(gpu, shared.fsr, asked.render, asked.output);
-            if (here == rhi::Fit::no || beside == rhi::Fit::no)
-                return refuse(UpscaleReason::memoryRefused, here == rhi::Fit::no ? "The graphics card refused the images around FSR 3.1"
-                                                                                   : "The graphics card refused the histories of FSR 3.1");
+            if (here == rhi::Fit::no || beside == rhi::Fit::no) {
+                const bool beneath = here != rhi::Fit::no;
+                const auto* const name = beneath ? histories.missing() : next->memory.missing();
+                return refuse(UpscaleReason::memoryRefused, std::string("The graphics card has no memory left for: ") +
+                                                                (name ? name : beneath ? "the histories of FSR 3.1" : "the images around FSR 3.1"));
+            }
             if (here != rhi::Fit::yes || beside != rhi::Fit::yes)
                 return;
             take(); // Both change in one frame, never one before the other.

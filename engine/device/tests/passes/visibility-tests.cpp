@@ -722,7 +722,7 @@ void together() {
     {
         const auto made = gpu.request(images, buffers);
         require(made.state() == Fit::yes && made.images.size() == 2 && made.buffers.size() == 1 && gpu.bytes() == all, "What fits comes whole");
-        require(gpu.request(images, {}).state() == Fit::no && gpu.bytes() == all, "A refusal kept a part");
+        require(!made.missing() && gpu.request(images, {}).state() == Fit::no && gpu.bytes() == all, "A refusal kept a part");
     }
     // Memory that waits is freed first.
     gpu.next();
@@ -733,7 +733,7 @@ void together() {
     const auto made = gpu.request(images, buffers);
     require(made.state() == Fit::later, "A browser has to answer first");
     gpu.next();
-    require(made.state() == Fit::no, "A browser says no in the end");
+    require(made.state() == Fit::no && made.missing() == buffers[0].label, "A browser says no in the end, and to what");
 }
 // What a frame reads of an earlier one before it writes there again.
 void kept() {
