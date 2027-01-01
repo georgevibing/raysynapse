@@ -171,7 +171,7 @@ The scene view knows no image by its name. Its answers are short functions that 
 ### What an adapter still records
 
 - **Clouds over the scene.** The march through them is shared. Each adapter lays the result over its camera.
-- **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees. `rays.hpp` decides technique, quality, order and how much memory new trees may take, and `ray-trees.hpp` which trees a view builds, updates or drops. A browser has none and draws the shared fallback.
+- **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees. `rays.hpp` decides technique, quality, order and the memory for new trees, and `ray-trees.hpp` which trees a view builds, updates or drops. A browser has none and draws the shared fallback.
 - **Upscalers of NVIDIA and AMD.** Their libraries take native objects of Direct3D 12. The [steps around an upscaler](engine/device/passes/upscale.hpp), its images and [FSR 3.1](engine/device/passes/fsr31.hpp) are shared.
 - **Memory and presenting**, with the copies of an edit and reading back.
 - **Culling of instances for a game**, a public helper for [Direct3D 12](engine/device/d3d12/visibility.hpp) and [JavaScript](engine/device/webgpu/visibility.mjs).
@@ -184,7 +184,7 @@ Each list below ends with its tests. Those without a link are in [tests/passes](
 
 Contact shadows, in `contact-shadows.hpp`, are a good one to copy. They read the depth of the camera, run two programs and leave their result for the surfaces.
 
-1. **Write the effect** as a new header in [passes](engine/device/passes), over the [effect interface](engine/device/rhi/effects.hpp). It makes its own programs, images and tables, and records its own commands. Three calls of its recorder declare the order: `borrow` takes a lent image, `give` returns it, and `order` says which of its own writes a later program reads. Add the file to the owners at the top of `architecture.mjs`.
+1. **Write the effect** as a new header in [passes](engine/device/passes), over the [effect interface](engine/device/rhi/effects.hpp). It makes its own programs, images, tables and commands. Three calls of its recorder declare the order: `borrow` takes a lent image, `give` returns it, and `order` says which of its own writes a later program reads. Add the file to the owners at the top of `architecture.mjs`.
 2. **Add its shaders** to `CMakeLists.txt` with `engine_shader`, and a function `engine_stage_<name>` to `stage.cmake` that copies them. The [check of an installed SDK](engine/device/tests/installed/CMakeLists.txt) calls that function too.
 3. **Hold it.** Add one line to the [set of effects](engine/device/passes/effect-set.hpp): to `SceneEffects` if it has to stay when a game changes the `RasterProfile`, as skinning and culling do, otherwise to `ViewEffects`, even if all views share its result, as with bounce light. If more than its own setting decides whether it exists, say so in [effect-plan.cpp](engine/device/effect-plan.cpp).
 4. **Create it in each adapter**, beside the others of its group in the transport. On Vulkan `ViewEffects` are created in `transport-passes.cpp`, and the display and the blur of a lens in [output.cpp](engine/device/vulkan/output.cpp).
@@ -198,7 +198,7 @@ Contact shadows, in `contact-shadows.hpp`, are a good one to copy. They read the
 
 No adapter records a command for the effect. If the interface lacks an operation, add it there, to all three adapters and to the [stand-in](engine/device/tests/passes/recorded.hpp), which plays the graphics card in tests.
 
-**Nothing complains if you forget** a rule in `frame-order.hpp`, a field of `Has`, `split`, a depth that you borrow without `sample`, a pass or a readable depth in an adapter, the size of an image of your own, a call for what the effect keeps, or its memory. The picture is then wrong in some views only, or on one API. An effect that changes the view without a field of `Effects` or `Lighting`, such as one that moves with time, also counts in `unchangedSurfaces` in `view.cpp`, or a still picture blurs it. So draw the effect alone with all others off, and then beside glass, skin, smoke and an upscaler.
+**Nothing complains if you forget** a rule in `frame-order.hpp`, a field of `Has`, `split`, a depth that you borrow without `sample`, a pass or a readable depth in an adapter, the size of an image of your own, a call for what the effect keeps, or its memory. The picture is then wrong in some views only, or on one API. An effect that changes the view without a field of `Effects` or `Lighting`, such as one that moves with time, also counts in `unchangedSurfaces` in `view.cpp`, or a still picture blurs it. So draw the effect alone, and then beside glass, skin, smoke and an upscaler.
 
 **Tests.** One of its own, its case in `frame-steps-tests.cpp` and `frame-order-tests.cpp`, its tables in `tables-tests.cpp`, and a picture test.
 
@@ -215,8 +215,8 @@ Two to copy: `focus.hpp` changes the picture, and `outline.hpp` lies over it.
 
 ### A look, a place or a step that draws
 
-- **A look.** Name it in `scene.hpp`. In `scene-programs.cpp` give it files and state, and add it to `list` inside the condition of its setting. Every adapter makes its programs from that list. Add new files to the build as for an effect. If one API needs another file or state, add a trait with a name and a reason. The camera and the mirrored view take their looks from `Shading` in `scene-steps.hpp`. A surface whose shader has no program for the look leaves a hole, so say which look draws it instead. A program knows the draw and its `Instance`, not the number of its material.
-- **A place.** A look that draws into other images needs one. Name it in `scene.hpp` too, and let each adapter [answer](#where-an-adapter-answers) for its images and constants. A place without an answer throws. An image of a new format also needs an entry in `Colour` of `scene-programs.hpp` and its format in the `scene-programs` files of Direct3D 12 and WebGPU. On Vulkan the render pass has it. An effect that only draws chosen objects into an image of its own needs no place. It opens the image with `recorder.mark`, and a hook draws them, as [outline.hpp](engine/device/passes/outline.hpp) shows. A place with another camera also needs its own draws. For the mirrored view `prepareMirror` in `transport.cpp` chooses them, and `view-plan.hpp` makes the constants.
+- **A look.** Name it in `scene.hpp`. In `scene-programs.cpp` give it files and state, and add it to `list` inside the condition of its setting. Every adapter makes its programs from that list. Add new files to the build as for an effect. If one API needs another file or state, add a trait with a reason. The camera and the mirrored view take their looks from `Shading` in `scene-steps.hpp`. A surface whose shader has no program for the look leaves a hole, so say which look draws it instead. A program knows the draw and its `Instance`, not the number of its material.
+- **A place.** A look that draws into other images needs one. Name it in `scene.hpp` too, and let each adapter [answer](#where-an-adapter-answers) for its images and constants. A place without an answer throws. An image of a new format needs an entry in `Colour` of `scene-programs.hpp` and its format in the `scene-programs` files of Direct3D 12 and WebGPU. On Vulkan the render pass has it. An effect that only draws chosen objects into an image of its own needs no place. It opens the image with `recorder.mark`, and a hook draws them, as [outline.hpp](engine/device/passes/outline.hpp) shows. A place with another camera also needs its own draws. For the mirrored view `prepareMirror` in `transport.cpp` chooses them, and `view-plan.hpp` makes the constants.
 - **A step that draws.** Write a function over a `SceneView` in the `-steps.hpp` file that fits. Its order and its case are as in step 7 of an effect.
 
 **Tests.** `scene-programs-tests.cpp` for a look. For a step, the test beside its file, on the [stand-in for a scene](#a-test).
@@ -261,7 +261,7 @@ A game reserves a feature once in `Quality` and controls it for each draw in `Ef
 
 1. Add the field, off by default, with a comment on its unit, cost and needs. That comment becomes the [API page](docs/api/pipeline.md).
 2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. The message names the setting and says what to do. A field of `Effects` that changes from frame to frame restarts the history of the picture, unless `sharesHistory` in `pipeline.hpp` leaves it out.
-3. Choose the technique in shared code, from what the adapter says it can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws. After a no it rests before it asks again. [visibility.hpp](engine/device/passes/visibility.hpp) has that wait, `MemoryWait`, and one for each view, `ViewWaits`.
+3. Choose the technique in shared code, from what the adapter can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws. After a refusal it rests: `MemoryWait`, or `ViewWaits` for each view, in [visibility.hpp](engine/device/passes/visibility.hpp).
 4. Where the device cannot run it, the nearest technique that runs everywhere draws. Report what drew, and why, in [a call](#a-public-call) that the game can read, such as `rayShadows()`.
 5. Write its guide, with a row in the [feature matrix](tools/features.mjs) and one in the [map](docs/map.mjs). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
 
@@ -323,11 +323,11 @@ One source of a picture test builds for all three APIs. [Compare the pictures](C
 
 **First find the side.** Draw the same scene on two APIs. A fault on all of them is in shared code or in a shader. A fault on one is in its adapter, or in what the compiler made of a shader. The [hardware checks](tools/staging/hardware/README.md) draw a triangle through the effect interface alone. If that fails too, the fault is below every effect.
 
-- **A wrong picture.** If only one view is wrong, compare what the adapter does for slot 0 and for the others: `lend`, `sceneView` and the calls of `released`. Otherwise turn the effects off one by one. `Finish::layer` shows a part of the picture alone, such as motion or depth. `config.debug` lets the driver check each call, and you can [record a frame](docs/frame-capture.md). If the fault comes and goes, look for a missing [order](#arc-03--declare-what-a-pass-does) or a resource that [went too early](#arc-04--own-every-lifetime). Hold the repair with a test on the stand-in that fails without it, or with a picture test.
+- **A wrong picture.** If only one view is wrong, compare what the adapter does for slot 0 and for the others: `lend`, `sceneView` and the calls of `released`. If not, turn the effects off one by one. `Finish::layer` shows a part of the picture alone, such as motion or depth. `config.debug` lets the driver check each call, and you can [record a frame](docs/frame-capture.md). If the fault comes and goes, look for a missing [order](#arc-03--declare-what-a-pass-does) or a resource that [went too early](#arc-04--own-every-lifetime). Hold the repair with a test on the stand-in that fails without it, or with a picture test.
 - **A lost graphics card.** [The guide](docs/graphics-failures.md) shows how to get the name of the step, from the report in `lost-device.hpp`. Direct3D 12 notices the loss in `lost` of its `context.cpp`, Vulkan in `device-watch.hpp`, WebGPU in `watch.hpp`. A browser can also refuse commands after the call has returned, which `submission-check.hpp` hears.
 - **An old picture after a resize, or a crash after a refused call.** See who hears [`released` and `lost`](#where-an-adapter-answers). In a browser some frames after a resize show the earlier size on purpose.
 
-**Tests.** [failure-tests.cpp](engine/device/d3d12/failure-tests.cpp) covers a lost card and runs on the software adapter. `engine-fault-tests` from [faults.cpp](engine/device/tests/faults/faults.cpp) refuses, delays or loses one native call at a time on Direct3D 12 and Vulkan. [Run it](CONTRIBUTING.md#check-refused-calls) on a card. A browser has no such test. Programs that are missing or exchanged have a [test for every API](engine/device/tests/programs/check.mjs).
+**Tests.** [failure-tests.cpp](engine/device/d3d12/failure-tests.cpp) covers a lost card and runs on the software adapter. `engine-fault-tests` from [faults.cpp](engine/device/tests/faults/faults.cpp) refuses, delays or loses one native call at a time on Direct3D 12 and Vulkan. [Run it](CONTRIBUTING.md#check-refused-calls). A browser has no such test. Programs that are missing or exchanged have a [test for every API](engine/device/tests/programs/check.mjs).
 
 ## Rules for every change
 
@@ -354,7 +354,7 @@ When a feature runs, in which order, what it binds, how often it dispatches and 
 - Shared code asks for an ability, never for the name of a game or a preferred graphics card. Outside `passes`, `graph` and `rhi` a few [listed places](tools/architecture.mjs) ask for the built API or platform: for a file name, a browser limit, a native type or a measured cost.
 - Only the common path in `transport.cpp` and `view.cpp` publishes the results of a view.
 
-**Checked by** the architecture test. It finds a file without an owner, an adapter that names an engine program, results published elsewhere, and a new place that asks for an API or platform. Use a [trait or a hook](#something-that-only-one-api-can-do) instead.
+**Checked by** the architecture test. It finds a file without an owner, an adapter that names an engine program, results published elsewhere, and a new place that asks for an API or platform. Use a [trait or a hook](#something-that-only-one-api-can-do).
 
 ### ARC-03 · Declare what a pass does
 
@@ -363,12 +363,12 @@ Before a pass records, it says which parts of which images and buffers it reads 
 **Why.** A missing order shows on some graphics cards only, and often in some frames only.
 
 - An effect declares it with `borrow`, `give` and `order` of its recorder, a field with the [dispatches](engine/device/passes/field-order.hpp) that the game lists. Declare history, readback, presenting and the callback of a game too, even if no later pass reads the result.
-- Two names can stand for the same memory, so check the memory. After a write, the content is another version.
+- Two names can stand for the same memory. After a write, the content is another version.
 - Refuse a cycle, a stale or missing input and a read of something unwritten before any work reaches the queue.
 - The declaration says what must hold. The adapter chooses the barriers and encoder scopes for it.
-- Keep repeated work that reads different data, such as a second copy of the scene for glass.
+- Keep repeated work that reads other data, such as a second copy for glass.
 
-**Checked by** the order of the steps, which does not compile when it breaks a rule, the [stand-in](#a-test) and the [graph tests](engine/device/tests/graph/tests.cpp).
+**Checked by** the order of the steps, where a mistake does not compile, the [stand-in](#a-test) and the [graph tests](engine/device/tests/graph/tests.cpp).
 
 ### ARC-04 · Own every lifetime
 
