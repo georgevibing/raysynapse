@@ -25,6 +25,7 @@ struct OpenSkyPart {
     using CloudInputs = gpu::upscaling::CloudInputs<EffectContext::Source, EffectContext::Source>;
 
     virtual ~OpenSkyPart() = default;
+    virtual void submitted() noexcept = 0;
     virtual void lost() noexcept = 0;
     virtual void create(EffectContext& effects, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples, unsigned side,
                         std::span<const std::uint16_t> local, bool backwards) = 0;

@@ -50,28 +50,22 @@ class OpenSkyPass final : public OpenSkyPart {
     [[nodiscard]] bool cloudy() const override { return tables.cloudy(); }
     // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const override { return tables.waits(); }
-    [[nodiscard]] bool arrives(unsigned slot) const override { return recovery.arrives(slot) || tables.arrives(slot); }
+    [[nodiscard]] bool arrives(unsigned slot) const override { return tables.arrives(slot); }
     [[nodiscard]] std::string fault() const override { return tables.fault(); }
-    [[nodiscard]] unsigned age() const override { return recovery.rebuild ? 0 : tables.age(); }
+    [[nodiscard]] unsigned age() const override { return tables.age(); }
     [[nodiscard]] CloudInputs cloudInputs() const override {
         auto in = tables.moving<CloudInputs>(*effects, std::identity());
         if (in.active)
             in.sky = tables.frame(*effects);
         return in;
     }
-    // No allocation on the exception path. The next view rebuilds the
-    // scattering tables, atlas and cloud histories on the existing device.
-    void lost() noexcept override { recovery.abandon(); }
+    void submitted() noexcept override { tables.submitted(); }
+    void lost() noexcept override { tables.lost(); }
     void release(unsigned slot) override { tables.release(slot); }
 
     // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) override {
-        if (recovery.rebuild)
-            tables.lost();
-        else
-            tables.next(*effects);
-        recovery.prepare(slot, tables.work, in, tables.newest, tables.blank);
-        tables.plan(slot, sky, camera, in, [&] { return tables.want(*effects); });
+        tables.plan(*effects, slot, sky, camera, in, [&] { return tables.want(*effects); });
     }
     // First in the frame of a view: whatever else reads the light of the sky comes after it.
     void prepare(EffectContext& shared) override { tables.prepare(shared); }
@@ -107,7 +101,6 @@ class OpenSkyPass final : public OpenSkyPart {
     using Tables = gpu::passes::sky::OpenSky<EffectContext>;
     EffectContext* effects = nullptr;
     Tables tables;
-    gpu::passes::sky::Recovery<1 + gpu::maxTargets> recovery;
 };
 
 } // namespace engine::webgpu

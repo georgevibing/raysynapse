@@ -68,15 +68,14 @@ void sky(bool many) {
     const auto play = [&](unsigned frames, glm::uvec2 size) {
         for (unsigned i = 0; i < frames; ++i, cut = false) {
             sky.time += 1 / 60., sky.driftX += .2;
-            pass.next(gpu);
-            pass.plan(0, sky, camera, {.size = size, .cut = cut || pass.arrives(0), .many = many}, [] { return true; });
+            pass.plan(gpu, 0, sky, camera, {.size = size, .cut = cut || pass.arrives(0), .many = many}, [] { return true; });
             pass.prepare(gpu);
             Recorded::Recorder recorder(gpu);
             recorder.disjoint = true;
             pass.record(gpu, recorder);
             if (pass.marched())
                 pass.march(gpu, recorder, {.id = -5, .texel = rhi::Texel::exact, .samples = many ? 4u : 1u});
-            gpu.next();
+            gpu.next(), pass.submitted();
         }
     };
     for (const auto tier : {render::SkyTier::low, render::SkyTier::medium, render::SkyTier::high}) {

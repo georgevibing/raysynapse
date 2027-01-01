@@ -24,7 +24,6 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     // Bind scene set 0 before drawing the sky, including in the mirror.
     void draw(VkCommandBuffer, bool mirrored = false);
     void over(VkCommandBuffer, VkDescriptorSet scene);
-    void submitted() noexcept { pending = false; }
     using CloudInputs = upscaling::CloudInputs<EffectContext::Source, EffectContext::Source>;
     [[nodiscard]] CloudInputs cloudInputs() const;
 
@@ -36,6 +35,5 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     Framebuffer frame;
     VkExtent2D viewport{};
     EffectContext::Source depth, tested; // Of this frame. Both end the clouds, which pixels do while their pass tests it.
-    bool pending = false;
 };
 } // namespace engine::gpu::vk

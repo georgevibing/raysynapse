@@ -38,7 +38,7 @@ class OpenSky {
   public:
     using Inputs = detail::SkyWork::Inputs;
 
-    // What a frame starts from. An adapter may go back to it, or start again, after a frame that never ran. See lost().
+    // What a frame starts from, and what its plan makes of it. After a frame that never ran it is as before, see lost().
     detail::SkyWork work;
     unsigned newest = 0; // Of the two tables of repeated scattering.
     bool blank = true;   // The atlases have no table yet.
@@ -132,7 +132,8 @@ class OpenSky {
     [[nodiscard]] bool cloudy() const { return work.clouds.on; }
     // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const { return work.waits(); }
-    [[nodiscard]] bool arrives(unsigned slot) const { return work.clouds.arrives(slot); }
+    // The next view of this slot has to be a cut. Asked before its plan, which may find that the last one never ran.
+    [[nodiscard]] bool arrives(unsigned slot) const { return (planned ? before.work : work).clouds.arrives(slot); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
     // Has the programs of the clouds made beside the frames. Whether they are there. Without this call prepare() makes them.
     [[nodiscard]] bool want(Gpu& gpu) {
@@ -169,19 +170,14 @@ class OpenSky {
         return out;
     }
 
-    // A frame is planned, and the one before it was submitted.
-    void next(Gpu& gpu) {
-        if (before.drawn)
-            gpu.retire(std::move(before.galaxy));
-        if (zeroed && !fixed.empty()) {
-            gpu.retire(std::move(lower));
-            fixed = {};
-        }
-        before.newest = newest, before.blank = blank, before.zeroed = zeroed, before.drawn = 0, before.changed = false;
-        graph.next(gpu);
-    }
-    // Instead of next(): the list of that frame never ran, and nothing is on its way any more. `work` stays as it is.
-    void lost() {
+    // The device has the list of the frame that plan() began.
+    void submitted() noexcept { planned = false; }
+    // It never gets that list, which changed no image, so the sky goes on from the frame before. An adapter says so at once, or
+    // leaves it to the next plan(). Without such a frame nothing happens.
+    void lost() noexcept {
+        if (!std::exchange(planned, false))
+            return;
+        work = std::move(before.work);
         newest = before.newest, blank = before.blank, zeroed = before.zeroed;
         if (std::exchange(before.changed, false)) {
             bytes += TEXELS * before.drawn - TEXELS * drawn;
@@ -198,10 +194,15 @@ class OpenSky {
             for (auto& each : sky->views) // Its tables belong to those programs.
                 each.looks = {};
     }
-    // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow. `ready` says whether
-    // clouds can be drawn, and is asked only when something wants them.
+    // What this frame of a view has to do. After it scale() is known. prepare() and record() must follow, and then submitted() or
+    // lost(). `ready` says whether clouds can be drawn, and is asked only when something wants them.
     template<class Ready>
-    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in, Ready ready) {
+    void plan(Gpu& gpu, unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in, Ready ready) {
+        lost();
+        next(gpu);
+        work.clouds.list.clear(), work.clouds.bolts.clear(); // Each plan fills them anew, so the copy leaves them out.
+        before.work = work;
+        planned = true;
         current = slot;
         schedule.plan(work, slot, sky, camera, in, newest, blank, ready);
     }
@@ -327,6 +328,7 @@ class OpenSky {
     }
     // Only while no submitted work can read what the view bound.
     void release(unsigned slot) {
+        lost(); // Otherwise that would bring the view back.
         work.release(slot);
         graph.release(slot);
         if (slot >= views.size())
@@ -414,6 +416,17 @@ class OpenSky {
         bool stormy = false;
     };
 
+    // The frame before was submitted, and what it replaced can go.
+    void next(Gpu& gpu) {
+        if (before.drawn)
+            gpu.retire(std::move(before.galaxy));
+        if (zeroed && !fixed.empty()) {
+            gpu.retire(std::move(lower));
+            fixed = {};
+        }
+        before.newest = newest, before.blank = blank, before.zeroed = zeroed, before.drawn = 0, before.changed = false;
+        graph.next(gpu);
+    }
     Image image(Gpu& gpu, rhi::ImageDesc desc) {
         desc.zeroed = true;
         for (unsigned level = 0; level < desc.levels; ++level)
@@ -602,7 +615,9 @@ class OpenSky {
     std::uint64_t bytes = 0;
     unsigned current = 0; // The view of this frame.
     bool zeroed = false;  // A list has cleared everything here.
+    bool planned = false; // The device has no list of this frame yet.
     struct {
+        detail::SkyWork work;
         Image galaxy; // The one that this frame replaced.
         glm::uvec2 across{0};
         std::uint64_t drawn = 0;

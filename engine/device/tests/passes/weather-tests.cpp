@@ -294,8 +294,12 @@ void abandonedAtmosphere() {
     struct Cache {
         unsigned invalidations = 0;
         void lost() noexcept { ++invalidations; }
-    } sky, shelter;
-    const auto record = [&](bool visible, bool fail, Cache* active) {
+    } shelter;
+    struct Sky : Cache { // One that also wants to know of a list that the device has.
+        unsigned accepted = 0;
+        void submitted() noexcept { ++accepted; }
+    } sky;
+    const auto record = [&](bool visible, bool fail, Sky* active) {
         weather::Recording pending(active, &shelter);
         if (fail)
             throw std::invalid_argument("last pass refused");
@@ -309,6 +313,7 @@ void abandonedAtmosphere() {
     check(record(true, false, &sky), "retry after abandoned sky and weather");
     reject([&] { record(true, true, nullptr); });
     check(sky.invalidations == 1 && shelter.invalidations == 2, "wrong weather cache invalidated");
+    check(sky.accepted == 3, "a submitted atmosphere was not told");
 }
 
 // The passes of a list keep their constants in one block, and each reads its own part.

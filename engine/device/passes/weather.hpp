@@ -41,7 +41,15 @@ class Recording {
         if (!submitted_)
             std::apply([](auto... each) { passes::lost(each...); }, caches_);
     }
-    void submitted() noexcept { submitted_ = true; }
+    void submitted() noexcept {
+        submitted_ = true;
+        const auto tell = [](auto* cache) {
+            if constexpr (requires { cache->submitted(); })
+                if (cache)
+                    cache->submitted();
+        };
+        std::apply([&](auto... each) { (tell(each), ...); }, caches_);
+    }
 
   private:
     std::tuple<Caches*...> caches_;

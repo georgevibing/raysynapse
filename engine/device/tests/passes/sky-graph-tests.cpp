@@ -270,6 +270,35 @@ void order() {
     check(binds() == all, "A table held on to an image of a lost list");
 }
 
+// The first list that runs passes can be one of a later frame than the one that made the images. It clears them, and when it never
+// runs, the next one does.
+void clearing() {
+    Bench bench;
+    bench.graph.give(0, {.id = -1});
+    const auto block = bench.list.add(glm::vec4(1));
+    bench.add(PAINT, {{block}, {1}});
+    const auto begin = [&] {
+        bench.graph.next(bench.gpu);
+        bench.graph.begin(bench.gpu, 0, bench.items, bench.list);
+    };
+    begin();
+    bench.gpu.next();
+    for (const bool lost : {true, true, false}) {
+        begin();
+        Recorded::Recorder recorder(bench.gpu);
+        recorder.disjoint = true;
+        bench.graph.run(bench.gpu, recorder, bench.list.before, "Late");
+        recorder.done();
+        check(std::ranges::count(recorder.work, "zero", &Recorded::Recorder::Work::kernel) == std::ranges::count_if(bench.items, &SkyItem::wanted),
+              "A list that never ran cleared an image");
+        if (!lost)
+            break;
+        bench.gpu.idle();
+        bench.gpu.abandon();
+        bench.graph.lost();
+    }
+}
+
 // Longer constants and a larger map while frames are on their way, then a view that lets go of everything.
 void growth() {
     Bench bench;
@@ -336,6 +365,7 @@ int main() {
         room();
         programs();
         lost();
+        clearing();
         weather();
         std::puts("Sky graph: order, growth, no room, lost lists, programs and the lists of the clouds passed");
         return 0;

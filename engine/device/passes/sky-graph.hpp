@@ -126,12 +126,15 @@ class Graph {
             else
                 gpu.retire(std::move(old.buffer));
         }
-        replaced.clear();
+        replaced.clear(), cleared.clear();
     }
     // Instead of next(): the list of that frame never ran, and nothing is on its way any more. What it replaced comes back. Whether
     // there was something, as of begin().
     bool lost() {
         const bool changed = !replaced.empty();
+        for (const auto id : cleared)
+            items[id].zeroed = false;
+        cleared.clear();
         for (; !replaced.empty(); replaced.pop_back()) {
             auto& [id, old] = replaced.back();
             bytes += old.made.bytes() - items[id].made.bytes();
@@ -185,9 +188,14 @@ class Graph {
     // no passes. The recorder has no open scope.
     void run(Gpu& gpu, typename Gpu::Recorder& recorder, std::span<const detail::SkyPass> passes, const char* label) {
         using detail::SkyPass;
-        for (auto& item : items) // Everything starts as zeros, also the levels that a later frame fills.
-            if (!std::exchange(item.zeroed, true) && item.made.wanted())
+        for (std::uint32_t id = 0; id < items.size(); ++id) { // Everything starts as zeros, also the levels that a later frame fills.
+            auto& item = items[id];
+            if (item.zeroed)
+                continue;
+            cleared.push_back(id), item.zeroed = true;
+            if (item.made.wanted())
                 item.made.shape == detail::SkyShape::numbers ? recorder.zero(item.buffer) : recorder.zero(item.image);
+        }
         if (passes.empty())
             return;
         recorder.begin(label);
@@ -240,7 +248,7 @@ class Graph {
         typename Gpu::Buffer buffer; // Instead of that one.
         std::vector<rhi::State> states; // Of each level.
         bool opened = false; // A buffer that this frame used.
-        bool zeroed = false; // By the list that made it. When that one is lost, so is the item.
+        bool zeroed = false; // By the first list with a run() after it was made, which can be one of a later frame.
     };
     struct View {
         typename Gpu::Block block;
@@ -344,6 +352,7 @@ class Graph {
     std::vector<bool> made;
     std::vector<Item> items;                             // After the ones that are given.
     std::vector<std::pair<std::uint32_t, Item>> replaced; // By this frame.
+    std::vector<std::uint32_t> cleared;                   // By this frame, see Item::zeroed.
     std::vector<View> views;
     std::vector<rhi::Change<Gpu>> changes;
     Arrival<Gpu> arrival;

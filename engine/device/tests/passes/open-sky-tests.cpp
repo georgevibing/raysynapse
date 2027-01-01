@@ -39,7 +39,6 @@ struct Player {
     render::OpenSky sky;
     std::set<unsigned> shown;
     bool many = false; // The scene has four samples.
-    SkyWork before;
     int scattered = 0, latest = 0; // The table of repeated scattering that the last submitted frame left, and this one.
     std::array<int, 3> atlases{};
 
@@ -51,9 +50,7 @@ struct Player {
     void plan(unsigned view = 0) {
         render::Perspective camera{{0, 1.7f, -60}, {0, 0, -1}, 1.f, 16.f / 9.f, .1f, 1000.f};
         sky.time += 1 / 60., sky.driftX += .2;
-        before = pass.work;
-        pass.next(gpu);
-        pass.plan(view, sky, camera, {.size = {640, 360}, .cut = shown.insert(view).second || pass.arrives(view), .many = many}, [] { return true; });
+        pass.plan(gpu, view, sky, camera, {.size = {640, 360}, .cut = shown.insert(view).second || pass.arrives(view), .many = many}, [] { return true; });
     }
     // Runs what the schedule says, in its order and with the constants of each step.
     Recorded::Recorder record() {
@@ -120,7 +117,7 @@ struct Player {
         return recorder;
     }
     void send() {
-        gpu.next();
+        gpu.next(), pass.submitted();
         scattered = latest;
     }
     // How many tables a frame binds.
@@ -135,11 +132,12 @@ struct Player {
         const auto recorder = frame(view);
         return gpu.fills - fills == std::ptrdiff_t(recorder.work.size()) - count(recorder, "zero");
     }
-    void lose() {
+    // The list never runs. Nobody tells the sky when only the next plan finds out.
+    void lose(bool told = true) {
         gpu.idle();
         gpu.abandon();
-        pass.work = before;
-        pass.lost();
+        if (told)
+            pass.lost();
     }
 };
 
@@ -299,6 +297,48 @@ void cloudy() {
     check(!player.pass.cloudy() && player.gpu.waits == 0, "The clouds stayed, or their end waited for the graphics card");
 }
 
+// The game tries a view again whose list never ran, and sees what it would have seen without that. Direct3D 12 and a browser tell
+// the sky at once, Vulkan leaves it to the next plan. The lost view can be another one, or go away before the next plan.
+void losing() {
+    for (const bool told : {true, false}) {
+        Player steady(2), hit(2);
+        const auto frame = [](Player& player, unsigned view) {
+            player.plan(view);
+            auto recorder = player.record();
+            if (player.pass.marched())
+                player.pass.march(player.gpu, recorder, {.id = -5, .texel = rhi::Texel::exact});
+            recorder.done();
+            return recorder;
+        };
+        for (unsigned i = 0; i < 260; ++i) {
+            for (auto* each : {&steady, &hit}) {
+                each->sky.clouds.cover = i < 20 ? 0.f : i < 200 ? .5f : .8f;
+                each->sky.sun = glm::normalize(glm::vec3(.3f + .002f * float(i), .8f, .5f));
+            }
+            const unsigned view = i % 5 == 4;
+            if (i % 3 != 2 || i < 40) {
+                const auto sky = hit.sky;
+                const auto shown = hit.shown;
+                frame(hit, i % 4 == 1 ? 1 - view : view);
+                hit.lose(told);
+                hit.sky = sky, hit.shown = shown;
+            }
+            if (i % 50 == 49)
+                for (auto* each : {&steady, &hit}) {
+                    each->gpu.idle();
+                    each->pass.release(0);
+                }
+            const auto wanted = frame(steady, view), found = frame(hit, view);
+            const auto same = [](const Work& a, const Work& b) { return a.kernel == b.kernel && a.groups == b.groups && a.constants == b.constants; };
+            check(std::ranges::equal(wanted.work, found.work, same), "A frame that never ran changed frame " + std::to_string(i));
+            check(steady.pass.carried() == hit.pass.carried() && steady.pass.newest == hit.pass.newest && steady.pass.scale() == hit.pass.scale() &&
+                      steady.pass.age() == hit.pass.age() && steady.pass.memory() == hit.pass.memory(), "The sky does not go on from the frame before");
+            steady.send(), hit.send();
+        }
+        check(hit.pass.marched() && hit.pass.carried().x > 0, "No low clouds stood in the sky");
+    }
+}
+
 // What a view draws into its scene, with the depth that a pass over it reads.
 struct Drawn {
     std::vector<Recorded::Scene::Draw> open, mirror, over;
@@ -415,8 +455,7 @@ void programs() {
     player.sky.clouds.cover = .5f;
     const auto plan = [&] {
         player.sky.time += 1 / 60.;
-        player.pass.next(player.gpu);
-        player.pass.plan(0, player.sky, {{0, 1.7f, -60}, {0, 0, -1}, 1.f, 16.f / 9.f, .1f, 1000.f}, {.size = {640, 360}}, [&] { return player.pass.want(player.gpu); });
+        player.pass.plan(player.gpu, 0, player.sky, {{0, 1.7f, -60}, {0, 0, -1}, 1.f, 16.f / 9.f, .1f, 1000.f}, {.size = {640, 360}}, [&] { return player.pass.want(player.gpu); });
         (void)player.record();
         player.send();
     };
@@ -530,6 +569,7 @@ int main() {
         night();
         beginning();
         cloudy();
+        losing();
         draws();
         programs();
         storm();

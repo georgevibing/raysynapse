@@ -38,33 +38,6 @@ template<class Effects>
            effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
 }
 
-// Rebuilding the shared cloud data invalidates every view. A monitor
-// recovering first must leave the window's cut pending until it also plans.
-template <std::size_t Views>
-struct Recovery {
-    bool rebuild = false;
-    std::array<bool, Views> cuts{};
-    void abandon() noexcept {
-        rebuild = true;
-        cuts.fill(true);
-    }
-    bool arrives(unsigned slot) const { return slot < Views && cuts[slot]; }
-    void prepare(unsigned slot, detail::SkyWork& work, detail::SkyWork::Inputs& in, unsigned& newest, bool& blank) {
-        auto& pending = cuts.at(slot);
-        if (rebuild) {
-            work.clouds = detail::CloudWork(Views);
-            work.track = detail::SkyTrack(Views);
-            work.stored = 1;
-            work.burned = false;
-            newest = 0;
-            blank = true;
-            rebuild = false;
-        }
-        in.cut |= pending;
-        pending = false;
-    }
-};
-
 // Each scattering turn consumes the previous output. The cube reduction
 // similarly reads one level and writes the next. The native recorder decides
 // when the final scattering index can become the next frame's input.

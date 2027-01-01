@@ -23,22 +23,6 @@ void check(bool valid, const char* message) {
         throw std::runtime_error(message);
 }
 
-void abandonedViews() {
-    Recovery<2> recovery;
-    SkyWork work;
-    unsigned newest = 1;
-    bool blank = false;
-    recovery.abandon();
-    SkyWork::Inputs monitor{}, window{}, next{};
-    recovery.prepare(1, work, monitor, newest, blank);
-    check(monitor.cut && blank && !newest && recovery.arrives(0), "window cut lost on monitor retry");
-    newest = 1;
-    blank = false;
-    recovery.prepare(0, work, window, newest, blank);
-    recovery.prepare(1, work, next, newest, blank);
-    check(window.cut && !next.cut && newest && !blank, "second view must reset history exactly once");
-}
-
 void sequence() {
     engine::render::OpenSky sky;
     sky.tier = engine::render::SkyTier::medium;
@@ -1300,7 +1284,6 @@ void worker() {
 
 int main() {
     try {
-        abandonedViews();
         sequence();
         refusal();
         viewInputs();

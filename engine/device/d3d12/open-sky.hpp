@@ -56,15 +56,7 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
 
     // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
-        kept = work;
-        next(*effects);
-        Shared::plan(slot, sky, camera, in, [&] { return want(*effects); });
-    }
-
-    // The frame of plan() never reached the graphics card, and nothing is on its way any more. The sky goes on from the one before.
-    void lost() {
-        work = kept;
-        Shared::lost();
+        Shared::plan(*effects, slot, sky, camera, in, [&] { return want(*effects); });
     }
 
     // After the opaque draws, with the targets of the scene set. The caller binds its own heap and root signature again.
@@ -106,7 +98,6 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
   private:
     EffectContext* effects = nullptr;
     std::unordered_map<const void*, Descriptors> depths;
-    detail::SkyWork kept; // As it was when the frame was planned.
 };
 
 } // namespace engine::gpu::d3d12

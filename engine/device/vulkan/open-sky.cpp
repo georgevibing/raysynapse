@@ -96,16 +96,7 @@ void OpenSkyPass::adopt(OpenSkyPass& camera) noexcept {
 void OpenSkyPass::plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera,
                        detail::SkyWork::Inputs inputs, const vk::Image& color, const vk::Image& motion,
                        const vk::Image& surfaces) {
-    // A previous attempt can fail after planning but before submit. Rebuild
-    // temporal tables on retry, never publish an unrecorded scattering turn.
-    if (pending) {
-        work.track.forget();
-        work.clouds.forget();
-        lost();
-    } else
-        next(effects);
-    pending = true;
-    Shared::plan(slot, sky, camera, inputs, [&] {
+    Shared::plan(effects, slot, sky, camera, inputs, [&] {
         if (!context.features.shaderStorageImageExtendedFormats)
             throw std::invalid_argument("Vulkan clouds need storage image extended formats");
         return true;

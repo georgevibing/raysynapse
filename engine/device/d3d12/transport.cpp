@@ -1789,7 +1789,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         d3d12::UpscalePart* upscale = nullptr;
         d3d12::UpscalePart::Ticket upscaleTicket{};
         bool scene = true;                  // It draws the scene, not the HUD alone.
-        bool opened = false;                // The sky has planned it.
         bool sent = false;
         bool vendorSubmitted = false;
         ~Unsent() {
@@ -1818,8 +1817,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         // Without that wait, as on a lost device, what they read stays until end() has let the queue go.
         if (frame.scene && context.finished(context.latest()))
             passes::lost(rays, diffuse, rayShadows.scene, air, falling);
-        if (frame.opened)
-            openSky.lost();
+        openSky.lost();
         if (frame.view)
             views->failed = false; // Nothing of it was sent.
     }
@@ -1954,7 +1952,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
              .froxels = fog.ready() ? fog.froxelBytes(pixels) : 0},
             [&] { return scatterFits(outputSlot, viewWidth, viewHeight); },
             [&](const detail::SkyWork::Inputs& inputs) -> const auto& {
-                unsent.opened = true;
                 openSky.plan(outputSlot, effects.openSky, packet.camera, inputs);
                 return openSky;
             },
@@ -2171,6 +2168,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
             passes::submitted(slot.serial, gasWork, fogWork);
+            openSky.submitted();
         };
         const auto airAddress = [&] { return air.buffer().resource->GetGPUVirtualAddress(); };
         bool deformed = false;
