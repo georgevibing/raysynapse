@@ -149,13 +149,33 @@ function withoutBorrowedHandles(code) {
 
 // What Pipeline reports about the last picture. Only the common submission path may write it.
 const published = new Set(read(device + 'pipeline.hpp').match(/\b(?:active[A-Z]\w*|cloudsShown)\b/g));
-const publishes = new RegExp('\\b(?:' + [...published].join('|') + ')(?:\\s*\\.\\s*\\w+)*\\s*=(?!=)');
+const result = '\\b(?:' + [...published, 'surfaceBytes', 'history(?:\\.|->)frames'].join('|') + ')\\b';
+const publishes = new RegExp([
+  result + String.raw`(?:\s*(?:\.|->)\s*\w+|\s*\[[^\]]*\])*\s*(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)`,
+  String.raw`(?:\+\+|--)\s*(?:\w+\s*(?:\.|->)\s*)*` + result,
+  String.raw`\b(?:exchange|swap)\s*\([^;]*` + result,
+].join('|'));
+// Two prepared sets of images change places, each with its profile. That is no result of a view.
+const profileSwap = 'std::swap(activeRaster, *spareRaster)';
 
 const native = /\b(?:Vk[A-Z]\w*|VK_\w+|D3D12\w*|ID3D12\w+|(?:I?DXGI|WGPU)\w+|wgpu|vk(?=\s*::)|(?:(?:MAIN_THREAD|MAIN_THREAD_ASYNC)_)?EM_(?:ASM(?:_\w+)?|(?:ASYNC_)?JS(?:_DEPS)?))\b|(?:\.|->)\s*(?:setBindGroup|dispatchWorkgroups|beginRenderPass|beginComputePass)\s*\(/;
 // The optional modules beside the device may use the page or the window, never the graphics card.
 const graphics = /\b(?:Vk[A-Z]\w*|vk(?:Cmd|Create|Destroy|Allocate|Free|Queue|Get|Map|Bind|Begin|End|Update|Reset|Wait)\w*|I?D3D12\w*|I?DXGI\w+|WGPU\w+|wgpu[A-Z]\w*)\b|\bnavigator\s*\.\s*gpu\b/;
 // What a build targets. Shared layers get a capability or an argument instead, so that one source serves all three APIs.
 const platform = /\b(?:ENGINE_(?:EXPERIMENTAL_)?(?:VULKAN|D3D12|WEBGPU|WEB)(?:_\w+)?|__EMSCRIPTEN\w*__|_WIN(?:32|64)|__(?:ANDROID|linux|APPLE|unix)__)(?!\w)/;
+// Policy and processor code ask for it in these places only, each with the number of its switches.
+export const platformPlaces = [
+  ['the ending of a program file', { 'device/transport.hpp': 6, 'device/transport.cpp': 4 }],
+  ['what a browser cannot do, or finishes some frames later', { 'device/transport.cpp': 4, 'device/view.cpp': 3, 'device/diffuse.cpp': 1,
+    'device/transcode.cpp': 1, 'device/pipeline.hpp': 6, 'device/device.hpp': 1 }],
+  ['the types and tools of the built API', { 'device/device.hpp': 2, 'device/last-pass.hpp': 4, 'device/capture-tool.hpp': 1 }],
+  ['how an operating system names and opens files', { 'device/pipeline-storage.hpp': 1, 'render/input-file.hpp': 3 }],
+  ['the measured cost of a technique', { 'device/hidden.hpp': 1, 'device/clusters.hpp': 1 }],
+];
+const platformSwitches = code => code.split('\n').filter(line => platform.test(line.replace(/"(?:\\.|[^"\\\n])*"/g, '')));
+function platformLimit(file) {
+  return platformPlaces.reduce((sum, [, files]) => sum + (files[file.replace(/^engine\//, '')] ?? 0), 0);
+}
 // The names that frame-order.hpp gives to the APIs, and to groups of them, for the order of the steps. Other shared code
 // takes a trait or a hook instead. Read when it is needed, because CI loads this file without the sources beside it.
 const order = device + 'passes/frame-order.hpp';
@@ -170,6 +190,42 @@ function apiName(code) {
     apis = new RegExp('\\b(?:' + names.filter(name => name !== 'every').join('|') + ')\\b');
   }
   return apis.exec(code)?.[0];
+}
+// A shared pass hands the names of its programs to the adapter. These are the ones, or the starts of them, that an adapter
+// still writes itself: the standalone device, cameras by their profile, an experiment, vendors and the loader of a browser.
+export const adapterPrograms = {
+  'd3d12/adaptive-resolve.hpp': 'adaptive-ps adaptive-sampleTiles adaptive-scoreTiles adaptive-selectTiles adaptive-selectWave output-vs',
+  'd3d12/device.cpp': 'forward-ps forward-vs',
+  'd3d12/transport.cpp': 'atmosphere- open-sky-output-ps output-ps physical-',
+  'd3d12/upscale/vendor-part.cpp': 'upscale-bridge-vs upscale-vendor-depth upscale-vendor-exposure upscale-vendor-masks',
+  'd3d12/visibility.hpp': 'visibility-',
+  'vulkan/device.cpp': 'forward-ps forward-vs',
+  'vulkan/output.cpp': 'open-sky-output-ps output-ps',
+  'vulkan/transport-passes.cpp': 'atmosphere- physical- sky- weather-',
+  'vulkan/transport.cpp': 'atmosphere- coverage-ray-ps motion-ray-ps physical- ray-ps',
+  'webgpu/device.cpp': 'forward-ps forward-vs',
+  'webgpu/particles.mjs': 'particleInteract',
+  'webgpu/scene-pass.cpp': 'atmosphere- joint-ps upscale-camera- upscale-camera-blend- upscale-camera-depth-cutouts',
+  'webgpu/transport.cpp': 'atmosphere- depth-first diffuse-field fsr31- open-sky-output-ps output-ps physical- upscale-',
+  'webgpu/upscale-load.cpp': 'fsr31- upscale-bridge-vs upscale-cloud-mask upscale-cloud-picture upscale-compose upscale-composite ' +
+    'upscale-finish-linear-ps upscale-finish-ps upscale-reactive upscale-reflection-mask upscale-reflection-snapshot upscale-snapshot',
+};
+// What the build calls its programs: whole names, and the first word of the others. Read when it is needed, as above.
+let stock;
+function programsIn(code) {
+  if (!stock) {
+    const names = [...(read(device + 'CMakeLists.txt') + read(device + 'upscaling.cmake'))
+      .matchAll(/^[^#\n]*\bengine_shader\(\S+ (?:"[^"]*"|\S+) "?([a-z][\w-]*)/gm)].map(([, name]) => name);
+    stock = { whole: new Set(names.filter(name => !name.includes('-'))), first: new Set(names.filter(name => name.includes('-')).map(name => name.split('-')[0])) };
+    for (const name of ['bloom', 'cluster', 'fog', 'fsr31', 'reflect', 'upscale'])
+      if (!stock.first.has(name)) throw Error('Read the names of the programs in engine/device/CMakeLists.txt');
+  }
+  const found = new Set();
+  for (const [, , text] of code.replace(/^\s*#\s*include\b.*$/gm, '').matchAll(/("|\x60|(?<!\w)')((?:(?!\1)[^\\\n]|\\.)*)\1/g)) {
+    const [, name, ending] = /^(\w[\w-]*)(\.(?:dxil|spv|wgsl))?$/.exec(text) ?? [];
+    if (name && (ending || /\w-[pv]s$/.test(name) || stock.whole.has(name) || (name.includes('-') && stock.first.has(name.split('-')[0])))) found.add(name);
+  }
+  return found;
 }
 // Commands that every API has are written once.
 const sharedWay = ', or record it through engine/device/rhi/compute.hpp or rhi/effects.hpp';
@@ -379,6 +435,9 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
     if (layers.includes(here) && platform.test(bare))
       report('ARC-02', file, 'take a capability or an argument from the adapter instead of testing ' + platform.exec(bare)[0]);
     const asked = layers.includes(here) && file !== order && apiName(bare.replace(/^\s*#\s*include\b.*$/gm, ''));
+    if (['core', 'policy'].includes(here) && platformSwitches(bare).length > platformLimit(file))
+      report('ARC-02', file, 'take a capability, a trait or an argument instead of testing ' + platformSwitches(bare).map(line => platform.exec(line)[0]).join(', ') +
+        '. ' + (platformLimit(file) || 'None') + ' of these may stay, see platformPlaces in tools/architecture.mjs');
     if (asked) report('ARC-02', file, 'ask the adapter for a trait or a hook that names the difference instead of testing for ' + asked);
     const refs = [];
     edges.set(file, refs);
@@ -412,7 +471,7 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
       if (Object.keys(registered).length) pending.delete(file);
       compareNative(file, current, registered, report);
       if (/\bPipeline::submit\s*\(/.test(code) ||
-          publishes.test(code))
+          publishes.test(code.replaceAll(profileSwap, '')))
         report('ARC-02', file, 'publish camera results only in the common submission path');
       if (/\bfocus-(?:half|level|tiles|spread|gather|ps)\b/.test(code))
         report('ARC-02', file, 'record the layered blur with the shared focus pass');
@@ -426,6 +485,9 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'resolve the camera and lay its thin foreground with the shared pass');
       if (/"fsr31-\w|\bBindingKind::/.test(code))
         report('ARC-02', file, 'sharpen the picture of FSR 3.1 with the shared pass');
+      const own = (adapterPrograms[file.slice(device.length)] ?? '').split(' ');
+      for (const name of programsIn(code)) if (!own.includes(name))
+        report('ARC-02', file, 'take the program ' + name + ' from the shared pass that records it');
       // The programs of the vendors and the vertex program of a full screen stay with their adapter. The loader of a browser
       // names what a download has to hold.
       if (/\bupscale-(?:compose|composite|snapshot|reactive|reflection|cloud|finish)\b/.test(code) && file !== device + 'webgpu/upscale-load.cpp')
@@ -446,7 +508,15 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
   for (const [start, refs] of edges) {
     const from = layer(start);
     const api = backends.includes(from);
-    if (!api && !allowed[from]) continue;
+    if (!api && !allowed[from]) {
+      // An optional module. Its installed headers never lead to a private one.
+      const reached = new Set(installed(start) ? refs : []);
+      for (const to of reached) {
+        if (to.startsWith('engine/') && !installed(to)) report('ARC-01', start, 'installed header depends on excluded SDK file ' + to);
+        else for (const next of edges.get(to) ?? []) reached.add(next);
+      }
+      continue;
+    }
     const exposed = api && installed(start);
     const seen = new Set([start]);
     function visit(next) {
@@ -511,6 +581,18 @@ function buildEdges(files, report) {
   return path => exclusions && /\.(?:hpp|inl|def)$/.test(path) && !exclusions.some(re => re.test(path));
 }
 
+// What the two lists above allow has to be there, so that an old place leaves no room for a new one.
+function usedLists(files, report) {
+  for (const file of new Set(platformPlaces.flatMap(([, places]) => Object.keys(places).map(name => 'engine/' + name)))) {
+    const found = platformSwitches(stripComments(files.get(file) ?? '')).length;
+    if (found < platformLimit(file)) report('ARC-02', file, 'lower its number in platformPlaces to ' + found);
+  }
+  for (const [file, names] of Object.entries(adapterPrograms)) {
+    const found = programsIn(stripComments(files.get(device + file) ?? ''));
+    for (const name of names.split(' ')) if (!found.has(name)) report('ARC-02', device + file, 'remove ' + name + ' from adapterPrograms');
+  }
+}
+
 const key = ({ rule, file, symbol, operation }) => [rule, file, symbol, operation].join(' ');
 export function violations(files, entries = exceptions, passOwners = owners,
   inventory = JSON.parse(read('tools/architecture-native.json')), records = groups) {
@@ -531,7 +613,10 @@ export function violations(files, entries = exceptions, passOwners = owners,
   }
   const installed = buildEdges(files, report);
   sourceEdges(files, report, observe, passOwners, inventory, installed);
-  if (records) nativeGroups(files, records, inventory, report);
+  if (records) {
+    nativeGroups(files, records, inventory, report);
+    usedLists(files, report);
+  }
   for (const name of pending) report('ARC-08', name, 'remove the stale exception');
   return problems;
 }

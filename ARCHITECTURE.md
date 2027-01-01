@@ -351,10 +351,10 @@ When a feature runs, in which order, what it binds, how often it dispatches and 
 **Why.** Three copies of a decision drift apart, and a repair reaches one of them.
 
 - An effect that uses existing operations needs no new command in an adapter. A missing operation becomes one entry of the interface with a test, for all adapters.
-- Shared code asks for an ability. It never asks which API or platform is built, for the name of a game or for a preferred graphics card.
+- Shared code asks for an ability, never for the name of a game or a preferred graphics card. Only code outside `passes`, `graph` and `rhi` may ask which API or platform is built, in [listed places](tools/architecture.mjs): for the name of a file, a limit of a browser, a native type or a measured cost.
 - Only the common path in `transport.cpp` and `view.cpp` publishes the results of a view.
 
-**Checked by** the architecture test. It finds a file without an owner, a second copy, results published elsewhere, and code in `passes`, `graph` and `rhi` that asks for an API by its name or by a build switch. The way out is a [trait or a hook](#something-that-only-one-api-can-do).
+**Checked by** the architecture test. It finds a file without an owner, an adapter that names a program of the engine, results published elsewhere, and shared code that asks for an API or platform in a new place. The way out is a [trait or a hook](#something-that-only-one-api-can-do).
 
 ### ARC-03 · Declare what a pass does
 

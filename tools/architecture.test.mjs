@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { additions, exceptions, groups, nativeAdditions, sources, violations } from './architecture.mjs';
+import { adapterPrograms, additions, exceptions, groups, nativeAdditions, platformPlaces, sources, violations } from './architecture.mjs';
 
 const read = file => readFileSync(resolve(import.meta.dirname, '..', file), 'utf8');
 const files = sources();
@@ -51,6 +51,19 @@ test('ARC-01: installed adapter headers keep their complete include chain', () =
   assert.deepEqual(inspect(), []);
   sources[0][1] = 'install(DIRECTORY renamed DESTINATION include)';
   assert.ok(inspect().some(line => line.includes('identify the SDK header installation')));
+});
+
+test('ARC-01: an optional module keeps its private headers out of the installed ones', () => {
+  const install = ['engine/cmake/install.cmake', read('engine/cmake/install.cmake')];
+  for (const [header, kept] of [['input/input.hpp', 'backend.hpp'], ['navigation/navigation.hpp', 'map.hpp'], ['save/save.hpp', 'pack.hpp']]) {
+    const file = 'engine/' + header, inner = file.replace(/[^/]+$/, kept);
+    const check = (...more) => guard([install, [inner, '#pragma once'], ...more]).join('\n');
+    assert.match(check([file, `#include "${kept}"`]), new RegExp('ARC-01 ' + file + ': installed header depends on .*' + kept));
+    // Also through a header that the SDK has.
+    const between = file.replace(/[^/]+$/, 'between.hpp');
+    assert.match(check([file, '#include "between.hpp"'], [between, `#include "${kept}"`]), new RegExp(file + ': .*' + kept));
+    assert.equal(check([file.replace('.hpp', '.cpp'), `#include "${kept}"`], [file, '#pragma once']), '');
+  }
 });
 
 test('ARC-01: protect CPU preparation, hardware primitives, graph and installed headers', () => {
@@ -115,6 +128,36 @@ test('ARC-02: shared passes, graph and hardware interface do not ask which API o
       '// ENGINE_VULKAN\nconst char* text = "_WIN32"; int ENGINE_WEBBING = 0;'), '');
   }
   assert.equal(check('engine/device/vulkan/list.hpp', '#ifdef ENGINE_VULKAN\n#endif'), '');
+});
+
+test('ARC-02: policy asks which platform is built only in the listed places', () => {
+  for (const file of ['engine/device/view.cpp', 'engine/device/transport.cpp', 'engine/device/clusters.hpp', 'engine/device/fog.hpp',
+    'engine/render/renderer.hpp', 'engine/render/input-file.hpp', 'engine/device/upscaling/plan.cpp']) {
+    const changed = new Map(files).set(file, (files.get(file) ?? '') + '\n#ifdef __EMSCRIPTEN__\nconstexpr int steps = 8;\n#endif\n');
+    const problems = violations(changed);
+    assert.ok(problems.length === 1 && problems[0].startsWith('ARC-02 ' + file + ': take a capability, a trait or an argument'), file + '\n' + problems.join('\n'));
+  }
+  // An old place that goes leaves no room for a new one.
+  const hidden = 'engine/device/hidden.hpp', without = files.get(hidden).replace('#ifdef __EMSCRIPTEN__', '#if 0');
+  assert.deepEqual(violations(new Map(files).set(hidden, without)), ['ARC-02 ' + hidden + ': lower its number in platformPlaces to 0']);
+  for (const [reason, places] of platformPlaces) assert.ok(reason.trim() && Object.keys(places).every(file => files.has('engine/' + file)), reason);
+});
+
+test('ARC-02: an adapter takes the programs of the engine from the shared passes', () => {
+  const problem = (file, text) => guard([['engine/device/' + file, text]]).filter(line => line.startsWith('ARC-02')).join('\n');
+  for (const [file, load] of [['d3d12/transport.cpp', name => `const Shader code(directory / "${name}.dxil");`],
+    ['vulkan/transport-passes.cpp', name => `program(pipeline, "${name}", {});`], ['webgpu/transport.cpp', name => `shader(directory, "${name}");`],
+    ['webgpu/fast.mjs', name => `await fetch('${name}.wgsl');`]])
+    for (const name of ['fog-inject', 'bloom-down', 'contact-shadows', 'ambient-occlusion-horizon', 'reflect-trace', 'outline-ps', 'weather-drops',
+      'cluster-pick', 'skin', 'hidden-draws', 'material-ps', 'fog-'])
+      assert.ok(problem(file, load(name)).includes(`take the program ${name} from the shared pass`), file + ' ' + name);
+  // Text, paths, labels and what the shared pass hands over are no programs.
+  for (const text of ['const Shader code(directory / (std::string(desc.file) + ".dxil"));', 'label("fog and clouds");', '#include "fog-pass.hpp"',
+    '// See "fog-inject".', 'why = "Stage cluster-pick again";', 'load(name + "-narrow.dxil");', 'limit("read-only-storage");'])
+    assert.equal(problem('webgpu/transport.cpp', text), '', text);
+  const device = 'engine/device/vulkan/device.cpp', without = files.get(device).replaceAll('"forward-vs.spv"', 'vertex');
+  assert.deepEqual(violations(new Map(files).set(device, without)), ['ARC-02 ' + device + ': remove forward-vs from adapterPrograms']);
+  assert.ok(Object.keys(adapterPrograms).every(file => files.has('engine/device/' + file)));
 });
 
 test('ARC-02: a shared step does not ask for an API by its name', () => {
@@ -315,8 +358,11 @@ test('ARC-02/05: only shared submission can publish a view and only the adapter 
   for (const api of ['webgpu', 'd3d12', 'vulkan']) {
     const path = 'engine/device/' + api + '/transport.cpp';
     for (const code of ['bool Pipeline::submit() {}', 'activeSky.lightAge = 0;', 'activeLayer = layer;',
-      'activeFocus = FocusTechnique::layered;', 'activeReflection.active = true;', 'activeTraced = true;'])
-      assert.match(guard([[path, code]]).join('\n'), /ARC-02.*publish camera results/);
+      'activeFocus = FocusTechnique::layered;', 'activeReflection.active = true;', 'activeTraced = true;',
+      'activeTraced |= traced;', 'const auto before = std::exchange(activeFocus, FocusTechnique::none);', 'std::swap(activeRaster, other);',
+      'activeViews[slot] = view;', 'activeReflection.levels[0].size += 1;', 'surfaceBytes = 4096;', '++view.history.frames;', 'history->frames++;'])
+      assert.match(guard([[path, code]]).join('\n'), /ARC-02.*publish camera results/, code);
+    assert.doesNotMatch(guard([[path, 'if (activeTraced == traced || activeDiffuseBytes >= 4 || !history.frames) return surfaceBytes;']]).join('\n'), /ARC-02/);
   }
   for (const macro of ['EM_ASM_INT', 'EM_ASM_PTR', 'MAIN_THREAD_EM_ASM_DOUBLE', 'MAIN_THREAD_ASYNC_EM_ASM']) {
     const input = 'void run() { ' + macro + '({ return currentSize(); }); }';
@@ -424,7 +470,7 @@ test('ARC-05: a change that registers its own native operation is listed for the
 
 // CI compares with the accepted revision, of which it checks out only the files that the workflow names.
 test('ARC-08: the accepted checker loads from the files that CI keeps of it', async () => {
-  const list = read('.github/workflows/ci.yml').match(/path: out\/accepted\n\s+sparse-checkout: \|\n((?: {12}\S+\n)+)/)[1].trim().split(/\s+/);
+  const list = read('.github/workflows/ci.yml').match(/path: out\/accepted\r?\n\s+sparse-checkout: \|\r?\n((?: {12}\S+\r?\n)+)/)[1].trim().split(/\s+/);
   const folder = mkdtempSync(join(tmpdir(), 'accepted-'));
   try {
     for (const file of list) cpSync(resolve(import.meta.dirname, '..', file), join(folder, file));
