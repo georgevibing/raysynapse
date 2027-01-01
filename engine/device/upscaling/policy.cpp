@@ -185,7 +185,7 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
     auto& state = owner.state;
     const bool fresh = size != input.output || snapshot != input.compositeSnapshot;
     // Off and back again asks for a new attempt after a refusal, also when no picture was drawn with Off.
-    const bool again = std::exchange(edits, owner.edits) != edits && anyRefused();
+    const bool again = std::exchange(edits, owner.edits) != owner.edits && anyRefused();
     const bool edited = again || fresh || request != input.request;
     if (edited) {
         const bool failed = bool(refused[portable]);
