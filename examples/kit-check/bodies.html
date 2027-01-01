@@ -65,6 +65,10 @@ window.ready = (async () => {
         window.costTurn = away => mod._costTurn(away);
         window.costPages = side => checked(mod._costPages(side));
         window.costPageState = () => ({bytes: mod._costPageBytes(), reason: mod.UTF8ToString(mod._costReason())});
+        window.costTemporal = () => {
+            const [technique, bytes, frames] = mod.UTF8ToString(mod._costTemporal()).split(' ');
+            return {technique, bytes: Number(bytes), frames: Number(frames)};
+        };
         window.costState = () => mod.UTF8ToString(mod._costState());
         const MOST = 1024;
         const stamps = gpu.createQuerySet({type: 'timestamp', count: MOST});
@@ -103,6 +107,7 @@ window.ready = (async () => {
             const start = performance.now(), drawn = mod._costFrame(), sent = performance.now();
             timed = false;
             checked(drawn);
+            window.frameDrawn?.(document.querySelector('#view')); // As above.
             const commands = gpu.createCommandEncoder();
             commands.resolveQuerySet(stamps, 0, 2 + 2 * passes.length, found, 0);
             commands.copyBufferToBuffer(found, 0, read, 0, 16 + 16 * passes.length);

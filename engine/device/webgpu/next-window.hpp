@@ -111,6 +111,13 @@ struct NextWindow {
     std::string fault; // Of a refusal that was not about memory.
 };
 
+// A finer history of the window that no frame uses yet.
+struct NextHistory {
+    TemporalBuffers buffers;
+    Grant grant;
+    std::string fault; // Of a refusal that was not about memory.
+};
+
 // Draws the scene of one size on a canvas of another. The HUD and the panels of the game then draw at the real size.
 class ScaledPicture {
   public:

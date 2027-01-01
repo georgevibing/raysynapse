@@ -203,8 +203,8 @@ async function fires(open, browser, out, failures) {
   await page.close();
 }
 
-// A game goes from small shadow pages to large ones, and the browser has no memory for those. The first history of a window
-// has nothing in its place, so the next frame has to name what was refused.
+// A game goes from small shadow pages to large ones, and the browser has no memory for those. The first pages have nothing
+// in their place, so the next frame has to name them. The first finer history of a window has the stock resolve.
 async function pages(open, browser, out, failures) {
   const SMALL = 256, LARGE = 1024, COUNT = 4, bytes = (side) => COUNT * side * side * 4;
   const visit = async () => {
@@ -265,21 +265,67 @@ async function pages(open, browser, out, failures) {
   for (const [name, { picture }] of Object.entries({ small: stays, large: grows, refused })) writeFileSync(join(out, `pages-${name}.png`), picture);
   await page.close();
   // What a pipeline uses at once. The first error of the renderer has to name it, and not the views that could not draw.
-  for (const [early, label, text] of [[true, 'Shadow pages', 'WebGPU refused the shadow pages'], [false, 'Temporal history', 'WebGPU refused the images of the window']]) {
-    page = await visit();
-    const { refused, errors } = await page.evaluate(async (early) => {
-      const refuse = () => { window.asks = [], window.plan = { from: 1, to: 1 }; };
-      window.costGroup(1, 3);
-      if (early) refuse();
-      try { window.costOpen(1, 0, false, true); } catch { /* window.errors has it. */ }
-      if (!early) refuse();
-      for (let i = 0; i < 10; ++i) await window.costFrame().catch(() => {}); // The browser answers after the first ones.
-      return { refused: window.asks[0]?.label, errors: window.errors };
-    }, early);
-    const said = errors.find((one) => one.startsWith('WebGPU re')) ?? errors[0] ?? 'no error', right = refused === label && said.includes(text);
-    console.log(`${right ? '' : 'WRONG '}the first ${label.toLowerCase()} refused: ${said.slice(0, 200)}`);
-    if (!right) failures.push(`the first ${label.toLowerCase()} refused (${refused}): ${said.slice(0, 300)}`);
-    await page.close();
+  page = await visit();
+  const first = await page.evaluate(async () => {
+    window.costGroup(1, 3);
+    window.asks = [], window.plan = { from: 1, to: 1 };
+    try { window.costOpen(1, 0, false, true); } catch { /* window.errors has it. */ }
+    for (let i = 0; i < 10; ++i) await window.costFrame().catch(() => {}); // The browser answers after the first ones.
+    return { label: window.asks[0]?.label, errors: window.errors };
+  });
+  const said = first.errors.find((one) => one.startsWith('WebGPU re')) ?? first.errors[0] ?? 'no error', right = first.label === 'Shadow pages' && said.includes('WebGPU refused the shadow pages');
+  console.log(`${right ? '' : 'WRONG '}the first shadow pages refused: ${said.slice(0, 200)}`);
+  if (!right) failures.push(`the first shadow pages refused (${first.label}): ${said.slice(0, 300)}`);
+  await page.close();
+  page = await visit();
+  await histories(page, out, failures);
+  await page.close();
+}
+
+// The browser refuses the window its finer history: both pairs, or only the larger one. Each pair has two buffers. The same
+// group walks in each run, so each frame must look like that of the run with enough memory.
+async function histories(page, out, failures) {
+  const COMPACT = 2 * 8 * 1920 * 1080, LARGER = 5 * COMPACT, PAUSE = 300, COUNT = PAUSE + 30, SOON = 6; // Frames until an answer is there.
+  const play = async (refused) => {
+    const run = await page.evaluate(async ([refused, count]) => {
+      const states = [], said = [], push = window.errors.push;
+      let threw = '';
+      window.errors.push = (text) => (text.includes('too little free memory') ? said.push(text) : push.call(window.errors, text)); // The log.
+      try {
+        window.costGroup(1, 3);
+        window.costOpen(1, 0, false, true);
+        window.asks = [], window.frames = [], window.plan = { from: refused ? 1 : 0, to: refused };
+        for (let i = 0; i < count; ++i) {
+          await window.costFrame();
+          states.push(window.costTemporal());
+          if (i === 1) await window.programs();
+        }
+      } catch (error) { threw = String(error.message).slice(0, 300); }
+      window.errors.push = push;
+      const asks = window.asks.filter((one) => one.label === 'Temporal history'), whole = window.whole ??= window.frames;
+      const strays = window.frames.map((frame, i) => { // The share of the blocks that differ.
+        let over = 0;
+        for (let b = 0; b < frame.length; b += 3) over += [0, 1, 2].some((k) => Math.abs(frame[b + k] - whole[i]?.[b + k]) > 16) ? 1 : 0;
+        return (300 * over) / frame.length;
+      });
+      return { states, said, threw, asks, strays, errors: window.errors.splice(0).map((text) => text.slice(0, 300)) };
+    }, [refused, COUNT]);
+    return { ...run, picture: await page.locator('#view').screenshot() };
+  };
+  for (const [name, refused, technique, bytes, pairs, late] of [['granted', 0, 'supersampled', LARGER, 1, 0], ['larger pair refused', 2, 'shared', COMPACT, 2, 0], ['both pairs refused', 4, 'supersampled', LARGER, 3, PAUSE]]) {
+    const run = await play(refused), wrong = [], start = run.states.findIndex((one) => one.technique !== 'stock');
+    const worst = Math.max(...run.strays.slice(SOON)); // The first ones wait for programs.
+    if (run.threw || run.errors.length) wrong.push(`errors: ${run.threw || run.errors[0]}`);
+    if (run.states.length !== COUNT) wrong.push(`${run.states.length} of ${COUNT} frames`);
+    if (start < Math.max(1, late) || start > late + 2 * SOON) wrong.push(`the stock resolve drew ${start} frames`);
+    if (run.states.slice(0, start).some((one) => one.bytes)) wrong.push('the stock resolve reports a finer history');
+    if (run.states.slice(start).some((one, i) => one.technique !== technique || one.bytes !== bytes || one.frames !== i)) wrong.push(`then ${JSON.stringify(run.states[start])} up to ${JSON.stringify(run.states.at(-1))}`);
+    if (run.asks.length !== 2 * pairs || run.asks.some((one) => !one.scoped)) wrong.push(`${run.asks.length} buffers asked for: ${JSON.stringify(run.asks)}`);
+    if (run.said.length !== (late ? 1 : 0)) wrong.push(`the log has ${run.said.length} lines: ${run.said[0]}`);
+    if (worst > .1) wrong.push(`a frame strays in ${worst.toFixed(2)}% of its blocks`);
+    writeFileSync(join(out, `history-${name.replaceAll(' ', '-')}.png`), run.picture);
+    console.log(`${wrong.length ? 'WRONG ' : ''}the finer history, ${name}: ${start} frames of the stock resolve, then ${run.states.at(-1)?.technique} with ${run.states.at(-1)?.bytes} bytes, ${run.asks.length} buffers asked for, up to ${worst.toFixed(2)}% of the blocks stray. ${run.said[0] ?? ''}`);
+    if (wrong.length) failures.push(`the finer history, ${name}: ${wrong.join('. ')}`);
   }
 }
 

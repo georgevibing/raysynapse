@@ -221,6 +221,42 @@ void window() {
     require(!view::windowMirror(uhd, room).mirror, "A mirror above its limit");
 }
 
+// A card that refuses what the budget allows: the larger pair, the compact one, a rest, and both again.
+void refusedHistory() {
+    constexpr rhi::Extent hd{1920, 1080};
+    constexpr std::uint64_t low = 8ull * 1920 * 1080, high = 5 * low;
+    constexpr unsigned pause = passes::visibility::MemoryWait::pause;
+    view::HistoryWait wait;
+    require(!wait.next(0, hd) && wait.next(high, hd) == high && wait.next(low, hd) == low && !wait.refused(), "A view does not ask for what its budget allows");
+    // An answer that comes later. A view that is told no asks for the compact pair at once.
+    require(wait.refuse(high, hd) == low && !wait.refused(), "The compact pair does not follow the larger one");
+    require(wait.fits(high, hd) == low && !wait.fits(0, hd), "Another set of images asks for a pair that was refused");
+    require(!wait.refuse(low, hd) && wait.refused(), "No rest after both pairs");
+    for (unsigned i = 1; i < pause; ++i)
+        require(!wait.next(high, hd) && wait.refused(), "View " + std::to_string(i) + " asked too early");
+    require(wait.next(high, hd) == high && wait.refused(), "The rest does not end with the larger pair");
+    wait.granted();
+    require(!wait.refused() && wait.fits(high, hd) == high, "A granted pair still counts as refused");
+    // A compact pair that the budget chose has nothing below it. An edit ends the rest.
+    require(!wait.refuse(low, hd) && !wait.next(low, hd), "The compact pair was asked for twice");
+    wait.retry();
+    require(wait.next(high, hd) == high, "An edit does not ask at once");
+
+    // An answer at once.
+    std::vector<std::uint64_t> asked;
+    std::uint64_t room = 0;
+    const auto make = [&](std::uint64_t each) { return asked.push_back(each), each <= room; };
+    view::HistoryWait now;
+    require(!now.reserve(high, hd, make) && asked == std::vector{high, low} && now.refused(), "A full card was not asked for both pairs");
+    for (unsigned i = 1; i < pause; ++i)
+        require(!now.reserve(high, hd, make) && asked.size() == 2, "A full card was asked during the rest");
+    room = low;
+    require(now.reserve(high, hd, make) && asked == std::vector{high, low, high, low} && !now.refused(), "The compact pair did not come after the rest");
+    now.retry(), room = high;
+    require(now.reserve(high, hd, make) && asked.size() == 5 && asked.back() == high, "The larger pair did not come after an edit");
+    require(!now.reserve(0, hd, make) && asked.size() == 5 && !now.refused(), "A view without a budget asked");
+}
+
 // The old set is still on the card while the new one is made. Both have the same size here, as after a drag of the window
 // by one pixel and back.
 void leaving() {
@@ -332,6 +368,7 @@ int main() {
         limit();
         joined();
         window();
+        refusedHistory();
         leaving();
         refusals();
         std::cout << "Images of a view passed\n";

@@ -117,6 +117,20 @@ std::uint64_t windowHistory(rhi::Extent size, const Room& room) {
     const auto left = std::min(temporal::windowBudget, room.free.value_or(temporal::windowBudget));
     return detail::temporalBytes(room.history, size.width, size.height, room.limit, left - left % (2 * room.unit));
 }
+std::uint64_t HistoryWait::fits(std::uint64_t planned, rhi::Extent size) const {
+    return compact && planned ? 8ull * size.width * size.height : planned;
+}
+std::uint64_t HistoryWait::next(std::uint64_t planned, rhi::Extent size) {
+    return planned && !wait.next() ? fits(planned, size) : 0;
+}
+std::uint64_t HistoryWait::refuse(std::uint64_t bytes, rhi::Extent size) {
+    compact = temporal::finer(bytes, {size.width, size.height});
+    if (compact)
+        return fits(bytes, size);
+    failed = true;
+    wait.refuse();
+    return 0;
+}
 Share windowMirror(rhi::Extent size, const Room& room, const Sizes& sizes) {
     Share share{};
     if (const auto bytes = mirrorBytes(size, room, sizes); bytes <= room.free.value_or(bytes))

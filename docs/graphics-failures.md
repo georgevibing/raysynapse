@@ -40,9 +40,9 @@ A browser always checks. Its errors go to the same log.
 
 A capture, resize, resource upload or readback can be the first call to report a stopped device. Catch `DeviceLost` around the render loop and its resource changes. The first report stays available through `Pipeline::lost()` until you destroy the pipeline. Later GPU operations on it throw the same report. A lost window surface raises `VulkanSurfaceLost` separately. Recreate the surface and renderer on a live window.
 
-Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. The list describes submitted work and cannot identify the command that stopped the GPU.
+Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. It cannot identify the command that stopped the GPU.
 
-Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the renderer log. Errors also surface as exceptions at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer and check the log for actual coverage. If instance creation fails, check the layer and extensions or turn validation off.
+Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the log. Errors also throw at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer first. If instance creation fails, check the layer and extensions.
 
 ### Try it
 
@@ -50,7 +50,7 @@ Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and 
 
 ### Go on after a failure
 
-Every frame throws now, and so do changes such as `setTargets`. Destroy every `Pipeline` of the lost device first, then make a new one with the same scene. Your game, its bodies and its sounds stay. In a browser, the page must ask for a new `GPUDevice` first, so a reload is simpler. [Save](saving.md) before.
+Every frame throws now, and so do changes such as `setTargets`. Destroy every `Pipeline` of the lost device first, then make a new one with the same scene. Your game, its bodies and its sounds stay. A browser page needs a new `GPUDevice` first, so a reload is simpler. [Save](saving.md) before.
 
 ### Go on after a frame without memory
 
@@ -70,6 +70,8 @@ if (!shown.imagesReason.empty())
 
 The renderer asks again after 300 views, after a scene edit, and at once for another size. `selectViews` keeps the earlier history and reflections in the same way, and `selectRaster` the earlier shadow pages.
 
+The [finer history](lighting-motion.md) of the window comes some frames after its first temporal view. Until then, and after a refusal, edges are plainer and `temporalState().technique` is `stock`.
+
 Old and new images briefly need room together. Without it, make a new `Pipeline` of the new size.
 
 ### Test without a graphics card
@@ -84,7 +86,7 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
 - **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md). The steps have the same names there.
-- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [a change of size, view profile or shadow pages](#resize-without-memory-in-a-browser) waits.
+- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [size, view profile, shadow pages and finer history](#resize-without-memory-in-a-browser) wait.
 - **Nothing is sent.** Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.
@@ -92,7 +94,7 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 ## When it fails
 
 - **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md).
-- **`The graphics card has too little free memory for ...` in a browser.** The scene or its shadows [keep the earlier size](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
+- **`The graphics card has too little free memory for ...` in a browser.** The game [goes on with less](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
 - **`WebGPU refused the images of the window` or `the shadow pages`.** The first ones of a new `Pipeline` did not fit. Choose a smaller size.
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
 - **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise please [report it](https://github.com/georgevibing/raysynapse/issues).

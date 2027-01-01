@@ -81,6 +81,36 @@ void divide(std::span<const RenderTarget>, std::span<Share>, const Room&, const 
 [[nodiscard]] std::uint64_t windowHistory(rhi::Extent, const Room&);
 [[nodiscard]] Share windowMirror(rhi::Extent, const Room&, const Sizes& = {});
 
+// The finer history of one view on a card that refuses what the budget allows: the larger pair, then the compact one, and
+// then a rest with the stock resolve before the view asks again.
+class HistoryWait {
+    visibility::MemoryWait wait;
+    bool compact = false, failed = false; // The card refused the larger pair, or both of them.
+
+  public:
+    // Bytes of one buffer to ask for, where `planned` fits the budget.
+    [[nodiscard]] std::uint64_t fits(std::uint64_t planned, rhi::Extent) const;
+    // Once for each view without a pair. Zero while the stock resolve draws.
+    [[nodiscard]] std::uint64_t next(std::uint64_t planned, rhi::Extent);
+    // The card refused this pair. Returns what to ask for instead, before the next rest. Zero for the stock resolve.
+    [[nodiscard]] std::uint64_t refuse(std::uint64_t bytes, rhi::Extent);
+    void granted() noexcept { failed = false; }
+    // A scene edit, a new size or another view profile asks at once.
+    void retry() noexcept { wait.retry(), compact = false; }
+    [[nodiscard]] bool refused() const noexcept { return failed; }
+
+    // Instead of next() where the card answers at once. `make` says whether the view has a pair of this size now.
+    template<class Make>
+    [[nodiscard]] bool reserve(std::uint64_t planned, rhi::Extent size, Make&& make) {
+        auto bytes = next(planned, size);
+        while (bytes && !make(bytes))
+            bytes = refuse(bytes, size);
+        if (bytes)
+            granted();
+        return bytes != 0;
+    }
+};
+
 // The one order for another size or view profile and for another set of render targets, where the device answers at once.
 // `make` returns the full new set. It throws when the device refuses a part, and the views go on with what they have. After
 // `settle` no frame in flight reads the old set, and after `forget` no pass does. `take` puts the new one in its place, and

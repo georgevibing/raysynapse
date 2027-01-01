@@ -214,7 +214,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
   assert.throws(() => check(source.replace('wanted = {w, h, first', 'fillViewImages(camera);\n        wanted = {w, h, first')));
 });
 
-test('WebGPU notices a refusal of its shadow pages and of the first history of the window', () => {
+test('WebGPU notices a refusal of its shadow pages', () => {
   function check(text) {
     const body = name => text.slice(text.indexOf(name), text.indexOf('\n    }\n', text.indexOf(name)));
     const makes = [...text.matchAll(/^.*\b(?:fillPages|askPages)\([^)]*\).*;.*$/gm)].map(([line]) => line.trim()).filter(line => !line.startsWith('void '));
@@ -224,7 +224,6 @@ test('WebGPU notices a refusal of its shadow pages and of the first history of t
     assert.match(settle, /!nextPages\.grant\.asked\(\)\s*\? leaving \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
     assert.match(settle, /if \(answer == Late::Answer::no\)\s*refusePages\(\);/, 'No refusal without a reason');
     assert.match(body('bool replacePages(unsigned side) {'), /if \(!repeatable\)\s*return false;/, 'The pages in use stay until the answer is there');
-    assert.match(body('bool windowDetail() {'), /windowImages\.observe\(gpu, \[&\] \{ window\.temporal = makeHistory\(/);
     const checks = [...body('void checkEdits() const {').matchAll(/(\w+)\.check\(/g)].map(([, name]) => name);
     assert.deepEqual(checks.slice(0, 3), ['windowImages', 'pageCheck', 'historySubmission'], 'The cause comes before the views that it spoiled');
   }
@@ -232,8 +231,41 @@ test('WebGPU notices a refusal of its shadow pages and of the first history of t
   assert.throws(() => check(source.replace('nextPages.grant.ask(gpu, [&] { askPages(side); });', 'askPages(side);')));
   assert.throws(() => check(source.replace('refusePages();\n', '')));
   assert.throws(() => check(source.replace(/if \(!repeatable\)\s*return false;/, '')));
-  assert.throws(() => check(source.replace('windowImages.observe(gpu, [&] { window.temporal = makeHistory(size, history); });', 'window.temporal = makeHistory(size, history);')));
   assert.throws(() => check(source.replace(/pageCheck\.check\([^;]+;/, '')));
+});
+
+test('WebGPU draws the stock resolve until the window has its finer history, and a refusal never ends the pipeline', () => {
+  function check(text) {
+    const body = name => text.slice(text.indexOf(name), text.indexOf('\n    }\n', text.indexOf(name)));
+    const detail = body('bool windowDetail() {'), ask = body('void askHistory(std::uint64_t each) {'), take = body('void takeNext() {');
+    // `checkEdits` throws for good after a refusal that `windowImages` saw. Only Config::repeatable uses a history at once.
+    assert.deepEqual([...detail.matchAll(/^.*\bmakeHistory\(.*$/gm)].map(([line]) => line.trim()), ['windowImages.observe(gpu, [&] { next.buffers = makeHistory(size, planned); });']);
+    assert.match(detail, /if \(repeatable\) \{\s*if \(!planned\)\s*return false;\s*windowImages\.observe\([^;]+;[^;]+;\s*\} else if \(!next\.grant\.asked\(\)\) \{\s*each = historyWait\.next\(planned, extent\);/);
+    assert.match(ask, /try \{\s*nextHistory\.grant\.ask\(gpu, \[&\] \{ nextHistory\.buffers = makeHistory\(size, each\); \}\);\s*\} catch/);
+    assert.match(detail, /if \(next\.grant\.pending\(\) \|\| \(!next\.grant\.asked\(\) && \(nextWindow\.grant\.asked\(\) \|\| leaving\)\)\)\s*return false;/, 'The stock resolve draws until the answer is there');
+    assert.match(detail, /else if \(next\.grant\.refused\(\)\) \{\s*each = historyWait\.refuse\(next\.buffers\.bytes \/ 2, extent\);\s*if \(!each\)\s*webgpu::explain\(historyReason,[^;]+;\s*dropHistory\(\);/, 'A refused pair goes away, and no refusal stays without a reason');
+    // A history that starts in the middle of play holds nothing that the next picture may read.
+    assert.match(detail, /\} else \{\s*historyWait\.granted\(\);\s*historyStarts = true;/);
+    assert.match(text, /passes::view::History last\{[^;]*\.picture = target \|\| !historyStarts\};/);
+    assert.match(text, /historyStarts &= !images\.temporal\.bytes;/);
+    // One for the earlier size or profile must not reach the next images.
+    assert.match(take, /profile = made\.shape\.views;\s*dropHistory\(\);/);
+    assert.match(take, /if \(made\.window\.temporal\.bytes\)\s*historyWait\.granted\(\);\s*else\s*historyWait = \{\};/, 'Another size asks at once');
+    assert.match(body('SceneStorage edit(const render::SceneEdit& change) {'), /historyWait\.retry\(\);/, 'An edit asks at once');
+  }
+  check(source);
+  for (const [from, to] of [
+    ['nextHistory.grant.ask(gpu, [&] { nextHistory.buffers = makeHistory(size, each); });', 'windowImages.observe(gpu, [&] { nextHistory.buffers = makeHistory(size, each); });'],
+    ['if (repeatable) {\n            if (!planned)', 'if (true) {\n            if (!planned)'],
+    ['next.grant.pending() || (!next', '(!next'],
+    ['historyStarts = true;', ''],
+    ['.picture = target || !historyStarts', '.picture = true'],
+    ['profile = made.shape.views;\n        dropHistory();', 'profile = made.shape.views;'],
+    ['historyWait.retry();', ''],
+  ]) {
+    assert.ok(source.includes(from), from);
+    assert.throws(() => check(source.replace(from, to)), from);
+  }
 });
 
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {

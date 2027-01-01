@@ -232,7 +232,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         std::array<bool, 2> filled{true, true}; // Whether each of them can hold more than zeros.
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
-        passes::visibility::MemoryWait detailWait; // How long the window keeps the stock resolve after a refused pair.
+        passes::view::HistoryWait detailWait; // Of the window.
         std::unique_ptr<CopySets> copy;
         Framebuffer blending, moving; // Its colour and its motion for apartPass.
         Framebuffer skin, over; // For the surfaces of the skin light, and for what an effect blends into the picture.
@@ -895,17 +895,20 @@ bool TransportPasses::prepareDetail(unsigned target) {
     const auto bytes = window ? passes::view::windowHistory({shape.width, shape.height}, p.viewRoom(p.profile)) : detailShare(slot);
     if (!bytes)
         return false;
-    // The window has the stock resolve until there is room. A new size or view profile and an edit ask at once.
+    const auto make = [&](uint64_t each) {
+        try {
+            makeDetail(slot, each);
+            return true;
+        } catch (const OutOfMemory&) {
+            return false;
+        }
+    };
     if (window)
-        return !p.window->detailWait.next() && p.window->detailWait.reserve<OutOfMemory>([&] { makeDetail(slot, bytes); });
-    try {
-        makeDetail(slot, bytes);
-    } catch (const OutOfMemory&) {
-        // A target refused even the compact pair keeps stock resolve until reconfigured.
+        return p.window->detailWait.reserve(bytes, {shape.width, shape.height}, make);
+    // A target refused even the compact pair keeps stock resolve until reconfigured.
+    if (!make(bytes))
         p.feeds.cameras[target]->pendingField = 0;
-        return false;
-    }
-    return true;
+    return hasDetail(slot);
 }
 bool TransportPasses::hasDetail(unsigned slot) const noexcept {
     const auto* camera = state->camera(slot);

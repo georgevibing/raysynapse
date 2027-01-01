@@ -703,6 +703,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* costReason() {
     text = cost->pipeline->output().imagesReason;
     return text.c_str();
 }
+// How the last view was resolved, the bytes of its finer history and how many frames it goes on from.
+extern "C" EMSCRIPTEN_KEEPALIVE const char* costTemporal() {
+    const auto state = cost->pipeline->temporalState();
+    text = std::array{"single", "stock", "shared", "supersampled"}[std::size_t(state.technique)];
+    text += ' ' + std::to_string(state.historyBytes) + ' ' + std::to_string(state.historyFrames);
+    return text.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int costFrame() try {
     cost->frame();
     return 1;

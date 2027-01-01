@@ -424,7 +424,9 @@ A board with images of 1,024 texels is drawn from its pack, from a file, from a 
 
 Then it refuses the images and buffers of a [fire](../../docs/volumes.md#when-it-fails) behind glass in the same way. After one refusal the fire burns in the reduced version, after two the scene looks as if there was none. The reason names the memory each time.
 
-Last it refuses larger [shadow pages](../../docs/sun-shadows.md). The small ones go on, the picture is the one that they draw and the reason names both sizes. When the game asks again, it gets the large ones. The first pages and the first history of a window have nothing in their place, so there the error of the next frame has to name them.
+Last it refuses larger [shadow pages](../../docs/sun-shadows.md). The small ones go on, the picture is the one that they draw and the reason names both sizes. When the game asks again, it gets the large ones. The first pages have nothing in their place, so there the error of the next frame has to name them.
+
+Then it refuses the window its [finer history](../../docs/lighting-motion.md). With the larger pair refused the smaller one has to come, and with both refused the stock resolve draws for 300 frames before the page asks again. The state has to name what draws in each frame. Each frame has to look like that of the run with enough memory.
 
 ```sh
 node examples/kit-check/check.mjs --refused out/kit-check-web/player out/kit-check-web/bodies-player out/refused

@@ -1628,7 +1628,7 @@ class Pipeline final {
         bool lightsChanged = false;
         bool reconstruction = false;
         bool exposureFresh = true;
-        bool finer = false, steady = false, accumulated = false;
+        bool rebuilt = false, finer = false, steady = false, accumulated = false; // `rebuilt`: not by the stock resolve.
         unsigned age = 0; // Submitted since the last restart.
         bool stockMirror = false;
         bool nativeStart = false;

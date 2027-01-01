@@ -791,6 +791,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (lazyRaster && rasterCandidate.checked) retryRaster();
         lateImages.retry();
         latePages.retry();
+        historyWait.retry();
         SceneStorage outcome{};
         editSubmission.observe(gpu, [&] { outcome = replaceScene(change, maps); });
         return outcome;
@@ -930,20 +931,65 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return passes::view::windowMirror({extent.width, extent.height}, viewRoom(samples));
     }
 
-    // The window makes its history on its first draw. A game that shows only render targets has none.
+    // The window asks for its history with its first temporal draw. A game that shows only render targets has none. The
+    // stock resolve draws until the browser has granted it, and after a refusal.
+    webgpu::NextHistory nextHistory;
+    passes::view::HistoryWait historyWait;
+    std::string historyReason;
+    bool historyStarts = false; // No submitted view has filled the one in use.
+
     bool windowDetail() {
         auto& window = camera.window;
         if (!reconstruction || field || window.temporal.bytes)
             return window.temporal.bytes != 0;
         if (!upscales.empty() && upscales[0].policy.missesHistory())
             return false; // The policy of this view asks for it, within the budgets of upscaling.
-        const auto history = passes::view::windowHistory({size.width, size.height}, viewRoom(camera.samples));
-        if (!history)
+        auto& next = nextHistory;
+        // Images of another size come first, and so does the memory of those that leave.
+        if (next.grant.pending() || (!next.grant.asked() && (nextWindow.grant.asked() || leaving)))
             return false;
-        windowImages.observe(gpu, [&] { window.temporal = makeHistory(size, history); });
-        if (spareCamera && !lazyRaster)
-            spareCamera->window.temporal = window.temporal;
-        return true;
+        const gpu::rhi::Extent extent{size.width, size.height};
+        const auto planned = passes::view::windowHistory(extent, viewRoom(camera.samples));
+        std::uint64_t each = 0;
+        if (repeatable) {
+            if (!planned)
+                return false;
+            windowImages.observe(gpu, [&] { next.buffers = makeHistory(size, planned); });
+        } else if (!next.grant.asked()) {
+            each = historyWait.next(planned, extent);
+        } else if (next.grant.refused()) {
+            each = historyWait.refuse(next.buffers.bytes / 2, extent);
+            if (!each)
+                webgpu::explain(historyReason, next.fault.empty() ? next.grant.fault() : next.fault, "the finer temporal history", "The window draws without it");
+            dropHistory();
+        } else {
+            historyWait.granted();
+            historyStarts = true;
+        }
+        if (next.buffers.bytes) {
+            window.temporal = std::exchange(next, {}).buffers;
+            if (spareCamera && !lazyRaster)
+                spareCamera->window.temporal = window.temporal;
+            return true;
+        }
+        if (each)
+            askHistory(each);
+        return false;
+    }
+    void askHistory(std::uint64_t each) {
+        nextHistory.buffers.bytes = 2 * each;
+        try {
+            nextHistory.grant.ask(gpu, [&] { nextHistory.buffers = makeHistory(size, each); });
+        } catch (const std::exception& error) {
+            nextHistory.fault = error.what(); // The answer counts as a refusal.
+        }
+    }
+    // No frame has used it, so its memory is free at once.
+    void dropHistory() {
+        if (!nextHistory.grant.asked())
+            return;
+        nextHistory.buffers.destroy();
+        nextHistory = {};
     }
 
     void discardStock(UpscaleView& view) {
@@ -1237,9 +1283,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             completeView(view, pixels, out, share);
         };
         try {
-            if (history && (camera.window.temporal.bytes || (windowDrew && wanted.views != old)) && reconstruction && !field &&
+            // One that was refused does not hold up the rest. The window asks for it again by itself.
+            if (const gpu::rhi::Extent pixels{wanted.width, wanted.height};
+                history && (camera.window.temporal.bytes || (windowDrew && wanted.views != old && !historyWait.refused())) && reconstruction && !field &&
                 (upscales.empty() || !upscales[0].policy.missesHistory()))
-                nextWindow.window.temporal = makeHistory(extent, passes::view::windowHistory({wanted.width, wanted.height}, viewRoom(camera.samples)));
+                nextWindow.window.temporal = makeHistory(extent, historyWait.fits(passes::view::windowHistory(pixels, viewRoom(camera.samples)), pixels));
             const auto kept = nextWindow.window.temporal;
             if (nextWindow.sized) {
                 fillViewImages(camera, extent, kept, nextWindow.window, windowShare(extent, camera.samples));
@@ -1302,12 +1350,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         auto bytes = earlier.bytes() + count(nextWindow.window, nextWindow.sized) + count(nextWindow.spare, nextWindow.sized) - nextWindow.spare.temporal.bytes;
         for (const auto& images : nextWindow.targets)
             bytes += count(images, false);
-        return bytes + nextUpscaleBytes();
+        return bytes + nextUpscaleBytes() + nextHistory.buffers.bytes;
     }
 
     void takeNext() {
         auto made = std::exchange(nextWindow, {});
         profile = made.shape.views;
+        dropHistory(); // It was for the earlier size or profile.
+        if (made.window.temporal.bytes)
+            historyWait.granted();
+        else
+            historyWait = {};
         const auto replace = [](ViewImages& images, const ViewImages& other) {
             const auto reflections = std::exchange(images.reflect, other.reflect);
             images.temporal = other.temporal;
@@ -2125,7 +2178,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (mapping.ready()) // Every frame of the view, so the history scale stays current across paths.
             exposed.exposure = mapping.begin(*effectContext, outputSlot, lights.exposure, packet.hostCut, finishing.automatic);
         const bool opened = openSky && effects.openSky.enabled();
-        const passes::view::History last{.drawn = !target || display.rendered[packet.target]};
+        const passes::view::History last{.drawn = !target || display.rendered[packet.target], .picture = target || !historyStarts};
         const detail::ViewState known{
             .shadowResolution = sun.resolution, .firstDraw = skin.firstDraw(), .samples = camera.samples,
             .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = images.temporal.supersampled,
@@ -2827,6 +2880,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         } else {
             display.recorded = 0;
             windowDrew = true;
+            historyStarts &= !images.temporal.bytes;
         }
         return true;
     }
@@ -2971,7 +3025,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 total += item.stock.bytes;
                 if (item.part) total += item.part->status().bytes;
             }
-            const auto next = p.nextUpscaleBytes();
+            const auto next = p.nextUpscaleBytes() + p.nextHistory.buffers.bytes;
             return {.live = total + next, .own = Impl::stockBytes(images) + view.stock.bytes + status.bytes + (slot ? 0 : next),
                     .released = status.bytes};
         }
@@ -3007,6 +3061,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 images.reflect->history(view.part->resultView());
                 if (images.colour) { images.colour->travel = {}; images.colour->glassSeen = {}; }
             }
+            if (!slot) p.dropHistory();
             if (images.temporal.bytes) view.policy.gaveUp();
             p.discardStock(view);
             if (!slot && p.spareCamera && p.spareCamera->window.temporal.fields[0].Get() == images.temporal.fields[0].Get())

@@ -430,7 +430,10 @@ void Pipeline::acceptView(const ViewRequest& view, const ViewPlan& plan) {
             activeTemporal.coverage = activeRaster.sceneSamples == 4 ? TemporalCoverage::samples
                                                                      : TemporalCoverage::estimated;
     }
-    history.age = detail::historyAge(history.age, activeTemporal.technique, packet.view.reset);
+    // The first view after the stock resolve stood in starts a history of its own.
+    const bool rebuilt = activeTemporal.technique == TemporalTechnique::shared || activeTemporal.technique == TemporalTechnique::supersampled;
+    const bool starts = !std::exchange(history.rebuilt, rebuilt) && rebuilt;
+    history.age = detail::historyAge(history.age, activeTemporal.technique, packet.view.reset || starts);
     activeTemporal.historyFrames = history.age;
     history.nativeStart = plan.startNative;
     history.finer = activeTemporal.technique == TemporalTechnique::supersampled;
