@@ -12,10 +12,12 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -206,6 +208,44 @@ void recreate(render::Scene& scene, const gpu::Config& config, const fs::path& o
     require(pipeline.selectRaster(single) && pipeline.rasterProfile() == single,
             "Could not switch back to 1x");
     draw(pipeline, output, "single");
+}
+
+// A profile with another sun map, chosen in play while reflections draw and a card moves in front of a wall. From then on the
+// camera has to read the map that the sun draws. Pipelines that had the same profile all along draw the same pictures.
+void changedMap(const gpu::Config& config, const fs::path& output) {
+    const gpu::RasterProfile small{1, 512}, large{1, 2048};
+    const auto place = [](float x, float y, glm::vec3 at) {
+        return glm::mat4(glm::vec4(x, 0, 0, 0), glm::vec4(0, y, 0, 0), glm::vec4(0, 0, 1, 0), glm::vec4(at, 1));
+    };
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials.push_back({.name = "mirror", .roughness = .08f, .metallic = 1}); // Without one nothing reflects.
+    scene.nodes.push_back({"mirror", -1, place(.2f, .2f, {-1.4f, -.8f, .3f})});
+    scene.draws.push_back({2, 2, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+    auto& card = scene.nodes[1].local = place(.24f, .36f, {0, 0, .65f});
+    const gpu::Lighting sun{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(.1f), .direction = {1, 0, 1}, .radiance = glm::vec3(4)};
+    const gpu::Effects shown{.extent = 3, .indirect = 0, .reflections = 1};
+    const auto run = [&](gpu::RasterProfile first, std::optional<gpu::RasterProfile> second, const std::string& after) {
+        gpu::Pipeline pipeline(scene, config,
+                               {.shadowResolution = first.shadowResolution, .photometric = true, .alternateRaster = second, .screenReflections = true});
+        // The shadow of the card falls 0.65 m to its left. See state() in tests/vulkan-images.mjs.
+        for (const auto& [name, x, wanted] : {std::tuple{"", -.5f, small}, {"large", .3f, large}, {"small", 1.f, small}}) {
+            if (!second)
+                pipeline.reset(); // As a change of the profile does.
+            else
+                require(pipeline.selectRaster(wanted) && pipeline.rasterProfile() == wanted, "Could not switch the sun map");
+            for (unsigned i = 0; i < 3; ++i) {
+                card[3].x = x + .1f * float(i);
+                scene.updateWorld();
+                pipeline.draw(view(), sun, shown);
+            }
+            require(pipeline.reflectionState().technique == gpu::ReflectionTechnique::screen, "Nothing reflects beside the sun map");
+            if (*name && (second || wanted == first))
+                pipeline.capture(output / (std::string("state-shadow-") + name + after + ".png"));
+        }
+    };
+    run(small, large, "");
+    run(large, {}, "-always");
+    run(small, {}, "-always");
 }
 
 #ifdef ENGINE_MATERIAL_MAPS
@@ -399,6 +439,7 @@ int main(int argc, char** argv) try {
     auto& edited = scene;
 #endif
     recreate(edited, config, argv[2]);
+    changedMap(config, argv[2]);
 #ifdef ENGINE_MATERIAL_MAPS
     versions(edited, config, argv[2]);
 #endif

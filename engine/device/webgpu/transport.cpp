@@ -233,7 +233,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     SceneTable lightTable, sceneTable; // What their first group holds.
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
-    // binds an empty buffer. sceneGeneration counts remakes of the stock group.
+    // binds an empty buffer. Each group that the camera keeps beside those in Sun holds the sceneGeneration it was made with.
+    // It counts on with other scene buffers and with another sun map.
     webgpu::SubmissionCheck occlusionMemory;
     std::array<std::array<ReflectionImages::Binding, 2>, po::viewSlots> fieldGroups; // For both fields of each view.
     wgpu::Buffer noOcclusion;
@@ -1438,12 +1439,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         return ready;
     }
+    void swapSun() {
+        if (!spareSun)
+            return;
+        std::swap(sun, *spareSun);
+        ++sceneGeneration;
+    }
     bool switchRaster() {
         if (lazyRaster && spareCamera)
             return prepareRasterTargets(spareCamera->samples);
         // The absent-option path retains both image sets and switches synchronously.
-        if (spareSun)
-            std::swap(sun, *spareSun);
+        swapSun();
         if (spareCamera) {
             std::swap(camera, *spareCamera);
             depth = camera.window.depth;
@@ -1929,7 +1935,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (changingProfile) {
             nextCamera.window = std::move(candidate.images);
             nextCamera.deferred.clear();
-            if (spareSun) std::swap(sun, *spareSun);
+            swapSun();
             std::swap(camera, *spareCamera);
             depth = camera.window.depth;
             retireRasterImages(spareCamera->window);
@@ -2305,8 +2311,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 sky.draw(behind, reverse);
             }
         };
-        // Recreate groups only when a fog buffer, a scene buffer, an AO field or the image of the reflections changes. A game
-        // turns those on and off in play.
+        // Recreate groups only when a fog buffer, a scene buffer, the sun map, an AO field or the image of the reflections
+        // changes. A game turns those on and off in play.
         const auto* const shown = occlusion.ready() ? occlusion.field(outputSlot) : nullptr;
         const unsigned readIndex = shown ? occlusion.pending().step.cameraField() : 2;
         const auto& readField = shown ? shown->buffer : noOcclusion;

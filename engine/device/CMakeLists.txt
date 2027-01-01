@@ -984,6 +984,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_photometric_cutouts(engine-vulkan-pipeline)
     _engine_compare_pipeline(state state)
     engine_stage_hud(engine-vulkan-state)
+    engine_stage_reflections(engine-vulkan-state)
     _engine_compare_pipeline(pages page)
     engine_stage_page_filters(engine-vulkan-pages)
     engine_stage_hud(engine-vulkan-pages)

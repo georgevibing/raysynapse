@@ -2078,6 +2078,14 @@ function state(folder, load) {
   for (const [x, y, colour] of [[28, 28, [255, 255, 0, 255]], [60, 28, [0, 0, 255, 255]], [28, 60, [0, 255, 0, 255]], [60, 60, [255, 0, 0, 255]]])
     checkPixel(sprite, x, y, colour, 'sprite of an added texture');
   white(sprite, 192, 96);
+  // Another sun map in play. The wall has 64 pixels to a metre and its middle at 144. The shadow is where the card is now and
+  // not where it was before the change, and the picture is that of a pipeline with this map from the start.
+  for (const [name, now, before] of [['large', -.15, -.95], ['small', .55, -.15]]) {
+    const image = get('shadow-' + name), level = metres => image.data[4 * (96 * image.width + Math.round(144 + 64 * metres))];
+    if (2 * level(now) > level(before))
+      throw new Error(`${image.path} has ${level(now)} in the shadow of the card and ${level(before)} where that was`);
+    compare(image, get(`shadow-${name}-always`), 0);
+  }
   if (['green', 'enabled', 'disabled', 'reset'].some(name => existsSync(join(folder, 'state-' + name + '.png')))) {
     const green = get('green');
     const index = 4 * (96 * green.width + 192);
