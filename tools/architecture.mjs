@@ -6,7 +6,7 @@ import { posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 const root = resolve(import.meta.dirname, '..');
-const read = file => readFileSync(resolve(root, file), 'utf8');
+const read = file => readFileSync(resolve(root, file), 'utf8').replaceAll('\r\n', '\n');
 export const exceptions = JSON.parse(read('tools/architecture-exceptions.json'));
 // What each native file is for, which shared code decides for it, its tests and when to look again.
 export const groups = JSON.parse(read('tools/architecture-groups.json'));

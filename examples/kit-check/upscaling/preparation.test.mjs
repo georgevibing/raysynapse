@@ -35,7 +35,7 @@ function page(lengths, later = Infinity) {
 }
 // The function of a script, with the page's own window and clock.
 function own(script, name) {
-  const source = readFileSync(new URL(script, import.meta.url), 'utf8');
+  const source = readFileSync(new URL(script, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const start = source.indexOf(`async function ${name}(`), end = source.indexOf('\n}\n', start);
   assert.ok(start >= 0 && end > start, `${script} has no ${name}`);
   return (at, limits) => new Function('preparationWait', 'window', 'performance', 'setTimeout', `${source.slice(start, end + 2)}\nreturn ${name};`)(
@@ -69,7 +69,7 @@ for (const [name, run, length] of [['switch', steady, result => result.waitedMs]
 }
 
 test('an answer may take as long as its programs, and a page at rest has its number of frames', async () => {
-  const source = readFileSync(new URL('./diagnostic.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('./diagnostic.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const start = source.indexOf('async function within('), end = source.indexOf('\n}\n', start);
   assert.ok(start >= 0 && end > start);
   const run = (at, done) => {

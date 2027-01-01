@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+const stored = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+
 // A camera wait or a missed canvas can still submit earlier work. The
 // caller retries the same simulation tick, including its snapshot tag.
 const path = new URL('../engine/device/webgpu/transport.cpp', import.meta.url);
-const source = readFileSync(path, 'utf8').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '');
-const publicCalls = readFileSync(new URL('../engine/device/pipeline-calls.hpp', import.meta.url), 'utf8');
+const source = stored(path).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '');
+const publicCalls = stored(new URL('../engine/device/pipeline-calls.hpp', import.meta.url));
 const start = source.indexOf('bool record(const Packet&');
 const end = source.indexOf('MORE_COPIES', start); // The answers for pipeline-calls.hpp follow it.
 assert.ok(start >= 0 && end > start, 'Find the WebGPU pipeline recording');
@@ -26,7 +28,7 @@ function handsOver(text, ...lists) {
 }
 
 test('Direct3D 12 and a browser hand the effects of a view over in one list', () => {
-  const read = file => readFileSync(new URL(`../engine/device/${file}`, import.meta.url), 'utf8').replace(/\/\/[^\n]*/g, '');
+  const read = file => stored(new URL(`../engine/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
   const cut = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
   const adapters = {
     d3d12:[cut(read('d3d12/transport.cpp'), 'bool record(const Packet&', 'Pipeline::Pipeline('),
@@ -62,7 +64,7 @@ test('A present without a view gives its HUD a turn first and hands it over last
     ['webgpu/device.cpp', ['bool send(', 'ScenePass::submit(encoder)', 'accepted(++serial)', 'turns ^= 1u']],
   ];
   for (const [file, steps] of presents) {
-    const text = readFileSync(new URL(`../engine/device/${file}`, import.meta.url), 'utf8').replace(/\/\/[^\n]*/g, '');
+    const text = stored(new URL(`../engine/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
     const check = code => {
       let at = code.indexOf(steps[0]);
       for (const step of steps) {
@@ -81,7 +83,7 @@ test('A present without a view gives its HUD a turn first and hands it over last
 });
 
 test('D3D12 checks actual completion before it rewrites the uploads of a forward frame', () => {
-  const dx = readFileSync(new URL('../engine/device/d3d12/device.cpp', import.meta.url), 'utf8');
+  const dx = stored(new URL('../engine/device/d3d12/device.cpp', import.meta.url));
   function check(text) {
     const turn = text.slice(text.indexOf('bool turn('), text.indexOf('void open(EffectContext'));
     const prefix = turn.slice(0, turn.indexOf('ring.reset();'));
@@ -95,7 +97,7 @@ test('D3D12 checks actual completion before it rewrites the uploads of a forward
 });
 
 test('Vulkan waits for the last work of a camera before it changes what that reads', () => {
-  const vk = readFileSync(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url), 'utf8');
+  const vk = stored(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url));
   function check(text) {
     const begin = text.slice(text.indexOf('TransportPasses::beginFlight('), text.indexOf('void TransportPasses::render('));
     assert.match(begin, /return drainedPlan\(\);\s*\}\s*p\.context\.waitSlot\(flight\);\s*p\.context\.wait\(camera\.lastSerial\);/);
@@ -104,13 +106,13 @@ test('Vulkan waits for the last work of a camera before it changes what that rea
   check(vk);
   assert.throws(() => check(vk.replace('p.context.wait(camera.lastSerial);', '')));
   assert.throws(() => check(vk.replace('camera.lastSerial = serial;', '')));
-  const frame = readFileSync(new URL('../engine/device/vulkan/transport.cpp', import.meta.url), 'utf8');
+  const frame = stored(new URL('../engine/device/vulkan/transport.cpp', import.meta.url));
   const view = frame.slice(frame.indexOf('passes::Submission Pipeline::encodeView('));
   assert.ok(view.indexOf('passes->beginFlight(') > 0 && view.indexOf('passes->beginFlight(') < view.indexOf('passes->render('));
 });
 
 test('Vulkan publishes camera resources only on queue acceptance, including presentation failure', () => {
-  const vk = readFileSync(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url), 'utf8');
+  const vk = stored(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url));
   // The Vulkan diagnostic covers trackSubmission with success, rejection,
   // presentation failure and device loss. Check the real callback wiring.
   function check(text) {
@@ -151,8 +153,8 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
 });
 
 test('Vulkan capture and benchmark read only the last successful window submission', () => {
-  const pipeline = readFileSync(new URL('../engine/device/vulkan/transport.cpp', import.meta.url), 'utf8');
-  const passes = readFileSync(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url), 'utf8');
+  const pipeline = stored(new URL('../engine/device/vulkan/transport.cpp', import.meta.url));
+  const passes = stored(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url));
   function check(text, work) {
     assert.match(work, /displaySerial\(\) const noexcept \{\s*return state->window->lastSerial;/);
     assert.match(work, /submitChecked\(display\(\)\.image, window\.color\.extent,[^{]*\{\s*window\.lastSerial = serial;/);
@@ -213,7 +215,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
 });
 
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
-  const shared = file => readFileSync(new URL('../engine/device/passes/' + file, import.meta.url), 'utf8');
+  const shared = file => stored(new URL('../engine/device/passes/' + file, import.meta.url));
   // after() can end the walk behind a step, and the view then hands over what it has.
   const after = record.slice(record.indexOf('const auto after = '), record.indexOf('fo::Body body{'));
   const ends = [...after.matchAll(/case fo::(\w+):[^:]*?return !/g)].map(match => match[1]);
@@ -251,7 +253,7 @@ test('WebGPU rejects late media failures before mutating another view', () => {
   assert.match(record, /fieldSubmission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);
   assert.match(publicCalls, /Pipeline::requireHistory\(\) const \{\s*impl_->requireUsable\(\);/);
   assert.match(source, /void requireUsable\(\) const \{ checkEdits\(\); \}/);
-  const api = readFileSync(new URL('../engine/device/transport.cpp', import.meta.url), 'utf8');
+  const api = stored(new URL('../engine/device/transport.cpp', import.meta.url));
   assert.equal([...api.matchAll(/Pipeline::exposure\([^{}]*\) const \{[^{}]*requireHistory\(\);[^{}]*manualReading\(/g)].length, 2);
   assert.ok(record.indexOf('checkEdits();') >= 0 && record.indexOf('checkEdits();') < record.indexOf('queue.WriteBuffer('));
 });
@@ -267,7 +269,7 @@ test('WebGPU confirms the last submission and plans a field before new queue wri
 });
 
 test('Every adapter publishes a pose through the shared frame right after queue acceptance', () => {
-  const read = file => readFileSync(new URL(`../engine/device/${file}`, import.meta.url), 'utf8').replace(/\/\/[^\n]*/g, '');
+  const read = file => stored(new URL(`../engine/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
   const adapters = {
     d3d12:[['d3d12/transport.cpp'], /slot\.serial = context\.submit\(list\);[\s\S]{0,160}passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);/],
     webgpu:[['webgpu/transport.cpp'], /ScenePass::submit\(encoder\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, target != nullptr, skin, poseOwner\);/],

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-const read = file => readFileSync(join(import.meta.dirname, file), 'utf8');
+const read = file => readFileSync(join(import.meta.dirname, file), 'utf8').replaceAll('\r\n', '\n');
 const air = read('effects-air.hpp'), cpp = read('diagnostic.cpp'), launcher = read('diagnostic.mjs');
 function body(source, signature) {
   const start = source.indexOf(signature);

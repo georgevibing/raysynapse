@@ -11,10 +11,11 @@ import { softwareParts } from './diagnostic-native-checks.mjs';
 import { catalogEffectNames } from './effect-list.mjs';
 import { textTests } from '../../../tools/run-tests.mjs';
 
+const stored = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const root = resolve(import.meta.dirname, '../../..');
-const workflow = readFileSync(resolve(root, '.github/workflows/upscaling.yml'), 'utf8');
-const ciWorkflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
-const readme = readFileSync(resolve(root, 'examples/kit-check/upscaling/README.md'), 'utf8');
+const workflow = stored(resolve(root, '.github/workflows/upscaling.yml'));
+const ciWorkflow = stored(resolve(root, '.github/workflows/ci.yml'));
+const readme = stored(resolve(root, 'examples/kit-check/upscaling/README.md'));
 
 // Select YAML blocks by indentation; command text and expressions keep their
 // real values. No dependence on step names, line numbers or command wrapping.
@@ -122,8 +123,8 @@ function contract(source) {
   assert.equal(runs(refusals, { previous: 'failure' }), true, 'A failed picture does not hide the refusals');
   assert.match(refusal ?? '', /--software\s+--debug\s+--only/);
   assert.equal(scalar(refusal, 'shell'), 'bash', 'Explicit bash preserves pipefail through tee');
-  const checks = [...readFileSync(resolve(import.meta.dirname, '../refusals.cpp'), 'utf8').matchAll(/\.name = "(fsr-[a-z-]+)"/g)].map(match => match[1]);
-  const vendorSource = readFileSync(resolve(import.meta.dirname, '../vendor-refusals.cpp'), 'utf8');
+  const checks = [...stored(resolve(import.meta.dirname, '../refusals.cpp')).matchAll(/\.name = "(fsr-[a-z-]+)"/g)].map(match => match[1]);
+  const vendorSource = stored(resolve(import.meta.dirname, '../vendor-refusals.cpp'));
   const vendorChecks = [...(vendorSource.match(/constexpr std::array scenes\{([^}]+)\}/)?.[1] ?? '').matchAll(/"(vendor-[a-z-]+)"/g)].map(match => match[1]);
   assert.ok(vendorChecks.length >= 14, 'Vendor refusal and fallback scenes declared');
   for (const required of ['vendor-missing-file', 'vendor-wrong-file', 'vendor-foreign-card', 'vendor-memory-refused'])

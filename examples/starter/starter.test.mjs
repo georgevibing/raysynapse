@@ -54,7 +54,7 @@ test('a project is complete, named and pinned to one renderer revision', (t) => 
   // The checkout that made it is used on this computer only and is never committed.
   const local = JSON.parse(readFileSync(join(folder, 'raysynapse.local.json'), 'utf8'));
   assert.equal(resolve(folder, local.renderer), resolve(import.meta.dirname, '../..'));
-  const ignored = readFileSync(join(folder, '.gitignore'), 'utf8').split('\n');
+  const ignored = readFileSync(join(folder, '.gitignore'), 'utf8').split(/\r?\n/);
   for (const line of ['out/', 'dist/', '.raysynapse/', 'raysynapse.local.json']) assert(ignored.includes(line), line);
   assert.equal(readFileSync(join(folder, 'dev.cmd'), 'latin1').includes('dev.mjs'), true);
 });

@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '../../..');
-const read = path => readFileSync(join(root, path), 'utf8');
+const read = path => readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n');
 const clean = text => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const web = clean(read('engine/device/webgpu/transport.cpp'));
 const native = clean(read('engine/device/d3d12/transport.cpp'));

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { adapterPrograms, additions, exceptions, groups, nativeAdditions, platformPlaces, sources, violations } from './architecture.mjs';
 
-const read = file => readFileSync(resolve(import.meta.dirname, '..', file), 'utf8');
+const read = file => readFileSync(resolve(import.meta.dirname, '..', file), 'utf8').replaceAll('\r\n', '\n');
 const files = sources();
 const guard = (pairs, entries = [], owners = [], native = {}) =>
   violations(new Map(pairs), entries, new Map(owners), native, null);
@@ -490,7 +490,7 @@ test('ARC-05: a change that registers its own native operation is listed for the
 
 // CI compares with the accepted revision, of which it checks out only the files that the workflow names.
 test('ARC-08: the accepted checker loads from the files that CI keeps of it', async () => {
-  const list = read('.github/workflows/ci.yml').match(/path: out\/accepted\r?\n\s+sparse-checkout: \|\r?\n((?: {12}\S+\r?\n)+)/)[1].trim().split(/\s+/);
+  const list = read('.github/workflows/ci.yml').match(/path: out\/accepted\n\s+sparse-checkout: \|\n((?: {12}\S+\n)+)/)[1].trim().split(/\s+/);
   const folder = mkdtempSync(join(tmpdir(), 'accepted-'));
   try {
     for (const file of list) cpSync(resolve(import.meta.dirname, '..', file), join(folder, file));

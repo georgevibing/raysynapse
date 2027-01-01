@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const transport = read('transport.cpp');
 const targets = read('targets.hpp');
 const policy = read('../upscaling/policy.cpp'), plan = read('../upscaling/plan.cpp');
