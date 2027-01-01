@@ -32,6 +32,9 @@ inline constexpr std::array<rhi::Slot, 5> drawSlots{{
     {.number = 7, .access = rhi::BindingAccess::storageWrite, .place = 3},
 }};
 
+// The programs, in the order in which they run. They need those of depth-pyramid.hpp too: programs::cullingFiles.
+inline constexpr std::array<const char*, 3> hiddenPrograms{"hidden-test", "hidden-starts", "hidden-draws"};
+
 // Quality::occlusionCulling: counts for each later draw the copies that show behind what the first round drew. Without memory
 // for its lists every object draws. What it tests: ../hidden.hpp. Program: shaders/hidden.slang.
 template<rhi::EffectDevice Gpu>
@@ -42,9 +45,9 @@ class HiddenObjects {
         const auto program = [&](const char* file, const char* entry, std::span<const rhi::Slot> slots) {
             return gpu.kernel({.file = file, .entry = entry, .label = LABEL, .slots = slots, .later = later});
         };
-        testing = program("hidden-test", "hiddenTest", testSlots);
-        starting = program("hidden-starts", "hiddenStarts", startSlots);
-        drawing = program("hidden-draws", "hiddenDraws", drawSlots);
+        testing = program(hiddenPrograms[0], "hiddenTest", testSlots);
+        starting = program(hiddenPrograms[1], "hiddenStarts", startSlots);
+        drawing = program(hiddenPrograms[2], "hiddenDraws", drawSlots);
         tests.create(gpu, views, 1, testSlots, 0);
         sums.create(gpu, views, 1, startSlots, 0);
         writes.create(gpu, views, 1, drawSlots, 0);

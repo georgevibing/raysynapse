@@ -2,7 +2,9 @@
 #include "passes/scene-programs.hpp"
 #include "passes/clusters.hpp"
 #include "passes/depth-pyramid.hpp"
+#include "passes/hidden-objects.hpp"
 #include "transport.hpp"
+#include <algorithm>
 
 namespace engine::gpu::passes::programs {
 // The build lays the variants of a program over each other in the order of these parts.
@@ -339,12 +341,18 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
     return all;
 }
 
+namespace {
+std::vector<std::string> pyramidFiles() {
+    std::vector<std::string> all(visibility::coverPrograms.begin(), visibility::coverPrograms.end()); // A game can change the samples later.
+    all.emplace_back(visibility::reduceProgram);
+    return all;
+}
+} // namespace
+
 std::vector<std::string> clusterFiles(const Settings& of) {
-    std::vector<std::string> all;
+    auto all = pyramidFiles();
     for (const auto& program : selection::clusterPrograms)
         all.emplace_back(program.file);
-    all.insert(all.end(), visibility::coverPrograms.begin(), visibility::coverPrograms.end()); // A game can change the samples later.
-    all.emplace_back(visibility::reduceProgram);
     const Names names(of);
     all.push_back(names.vertex(Look::page, {}, Corners::clusters, false));
     all.push_back(names.vertex(Look::whole, {}, Corners::clusters, false));
@@ -358,5 +366,14 @@ const char* missingClusterFile(const Settings& of, const std::function<bool(cons
             return file.starts_with("baked-") ? "Its shaders for Quality::bakedLight are not staged. Call engine_stage_baked_light after engine_stage_virtual_geometry"
                                               : "Its shaders are not staged. Call engine_stage_virtual_geometry";
     return nullptr;
+}
+
+std::vector<std::string> cullingFiles() {
+    auto all = pyramidFiles();
+    all.insert(all.end(), visibility::hiddenPrograms.begin(), visibility::hiddenPrograms.end());
+    return all;
+}
+const char* missingCullingFile(const std::function<bool(const std::string&)>& staged) {
+    return std::ranges::all_of(cullingFiles(), staged) ? nullptr : "Its shaders are not staged. Call engine_stage_occlusion_culling";
 }
 } // namespace engine::gpu::passes::programs

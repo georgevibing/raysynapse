@@ -332,7 +332,7 @@ const char* detail::cullingObstacle(const Quality& quality, const render::Scene&
     for (const auto& [set, name] : others)
         if (set)
             return name;
-    return hasProgram(shaders, "hidden-draws") ? nullptr : "Its shaders are not staged. Call engine_stage_occlusion_culling";
+    return passes::programs::missingCullingFile([&](const std::string& name) { return hasProgram(shaders, name); });
 }
 
 void Pipeline::prepareLobes(Packet& packet, const render::Scene& scene) {

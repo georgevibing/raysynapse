@@ -1317,7 +1317,21 @@ void cameraVersions() {
             require(has(hidden([&](auto& other) { other.*set = true; }), name), "A setting in the way of culling must be named");
         require(has(hidden([](auto& other) { other.shadowPages = 0, other.differentialMotion = true; }), "Quality::shadowPages"),
                 "Missing shadow pages come first");
-        require(has(hidden([](auto&) {}), "engine_stage_occlusion_culling"), "Missing culling shaders must be named");
+        const auto file = [&](const std::string& name) { return dir / (name + engine::gpu::detail::programEnding); };
+        const auto culling = engine::gpu::passes::programs::cullingFiles();
+        const auto unstaged = [&] { return has(hidden([](auto&) {}), "engine_stage_occlusion_culling"); };
+        for (const auto& name : culling) {
+            require(unstaged(), "Missing culling shaders must be named");
+            std::ofstream(file(name)) << "";
+        }
+        require(!hidden([](auto&) {}), "Staged culling shaders pass");
+        for (const auto& name : culling) {
+            std::filesystem::remove(file(name));
+            require(unstaged(), "One missing culling shader must be named");
+            std::ofstream(file(name)) << "";
+        }
+        for (const auto& name : culling)
+            std::filesystem::remove(file(name));
         q.occlusionCulling = false;
         // Without any one of its programs nothing draws from clusters, and the reason names the call that stages it. The files have
         // the ending of this build, and their names are those of each API.
@@ -1325,7 +1339,6 @@ void cameraVersions() {
             for (const bool baked : {false, true}) {
                 q.bakedLight = baked;
                 const auto missing = [&] { return engine::gpu::detail::geometryObstacle(q, empty, dir, traits); };
-                const auto file = [&](const std::string& name) { return dir / (name + engine::gpu::detail::programEnding); };
                 const auto names = engine::gpu::passes::programs::clusterFiles({.quality = q, .traits = traits});
                 for (const auto& name : names) {
                     require(has(missing(), "engine_stage_"), "Missing cluster shaders must be refused upfront");

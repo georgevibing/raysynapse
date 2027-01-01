@@ -379,6 +379,23 @@ void clustersNeedEachOfTheirPrograms() {
             }
         }
 }
+// The same for the objects behind others. Every API tests them with the same programs.
+void hiddenObjectsNeedEachOfTheirPrograms() {
+    const auto names = pr::cullingFiles();
+    std::set<std::string> files(names.begin(), names.end());
+    require(files == std::set<std::string>{"hidden-test", "hidden-starts", "hidden-draws", "depth-pyramid", "depth-pyramid4", "depth-pyramid-reduce"} &&
+                files.size() == names.size(),
+            "The hidden objects need other programs than they ask for");
+    const auto missing = [&] { return pr::missingCullingFile([&](const std::string& name) { return files.contains(name); }); };
+    require(!missing(), "Objects are tested when all of their programs are there");
+    for (const auto& name : names) {
+        files.erase(name);
+        const auto* const reason = missing();
+        if (!reason || !std::string(reason).contains("Call engine_stage_occlusion_culling"))
+            throw std::runtime_error("Nothing says what stages " + name);
+        files.insert(name);
+    }
+}
 std::vector<pr::Program> list(const Api& api, const Quality& quality) {
     return pr::list({.quality = quality, .traits = api.traits, .depth = true}, [&](const std::string& name) { return api.files.contains(name); });
 }
@@ -475,6 +492,7 @@ int main() {
         aViewGetsTheShortestProgram();
         noProgramComesUnnoticed();
         clustersNeedEachOfTheirPrograms();
+        hiddenObjectsNeedEachOfTheirPrograms();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

@@ -164,12 +164,14 @@ const configure = async (folder, ...options) => {
   return Object.fromEntries([...made.stdout.matchAll(/^-- (\w+): (\S+\.(?:dxil|wgsl) .*)$/gm)].map(([, name, files]) => [name, files.trim().split(' ')]));
 };
 
-// The files without which nothing draws from clusters: those that the two passes load, and the vertex programs, which
-// engine/device/tests/passes/scene-programs-tests.cpp compares with what a pipeline asks for. One that the build does not stage
-// would switch Quality::virtualGeometry off in every game.
+// The files without which no hidden object is found, and those without which nothing draws from clusters: what the passes load,
+// and the vertex programs, which engine/device/tests/passes/scene-programs-tests.cpp compares with what a pipeline asks for.
+// One that the build does not stage would switch Quality::occlusionCulling or Quality::virtualGeometry off in every game.
 const passes = name => readFileSync(new URL(`../engine/device/passes/${name}.hpp`, import.meta.url), 'utf8').replace(/\/\/.*/g, '');
-const picks = [...passes('clusters').matchAll(/\{"(cluster-[\w-]+)", "\w+", \w+\}/g), ...passes('depth-pyramid').matchAll(/"(depth-pyramid[\w-]*)"/g)].map(([, name]) => name);
-assert.equal(picks.length, 13, 'the programs that pick clusters and keep the farthest depth');
+const programs = (name, pattern) => [...passes(name).matchAll(pattern)].map(([, program]) => program);
+const pyramid = programs('depth-pyramid', /"(depth-pyramid[\w-]*)"/g), hidden = [...pyramid, ...programs('hidden-objects', /"(hidden-[\w-]+)"/g)];
+const picks = [...pyramid, ...programs('clusters', /\{"(cluster-[\w-]+)", "\w+", \w+\}/g)];
+assert.deepEqual([pyramid.length, hidden.length, picks.length], [3, 6, 13], 'the farthest depth, the hidden objects and the clusters');
 const clusterFiles = (backend, baked) => [...picks, 'cluster-page-vs', `${baked}cluster-scene-vs`, ...(backend === 'D3D12' ? [`${baked}cluster-layer-vs`] : [])];
 
 // The SDK fixture touches the producer's selected files without compiling.
@@ -219,6 +221,7 @@ for (const [backend, ext, options] of [
       for (const dir of [source, installed]) {
         const staged = list => files(dir, list).map(path => basename(path, '.' + ext)), alone = clusterFiles(backend, '');
         assert.deepEqual(staged('virtual_geometry.txt').sort(), alone.sort(), 'engine_stage_virtual_geometry stages what clusters need, and no more');
+        assert.deepEqual(staged('occlusion_culling.txt').sort(), hidden.toSorted(), 'engine_stage_occlusion_culling stages what the hidden objects need, and no more');
         const baked = staged('baked_light.txt');
         assert.deepEqual([...alone, ...clusterFiles(backend, 'baked-')].filter(name => !baked.includes(name)), [], 'clusters with baked light');
       }

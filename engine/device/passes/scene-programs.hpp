@@ -159,6 +159,9 @@ class Names {
 [[nodiscard]] std::vector<std::string> clusterFiles(const Settings& of);
 // The reason for a game when one of these files is missing, with the call that stages it. Otherwise null.
 [[nodiscard]] const char* missingClusterFile(const Settings& of, const std::function<bool(const std::string& name)>& staged);
+// The same for Quality::occlusionCulling: what tests the objects, and the depth that hides them.
+[[nodiscard]] std::vector<std::string> cullingFiles();
+[[nodiscard]] const char* missingCullingFile(const std::function<bool(const std::string& name)>& staged);
 
 // What an adapter makes of the list, found by what it draws. One place holds a look of a surface in all its forms: both
 // sides, the clusters, and the version for an upscaler. `Made` says how. Looking one up reads one number and allocates nothing.

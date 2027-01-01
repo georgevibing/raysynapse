@@ -69,8 +69,8 @@ if(UPSCALE_PROBE)
     # A browser lists the pack inputs separately in probe-upscaling/programs.txt.
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/selected.txt"
         CONTENT "$<JOIN:$<TARGET_PROPERTY:probe,LINK_DEPENDS>,\n>\n")
-    # What draws from clusters, alone and with baked light.
-    foreach(steps IN ITEMS virtual_geometry "photometric;baked_light")
+    # What draws from clusters, alone and with baked light, and what tests the hidden objects.
+    foreach(steps IN ITEMS virtual_geometry "photometric;baked_light" occlusion_culling)
         list(GET steps -1 name)
         add_executable(${name} "${CMAKE_BINARY_DIR}/main.c")
         foreach(step IN LISTS steps)
