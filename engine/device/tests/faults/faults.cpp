@@ -2,6 +2,7 @@
 // Refuses, delays or loses one call of the graphics API at a time, then draws on and compares with a run that had no
 // fault. Every case runs a second time without its fault and has to notice that.
 #include "../../vulkan/test-scene.hpp"
+#include "../workers.hpp"
 #include "calls.hpp"
 #ifdef ENGINE_VULKAN
 #include "../../passes/visibility.hpp"
@@ -1094,6 +1095,163 @@ void asyncCancel(const Lab& lab) {
     same(run(true), wanted, "The picture after the cancelled preparation");
 }
 
+// ---- Threads of the library. Vulkan copies the instances of a crowd and records its shadow pages beside the draw. Each of
+// these threads borrows what the frame owns, so an exception may not leave the frame before they end.
+struct Crowd {
+    explicit Crowd(const Lab& lab, unsigned end = 0) : output(lab.output), view(gpu::test::camera(lab.config)) {
+        for (const auto& node : scene.nodes) home.push_back(node.local[3].x);
+        pipeline = std::make_unique<gpu::Pipeline>(scene, lab.config, gpu::test::crowdQuality());
+        pipeline->setShadowPages(render::shadows::Options::sun(1, 5));
+        others = gpu::test::ownThreads();
+        for (unsigned step = 0; step < end; ++step) draw(step);
+    }
+    // The threads that began with the first frame. A validation layer has some of its own, and they begin with the device.
+    std::vector<DWORD> workers() const {
+        auto ids = gpu::test::ownThreads();
+        std::erase_if(ids, [&](DWORD id) { return std::ranges::contains(others, id); });
+        require(ids.size() == (vulkan ? 2u : 0u), std::to_string(ids.size()) + " threads of the library draw the crowd");
+        return ids;
+    }
+    void draw(unsigned step) {
+        for (std::size_t i = 1; i < home.size(); ++i) scene.nodes[i].local[3].x = home[i] + .01f * float(step);
+        scene.updateWorld();
+        auto sideways = light;
+        sideways.direction = {1, .21f, 1};
+        pipeline->draw(view, sideways, effects, gpu::test::Casters{});
+    }
+    Picture picture() const {
+        const auto path = output / "crowd.png";
+        pipeline->capture(path);
+        return bytesOf(path);
+    }
+    fs::path output;
+    render::Scene scene = gpu::test::crowd();
+    render::ViewInput view;
+    std::vector<float> home;
+    std::vector<DWORD> others;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+};
+// Keeps threads from running for a moment. What the frame gave them is then certainly unfinished when a call is refused.
+// They must be idle now. The mark says when they go on.
+struct Halt {
+    explicit Halt(std::span<const DWORD> ids) {
+        for (const auto id : ids)
+            if (const auto thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, id)) SuspendThread(thread), threads.push_back(thread);
+        later = std::jthread([this] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            calls::mark(1);
+            for (const auto thread : threads) ResumeThread(thread), CloseHandle(thread);
+        });
+    }
+    std::vector<HANDLE> threads;
+    std::jthread later;
+};
+void workersRefusal(const Lab& lab) {
+    Crowd clean(lab, 2);
+    (void)calls::fallible();
+    clean.draw(2);
+    const auto total = calls::fallible(); // Both threads make some of these calls themselves.
+    const auto before = gpu::test::ownThreads().size();
+    auto game = std::make_unique<Crowd>(lab, 2);
+    require(game->pipeline->shadowStats().draws >= 512, "The shadow page has too few casters");
+    auto workers = game->workers();
+    unsigned step = 2, thrown = 0;
+    Picture last; // Of the step before.
+    std::vector<unsigned> early; // Which threads have work before the first call of the frame that can fail.
+    for (std::size_t w = 0; w < (std::max)(workers.size(), std::size_t(1)); ++w)
+        for (unsigned i = 0; i < total; ++i, ++step) {
+            bool waited = false;
+            std::string error;
+            (void)calls::take();
+            {
+                const Halt halt(std::span(workers).subspan(w, workers.empty() ? 0 : 1));
+                lab.refuse(Call::any, i);
+                error = failure([&] { game->draw(step); });
+                waited = count(calls::take(), Kind::mark);
+            }
+            require(calls::refused() && !error.empty(), "The fault did not happen");
+            ++thrown;
+            say("Thread %u, call %u of %u refused: %s%s", unsigned(w), i + 1, total, error.c_str(), waited ? ", after the thread" : "");
+            if (!workers.empty() && !i && waited) early.push_back(unsigned(w));
+            require(workers.empty() || !i || waited, "The exception left the frame before a thread that still works for it");
+            const auto later = failure([&] { game->draw(step); });
+            if (!later.empty()) {
+                require(!vulkan && later.contains("Recreate"), "The next frame failed: " + later);
+                game = std::make_unique<Crowd>(lab, step + 1);
+                workers = game->workers();
+            }
+            if (vulkan) {
+                const auto events = calls::take();
+                const auto sent = std::ranges::find(events, Kind::submit, &Event::kind);
+                require(sent != events.end() && sent->a == 3, "No thread recorded the shadow pages of the next frame");
+            }
+            clean.draw(step);
+            const auto wanted = clean.picture();
+            require(wanted != std::exchange(last, wanted), "The crowd does not move");
+            same(game->picture(), wanted, "The frame after the refusal");
+        }
+    require(!vulkan || early.size() == 1, "The instances are not the first work of a thread");
+    game.reset();
+    for (unsigned i = 0; i < total; ++i) { // Closed directly after the refusal.
+        game = std::make_unique<Crowd>(lab, 2);
+        workers = game->workers();
+        {
+            const Halt halt(workers);
+            lab.refuse(Call::any, i);
+            const auto error = failure([&] { game->draw(2); });
+            require(calls::refused() && !error.empty(), "The fault did not happen");
+            game.reset();
+        }
+        require(gpu::test::ownThreads().size() == before, "A thread outlived its pipeline");
+    }
+    unsigned first = 0; // The threads begin in the first frame, which also makes its images and buffers.
+    for (bool met = true; met; first += met) {
+        game = std::make_unique<Crowd>(lab);
+        lab.refuse(Call::any, first);
+        (void)failure([&] { game->draw(0); });
+        met = calls::refused();
+        game.reset();
+        require(gpu::test::ownThreads().size() == before, "A thread outlived its pipeline");
+    }
+    say("%u refusals answered. Closed directly after %u more, and after %u in the first frame", thrown, total, first);
+#ifndef ENGINE_VULKAN
+    // The thread of Direct3D 12 compiles the programs of the clouds. It owns what it reads and goes on after the frame, until
+    // the pipeline closes.
+    auto quality = stock();
+    quality.openSky = quality.outputPass = true;
+    auto cloudy = effects;
+    cloudy.openSky.tier = render::SkyTier::medium;
+    cloudy.openSky.clouds = {.cover = .8f, .heaps = .45f, .height = 1200, .thickness = 1100};
+    for (unsigned i = 0;; ++i) {
+        calls::holdCompilers();
+        Game other(lab, quality);
+        struct Open {
+            ~Open() { calls::releaseCompilers(); } // Before the pipeline, also when a check fails.
+        } open;
+        other.draw(0, cloudy);
+        require(other.pipeline->openSkyState().cloudsComing, "No thread was compiling");
+        lab.refuse(Call::any, i);
+        const auto error = failure([&] { other.draw(1, cloudy); });
+        const bool met = calls::refused();
+        (void)calls::take();
+        {
+            const std::jthread opener([] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(60));
+                calls::mark(1);
+                calls::releaseCompilers();
+            });
+            other.pipeline.reset();
+            require(count(calls::take(), Kind::mark), "The pipeline closed before a thread that still compiled for it");
+        }
+        if (!met) {
+            say("Closed after %u refusals while programs were compiling", i);
+            break;
+        }
+        require(!error.empty(), "The refusal did not reach the game");
+    }
+#endif
+}
+
 // ---- The code of a host in the middle of a frame.
 struct Stranger final : gpu::LastPass {
     void draw(const Frame& frame) override {
@@ -1742,6 +1900,7 @@ constexpr Case cases[]{
     {"partial-upload", partialUpload},
     {"async-cancel", asyncCancel},
     {"retry", retry},
+    {"workers-refusal", workersRefusal},
     {"present-or-surface-error", presentOrSurfaceError},
     {"cross-device-teardown", crossDeviceTeardown},
     {"stale-generation", staleGeneration},

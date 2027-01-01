@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Destroy a pipeline whose worker threads exist or still prepare programs. When the destructor returns, no thread of
 // the renderer may be left and nothing may hold the device. Threads of a driver are not counted.
-#include "test-scene.hpp"
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -11,11 +10,7 @@
 #ifndef _WIN32
 #error "This test reads the thread list of Windows"
 #endif
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <tlhelp32.h>
-#include <winternl.h>
+#include "../tests/workers.hpp"
 #ifndef ENGINE_VULKAN_WORKERS
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -28,66 +23,19 @@ void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-// Threads that began in this program. std::thread starts there, a driver's threads start in the driver.
-unsigned ownThreads() {
-    using Query = LONG(NTAPI*)(HANDLE, ULONG, void*, ULONG, ULONG*);
-    static const auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread"));
-    constexpr ULONG startAddress = 9; // ThreadQuerySetWin32StartAddress
-    require(query, "Cannot read thread start addresses");
-    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    require(snapshot != INVALID_HANDLE_VALUE, "Cannot list threads");
-    THREADENTRY32 entry{.dwSize = sizeof(entry)};
-    unsigned count = 0;
-    for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
-        if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId()) continue;
-        const auto thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
-        if (!thread) continue; // It ended since the snapshot.
-        void* start = nullptr;
-        HMODULE from = nullptr;
-        if (query(thread, startAddress, &start, sizeof(start), nullptr) >= 0 && start &&
-            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               static_cast<LPCWSTR>(start), &from) &&
-            (from == GetModuleHandleW(nullptr) || from == GetModuleHandleW(L"ucrtbase.dll")))
-            ++count;
-        CloseHandle(thread);
-    }
-    CloseHandle(snapshot);
-    return count;
-}
+unsigned ownThreads() { return unsigned(gpu::test::ownThreads().size()); }
 
 #ifdef ENGINE_VULKAN_WORKERS
-// 12,000 casters exceed both limits: 512 draws for recording pages and 1 MiB for copying instances.
-render::Scene crowd() {
-    auto scene = gpu::test::receiverAndBlocker();
-    for (unsigned i = 0; i < 12000; ++i) {
-        const auto node = unsigned(scene.nodes.size());
-        scene.nodes.push_back({"caster"});
-        auto& local = scene.nodes.back().local;
-        local[0][0] = local[1][1] = .01f;
-        local[3] = {-1.4f + .025f * float(i % 110), -.9f + .016f * float(i / 110), .2f, 1};
-        auto draw = scene.draws[1];
-        draw.node = node;
-        scene.draws.push_back(draw);
-    }
-    scene.updateWorld();
-    return scene;
-}
-struct Casters : render::ScenePolicy {
-    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
-        style.castsShadow = id != 0;
-        style.moves = id == 1;
-    }
-};
 void run(const gpu::Config& config) {
-    auto scene = crowd();
+    auto scene = gpu::test::crowd();
     const auto before = ownThreads();
     for (unsigned turn = 0; turn < 3; ++turn) {
         auto pipeline = std::make_unique<gpu::Pipeline>(
-            scene, config, gpu::Quality{.shadowResolution = 128, .photometric = true, .shadowPages = 1, .pageSize = 512, .virtualGeometry = 0, .occlusionCulling = false, .sunCache = false});
+            scene, config, gpu::test::crowdQuality());
         pipeline->setShadowPages(render::shadows::Options::sun(1, 5));
         for (unsigned i = 0; i <= turn; ++i)
             pipeline->draw(gpu::test::camera(config), {.ambient = glm::vec3(.08f), .direction = {1, .21f + .01f * float(i), 1}},
-                           {.extent = 3, .indirect = 0, .reflections = 0}, Casters{});
+                           {.extent = 3, .indirect = 0, .reflections = 0}, gpu::test::Casters{});
         require(pipeline->shadowStats().draws >= 512, "The shadow page has too few casters for a recording worker");
         const auto running = ownThreads();
         require(running > before, "No worker started. The scene no longer reaches its limits");
