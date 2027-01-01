@@ -29,8 +29,8 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
-#ifdef ENGINE_UPSCALE_TESTING
 #include "upscaling/window-capture.hpp"
+#ifdef ENGINE_UPSCALE_TESTING
 #include "vendor-refusals.hpp"
 #endif
 
