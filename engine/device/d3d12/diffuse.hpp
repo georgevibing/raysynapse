@@ -142,7 +142,12 @@ class DiffusePass {
             stale = false;
         }
         if (!hierarchy) {
-            hierarchy = createHierarchy(context, geometry, scene, firstDynamic, ranges);
+            try {
+                hierarchy = createHierarchy(context, geometry, scene, firstDynamic, ranges);
+            } catch (const DeviceLost&) {
+                throw;
+            } catch (const std::runtime_error&) { // The card refused memory that its budget still had.
+            }
             if (!hierarchy) {
                 rejected = true;
                 return fallback;

@@ -1559,6 +1559,34 @@ void followRefusal(const Lab& lab) {
     require(game.pipeline->output().hdr, "The window does not follow its display");
     step("The picture at the new size");
 }
+// Bounce light that traces makes its trees again after a scene edit. Each part of them is refused in turn. The frame has
+// bounce light without rays then, and the next edit tries again.
+void bounceRefusal(const Lab& lab) {
+    auto quality = lasting();
+    quality.diffuseGrid = true;
+    quality.diffuseDraws = 8;
+    auto traced = effects;
+    traced.indirect = 1;
+    traced.diffuseLight = gpu::DiffuseLight::enhanced;
+    Game game(lab, quality);
+    game.draw(0, traced);
+    require(game.pipeline->diffuseLight() == gpu::DiffuseTechnique::rayTraced, "This graphics card does not trace bounce light");
+    unsigned made = 0;
+    for (;; ++made) {
+        const render::SceneEdit::Range all{0, 2};
+        (void)game.pipeline->edit({.draws = {&all, 1}});
+        lab.refuse(Call::create, made);
+        const auto error = failure([&] { game.draw(made % frames, traced); });
+        const bool refused = calls::refused();
+        require(error.empty(), "The frame was lost: " + error);
+        require(game.pipeline->diffuseLight() == (refused ? gpu::DiffuseTechnique::surface : gpu::DiffuseTechnique::rayTraced), "The report names another technique");
+        if (!refused) break;
+        require(made < 100, "The trees have more than a hundred parts");
+        game.draw((made + 1) % frames, traced);
+    }
+    require(made >= 4, "Fewer parts were refused than the trees have");
+    say("Refused each of %u parts of the trees, and the light went on without rays", made);
+}
 void descriptorDelay(const Lab& lab) {
     auto game = std::make_unique<Game>(lab, mapped());
     const auto red = cache(*game, 0);
@@ -1599,6 +1627,7 @@ constexpr Case cases[]{
     {"partial-execution", partialExecution},
     {"descriptor-delay", descriptorDelay},
     {"follow-refusal", followRefusal},
+    {"bounce-refusal", bounceRefusal},
 #endif
     {"field-map-failure", fieldMapFailure},
     {"field-delayed-destruction", fieldDelayedDestruction},

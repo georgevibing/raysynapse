@@ -55,7 +55,7 @@ Read these values after each draw. `technique` is the active `gpu::DiffuseTechni
 | `shared` | `surface` on both players. Finer contact in one small room. Start there for a repeatable comparison. |
 | `automatic` | Also `surface` on both players. It keeps Windows and WebGPU on the same path. |
 | `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
-| `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
+| `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU, unsupported configurations and a graphics card without memory for the rays use `surface`. |
 
 Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts.
 

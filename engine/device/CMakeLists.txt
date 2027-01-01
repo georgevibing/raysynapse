@@ -1260,6 +1260,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
         engine_stage_output(engine-fault-tests)
         engine_stage_upscaling(engine-fault-tests)
         engine_stage_field(engine-fault-tests vulkan/field-test.slang)
+        engine_stage_diffuse_grid(engine-fault-tests)
     endif()
 endif()
 if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR EMSCRIPTEN))
