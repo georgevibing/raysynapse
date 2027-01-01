@@ -154,7 +154,8 @@ int main() {
         });
         count("Falling rain", [](auto& gpu) {
             passes::weather::Falling<Recorded> pass;
-            pass.create(gpu, {.samples = 4}, cameras, true);
+            const Recorded::SceneLayout scene{.samples = 4};
+            pass.create(gpu, {&scene, 1}, cameras, true);
         });
         count("Fog", [](auto& gpu) {
             passes::fog::VolumePass<Recorded> pass;

@@ -108,7 +108,8 @@ struct Weather : Frame {
 
     Weather() {
         volume.create(gpu);
-        rain.pass.create(gpu, {.samples = 1}, 3, true);
+        const test::Recorded::SceneLayout scene{.samples = 1};
+        rain.pass.create(gpu, {&scene, 1}, 3, true);
     }
     // One frame, as an adapter records it.
     void record() {
