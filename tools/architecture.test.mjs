@@ -250,6 +250,13 @@ test('ARC-01/05: moving native work behind another include or JS import still fa
   assert.match(issues, /light\.cpp.*literal include/);
 });
 
+test('ARC-01/05: code in a file that this check never reads, and a header unit, still fail', () => {
+  for (const ending of ['txt', 'md', 'html', 'in', 'py', 'slang'])
+    assert.match(guard([['engine/device/d3d12/list.cpp', '#include "sneak.' + ending + '"']]).join('\n'), /list\.cpp.*include sneak\./, ending);
+  assert.match(guard([['engine/device/graph/plan.hpp', 'import "../passes/bloom.hpp";'], ['engine/device/passes/bloom.hpp', '']]).join('\n'), /ARC-01.*graph\/plan\.hpp/);
+  assert.doesNotMatch(guard([['engine/device/tests/shaders.cpp', '#include "../shaders/display.slang"']]).join('\n'), /display\.slang/);
+});
+
 test('ARC-05: adding a native command to each existing stock lowering fails independently', () => {
   const modified = new Map(files);
   for (const [source, statement] of [

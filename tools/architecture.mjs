@@ -447,7 +447,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         if (target) refs.push(target);
       }
     }
-    for (const [, path] of code.matchAll(/^\s*#\s*include\s*[<"]([^>"]+)[>"]/gm)) {
+    for (const [, path] of code.matchAll(/^\s*(?:#\s*include|(?:export\s+)?import)\s*[<"]([^>"]+)[>"]/gm)) {
+      if (passive.test(path)) report('ARC-05', file, 'include ' + path + ' under a source extension that this check reads');
       const target = include(file, path, files);
       if (target) refs.push(target);
       else if (sdk.test(path) && allowed[here] &&
