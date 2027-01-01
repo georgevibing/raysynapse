@@ -3159,7 +3159,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .rays = passes::rays::shadows(effects.rayShadows.enabled, passes::rays::noBrowser, false, 0),
         .scatter = impl_->lastScatter,
         .layer = shown,
-        .volumeScale = impl_->smoke.jobs.empty() ? std::nullopt : std::optional{impl_->smoke.layerScale},
+        .volumeScale = impl_->smoke.drawnScale(),
         .volumeBytes = impl_->volumes.ready() ? impl_->volumes.bytes() : 0,
         .weatherBytes = impl_->falling ? impl_->falling->memory() : 0,
         .sky = {sky ? sky->memory() : 0, sky ? float(sky->age()) : 0.f,

@@ -521,7 +521,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .rays = std::move(rays),
         .scatter = impl_->passes->scatterMode(),
         .layer = PictureLayer(effects.finish.debug),
-        .volumeScale = packet.volumes && !packet.volumes->empty() ? std::optional{impl_->passes->volumeLayer()} : std::nullopt,
+        .volumeScale = impl_->passes->volumeScale(),
         .volumeBytes = impl_->passes->volumeBytes(),
         .weatherBytes = impl_->passes->weatherBytes(),
         .sky = {sky ? sky->memory() : 0, sky ? float(sky->age()) : 0.f,

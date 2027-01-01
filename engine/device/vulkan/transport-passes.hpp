@@ -5,6 +5,7 @@
 #include "upscale-part.hpp"
 #include "../debug-draw.hpp"
 #include <functional>
+#include <optional>
 
 namespace engine::gpu::passes::deform {
 struct View;
@@ -65,7 +66,7 @@ class TransportPasses {
     [[nodiscard]] LightPointState points() const;
     [[nodiscard]] uint64_t diffuseTail() const; // Bytes behind the grid that points or probes of the last view used.
     [[nodiscard]] ScatterMode scatterMode() const noexcept;
-    [[nodiscard]] unsigned volumeLayer() const noexcept;
+    [[nodiscard]] std::optional<unsigned> volumeScale() const noexcept;
     [[nodiscard]] const OpenSkyPass* sky() const noexcept;
     [[nodiscard]] uint64_t weatherBytes() const noexcept;
     [[nodiscard]] uint64_t volumeBytes() const noexcept;

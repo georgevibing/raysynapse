@@ -1148,8 +1148,8 @@ ScatterMode TransportPasses::scatterMode() const noexcept {
     return state->scattering;
 }
 
-unsigned TransportPasses::volumeLayer() const noexcept {
-    return state->smoke.layerScale;
+std::optional<unsigned> TransportPasses::volumeScale() const noexcept {
+    return state->smoke.drawnScale();
 }
 
 const OpenSkyPass* TransportPasses::sky() const noexcept {

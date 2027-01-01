@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -300,6 +301,8 @@ struct VolumeFrame {
     unsigned layerScale = 1;
     bool follows = false; // A lamp takes the light of a flame.
     [[nodiscard]] bool any() const { return std::ranges::any_of(jobs, &VolumeJob::visible); }
+    // Of the layer that a view with volumes drew them in. Without any, or without the memory, nothing did.
+    [[nodiscard]] std::optional<unsigned> drawnScale() const { return jobs.empty() ? std::nullopt : std::optional(layerScale); }
     // The join samples the scene only through heat haze. Include every group on either side of glass.
     [[nodiscard]] bool needsSceneCopy() const { return std::ranges::any_of(jobs, &VolumeJob::bends); }
 };

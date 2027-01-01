@@ -177,13 +177,14 @@ void air() {
     detail::VolumePlan volumes;
     volumes.reserve(1, 1u << 19, false);
     f.packet.volumes = &volumes;
-    require(!draw(true) && !asked, "An empty plan asks for memory");
+    require(!draw(true) && !asked && !out.drawnScale(), "An empty plan asks for memory");
     std::array<Volume, 1> list{};
     volumes.set(list, 1. / 60, 0);
-    require(draw(true) == 1 && asked == 1 && out.jobs[0].visible && !volumes.reduced(), "Smoke does not draw");
+    require(draw(true) == 1 && asked == 1 && out.jobs[0].visible && !volumes.reduced() && out.drawnScale() == 1u, "Smoke does not draw");
     const auto cells = out.jobs[0].cells;
     require(!draw(false) && asked == 2 && volumes.reduced(), "A refusal draws smoke or forgets to shrink");
-    require(draw(true) == 1 && out.jobs[0].renew && glm::all(glm::lessThan(out.jobs[0].cells, cells)), "Smoke does not come back in fewer cells");
+    require(!out.drawnScale(), "A refusal reports a layer that nothing drew");
+    require(draw(true) == 1 && out.drawnScale() == 2u && out.jobs[0].renew && glm::all(glm::lessThan(out.jobs[0].cells, cells)), "Smoke does not come back in fewer cells");
 }
 
 // Answers for a graphics card that is not there. The log holds what a view asked for, and in which order.
