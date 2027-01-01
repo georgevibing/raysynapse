@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <exception>
 #include <functional>
 #include <utility>
 
@@ -42,17 +43,25 @@ class ProgramQueue {
     std::deque<Job> priority, waiting;
     unsigned running = 0;
     bool paused = false, draining = false;
+    // A job that throws gives its place back. Those behind it start all the same, and then the first error goes on.
     void next() {
         if (draining) return;
         draining = true;
+        std::exception_ptr thrown;
         while (!paused && running < 2 && (!priority.empty() || !waiting.empty())) {
             auto& lane = !priority.empty() ? priority : waiting;
             auto job = std::move(lane.front());
             lane.pop_front();
-            ++running;
-            job();
+            const auto before = running++;
+            try {
+                job();
+            } catch (...) {
+                running = before;
+                if (!thrown) thrown = std::current_exception();
+            }
         }
         draining = false;
+        if (thrown) std::rethrow_exception(thrown);
     }
 };
 
