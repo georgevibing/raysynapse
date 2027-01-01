@@ -1628,6 +1628,7 @@ class Pipeline final {
         bool pendingCut = false; // A one-tick camera jump lasts until this view has a new picture.
         glm::uvec2 size{};
         std::uint64_t frames = 0, shot = 0;
+        std::uint64_t smoke = 0; // VolumePlan::version() of the last draw.
         // The light list of the last draw. Views can take turns with setLights.
         std::vector<render::lights::Light> lights;
         render::lights::Options selection;
@@ -1708,6 +1709,7 @@ class Pipeline final {
         TemporalScale requested = TemporalScale::off, scale = TemporalScale::off;
         bool reflecting = false, diffuse = false;
         bool stockMirror = false, weatherCut = false, hostCut = false, startNative = false, integrate = false;
+        std::uint64_t smoke = 0; // VolumePlan::version() before this view draws.
     };
     void validateView(ViewRequest&);
     bool prepareProvider(ViewRequest&);

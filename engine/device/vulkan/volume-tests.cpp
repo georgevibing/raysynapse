@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -703,6 +704,53 @@ void sparksOutside(const gpu::Config& config, const fs::path& output, unsigned s
     fire.sparks.count = 1024;
     draw(*pipeline, "fresh", fire);
 }
+
+// A camera that stands still averages its frames while nothing moves. A fire that burns must not enter that, or it stays for
+// seconds after it went out. Without smoke, and with gas that rests, the view still averages.
+void still(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials = {{.name = "wall", .base = {0, 0, 0, 1}, .unlit = true},
+                       {.name = "screen", .base = {0, 1, 1, 1}, .unlit = true}};
+    scene.nodes[1].local = glm::translate(glm::mat4(1), glm::vec3(.09f, 0, 1.5f)) * glm::scale(glm::mat4(1), glm::vec3(.06f, .3f, 1));
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .volumes = 1,
+                            .volumeCells = 16384,
+                            .temporalScale = gpu::TemporalScale::native,
+                            .temporalHistory = gpu::TemporalHistory::surface});
+    auto view = gpu::test::camera(config);
+    view.sampling = engine::render::Sampling::temporal;
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    const gpu::VolumeSource source{.a = {-.18f, -.21f, .6f}, .b = {.18f, -.21f, .6f}, .radius = .2f, .strength = 2, .fuel = .15f, .heat = 1.3f, .breakup = 0};
+    const gpu::Volume fire{.id = 7,
+                           .lower = {-.4f, -.48f, .2f},
+                           .upper = {.4f, 1.12f, 1},
+                           .sources = std::span(&source, 1),
+                           .turbulence = 0,
+                           .roll = 0,
+                           .flame = {.haze = 0},
+                           .steady = true};
+    const auto list = std::span(&fire, 1);
+    const auto draw = [&](const char* name, std::span<const gpu::Volume> volumes, double seconds, unsigned frames, bool averages) {
+        for (unsigned i = 0; i < frames; ++i) {
+            pipeline.setVolumes(volumes, seconds);
+            gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+        }
+        const bool averaged = pipeline.temporalState().coverage != gpu::TemporalCoverage::none;
+        std::printf("volume-still-%s averages %d, %u volumes, %u steps\n", name, averaged, pipeline.volumeState().volumes, pipeline.volumeState().steps);
+        if (averaged != averages)
+            throw std::runtime_error(std::string("volume-still-") + name + (averaged ? " averages a fire that burns" : " no longer averages a still view"));
+        pipeline.capture(output / (std::string("volume-still-") + name + ".png"));
+    };
+    draw("empty", {}, 1. / 60, 4, true);
+    draw("fire", list, 1. / 60, 16, false);
+    draw("gone", {}, 1. / 60, 12, true);
+    draw("again", list, 1. / 60, 2, false);
+    draw("held", list, 0, 4, true);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -722,6 +770,7 @@ int main(int argc, char** argv) try {
     heatBehindGlass(config, argv[2], 4);
     sparksOutside(config, argv[2], 1);
     sparksOutside(config, argv[2], 4);
+    still(config, argv[2]);
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Volume test failed. %s\n", error.what());

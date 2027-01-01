@@ -243,11 +243,13 @@ void Pipeline::planHistory(ViewRequest& view, ViewPlan& plan, const render::Pers
         activeViews.temporalHistory == TemporalHistory::surface && scale != TemporalScale::off && history.finer && !input.cut && !view.bend &&
         input.jitter && input.period == render::ViewInput{}.period && effects.feedback > 0 &&
         !history.lightsChanged && lighting == compared && sameSky && detail::sameStill(history.effects, effects, cloudsShown > 0) &&
+        volumePlan.rests(history.smoke) &&
         camera.eye == lastCamera.eye && camera.forward == lastCamera.forward && camera.up == lastCamera.up &&
         camera.fovY == lastCamera.fovY && camera.aspect == lastCamera.aspect &&
         camera.orthoHeight == lastCamera.orthoHeight && camera.nearClip == lastCamera.nearClip &&
         camera.farClip == lastCamera.farClip;
     plan.integrate = output.unchangedSurfaces && history.steady;
+    plan.smoke = volumePlan.version(); // A device without room can start the gas again while this view draws.
     detail::cameraJitter(input, output.temporal, activeViews.temporalHistory, activeRaster.sceneSamples,
                          solidWidths && !stripWidths);
 }
@@ -511,6 +513,7 @@ void Pipeline::rememberView(const ViewRequest& view, const ViewPlan& plan, float
     history.pendingCut = false;
     history.exposureFresh = false;
     history.size = view.size;
+    history.smoke = plan.smoke;
     ++history.frames;
 }
 

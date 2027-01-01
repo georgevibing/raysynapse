@@ -344,6 +344,61 @@ void fallback() {
     expect(plan.reduced() && !plan.state(2, 0).reason.empty(), "a choice is reported too");
 }
 
+// A view that averages its frames while nothing moves has to know whether the smoke does.
+void rest() {
+    VolumePlan plan;
+    const auto near = view({0, 1, 3}, {0, .8f, 0});
+    std::uint64_t seen = 0;
+    std::vector<Volume> list;
+    const auto rests = [&](double seconds) { // What a view finds before it draws the list.
+        plan.set(list, seconds, 1);
+        const bool same = plan.rests(seen);
+        seen = plan.version();
+        (void)draw(plan, near);
+        plan.recorded();
+        return same;
+    };
+    expect(plan.rests(0), "no smoke rests without a list");
+    plan.reserve(2, 1u << 15, false);
+    expect(rests(1. / 60) && rests(1. / 60), "an empty list rests while time goes on");
+    list.resize(1);
+    expect(!rests(0) && rests(0) && rests(0), "a new volume shows once, and then the same without time");
+    expect(!rests(1. / 60) && !rests(1. / 60), "gas moves with time");
+    expect(!rests(1e-4) && plan.state(1, 0).steps == 0, "and between two steps");
+    expect(rests(0) && plan.rests(seen), "it rests when time stops, also without a new list");
+    plan.set(list, 1. / 60, 1);
+    (void)draw(plan, near);
+    plan.recorded();
+    expect(!plan.rests(seen), "another view has taken the step");
+    (void)rests(0);
+    const auto changes = [&](const std::function<void(Volume&)>& change, const char* what) {
+        change(list[0]);
+        expect(!rests(0) && rests(0), what);
+    };
+    changes([](auto& v) { v.flame.brightness = 2; }, "a brighter flame");
+    changes([](auto& v) { v.smoke.density = 2; }, "thicker smoke");
+    const std::array lamp{0u};
+    changes([&](auto& v) { v.lamps = lamp; }, "a lamp that follows the flame");
+    changes([](auto& v) { v.reset = true; v.reset = false; v.scale = 2; }, "another scale");
+    list.emplace_back();
+    expect(!rests(0) && rests(0), "a second volume");
+    list.clear();
+    expect(!rests(0) && rests(0), "no volume any more");
+    list.resize(1);
+    (void)rests(0), (void)rests(0);
+    plan.shrink("No memory");
+    expect(!plan.rests(seen), "a device that lost the gas starts it again");
+    (void)draw(plan, near);
+    plan.recorded();
+    expect(!plan.rests(seen), "also for a view that draws after another");
+    plan.set(list, 0, 1);
+    auto hot = draw(plan, near);
+    hot.jobs.at(0).view.up.w = 1;
+    plan.waitForHaze(hot);
+    plan.recorded();
+    expect(!plan.rests(plan.version()), "haze that still waits comes later");
+}
+
 void order() {
     detail::VolumeFrame f;
     const auto job = [](float distance, bool visible) {
@@ -417,6 +472,7 @@ int main() {
     rays();
     lamps();
     fallback();
+    rest();
     order();
     repeats();
     if (failures)

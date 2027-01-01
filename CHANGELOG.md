@@ -49,6 +49,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Direct3D 12 and Vulkan give back the upload memory of a large load after 300 submissions without a use, and a part above 16 MB after 68. They kept it until the program ended.
 - On Direct3D 12 a resolve of your own that you turn off with `Effects::resolve.enabled` gives way to the stock one, as on Vulkan and in a browser.
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) were too dark.
+- With `TemporalHistory::surface` a [view that stands still](docs/lighting-motion.md) averaged [fire and smoke](docs/volumes.md) that moved in it, and the light of their lamps. They smeared, and a fire that went out faded for seconds. The view now averages only while the gas rests.
 - In a browser with [upscaling](docs/upscaling.md), a new set of [render targets](docs/display.md) no longer restarts the history of the window, which could show as a short flicker when a monitor or a portrait opened.
 - Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
 - In a browser without memory for a larger window, the window stayed empty. It [goes on with the scene of the earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, scaled, and `OutputState::imagesReason` says why.

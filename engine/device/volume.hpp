@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu {
@@ -380,6 +381,13 @@ class VolumePlan {
     [[nodiscard]] glm::uvec2 patternSize(unsigned slot) const { return slots[slot].patternSize; }
     [[nodiscard]] std::uint64_t patternVersion(unsigned slot) const { return slots[slot].patternVersion; }
 
+    // Goes up with every list in which the gas moves on or looks different.
+    [[nodiscard]] std::uint64_t version() const { return changes; }
+    // Whether a view that drew `last` shows the same again. A step or haze that still waits changes the picture later.
+    [[nodiscard]] bool rests(std::uint64_t last) const {
+        return last == changes && !cool && std::ranges::all_of(order, [&](unsigned slot) { return slots[slot].steps.empty(); });
+    }
+
     void set(std::span<const Volume> list, double seconds, std::size_t lights) {
         need(list.size() <= most, "Pipeline::setVolumes got more volumes than Quality::volumes reserves");
         need(seconds >= 0 && seconds <= 1e6, "Pipeline::setVolumes needs seconds of at least zero");
@@ -390,7 +398,7 @@ class VolumePlan {
         }
         for (auto& s : slots)
             s.used = false;
-        order.clear();
+        const auto before = std::exchange(order, {});
         // Volumes that were here before keep their slot. Then new ones take what is free.
         std::vector<unsigned> chosen(list.size(), most);
         for (std::size_t i = 0; i < list.size(); ++i)
@@ -411,10 +419,15 @@ class VolumePlan {
         taken = slow = seen = late = cool = 0;
         if (technique == VolumeTechnique::off) // The device had no room.
             return;
+        bool moves = seconds > 0 && !list.empty();
         for (std::size_t i = 0; i < list.size(); ++i) {
+            auto& s = slots[chosen[i]];
             order.push_back(chosen[i]);
-            advance(slots[chosen[i]], list[i], seconds);
+            const auto shown = look(s);
+            advance(s, list[i], seconds);
+            moves |= !s.steps.empty() || look(s) != shown;
         }
+        changes += moves || order != before;
         for (auto& s : slots)
             if (!s.used)
                 s.key = 0, s.steps.clear();
@@ -492,6 +505,7 @@ class VolumePlan {
     // The device discarded its cells. A view can retry the same list before
     // the next setVolumes, including at the reduced allocation limit.
     void lost() {
+        ++changes;
         taken = slow = seen = late = cool = 0;
         for (auto index : order) {
             auto& s = slots[index];
@@ -531,6 +545,20 @@ class VolumePlan {
         unsigned lampCount = 0;
     };
     static std::uint64_t key(const Volume& v, std::size_t place) { return v.id ? v.id : ~std::uint64_t(place); }
+    // What fill() shows of a volume beside its gas, without a step.
+    struct Look {
+        float scale, step, foot, lampScale;
+        FlameLook flame;
+        SmokeLook smoke;
+        VolumeSparks sparks;
+        std::array<unsigned, maxVolumeLamps> lamps;
+        unsigned lampCount;
+        bool operator==(const Look&) const = default;
+    };
+    static Look look(const Slot& s) {
+        const auto& v = s.recipe;
+        return {s.scale, s.step, s.foot, v.lampScale, v.flame, v.smoke, v.sparks, s.lamps, s.lampCount};
+    }
 
     void advance(Slot& s, const Volume& v, double seconds, bool restoring = false) {
         if (!s.steps.empty()) { // The last call was never drawn. Its steps are still to do.
@@ -806,6 +834,7 @@ class VolumePlan {
     VolumeTechnique technique = VolumeTechnique::off;
     std::string_view reason = "Set Quality::volumes above zero";
     unsigned most = 0, taken = 0, slow = 0, seen = 0;
+    std::uint64_t changes = 0; // See version().
     std::uint32_t late = 0, cool = 0; // See wait() and waitForHaze().
     unsigned limit = 0; // Cells of a volume.
     std::vector<Slot> slots;

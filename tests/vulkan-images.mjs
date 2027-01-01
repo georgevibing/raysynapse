@@ -856,6 +856,18 @@ function sparksOutside(load) {
   }
 }
 
+// The camera stands still and averages its frames. A fire that went out is gone.
+function stillVolumes(load) {
+  const get = name => load('volume-still-' + name);
+  const empty = get('empty'), fire = get('fire'), flame = [172, 138, 194, 162], around = [140, 40, 196, 180];
+  leavesMark(fire, empty, flame, 8, .3);
+  fire.alone = true; // After that many steps the gas differs by rounding.
+  const gone = get('gone'), ghost = changedPixels(gone, empty, around, 2);
+  if (ghost) throw new Error(`${gone.path} still shows the fire on ${ghost} pixels`);
+  leavesMark(get('held'), empty, flame, 8, .3);
+  get('again');
+}
+
 function upscaleVolumes(load) {
   for (const profile of ['forward', 'reverse']) {
     const get = name => load(`upscale-volumes-${profile}-${name}`);
@@ -2576,6 +2588,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'upscale-air-forward-day.png'))) upscaleAir(load);
   if (existsSync(join(folder, 'fog-1-off.png'))) fog(load);
   if (existsSync(join(folder, 'volume-sparks-1-fresh.png'))) sparksOutside(load);
+  if (existsSync(join(folder, 'volume-still-empty.png'))) stillVolumes(load);
   if (existsSync(join(folder, 'upscale-volumes-forward-off.png'))) upscaleVolumes(load);
   if (existsSync(join(folder, 'volume-1-full-off.png'))) volumes(load);
   if (existsSync(join(folder, 'volume-target-1-off.png'))) heatAndSparks(load);
