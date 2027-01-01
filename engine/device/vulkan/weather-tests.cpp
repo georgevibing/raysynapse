@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // A roof shelters one half of a matte floor without casting a sun shadow.
 // A fixed precipitation clock lets a cut repeat the same streaks.
+#include "../../materials/environment.hpp"
 #include "../../render/weather-sky.hpp"
 #include "test-sky.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace {
 using engine::render::SkyTier;
@@ -218,6 +220,36 @@ void pair(const gpu::Config& config, const fs::path& output) {
     draw("dropless", dropless, Order::last);
 }
 
+// Mist that takes all its light from the picture of the sky, without a grid for fog or smoke.
+void mistUnderPicture(const gpu::Config& config, const fs::path& output) {
+    auto scene = shelteredFloor();
+    const auto around = engine::materials::bakeEnvironment(8, 4, std::vector<glm::vec3>(8 * 4, {.42f, .48f, .58f}), 32, 64);
+    std::printf("Mist under a picture of the sky\n");
+    for (const unsigned samples : {1u, 4u}) {
+        gpu::Pipeline pipeline(scene, config,
+                               {.shadowResolution = 128,
+                                .sceneSamples = samples,
+                                .photometric = true,
+                                .virtualGeometry = 0,
+                                .occlusionCulling = false,
+                                .environment = &around,
+                                .weather = true,
+                                .outputPass = true,
+                                .sunCache = false});
+        auto view = gpu::test::camera(config);
+        view.cut = true;
+        const gpu::Lighting light{.clear = {.003f, .01f, .026f, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+        gpu::Effects effects{.extent = 8, .indirect = 0, .reflections = 0, .shadows = false};
+        const auto draw = [&](const char* name) {
+            pipeline.draw(view, light, effects);
+            pipeline.capture(output / ("weather-samples-" + std::to_string(samples) + "-" + name + ".png"));
+        };
+        draw("clear");
+        effects.weather = {.fog = .16f, .fogTop = 8, .fogFalloff = 1};
+        draw("mist");
+    }
+}
+
 // Rain from a closed sky, fog and smoke in one view. All of them share the air
 // and take their light from the sky. Each one then goes away alone.
 void underSky(const gpu::Config& config, const fs::path& output) {
@@ -385,6 +417,7 @@ int main(int argc, char** argv) try {
     for (const auto samples : {1u, 4u})
         check(config, argv[2], samples);
     pair(config, argv[2]);
+    mistUnderPicture(config, argv[2]);
     underSky(config, argv[2]);
     stormyNight(config, argv[2]);
     return 0;

@@ -229,7 +229,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool tiled = false;    // A tile-based GPU.
     bool measured = false; // A GPU on which drawing the depth first was measured.
     bool hasEnvironment = false, reverse = false;
-    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
     SceneTable lightTable, sceneTable; // What their first group holds.
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
@@ -399,7 +398,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     detail::VolumeFrame smoke;  // What it does for the view being recorded.
     std::unique_ptr<webgpu::OpenSkyPart> openSky; // Quality::openSky.
     std::unique_ptr<webgpu::WeatherPart> falling; // Quality::weather.
-    std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
     bool skyLit = false;         // The scene groups read its atlas and not that of Quality::environment.
     // Surface pass and scene draw share instances but use different frame constants.
     webgpu::ReflectionPass reflect;
@@ -587,8 +585,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (quality.ambientOcclusion)
                 occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, "", false);
             hasEnvironment = quality.environment != nullptr;
-            if (quality.environment && (quality.fogTile || quality.volumes))
-                fogSky = detail::environmentMean(*quality.environment);
             std::vector<uint16_t> stacked;
             const auto atlas = detail::environmentUpload(quality, stacked);
             environment = uploadAtlas(atlas.width, atlas.height, atlas.pixels);
@@ -628,8 +624,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);
             }
             if (quality.weather) {
-                if (quality.environment)
-                    skyAround = detail::environmentLobes(*quality.environment);
                 falling = webgpu::part(webgpu::makeWeather, "Quality::weather", "engine_stage_weather");
                 falling->create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, po::viewSlots, quality.shadowPages != 0);
             }
@@ -2101,7 +2095,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         .contacts = contacts.ready(camera.samples) && look(Look::depth), .occlusion = occlusion.ready()},
              .room = room, .bounce = bounceWork,
              .behind = {.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
-             .environment = hasEnvironment ? fogSky : glm::vec3(0), .around = skyAround, .falls = bool(falling),
+             .falls = bool(falling),
              .froxels = fog.ready() ? fog.froxelBytes(viewSize) : 0},
             [&] { return scatterFits(outputSlot, viewWidth, viewHeight); },
             [&](const detail::SkyWork::Inputs& inputs) -> const auto& {

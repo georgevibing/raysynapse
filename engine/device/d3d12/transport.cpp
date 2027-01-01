@@ -429,7 +429,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
     bool reverse = false;
     bool hasEnvironment = false;
-    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
@@ -470,7 +469,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     UINT skyMaps = 0; // First of its descriptors in the heap of each view.
     d3d12::OpenSkyPass openSky; // Quality::openSky.
     passes::weather::Falling<d3d12::EffectContext> falling; // Quality::weather.
-    std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
     d3d12::ReflectionView windowReflection; // Empty while the profile has no reflections.
@@ -679,9 +677,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (quality.photometric) {
             hasEnvironment = quality.environment != nullptr;
-            const auto* env = quality.environment;
-            if (env && (quality.fogTile || quality.volumes))
-                fogSky = detail::environmentMean(*env);
             std::vector<uint16_t> stacked;
             const auto atlas = detail::environmentUpload(quality, stacked);
             environment = uploadAtlas(context, atlas.width, atlas.height, atlas.pixels);
@@ -796,11 +791,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (quality.fogTile)
             fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, passes::programs::Names::air(quality),
                        quality.shadowPages != 0, quality.fogTile, quality.fogSlices);
-        if (quality.weather) {
-            if (quality.environment)
-                skyAround = detail::environmentLobes(*quality.environment);
+        if (quality.weather)
             falling.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, quality.shadowPages != 0);
-        }
         state.format = "R8G8B8A8_UNORM sRGB";
     }
 
@@ -1958,7 +1950,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
              .lights = {.points = canPoint && shades, .contacts = canTouch && shades, .occlusion = occlusion.ready()},
              .room = {lightBegin, lightBegin, UINT64_MAX}, .bounce = bounceWork,
              .behind = {.opened = opened, .panorama = sky.isPanorama(), .atmosphere = sky.isAtmosphere(), .fsr = fsr},
-             .environment = hasEnvironment ? fogSky : glm::vec3(0), .around = skyAround, .falls = falling.ready(),
+             .falls = falling.ready(),
              .froxels = fog.ready() ? fog.froxelBytes(pixels) : 0},
             [&] { return scatterFits(outputSlot, viewWidth, viewHeight); },
             [&](const detail::SkyWork::Inputs& inputs) -> const auto& {

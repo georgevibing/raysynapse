@@ -340,6 +340,7 @@ void Pipeline::preparePacket(const ViewRequest& view, const ViewPlan& plan, Envi
     if (output.collectMirror && output.captureFront())
         prepareMirror(output, effects.screenReflections);
     output.volumes = volumePlan.capacity() ? &volumePlan : nullptr;
+    output.distant = distantLight;
     output.lamps = sources;
     output.hostCut = plan.hostCut;
     output.effectCut = plan.hostCut || (plan.requested != TemporalScale::off && output.view.reset);

@@ -287,6 +287,12 @@ unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& sce
                                 "lights::Options::tileSize");
     return words.size() > begin ? begin : 0;
 }
+// The light of Quality::environment for everything that reads it as a few numbers. Black where nothing does.
+[[nodiscard]] inline DistantLight distantLight(const Quality& quality) {
+    if (!quality.environment || !(quality.diffuseGrid || quality.fogTile || quality.volumes || quality.weather))
+        return {};
+    return {environmentMean(*quality.environment), environmentLobes(*quality.environment)};
+}
 // What the volumes of a frame need to know of a view. After reverseDepth and configurePhotometry.
 inline VolumePlan::Scene volumeScene(const Constants& frame, const render::Perspective& camera, glm::uvec2 size, unsigned samples,
                                      glm::vec3 ambient, bool fogged, bool shown, bool reduced) {

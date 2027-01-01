@@ -7,6 +7,11 @@
 #include <stdexcept>
 
 namespace engine::gpu::detail {
+// What a picture of the sky sends from all around, as the few numbers that air, drops and probes read. Black without one.
+struct DistantLight {
+    glm::vec3 mean{0};                // Its mean radiance, which fog, smoke and mist scatter.
+    std::array<glm::vec3, 4> lobes{}; // Its irradiance over pi, as a mean and one slope for each axis.
+};
 // The mean radiance of an environment over the whole sphere, from its irradiance tile. The mean
 // of irradiance / pi over all normals equals the mean radiance, so the fog scatters the sky as
 // a uniform ambient. Weighted by each octahedral texel's solid angle. Computed once at setup.

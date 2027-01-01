@@ -854,6 +854,7 @@ struct ViewPacket : render::FramePacket<1> {
     bool reconstructSpots = false;
     bool plainSpots = false;
     detail::VolumePlan* volumes = nullptr; // Null without Quality::volumes.
+    detail::DistantLight distant;          // Of Quality::environment.
     std::span<const render::lights::Light> lamps;
     bool layeredLamps = false; // A lamp leaves out a light layer.
     std::vector<uint8_t> masks;
@@ -1478,7 +1479,7 @@ class Pipeline final {
     glm::vec3 cloudsEye{0};
     bool cloudsLate = false; // They were still being made.
     std::uint64_t fieldState = 0;
-    std::array<glm::vec3, 4> distantLight{}; // Quality::environment for the probes.
+    detail::DistantLight distantLight; // Of Quality::environment.
     bool activeDiffuseLimited = false, activeTraced = false;
     FocusTechnique activeFocus = FocusTechnique::none;
     LightPointState activePoints;

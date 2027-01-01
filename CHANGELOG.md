@@ -69,6 +69,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - In a browser with [upscaling](docs/upscaling.md) and glass in view, [traced reflections](docs/reflections.md) could show wrong colours for one frame after the browser prepared a new material.
 - On Vulkan a scene edit with two kinds of [baked light](docs/baked-light.md) at once is refused before it uploads a picture. The last scene stayed before too, but the pictures were uploaded for nothing.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
+- On Direct3D 12 and in a browser [mist and rain](docs/rain-and-snow.md) took no light from a [picture of the sky](docs/sky.md) in a game without [fog](docs/fog.md) or [smoke](docs/volumes.md), so the haze was too dark. It is as bright as on Vulkan now.
 
 ## [0.1.0-alpha.14](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) · 2026-12-30
 

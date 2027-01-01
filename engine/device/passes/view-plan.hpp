@@ -97,17 +97,17 @@ struct Air {
     weather::Camera camera;
     detail::AirTable table; // Where the parts of the air lie in the buffer that surfaces read.
 };
-// `ambient` is that of the exposed view. `environment` is the mean of the picture that lights it, or black. `froxels` is
+// `ambient` is that of the exposed view. The packet has the light of the picture of the sky. `froxels` is
 // what fog takes for this view in bytes, or 0 without its programs.
 template<class Packet, class Effects, class Constants>
 [[nodiscard]] Air air(const Packet& packet, const Effects& effects, const Constants& frame, const Sky& sky, glm::vec3 ambient,
-                      glm::vec3 environment, const std::array<glm::vec3, 4>& around, bool falls, std::uint64_t froxels) {
+                      bool falls, std::uint64_t froxels) {
     const auto camera = weather::prepare(
         effects.openSky, effects.fog,
         {.weather = falls ? &packet.weather : nullptr, .opened = sky.opened, .froxels = froxels != 0,
-         .lit = passes::fog::lit(effects), .carried = sky.carried, .ambient = ambient, .environment = environment,
+         .lit = passes::fog::lit(effects), .carried = sky.carried, .ambient = ambient, .environment = packet.distant.mean,
          .lightning = sky.lightning, .gain = frame.reserved[1].x, .scale = effects.environmentScale,
-         .skyScale = frame.reserved[0].w}, around);
+         .skyScale = frame.reserved[0].w}, packet.distant.lobes);
     return {camera, camera.layout(camera.fogged ? froxels : 0, sky.cloudy)};
 }
 // How the occlusion of a view sees it. `last` is what the view drew before.
@@ -151,9 +151,7 @@ struct Given {
     lighting::Bounce bounce;
     mixed::CoverageAddress address = mixed::CoverageAddress::packed;
     sky::Sources behind; // `opened` also says that the view has an open sky at all.
-    glm::vec3 environment{0}; // See air(), as the three below.
-    const std::array<glm::vec3, 4>& around;
-    bool falls = false;
+    bool falls = false; // See air(), as the one below.
     std::uint64_t froxels = 0;
     // What the last picture leaves for reflections. Only Vulkan says it, whose cameras switch their history on their own.
     reflection::Source last;
@@ -213,7 +211,7 @@ template<class Frame, class Packet, class Effects, class Fits, class Open, class
         sky = {true, pass.carried(), pass.lightning(), pass.cloudy()};
     }
     view.pictured = sky::pictured(has.behind, packet.camera, effects);
-    view.air = air(packet, effects, view.frame, sky, light.ambient, has.environment, has.around, has.falls, has.froxels);
+    view.air = air(packet, effects, view.frame, sky, light.ambient, has.falls, has.froxels);
     view.linear = display(view); // Before anything copies the constants.
     view.lights = lights(packet, effects, view.frame, has.room, has.lights, [&] { return holds(view.surfaces.route, view.frame); },
                          has.address);

@@ -151,10 +151,10 @@ void air() {
     frame.reserved[1].x = 1;
     f.packet.camera.eye = {0, 1, 3};
     f.packet.camera.forward = {0, 0, -1};
-    const std::array<glm::vec3, 4> around{};
     const glm::vec3 ambient(.25f), environment(.5f);
+    f.packet.distant.mean = environment;
     const auto plan = [&](const view::Sky& sky, std::uint64_t froxels = 8ull * 640 * 360) {
-        return view::air(f.packet, f.effects, frame, sky, ambient, environment, around, false, froxels);
+        return view::air(f.packet, f.effects, frame, sky, ambient, false, froxels);
     };
     const auto still = plan({});
     require(!still.camera.fogged && !still.camera.clear && !still.table.bits, "A closed sky without fog has air");
@@ -187,6 +187,40 @@ void air() {
     require(draw(true) == 1 && out.drawnScale() == 2u && out.jobs[0].renew && glm::all(glm::lessThan(out.jobs[0].cells, cells)), "Smoke does not come back in fewer cells");
 }
 
+// The picture of the sky lights everything in the air alike, whichever effect a game asks for alone.
+void distant() {
+    const auto sky = engine::materials::bakeEnvironment(8, 4, std::vector<glm::vec3>(8 * 4, {.25f, .5f, 2}), 32, 64);
+    const auto light = [&](auto&& ask) {
+        Quality quality{.environment = &sky};
+        quality.diffuseGrid = quality.weather = false, quality.fogTile = quality.volumes = 0;
+        ask(quality);
+        return detail::distantLight(quality);
+    };
+    const auto lit = [&](const detail::DistantLight& got) {
+        return glm::all(glm::lessThan(glm::abs(got.mean - glm::vec3(.25f, .5f, 2)), glm::vec3(.01f))) &&
+               glm::all(glm::lessThan(glm::abs(got.lobes[0] - got.mean), glm::vec3(.01f)));
+    };
+    require(lit(light([](Quality& q) { q.weather = true; })), "Mist lost the light of the sky");
+    require(lit(light([](Quality& q) { q.fogTile = 16; })), "Fog lost the light of the sky");
+    require(lit(light([](Quality& q) { q.volumes = 1; })), "Smoke lost the light of the sky");
+    require(lit(light([](Quality& q) { q.diffuseGrid = true; })), "Probes lost the light of the sky");
+    require(light([](Quality&) {}).mean == glm::vec3(0), "Nothing reads the light of the sky, and it was computed");
+    require(light([](Quality& q) { q.weather = true, q.environment = nullptr; }).mean == glm::vec3(0), "Light without a picture of the sky");
+
+    // Rain and mist of a view take it from the packet.
+    Fixture f;
+    detail::Constants frame{};
+    frame.reserved[1].x = 1;
+    f.packet.distant = light([](Quality& q) { q.weather = true; });
+    f.packet.weather.drops.count = 64, f.packet.weather.drops.drops = 60;
+    f.packet.weather.misty = true;
+    f.effects.environmentScale = .5f;
+    const auto air = view::air(f.packet, f.effects, frame, {}, glm::vec3(1), true, 0);
+    const auto half = glm::vec3(1) + .5f * f.packet.distant.mean;
+    require(glm::vec3(air.camera.work.medium.ambient) == half && glm::vec3(air.camera.work.drops.frame.around[0]) == f.packet.distant.lobes[0],
+            "The weather of a view forgot the picture of the sky");
+}
+
 // Answers for a graphics card that is not there. The log holds what a view asked for, and in which order.
 struct Adapter {
     std::string log;
@@ -204,7 +238,6 @@ struct Adapter {
 void prepared() {
     Fixture f;
     Adapter card;
-    const std::array<glm::vec3, 4> around{};
     const Lighting light{.exposure = 2};
     detail::Constants frame{};
     frame.radiance = glm::vec4(1);
@@ -221,7 +254,7 @@ void prepared() {
         return view::prepare(
             frame, f.packet, light, f.effects,
             {.scene = f.scene, .state = state, .surfaces = f.has, .lights = {true, true, true}, .room = {1 << 20, 1 << 20, UINT64_MAX},
-             .bounce = {0, 0, false}, .behind = {.opened = opened}, .around = around, .froxels = 1 << 20},
+             .bounce = {0, 0, false}, .behind = {.opened = opened}, .froxels = 1 << 20},
             [&] { return note("fits"), true; },
             [&](const detail::SkyWork::Inputs& in) -> const Adapter& {
                 require(in.size == glm::uvec2(640, 360) && in.gain == 2, "The sky is planned for another view");
@@ -347,6 +380,7 @@ int main() try {
     surfaces();
     lights();
     air();
+    distant();
     prepared();
     handover();
     std::cout << "View plan: passed\n";

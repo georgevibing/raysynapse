@@ -781,6 +781,14 @@ function weatherPair(load) {
   leavesMark(alone, get('dropless'), [0, 0, 384, 256], 4, .001);
 }
 
+// Mist with the light of a picture of the sky alone.
+function weatherSamples(load) {
+  const get = (start, name) => load(`weather-samples-${start}-${name}`);
+  for (const start of [1, 4]) {
+    leavesMark(get(start, 'mist'), get(start, 'clear'), [250, 20, 380, 100], 40, .9);
+  }
+}
+
 // Fog, rain, smoke and the sky each go away alone. The view with all of them has to miss each one.
 function underSky(load) {
   const get = name => load('weather-sky-' + name);
@@ -2582,6 +2590,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'graph-1-bypass.png'))) field(load, true);
   if (existsSync(join(folder, 'weather-1-dry.png'))) weather(load);
   if (existsSync(join(folder, 'weather-pair-alone.png'))) weatherPair(load);
+  if (existsSync(join(folder, 'weather-samples-1-clear.png'))) weatherSamples(load);
   if (existsSync(join(folder, 'weather-sky-all.png'))) underSky(load);
   if (existsSync(join(folder, 'weather-night-stars.png'))) stormyNight(load);
   if (existsSync(join(folder, 'reflection-1-off.png'))) reflections(load);

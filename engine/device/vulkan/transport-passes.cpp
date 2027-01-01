@@ -161,8 +161,6 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     InstanceUploads uploads;
     Buffer numbers;
     Image environment, atmosphere, emptyReflection;
-    glm::vec3 distant{0}; // The mean of Quality::environment, and its light from all around.
-    std::array<glm::vec3, 4> around{};
     Sampler wrap, clamp;
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
     // Only without independentBlend. All targets of a pass blend alike there, so what blends over the colour and what drops
@@ -553,10 +551,6 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         makePrograms(quality, geometry, queries);
         if (plan.bounce)
             bounceLight(airPrefix);
-        if (quality.environment && (quality.volumes || quality.weather || quality.fogTile)) {
-            distant = detail::environmentMean(*quality.environment);
-            around = detail::environmentLobes(*quality.environment);
-        }
         if (quality.volumes) {
             if (!ctx.features.shaderStorageImageExtendedFormats || !ctx.features.independentBlend || (samples != VK_SAMPLE_COUNT_1_BIT && !ctx.features.sampleRateShading))
                 throw std::invalid_argument("Vulkan volumes require shaderStorageImageExtendedFormats, independentBlend and sampleRateShading at 4x");
@@ -1347,7 +1341,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
          .room = {p.bounce.ready() ? packet.pointsBegin() : render::lights::MAX_BYTES, mostLights, p.context.properties.limits.maxStorageBufferRange},
          .bounce = bounceWork, .address = mx::CoverageAddress::bounded32,
          .behind = {.opened = opened != nullptr, .panorama = p.sky.isPanorama(), .atmosphere = p.sky.isAtmosphere(), .fsr = fsr},
-         .environment = p.distant, .around = p.around, .falls = p.falling.ready(),
+         .falls = p.falling.ready(),
          .froxels = p.fog.ready() ? p.fog.froxelBytes({viewport.width, viewport.height}) : 0,
          .last = {.valid = camera.last.color(), .previous = previous, .wasEnlarged = camera.enlarged, .enlarged = bool(upscale)}},
         scatterFits,

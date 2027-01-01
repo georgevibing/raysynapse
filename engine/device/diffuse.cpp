@@ -561,7 +561,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         words.resize(info + 32 + 8 * movers);
         put(words, info, next.eye, std::bit_cast<Word>(detail::DIFFUSE_SPACING));
         for (unsigned k = 0; k < 4; ++k)
-            put(words, info + 4 + 4 * k, distantLight[k], 0);
+            put(words, info + 4 + 4 * k, distantLight.lobes[k], 0);
         packet.distantWord = heaven.enabled() ? info + 4 : 0;
         // For OcclusionQuality::traced. Animated meshes start at the last word.
         const auto bright = [](vec3 c) { return glm::dot(c, vec3(.2126f, .7152f, .0722f)); };
@@ -578,7 +578,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         // keeps the usual pace.
         if (leads) {
             // An open sky follows its sun. Its own brightness here is an estimate.
-            const vec3 distant = heaven.enabled() ? vec3(float(detail::skyGlow(heaven, render::detail::skyHeight(heaven.air, next.eye.y)))) : distantLight[0];
+            const vec3 distant = heaven.enabled() ? vec3(float(detail::skyGlow(heaven, render::detail::skyHeight(heaven.air, next.eye.y)))) : distantLight.lobes[0];
             const vec3 sum = lighting.radiance + lighting.ambient + lighting.pointIntensity + distant;
             const auto sun = lighting.radiance;
             next.light.observe(lighting.direction, sun.x + sun.y + sun.z, sum.x + sum.y + sum.z, first, appeared);

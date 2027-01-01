@@ -223,8 +223,7 @@ void Pipeline::adopt(const Quality& quality) {
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     geometryAsked = quality.virtualGeometry != 0;
-    if (quality.diffuseGrid && quality.environment)
-        distantLight = detail::environmentLobes(*quality.environment);
+    distantLight = detail::distantLight(quality);
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
