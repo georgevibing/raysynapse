@@ -69,9 +69,12 @@ class SceneRecorder {
     void end() {} // The next pass binds its own.
 
   private:
+    // Materials with the same maps share a group.
     void group(unsigned index, const wgpu::BindGroup*& now, const wgpu::BindGroup* next) {
-        if (next && std::exchange(now, next) != next)
+        if (next && (!now || now->Get() != next->Get()))
             pass.SetBindGroup(index, *next);
+        if (next)
+            now = next;
     }
     void scene() {
         if (triangles == from.triangles)

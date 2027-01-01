@@ -12,6 +12,7 @@
 #include <bit>
 #include <emscripten.h>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -1019,15 +1020,18 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         if (!grouped[i])
             load({&i, 1});
 
+    // Many materials have the same maps, often none. They share a group, so a pass binds it once.
+    std::map<MaterialMaps, BindGroup> shared;
     materials.reserve(maps.size());
     for (size_t i = 0; i < maps.size(); ++i) {
         const auto& ids = maps[i];
         for (auto id : ids)
             if (id >= views.size() || grouped[id])
                 throw std::invalid_argument("Material binding requires a 2D texture");
-        auto material =
-            group(materialLayout, {bind(0, views[ids[0]]), bind(1, views[ids[1]]), bind(2, views[ids[2]])});
-        materials.push_back({material, scene.materials[i].doubleSided});
+        auto& same = shared[ids];
+        if (!same)
+            same = group(materialLayout, {bind(0, views[ids[0]]), bind(1, views[ids[1]]), bind(2, views[ids[2]])});
+        materials.push_back({same, scene.materials[i].doubleSided});
     }
     return views;
 }
@@ -1191,11 +1195,16 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     const auto view = [&](unsigned id) -> const TextureView& {
         return patch.replaced(id) ? next.images.at(id).image.view : views[id];
     };
+    // Only the new ones share. A group from before may hold live maps of its material.
+    std::map<MaterialMaps, BindGroup> shared;
     for (auto& [i, maps] : groups) {
         const auto& ids = after[i];
-        maps = group(materialLayout, {bind(0, view(ids[0])), bind(1, view(ids[1])), bind(2, view(ids[2]))});
-        if (!maps)
+        auto& same = shared[ids];
+        if (!same)
+            same = group(materialLayout, {bind(0, view(ids[0])), bind(1, view(ids[1])), bind(2, view(ids[2]))});
+        if (!same)
             throw std::runtime_error("WebGPU could not create a material bind group");
+        maps = same;
     }
     if (encoder) {
         const auto commands = encoder.Finish();
