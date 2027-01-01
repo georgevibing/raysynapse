@@ -41,6 +41,7 @@ VkQueue latest{}, held{};
 std::mutex compilers;
 std::condition_variable compile;
 bool compilersWait = false;
+unsigned compilersHeld = 0;
 const auto mainThread = std::this_thread::get_id();
 
 std::uint64_t key(auto handle) { return std::bit_cast<std::uint64_t>(handle); }
@@ -69,7 +70,9 @@ template<class Function> Function exported(const char* name) {
 void wait() {
     if (std::this_thread::get_id() == mainThread) return;
     std::unique_lock lock(compilers);
+    ++compilersHeld;
     compile.wait(lock, [] { return !compilersWait; });
+    --compilersHeld;
 }
 } // namespace
 
@@ -126,6 +129,10 @@ void releaseCompilers() {
         compilersWait = false;
     }
     compile.notify_all();
+}
+unsigned heldCompilers() {
+    const std::lock_guard lock(compilers);
+    return compilersHeld;
 }
 void mark(unsigned value) { add(Kind::mark, 0, value); }
 std::vector<Event> take() {

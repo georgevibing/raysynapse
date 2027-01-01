@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -27,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -1062,37 +1064,114 @@ void firstTargets(const Lab& lab) {
     require(failed.empty(), failed);
 }
 
+// Lets all go on that a check holds back. It stands behind the pipeline, so that one can close after a failed check.
+struct Freed {
+    ~Freed() { now(); }
+    static void now() {
+        calls::releaseCompilers();
+        calls::release();
+    }
+    std::jthread limit{[](std::stop_token over) { // A call that waits for what is held would never end.
+        std::mutex mutex;
+        std::condition_variable_any wake;
+        std::unique_lock lock(mutex);
+        if (!wake.wait_for(lock, over, std::chrono::seconds(20), [&] { return over.stop_requested(); })) now();
+    }};
+};
+// The player asks for upscaling and takes that back while the preparation is certainly unfinished. Direct3D 12 compiles the
+// programs of the camera on a thread. Vulkan prepares inside the draw, so there the first upscaled frame is still on the card.
 void asyncCancel(const Lab& lab) {
     using enum gpu::UpscaleActive;
-    const auto run = [&](bool ask) {
-        Game game(lab, enlarged());
-        game.pipeline->setUpscale({gpu::UpscaleMode::off});
+    const gpu::Upscale wish{gpu::UpscaleMode::performance, gpu::UpscaleTechnique::fsr}, none{gpu::UpscaleMode::off};
+    const auto state = [](const Game& game) { return game.pipeline->upscaleState(); };
+    const auto interrupt = [&](Game& game) {
+        if (lab.faulty) calls::holdCompilers();
+        if (vulkan) lab.hold();
+        game.pipeline->setUpscale(wish);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        do game.draw(1); // Direct3D 12 waits for the last frame first.
+        while (!calls::heldCompilers() && state(game).active != fsr31 && std::chrono::steady_clock::now() < end);
+        if (!lab.faulty) (void)game.picture(); // Waits for the last frame.
+        const auto compiling = calls::heldCompilers();
+        require(vulkan ? !compiling && state(game).active == fsr31 && calls::pending()
+                       : compiling && game.pipeline->compiling() && state(game).active != fsr31 && state(game).preparing,
+                "Nothing was under way when the wish was taken back");
+        if (vulkan) say("The first upscaled frame is on the card, and no thread compiles");
+        else say("%u programs are missing, %u thread compiles them", game.pipeline->compiling(), compiling);
+        game.pipeline->setUpscale(none);
+    };
+    const auto start = [&](Game& game) {
+        game.pipeline->setUpscale(none);
         settle(game, 0, off);
-        unsigned waiting = 0;
-        if (ask) {
-            calls::holdCompilers();
-            game.pipeline->setUpscale({gpu::UpscaleMode::performance, gpu::UpscaleTechnique::fsr});
-            // Vulkan prepares inside the draw, so there the game can only change its mind before that.
-            if (!vulkan || !lab.faulty) game.draw(1);
-            waiting = game.pipeline->compiling();
-            const auto state = game.pipeline->upscaleState();
-            if (lab.faulty) game.pipeline->setUpscale({gpu::UpscaleMode::off});
-            say("Asked for %u of %u pixels, %u programs still compiling, then took it back", state.width, game.view.width, waiting);
-            calls::releaseCompilers();
-        } else {
-            game.draw(1);
-        }
-        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ask ? 400 : 0);
-        do game.draw(2); // The preparation finishes in here.
-        while (std::chrono::steady_clock::now() < end || game.pipeline->compiling());
-        const auto state = game.pipeline->upscaleState();
-        require(state.active == off && state.width == game.view.width, "The cancelled upscaler was installed");
+    };
+    const auto finish = [&](Game& game) {
         cut(game, 3);
         game.draw(4, frames);
         return game.picture();
     };
-    const auto wanted = run(false);
-    same(run(true), wanted, "The picture after the cancelled preparation");
+    // Whether a draw used a program of the thread.
+    const auto theirs = [](const std::vector<Event>& events) {
+        return std::ranges::any_of(events, [](const Event& e) { return e.kind == Kind::state && e.a == calls::program && e.b; });
+    };
+    Picture wanted;
+    {
+        Game game(lab, enlarged());
+        const Freed freed;
+        start(game);
+        const auto bytes = state(game).gpuBytes;
+        calls::holdCompilers();
+        game.pipeline->setUpscale(wish);
+        game.pipeline->setUpscale(none);
+        for (unsigned i = 0; i < 3; ++i) game.draw(1);
+        require(!calls::heldCompilers() && !game.pipeline->compiling() && state(game).active == off && !state(game).preparing && state(game).gpuBytes == bytes,
+                "A wish that no frame saw was prepared");
+        wanted = finish(game);
+    }
+    {
+        Game game(lab, enlarged());
+        const Freed freed;
+        start(game);
+        const auto device = calls::device();
+        const auto bytes = state(game).gpuBytes;
+        interrupt(game);
+        (void)calls::take();
+        {
+            const Opener opener(std::chrono::milliseconds(vulkan ? 250 : 0));
+            settle(game, 2, off); // The thread is still held, and the game draws on.
+        }
+        if (vulkan) require(!early(calls::take(), device), "The upscaler went before its frame was complete");
+        else require(calls::heldCompilers(), "The next frame waited for the programs");
+        (void)calls::take();
+        calls::releaseCompilers();
+        do game.draw(2); // The thread finishes in here.
+        while (calls::heldCompilers() || game.pipeline->compiling());
+        for (unsigned i = 0; i < 3; ++i) game.draw(2);
+        require(state(game).active == off && !state(game).preparing && state(game).width == game.view.width, "The cancelled upscaler was installed");
+        require(state(game).gpuBytes == bytes, "The cancelled upscaler keeps memory");
+        same(finish(game), wanted, "The picture after the cancelled preparation");
+        require(!theirs(calls::take()), "The game draws with the programs of the cancelled upscaler");
+        game.pipeline->setUpscale(wish);
+        settle(game, 2, fsr31);
+        require(finish(game) != wanted, "The picture does not show whether the upscaler is installed");
+        require(vulkan || theirs(calls::take()), "No draw shows whose programs it uses");
+    }
+    Game game(lab, enlarged());
+    const Freed freed;
+    start(game);
+    const auto device = calls::device();
+    interrupt(game);
+    (void)calls::take();
+    {
+        const std::jthread later([] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            calls::mark(1);
+            Freed::now();
+        });
+        game.pipeline.reset();
+        const auto events = calls::take();
+        require(count(events, Kind::mark) && (!vulkan || !early(events, device)), "The pipeline closed before the cancelled preparation ended");
+    }
+    require(!calls::heldCompilers(), "A thread outlived its pipeline");
 }
 
 // ---- Threads of the library. Vulkan copies the instances of a crowd and records its shadow pages beside the draw. Each of
@@ -1225,9 +1304,7 @@ void workersRefusal(const Lab& lab) {
     for (unsigned i = 0;; ++i) {
         calls::holdCompilers();
         Game other(lab, quality);
-        struct Open {
-            ~Open() { calls::releaseCompilers(); } // Before the pipeline, also when a check fails.
-        } open;
+        const Freed freed;
         other.draw(0, cloudy);
         require(other.pipeline->openSkyState().cloudsComing, "No thread was compiling");
         lab.refuse(Call::any, i);

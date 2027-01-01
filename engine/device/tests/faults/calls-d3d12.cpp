@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -53,6 +54,8 @@ UINT64 gates = 0;
 std::mutex compilers;
 std::condition_variable compile;
 bool compilersWait = false;
+unsigned compilersHeld = 0;
+std::set<std::uint64_t> apart; // Programs that another thread than the main one made.
 const auto mainThread = std::this_thread::get_id();
 struct Heap { SIZE_T cpu; UINT64 gpu; SIZE_T bytes; };
 std::map<SIZE_T, Heap> heaps; // The heaps that programs see.
@@ -167,18 +170,26 @@ void STDMETHODCALLTYPE copyDescriptors(ID3D12Device* self, UINT count, D3D12_CPU
 void wait() {
     if (std::this_thread::get_id() == mainThread) return;
     std::unique_lock lock(compilers);
+    ++compilersHeld;
     compile.wait(lock, [] { return !compilersWait; });
+    --compilersHeld;
+}
+void made(ID3D12Device* self, void* program) {
+    watch<ID3D12PipelineState>(self, program);
+    const std::lock_guard lock(mutex);
+    if (std::this_thread::get_id() == mainThread) apart.erase(key(program));
+    else apart.insert(key(program));
 }
 HRESULT STDMETHODCALLTYPE createGraphics(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, REFIID iid, void** out) {
     wait();
     const auto result = NEXT(self, CreateGraphicsPipelineState)(self, desc, iid, out);
-    if (SUCCEEDED(result) && out) watch<ID3D12PipelineState>(self, *out);
+    if (SUCCEEDED(result) && out) made(self, *out);
     return result;
 }
 HRESULT STDMETHODCALLTYPE createCompute(ID3D12Device* self, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID iid, void** out) {
     wait();
     const auto result = NEXT(self, CreateComputePipelineState)(self, desc, iid, out);
-    if (SUCCEEDED(result) && out) watch<ID3D12PipelineState>(self, *out);
+    if (SUCCEEDED(result) && out) made(self, *out);
     return result;
 }
 
@@ -226,7 +237,12 @@ HRESULT STDMETHODCALLTYPE closeList(List* self) {
     return FAILED(code) ? code : result;
 }
 void STDMETHODCALLTYPE setProgram(List* self, ID3D12PipelineState* state) {
-    add(Kind::state, 0, program);
+    bool theirs;
+    {
+        const std::lock_guard lock(mutex);
+        theirs = apart.contains(key(state));
+    }
+    add(Kind::state, 0, program, theirs);
     NEXT(self, SetPipelineState)(self, state);
 }
 void STDMETHODCALLTYPE setViewports(List* self, UINT count, const D3D12_VIEWPORT* list) {
@@ -500,6 +516,10 @@ void releaseCompilers() {
         compilersWait = false;
     }
     compile.notify_all();
+}
+unsigned heldCompilers() {
+    const std::lock_guard lock(compilers);
+    return compilersHeld;
 }
 void mark(unsigned value) { add(Kind::mark, 0, value); }
 std::vector<Event> take() {

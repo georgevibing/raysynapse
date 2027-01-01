@@ -37,11 +37,12 @@ void forget(); // Opens the queue and holds none from here on.
 // Compilers in other threads wait before they begin.
 void holdCompilers();
 void releaseCompilers();
+[[nodiscard]] unsigned heldCompilers(); // Threads that wait there now.
 
 struct Event {
     enum class Kind : unsigned {
         mark, submit, present, copy, draw, dispatch,
-        state,  // `a` has the State.
+        state,  // `a` has the State. `b` says whether a thread of the library made that program, on Direct3D 12.
         bind,   // A place of descriptors that the next draw or dispatch reads.
         write,  // A place of descriptors that the processor fills.
         destroy // A buffer, an image, a program, memory or a pool of descriptors.
