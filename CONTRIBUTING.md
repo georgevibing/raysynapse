@@ -38,13 +38,13 @@ For a quick check without a graphics card, run `pnpm lint` or `node tools/lint.m
 - The packages. Run `pnpm install --frozen-lockfile --ignore-scripts` once.
 - A C++ compiler. Some tests compile code with `cl` on Windows and `c++` elsewhere. On Windows use a Visual Studio developer shell. `CXX` names another compiler that takes the same options.
 
-The command checks JavaScript syntax and local Markdown file links. Then it runs about 500 tests of the architecture, the release metadata, the tools, the starter and the TypeScript package. It checks tracked files in a checkout and scans the sources directly in an extracted ZIP. Expect file and link counts, then `fail 0`. A few tests are skipped when an optional tool such as `slangc` is missing.
+The command checks JavaScript syntax and local Markdown file links. Then it runs about 900 tests of the architecture, the release metadata, the guides, the tools, the starter and the TypeScript package. It checks tracked files in a checkout and scans the sources directly in an extracted ZIP. Expect file and link counts, then `fail 0`. A few tests are skipped when an optional tool such as `slangc` is missing.
 
 | Change | What to check |
 | --- | --- |
 | Code or examples | Run `make check` for the CPU core, first frame and viewer tests. Look for `Opaque draws: 1`. |
 | Assets, animation or materials | Also run `make portable` for the optional CPU modules. |
-| Guides | Run `pnpm lint` and `node --test tools/manual.test.mjs`. Preview the page with [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) and this checkout. |
+| Guides | Run `pnpm lint`. Preview the page with [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) and this checkout. |
 | The site | Its landing page and look have [their own repository](https://github.com/georgevibing/raysynapse.com). |
 | Rendering | Test all applicable backends. Check D3D12 and hardware WebGPU with the [viewer](examples/model-viewer/README.md) or an example that exercises your change. [Compare the pictures](#compare-pictures-between-the-apis) of all three. For a custom flight shader, run `make games` and open [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) with this checkout. |
 

@@ -13,7 +13,7 @@ import { parts as ofBase } from '../packages/raysynapse/pack-shaders.mjs';
 import { abilities, gather } from '../packages/raysynapse/cli/shaders.mjs';
 
 const project = fileURLToPath(new URL('staging', import.meta.url));
-const cmake = spawnSync('cmake', ['--version']).status === 0;
+const cmake = process.env.CI || spawnSync('cmake', ['--version']).status === 0; // CI skips nothing.
 const lists = (browser, vulkan = false, option = 'ENGINE_VULKAN') => {
   const folder = mkdtempSync(join(tmpdir(), 'raysynapse-staging-'));
   try {
@@ -168,7 +168,7 @@ for (const [backend, ext, options] of [
   ['Vulkan', 'spv', ['-DENGINE_VULKAN=ON']],
   ['WebGPU', 'wgsl', ['-DBROWSER=ON']],
 ]) {
-  test(`${backend} matches weather upscaling after SDK relocation and repair`, { skip: !cmake && 'needs CMake' }, t => {
+  test(`${backend} matches weather upscaling after SDK relocation and repair`, { skip: !cmake && 'needs CMake' }, () => {
     const folder = mkdtempSync(join(tmpdir(), 'raysynapse-upscale-staging-'));
     const source = join(folder, 'source'), installed = join(folder, 'installed'), sdk = join(folder, 'moved');
     const web = backend === 'WebGPU';
@@ -181,16 +181,13 @@ for (const [backend, ext, options] of [
         assert.match(run.stderr, /Missing installed UPSCALE_BLEND shader/);
         assert.ok(run.stderr.includes(missing), run.stderr);
       } else assert.equal(run.status, 0, run.stderr);
-      return run.stdout;
     };
     const files = (dir, list) => readFileSync(join(dir, list), 'utf8').trim().split(/\r?\n/)
       .filter(path => path.endsWith('.' + ext));
     const cameras = dir => files(dir, web ? 'probe-upscaling/programs.txt' : 'selected.txt')
       .filter(path => basename(path).startsWith('upscale-camera-'));
     try {
-      const output = generate(source);
-      if (backend === 'Vulkan' && output.includes('Camera fixture needs Vulkan 1.1'))
-        return t.skip('needs Vulkan 1.1 headers and loader');
+      generate(source);
       renameSync(join(source, 'package'), sdk);
       generate(installed);
       const input = (web ? '' : 'weather-') + 'physical-center-pages-ps.' + ext;
@@ -253,12 +250,11 @@ for (const [backend, ext, options] of [
   ['vulkan', 'spv', ['-DENGINE_VULKAN=ON']],
   ['webgpu', 'wgsl', ['-DBROWSER=ON']],
 ]) {
-  test(`${backend} can load every stock program that the build makes, and the build makes every one it names`, { skip: !cmake && 'needs CMake' }, t => {
+  test(`${backend} can load every stock program that the build makes, and the build makes every one it names`, { skip: !cmake && 'needs CMake' }, () => {
     const folder = mkdtempSync(join(tmpdir(), `raysynapse-programs-${backend}-`));
     try {
       const run = spawnSync('cmake', ['-S', join(project, 'cameras'), '-B', folder, '-DUPSCALE_PROBE=ON', ...options], { encoding: 'utf8' });
       assert.equal(run.status, 0, run.stderr);
-      if (run.stdout.includes('needs Vulkan 1.1')) return t.skip('needs Vulkan 1.1 headers and loader');
       const made = new Set(readdirSync(join(folder, 'package/programs'), { recursive: true })
         .filter(file => file.endsWith('.' + ext)).map(file => basename(file, '.' + ext)));
       assert(made.size > 400, `${made.size} programs`);

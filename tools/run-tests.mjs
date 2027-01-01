@@ -8,6 +8,39 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const playerReady = 'The player passed the first half of the recipes.';
 
+// The tests of text, data and plain calculation, which tools/lint.mjs runs here and in CI. What needs a shader compiler
+// skips where there is none.
+export function textTests() {
+  const files = globSync([
+    'tools/*.test.mjs', 'tools/launcher/*.test.mjs', 'tests/*.test.mjs', 'packaging/*.test.mjs', 'engine/device/d3d12/*.test.mjs',
+    'examples/starter/*.test.mjs', 'examples/game/*.test.mjs', 'examples/game/measure/*.test.mjs', 'examples/orbit/*.test.mjs',
+    'examples/kit-check/*.test.mjs', 'examples/kit-check/upscaling/*.test.mjs', 'examples/particle-lab/*.test.mjs',
+    'examples/worlds/*.test.mjs', 'examples/night-line/*.test.mjs', 'examples/sponza-gi/*.test.mjs',
+    'examples/last-coal/review/*.test.mjs', 'examples/last-coal/surfaces/*.test.mjs',
+    'examples/model-viewer/metrics/*.test.mjs', 'examples/model-viewer/finish-probe/*.test.mjs',
+    'packages/create-raysynapse/*.test.mjs', ...['bindings', 'native', 'presets', 'types'].map(name => `packages/raysynapse/${name}.test.mjs`),
+  ], { cwd: resolve(import.meta.dirname, '..') });
+  return files.map(file => file.replaceAll('\\', '/')).filter(file => !Object.hasOwn(apart, file)).sort();
+}
+
+// What it leaves out, and why.
+export const apart = {
+  'examples/starter/level.test.mjs': 'asks a player that was built on this computer',
+  'examples/starter/player-key.test.mjs': 'builds a player with CMake and Ninja',
+  'examples/starter/recipes.test.mjs': 'builds every recipe and opens a browser',
+  'packaging/games.test.mjs': 'reads the packed games in out/games',
+  'tools/import-matrix.test.mjs': 'has a step of its own in CI',
+  'tools/long-messages.test.mjs': 'has a step of its own in CI, with Emscripten',
+  'tools/shader-includes.test.mjs': 'builds shaders with Slang and Ninja',
+  'tools/skinned-clusters.test.mjs': 'calculates for 20 seconds',
+  'tools/staging.test.mjs': 'has a step of its own in CI, with CMake',
+  'tools/upscaling-blend-masks.test.mjs': 'compiles shaders with Slang and C++',
+  'tools/upscaling-camera.test.mjs': 'compiles shaders with Slang',
+  'tools/upscaling-clouds.test.mjs': 'compiles shaders with Slang and C++',
+  'tools/upscaling-vendors-transport.test.mjs': 'has a step of its own in CI, with Slang',
+  'tools/vulkan-options.test.mjs': 'configures whole projects with CMake',
+};
+
 // Keep the expensive groups out of the ordinary test run and away from one another.
 // The complementary filter includes every other recipe test, including new ones.
 export function testGroups(files, cwd = process.cwd()) {

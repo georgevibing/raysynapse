@@ -9,6 +9,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { softwareParts } from './diagnostic-native-checks.mjs';
 import { catalogEffectNames } from './effect-list.mjs';
+import { textTests } from '../../../tools/run-tests.mjs';
 
 const root = resolve(import.meta.dirname, '../../..');
 const workflow = readFileSync(resolve(root, '.github/workflows/upscaling.yml'), 'utf8');
@@ -344,7 +345,7 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
   assert.match(fallbackStep, /tools\/upscaling-vendors-transport\.test\.mjs/);
   assert.match(fallbackStep, /RAYSYNAPSE_REQUIRE_SLANG:\s*"1"/);
   assert.match(fallbackStep, /kit-check-upscale-fallbacks\.exe out\/drawn\/upscale-fallbacks --software --debug/);
-  const lintScript = readFileSync(resolve(root, 'tools/lint.mjs'), 'utf8');
+  const lint = textTests();
   for (const testFile of [
     'tools/upscaling-dlss-pc.test.mjs',
     'tools/upscaling-vendors.test.mjs',
@@ -353,7 +354,7 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
     'examples/starter/upscaling-package.test.mjs',
     'examples/kit-check/upscaling/workflow.test.mjs',
     'engine/device/d3d12/upscale-transport.test.mjs',
-  ]) assert.ok(lintScript.includes(testFile), `tools/lint.mjs must run ${testFile} in CI node-tests`);
+  ]) assert.ok(lint.includes(testFile), `tools/lint.mjs must run ${testFile} in CI node-tests`);
   const block = fallbackStep.match(/^        run: \|\r?\n((?: {10}[^\n]*\n|\n)*)/m)?.[1];
   assert.ok(block, 'fallback step has a Bash body');
   const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 5000 });

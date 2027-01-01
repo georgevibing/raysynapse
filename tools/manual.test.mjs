@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { posix as path } from 'node:path';
 import { Marked } from 'marked';
 import { pages } from '../docs/map.mjs';
@@ -44,7 +44,9 @@ function issues(files) {
   return result;
 }
 test('all tracked Markdown links and section anchors resolve, including moved notes', () => {
-  const paths=execFileSync('git',['ls-files','-z','*.md'],{encoding:'utf8'}).split('\0').filter(Boolean);
+  const paths=existsSync('.git')
+    ? execFileSync('git',['ls-files','-z','*.md'],{encoding:'utf8'}).split('\0').filter(Boolean)
+    : globSync('**/*.md',{exclude:['out','build','cmake-build-*','**/node_modules']}).map(f=>f.replaceAll('\\','/'));
   assert(paths.length>100);
   const files=new Map(paths.map(f=>[f,contents(read(f))]));
   assert.deepEqual(issues(files),[]);

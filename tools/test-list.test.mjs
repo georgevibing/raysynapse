@@ -1,10 +1,11 @@
 // A source test that no regular run names can go stale without a sign. Every test file of the repository must match
-// a pattern in the Makefile, the lint list, a package script or a workflow.
+// a pattern in the Makefile, the list of text tests, a package script or a workflow.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync, readdirSync} from 'node:fs';
 import {matchesGlob, resolve} from 'node:path';
 import test from 'node:test';
+import {apart, textTests} from './run-tests.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const text = file => readFileSync(resolve(root, file), 'utf8');
@@ -20,9 +21,16 @@ test('every test file belongs to a regular run', t => {
   }
   assert.ok(files.length > 100);
   const workflows = readdirSync(resolve(root, '.github/workflows')).map(name => '.github/workflows/' + name);
-  const patterns = [...named(['Makefile', 'tools/lint.mjs', 'package.json', ...workflows].map(text).join('\n'))];
-  assert.deepEqual(missing(files, patterns), []);
+  const lint = textTests(), steps = [...named(workflows.map(text).join('\n'))];
+  const patterns = [...steps, ...named(['Makefile', 'package.json'].map(text).join('\n'))];
+  assert.deepEqual(missing(files, [...patterns, ...lint]), []);
   assert.deepEqual(missing(['engine/device/new.test.mjs'], patterns), ['engine/device/new.test.mjs']);
+  // The Makefile runs only where a person starts it. So a CI job runs the test too, or the list says why none does.
+  const local = names => missing(names, [...lint, ...steps]);
+  assert.deepEqual(local(files).filter(file => !apart[file]?.trim()), []);
+  assert.deepEqual(Object.keys(apart).filter(file => !files.includes(file)), [], 'remove the stale name');
+  for (const [file, reason] of Object.entries(apart)) assert.equal(/step of its own/.test(reason), !local([file]).length, file);
+  assert.ok(lint.includes('tools/scene-table.test.mjs'));
 });
 
 test('every processor test of the device belongs to a target', t => {

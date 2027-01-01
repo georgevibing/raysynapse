@@ -178,7 +178,7 @@ test('a nested addition, edit or link is never removed with an earlier assembly'
 });
 
 test('the command line refuses a source folder with a message and no stack', () => {
-  const result = spawnSync(process.execPath, [join(import.meta.dirname, 'build.mjs'), join(checkoutRoot, 'packages')], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, 'build.mjs'), join(checkoutRoot, 'packages'), '--revision', '0'.repeat(40)], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /part of the source of this checkout/);
   assert.doesNotMatch(result.stderr, /\n\s+at /);
