@@ -76,6 +76,8 @@ The first shared version needed 0.14 ms more processor time in the district on D
 - **Smoke under a camera that stands still.** `TemporalHistory::surface` averaged fire and smoke that moved. A view averages only while the gas rests.
 - **Live material maps in a browser.** A frame that ended unseen, or a panel of the game that threw, stopped the maps of every pipeline on that graphics device. The next frame shows them now.
 - **Direct3D 12 without memory.** A present, a change between SDR and HDR, a larger table of an edit, a window that follows its display and the trees of traced bounce light each lose only themselves. The [fault tests](../engine/device/tests/faults/faults.cpp) refuse each step in turn and failed before. A new pipeline beside a lost one says what has to go first, and no longer takes another graphics card.
+- **Larger shadow pages in a browser without memory.** After a refusal the next views failed, and the pipeline ended with a message that did not name the shadows. The new pages come beside the old ones and draw once the browser has granted them. In Chromium on an RTX 4090 the small pages go on after a refusal with the picture of a run that stayed small, byte for byte. With the old code all cases of `check.mjs --refused pages` fail.
+- **Files of virtual geometry.** Direct3D 12 looked for two of its programs and a browser for one, so an incomplete folder failed later and without a name. One list says what each API loads.
 - **First frame after a failed one.** With `recoverEdges` at 67% it came without the samples of the full size, one frame long.
 - **Reports.** `outlineState()` and the scale of smoke speak only of what a view has drawn. A refused upscaler names the image or buffer that found no memory.
 
