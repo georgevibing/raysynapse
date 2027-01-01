@@ -66,6 +66,18 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Not measured yet.** The time to the first picture in a browser with the new order of requests, the shadow pages by themselves, the refused window size on a full card, and a run of all profiles with the validation layers.
 
+## Keep the open sky after a view that was never sent
+
+1 January 2027. Rendering. A view can stop before it reaches the graphics card, for example when a pass of the game throws. Each of the three APIs had its own rule for the sky then. Vulkan forgot the clouds, and a browser made every map again. The [shared sky](../engine/device/passes/open-sky.hpp) now keeps a copy of its work and goes on from the frame before, on all three. It also clears an image again when the list that cleared it was lost.
+
+A new [fault case](../engine/device/tests/faults/faults.cpp) loses one view under low clouds on an RTX 4090. On Direct3D 12 and Vulkan the next frame and the one five frames later equal those of a run that lost nothing. With the earlier code on Vulkan the clouds were gone for 18 frames, and after 120 frames the picture was still another one. In Chromium on the same card the repeated frame differs in 54 pixels by 1/255. With the earlier code it was 52,274 pixels, by up to 96/255. The shot `same-lost` of the [open sky check](../examples/kit-check/open-sky.mjs) draws that.
+
+A processor test runs a sky with losses beside one without. It covers a loss that is told at once, one that only the next view finds, two views, and a view that is released in between. The copy takes 0.4 microseconds in a clear sky and 2.1 with clouds. The 78 pictures of the open sky on Direct3D 12 and Vulkan are the same as before.
+
+The architecture test now takes the names of the shared effects from their set. It fails when an API does not tell one of them that a view was sent or given up. None was missing. Effects outside of the set, such as reflections and ray-traced shadows, are still named by hand.
+
+The [plan of the effects](../engine/device/passes/effect-plan.hpp) also says which effects read the depth of a camera, and when. Direct3D 12 and Vulkan each had a list of their own. The old and the new rule agree in all 286,720 combinations of settings and abilities that a pipeline accepts.
+
 ## Give the picture tests a shared folder
 
 1 January 2027. Repository. Somebody who had never seen the code added an effect to the finished picture with the [architecture page](../ARCHITECTURE.md) alone, and found a dead end: the picture tests of all three APIs stood in the folder of the Vulkan adapter. They are in [tests/pictures](../engine/device/tests/pictures) now, 63 files with the scenes and shaders they share. Only includes and paths changed, and the list of tests refuses a picture test that no target builds.

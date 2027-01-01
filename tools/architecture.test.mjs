@@ -448,6 +448,7 @@ test('ARC-02: a view that goes away releases every effect of the set that keeps 
   assert.deepEqual(missing(added), ['another']);
 });
 
+// Effects outside of the set, such as reflections, rays and painted pictures, are not covered.
 test('ARC-02: every device tells each shared effect which view it sent and which it gave up', () => {
   const headers = [...files].filter(([file]) => /^engine\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
   const body = name => headers.map(text => new RegExp(`^(?:class|struct) ${name} (?:final )?\\{\\n([^]*?)^\\};`, 'm').exec(text)?.[1]).find(Boolean);
