@@ -38,7 +38,7 @@ export const apart = {
   'tools/upscaling-camera.test.mjs': 'compiles shaders with Slang',
   'tools/upscaling-clouds.test.mjs': 'compiles shaders with Slang and C++',
   'tools/upscaling-vendors-transport.test.mjs': 'has a step of its own in CI, with Slang',
-  'tools/vulkan-options.test.mjs': 'configures whole projects with CMake',
+  'tools/vulkan-options.test.mjs': 'has a step of its own in CI, with CMake',
 };
 
 // Keep the expensive groups out of the ordinary test run and away from one another.

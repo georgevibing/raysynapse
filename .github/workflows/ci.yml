@@ -236,8 +236,8 @@ jobs:
       - name: Check JavaScript syntax, local links, release version, tag, the starter and its package
         run: node tools/lint.mjs
 
-      - name: Check which programs every player is given
-        run: node --test tools/staging.test.mjs
+      - name: Check the options of CMake and which programs every player is given
+        run: node --test tools/vulkan-options.test.mjs tools/staging.test.mjs
 
       # A release attaches these two. This fails when the port does not name this exact archive, built on Linux,
       # or the registry does not point at this port. Run it on the release branch before the tag exists.
