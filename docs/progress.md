@@ -66,6 +66,28 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Not measured yet.** The time to the first picture in a browser with the new order of requests, the shadow pages by themselves, the refused window size on a full card, and a run of all profiles with the validation layers.
 
+## Find the processor time of two large scenes
+
+1 January 2027. Rendering. Before the last tests the two large timing scenes were measured alone on the computer. On the processor three of six runs missed the 4 ms that the [release gate](qualification.md#the-shared-release-gate) allows at p95, and the version from before this work missed it in the same three.
+
+- **Night Shift aims twice a frame.** `Picker::raycast` took each triangle of the hall through three full transforms, and that was 3.8 of about 5 ms. A triangle whose corners all lie on one side of the ray in one axis leaves after one or two dot products now. A [test](../engine/render/mesh-tests.cpp) compares 1,200 rays among some 3,000 triangles with the full one: the same triangle, distance and place.
+- **Each material had its own bind group in a browser.** The dense district bound one 9,749 times a frame. Materials with the same maps share a group, and the same frame binds 216. An edit shares only between the materials that it brings, because a group from before may hold live maps.
+
+CPU p95 in milliseconds, one RTX 4090, 1672 x 941 with 4 samples, from six processes in turn on Windows and four runs in two pages in a browser:
+
+| Scene | API | Before all this work | Now |
+|---|---|---:|---:|
+| Dense district | Direct3D 12 | 1.96 | 1.90 |
+| Dense district | Vulkan | 2.03 | 1.93 |
+| Dense district | WebGPU | 5.00 | **4.76** |
+| Dense district | WebGPU with `-fwasm-exceptions` | 4.21 | 3.80 |
+| Game scene | Direct3D 12 | 5.02 | 2.79 |
+| Game scene | Vulkan | 5.05 | 2.80 |
+| Game scene | WebGPU | 3.93 | 3.44 |
+| Game scene | WebGPU with `-fwasm-exceptions` | 3.67 | 3.13 |
+
+Compilers ran beside the two lines of a browser without the flag, so they are too high by some tenths. The district was at 4.76 before this work on a quiet computer. In a default browser build it is still over the limit. With the [faster exceptions](build.md#build-a-smaller-browser-module) it stays below, and the release measurements use them.
+
 ## Repair what the last reading of the shared code found
 
 1 January 2027. Rendering. Before the last tests the shared code was read again from beginning to end, and the player that refuses memory ran through all its scenes. Most of what they found is older than that code. The first two entries came with it.
