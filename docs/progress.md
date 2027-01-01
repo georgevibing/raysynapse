@@ -66,6 +66,18 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Not measured yet.** The time to the first picture in a browser with the new order of requests, the shadow pages by themselves, the refused window size on a full card, and a run of all profiles with the validation layers.
 
+## Go on when a browser has no memory for a history or a target
+
+1 January 2027. Rendering. Two refusals of memory ended the pipeline in a browser, although everything that was on the screen was still there.
+
+**The finer history of the window.** With `Quality::temporalScale` the window made its finer history in the first temporal view. When the browser refused it, every later draw threw until the game made a new `Pipeline`. The window asks for the history now and draws the stock resolve until the answer comes. After a refusal it asks for the smaller pair, then rests for 300 views and asks again. An edit, another size or another view profile asks at once. The window of Vulkan follows the [same rule](../engine/device/passes/view-images.hpp) and tries the smaller pair too. In Chromium at 1920 x 1080 three runs of 330 frames pass: granted after 2 frames, the larger pair refused (then `shared` with 33 MB), and both refused (303 frames of the stock resolve, then `supersampled` with 166 MB). From the seventh frame on no block of a frame differs by more than 16 codes from the run with enough memory. The last picture after two refusals differs by at most 2 codes.
+
+**Render targets.** `setTargets` made the images of a new list without asking whether there was memory, and used them at once. After a refusal the next view ended the pipeline. The pipeline asks now and keeps the earlier images until the answer. After a refusal it asks again without the finer histories. Then `imagesReason` says why, and the same list rests for 300 views. In Chromium a target in the corner of a 1920 x 1080 window passes six steps: 480 x 270 granted after 1 frame, 960 x 540 refused while the earlier picture goes on, 320 x 180 granted after 1 frame, none, 960 x 540 refused with nothing before it (black, and the window goes on), and the same list granted after the rest. A view that draws nothing counts as one too, so that rest took about 150 frames.
+
+The [kit check](../examples/kit-check/README.md) draws all of this with `check.mjs --refused`.
+
+**Open.** A resize, another view profile or an edit while the answer for the targets is on its way, and a refusal of only the finer history of a target, are covered by reading and source tests, not by a run. On Vulkan and Direct3D 12 a target asks once for its finer history and keeps the stock resolve after a refusal. With `Quality::upscale` a refused set of targets holds the window's last picture until the game asks for another one.
+
 ## Keep the open sky after a view that was never sent
 
 1 January 2027. Rendering. A view can stop before it reaches the graphics card, for example when a pass of the game throws. Each of the three APIs had its own rule for the sky then. Vulkan forgot the clouds, and a browser made every map again. The [shared sky](../engine/device/passes/open-sky.hpp) now keeps a copy of its work and goes on from the frame before, on all three. It also clears an image again when the list that cleared it was lost.
