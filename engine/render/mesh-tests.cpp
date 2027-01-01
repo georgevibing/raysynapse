@@ -187,6 +187,77 @@ void picks() {
     scene.nodes[0].parent = 5;
     reject([&] { (void)raycast(scene, ray); });
 }
+// Every triangle of the first draw without a shortcut, as the ray test worked before it skipped triangles beside the ray.
+std::optional<MeshHit> everyTriangle(const Scene& scene, const Ray& ray) {
+    using V = glm::dvec3;
+    const auto f = mesh_detail::rayFrame(ray);
+    const auto& d = scene.draws[0];
+    const auto& world = scene.nodes[d.node].world;
+    const glm::dmat3 axes(world), basis(f.project(axes[0]), f.project(axes[1]), f.project(axes[2]));
+    const auto offset = f.project(V(world[3]) - f.origin);
+    const auto edge = [](V u, V v) { return u.x * v.y - u.y * v.x; };
+    std::optional<MeshHit> hit;
+    double limit = ray.distance;
+    for (std::uint32_t j = 0; j < d.indexCount; j += 3) {
+        const auto corner = [&](std::uint32_t i) { return basis * V(scene.vertices[scene.indices[d.firstIndex + j + i]].position) + offset; };
+        const auto u = corner(0), v = corner(1), w = corner(2);
+        const V weights(edge(v, w), edge(w, u), edge(u, v));
+        const double area = weights.x + weights.y + weights.z;
+        if ((glm::any(glm::lessThan(weights, V(0))) && glm::any(glm::greaterThan(weights, V(0)))) || area == 0)
+            continue;
+        const auto distance = glm::dot(weights / area, V(u.z, v.z, w.z));
+        if (!(distance >= 0 && distance <= limit) || (hit && distance == limit))
+            continue;
+        hit = MeshHit{0, j / 3, static_cast<float>(distance), glm::vec3(f.origin + distance * f.direction)};
+        limit = distance;
+    }
+    return hit;
+}
+
+void picksAmongMany() {
+    std::uint32_t seed = 7;
+    const auto next = [&] { return float((seed = seed * 1664525u + 1013904223u) >> 8) / float(1u << 24) * 2 - 1; };
+    const auto point = [&] { const float x = next(), y = next(); return glm::vec3(x, y, next()); };
+    std::vector<glm::vec3> corners;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t i = 0; i < 3000; ++i) {
+        // Small and large triangles, and some with corners in whole numbers.
+        const auto at = 4.f * point();
+        std::array<glm::vec3, 3> made;
+        for (auto& corner : made) {
+            corner = at + (i % 50 && i % 7 ? .3f : 4.f) * point();
+            if (i % 7 == 0)
+                corner = glm::round(corner);
+        }
+        if (glm::length(glm::cross(made[1] - made[0], made[2] - made[0])) < 1e-4f)
+            continue;
+        for (const auto& corner : made)
+            corners.push_back(corner), indices.push_back(std::uint32_t(indices.size()));
+    }
+    MeshBuilder builder;
+    const std::vector<glm::vec2> flat(corners.size());
+    builder.mesh(builder.geometry(triangles(corners, indices, flat)), builder.material({.name = "both", .doubleSided = true}));
+    auto scene = builder.finish();
+    unsigned hits = 0, misses = 0;
+    for (const auto& world : {glm::mat4(1), glm::scale(glm::rotate(glm::translate(glm::mat4(1), {1, -2, 3}), .7f, glm::normalize(glm::vec3(1, 2, 3))), glm::vec3(1, 2, .5f))}) {
+        scene.nodes[0].local = scene.nodes[0].world = world;
+        for (int i = 0; i < 600; ++i) {
+            // Rays along an axis through whole numbers run through corners and edges.
+            const bool straight = i % 3 == 0;
+            const auto from = glm::vec3(world * glm::vec4(straight ? glm::round(4.f * point()) : 5.f * point(), 1));
+            const auto way = straight ? glm::vec3(i % 9 == 0, i % 9 == 3, i % 9 == 6) : glm::normalize(point());
+            const Ray ray{from, way, 1.f + 4 * std::abs(next())};
+            const auto found = raycast(scene, ray), expected = everyTriangle(scene, ray);
+            check(found.has_value() == expected.has_value(), "A ray among many triangles found or lost a hit");
+            if (found)
+                check(found->triangle == expected->triangle && found->distance == expected->distance && found->position == expected->position,
+                      "A ray among many triangles hit another one");
+            ++(found ? hits : misses);
+        }
+    }
+    check(hits > 200 && misses > 50, "The rays among many triangles must hit and miss");
+}
+
 void repeat(bool shared, bool report) {
     constexpr unsigned count = 4096;
     auto data = triangles(positions, faces, uv);
@@ -223,6 +294,7 @@ int main() {
     build();
     malformed();
     picks();
+    picksAmongMany();
     repeat(true, false);
     repeat(false, false);
     for (unsigned i = 0; i < 4; ++i) {

@@ -442,8 +442,19 @@ inline void intersect(const Scene& scene, const RayFrame& f, std::size_t id, dou
         return scene.vertices[v];
     };
     const bool doubleSided = scene.materials[d.material].doubleSided;
+    // The ray runs along z through x = y = 0. A triangle on one side of it in x or y cannot be hit,
+    // and nearly all of a large mesh leaves here after one or two dot products for each corner.
+    const auto beside = [&](int axis, const Vertex& p, const Vertex& q, const Vertex& r) {
+        const auto at = [&](const Vertex& a) {
+            return basis[0][axis] * a.position.x + basis[1][axis] * a.position.y + basis[2][axis] * a.position.z + offset[axis];
+        };
+        const double a = at(p), b = at(q), c = at(r);
+        return (a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0);
+    };
     for (std::uint32_t j = 0; j < d.indexCount; j += 3) {
         const auto &p = vertex(j), &q = vertex(j + 1), &r = vertex(j + 2);
+        if (beside(0, p, q, r) || beside(1, p, q, r))
+            continue;
         const auto u = basis * V(p.position) + offset, v = basis * V(q.position) + offset,
                    w = basis * V(r.position) + offset;
         const V weights(edge(v, w), edge(w, u), edge(u, v));
