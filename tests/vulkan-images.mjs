@@ -788,6 +788,7 @@ function weatherSamples(load) {
     const mist = get(start, 'mist');
     toggled([mist, get(start, 'clear'), get(start, 'back')], [250, 20, 380, 100], 40);
     compare(mist, get(5 - start, 'other'), 0);
+    checkPixel(mist, 300, 40, [147, 154, 162, 255], 'mist as bright as the sky around it');
   }
 }
 
