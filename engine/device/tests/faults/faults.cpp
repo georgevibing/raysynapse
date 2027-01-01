@@ -52,6 +52,7 @@ template <class... Values> void say(const char* format, Values... values) {
     std::printf("  ");
     std::printf(format, values...);
     std::printf("\n");
+    std::fflush(stdout); // A crash would take it along.
 }
 // The message of the exception, or nothing.
 std::string failure(const std::function<void()>& action) {
@@ -1682,6 +1683,7 @@ int main(int argc, char** argv) try {
         (void)calls::refused();
         (void)calls::take();
         lab.faulty = false;
+        if (error.empty()) say("Once more, without the fault");
         const auto control = error.empty() ? failure([&] { test.run(lab); }) : "";
         calls::forget();
         calls::releaseCompilers();

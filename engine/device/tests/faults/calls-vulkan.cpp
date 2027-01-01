@@ -33,6 +33,8 @@ bool happened = false;
 unsigned counted = 0;
 
 struct Queue { VkDevice device{}; VkFence latest{}; VkSemaphore gate{}; std::uint64_t value = 0; bool held = false; };
+// Another thread can open the queue while this one submits. `mutex` guards these three, and no call of Vulkan that can
+// wait for the queue is made under it.
 std::map<VkQueue, Queue> queues;
 VkQueue latest{}, held{};
 
@@ -85,24 +87,33 @@ unsigned fallible() {
     return std::exchange(counted, 0);
 }
 void hold() {
+    const std::lock_guard lock(mutex);
     held = latest;
     auto& queue = queues.at(held);
     ++queue.value;
     queue.held = true;
 }
 void release() {
-    const auto it = queues.find(held);
-    if (it == queues.end() || !std::exchange(it->second.held, false)) return;
+    Queue open;
+    {
+        const std::lock_guard lock(mutex);
+        const auto it = queues.find(held);
+        if (it == queues.end() || !it->second.held) return;
+        open = it->second;
+        it->second.held = false;
+    }
     VkSemaphoreSignalInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
-    info.semaphore = it->second.gate;
-    info.value = it->second.value;
-    reinterpret_cast<PFN_vkSignalSemaphoreKHR>(vkGetDeviceProcAddr(it->second.device, "vkSignalSemaphoreKHR"))(it->second.device, &info);
+    info.semaphore = open.gate;
+    info.value = open.value;
+    reinterpret_cast<PFN_vkSignalSemaphoreKHR>(vkGetDeviceProcAddr(open.device, "vkSignalSemaphoreKHR"))(open.device, &info);
 }
 void forget() {
     release();
+    const std::lock_guard lock(mutex);
     held = VK_NULL_HANDLE;
 }
 bool pending() {
+    const std::lock_guard lock(mutex);
     const auto it = queues.find(held);
     return it != queues.end() && it->second.latest && NEXT(vkGetFenceStatus)(it->second.device, it->second.latest) == VK_NOT_READY;
 }
@@ -123,7 +134,10 @@ std::vector<Event> take() {
     return std::exchange(events, {});
 }
 void part(unsigned) {}
-std::uint64_t device() { return key(queues.at(latest).device); }
+std::uint64_t device() {
+    const std::lock_guard lock(mutex);
+    return key(queues.at(latest).device);
+}
 void disturb(void* commands) {
     const auto list = static_cast<VkCommandBuffer>(commands);
     const VkViewport view{1, 1, 2, 2, 0, 1};
@@ -153,6 +167,7 @@ VK VkResult CALL vkCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo* 
 }
 VK void CALL vkGetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, VkQueue* out) {
     NEXT(vkGetDeviceQueue)(device, family, index, out);
+    const std::lock_guard lock(mutex);
     auto& queue = queues[*out];
     if (queue.gate) return;
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
@@ -162,11 +177,14 @@ VK void CALL vkGetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, 
     NEXT(vkCreateSemaphore)(device, &semaphore, nullptr, &queue.gate);
 }
 VK void CALL vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* a) {
-    std::erase_if(queues, [&](const auto& entry) {
-        if (entry.second.device != device) return false;
-        vkDestroySemaphore(device, entry.second.gate, nullptr);
-        return true;
-    });
+    {
+        const std::lock_guard lock(mutex);
+        std::erase_if(queues, [&](const auto& entry) {
+            if (entry.second.device != device) return false;
+            vkDestroySemaphore(device, entry.second.gate, nullptr);
+            return true;
+        });
+    }
     NEXT(vkDestroyDevice)(device, a);
 }
 
@@ -269,9 +287,13 @@ VK void CALL vkCmdCopyBufferToImage(VkCommandBuffer list, VkBuffer from, VkImage
 
 // ---- The queue.
 VK VkResult CALL vkQueueSubmit(VkQueue handle, uint32_t count, const VkSubmitInfo* infos, VkFence fence) {
-    latest = handle;
+    Queue queue;
+    {
+        const std::lock_guard lock(mutex);
+        latest = handle;
+        queue = queues.at(handle);
+    }
     if (const auto code = fails(Call::submit)) return code;
-    auto& queue = queues.at(handle);
     auto info = count ? *infos : VkSubmitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     std::vector<VkSemaphore> waits(info.pWaitSemaphores, info.pWaitSemaphores + info.waitSemaphoreCount);
     std::vector<VkPipelineStageFlags> stages(info.pWaitDstStageMask, info.pWaitDstStageMask + info.waitSemaphoreCount);
@@ -292,7 +314,8 @@ VK VkResult CALL vkQueueSubmit(VkQueue handle, uint32_t count, const VkSubmitInf
     }
     const auto result = NEXT(vkQueueSubmit)(handle, 1, &info, fence);
     if (result == VK_SUCCESS) {
-        queue.latest = fence;
+        const std::lock_guard lock(mutex);
+        queues.at(handle).latest = fence;
         add(Kind::submit, 0, info.commandBufferCount, 0, key(queue.device));
     }
     return result;
