@@ -240,6 +240,31 @@ void lightFollowsDepth() {
             }
 }
 
+// Skin leaves the run after its depth has been asked for. Its program may compile when that of the rest is there, and then
+// the rest must not draw behind a depth that the whole run did not get.
+void skinLeavesTheRun() {
+    for (const bool waits : {false, true}) {
+        Surfaces lists;
+        lists.scene.materials[4].lobes = {};
+        lists.scene.materials[4].lobes.scatter = 1; // Object 6 is skin now, in one run with object 5.
+        auto& view = *lists.view;
+        if (waits)
+            view.waits = {{Look::behind, 6}};
+        auto of = lists.solids();
+        of.ahead = Ahead::all;
+        auto& to = steps::camera(view, "Opaque", lists.work->opaque(lists.images, {}, true), of, lists.all);
+        transparency::Lists late;
+        late.begin();
+        steps::solid(view, to, of, lists.all, {late, false, true}, nullptr);
+        view.close();
+        view.done();
+        require(late.skin == std::vector<unsigned>{6}, "The skin draws with the others");
+        const auto drawn = Surfaces::drawn(view.passes.at(0));
+        require(std::ranges::contains(drawn, std::pair(Look::depth, 5u)) && std::ranges::contains(drawn, std::pair(Look::behind, 5u)),
+                "A surface beside skin draws behind a depth that is not there");
+    }
+}
+
 // Runs whose solid and cut parts look alike stay one list.
 void wholeRuns() {
     Surfaces lists;
@@ -362,6 +387,7 @@ int main() try {
     questions();
     cameraDepths();
     skinPass();
+    skinLeavesTheRun();
     std::cout << "Scene step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {

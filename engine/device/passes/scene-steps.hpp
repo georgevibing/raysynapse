@@ -70,7 +70,8 @@ void draw(View& view, typename View::Recorder& to, std::optional<rhi::Look> soli
 }
 
 // The depth of a list, by the programs that write nothing else. A draw without one stays for the light. Unless `everyone`
-// reads this depth, that is also a draw that could not shade behind it, as while a browser compiles. With `marks` nothing
+// reads this depth, that is also a draw of a host shader that could not shade behind it, as while a browser compiles. The
+// others get it all the same: skin leaves their run later, and the rest may then shade behind it. With `marks` nothing
 // draws, and they get a 1 for each draw that has such a program, and for glass, whose depth nobody writes.
 template<SceneView View, class Holes, class Live>
 void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& of, Draws ids, Ahead ahead, bool everyone,
@@ -85,7 +86,7 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
         const auto plain = withoutLobes(shader);
         const auto first = lookAhead(of, shader, false, ahead, everyone), second = lookAhead(of, shader, true, ahead, everyone);
         // All are asked before one counts, so that a browser compiles them side by side.
-        const bool shades = everyone || ((first || second) && view.programs(rhi::Look::behind, shader, run));
+        const bool shades = everyone || ((first || second) && view.programs(rhi::Look::behind, shader, run)) || shader.host < 0;
         const auto ready = [&](std::optional<rhi::Look> look) { return look && view.programs(*look, plain, run) && shades ? look : std::nullopt; };
         const auto solid = ready(first), cut = ready(second);
         if (!marks)

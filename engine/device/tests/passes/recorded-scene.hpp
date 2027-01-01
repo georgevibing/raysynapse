@@ -27,6 +27,7 @@ class RecordedScene {
     std::vector<Pass> passes;
     std::vector<std::pair<rhi::Look, int>> asked;  // For programs, in this order.
     std::vector<std::pair<rhi::Look, int>> absent; // There is no such program, or not yet.
+    std::vector<std::pair<rhi::Look, unsigned>> waits; // Not yet for a run with this draw, as where its side still compiles.
 
     RecordedScene(const passes::scene::Shaders& shaders, passes::SceneDraws draws) : split(shaders), list(draws) {}
     RecordedScene(const passes::scene::Shaders&&, passes::SceneDraws) = delete;
@@ -62,7 +63,8 @@ class RecordedScene {
         require(!run.empty(), "A program for nothing");
         require(split.apart || shader.shader == -1, "A list that stays whole has no shader");
         asked.emplace_back(look, shader.shader);
-        return std::ranges::contains(absent, asked.back()) ? nullptr : &(found = {look, shader.shader});
+        const bool late = std::ranges::any_of(run, [&](unsigned id) { return std::ranges::contains(waits, std::pair(look, id)); });
+        return late || std::ranges::contains(absent, asked.back()) ? nullptr : &(found = {look, shader.shader});
     }
     void surface(Programs& programs, unsigned number, bool gathered, rhi::Surface<Recorder>& surface) const {
         require(recorder.has_value(), "A surface without an open place");
