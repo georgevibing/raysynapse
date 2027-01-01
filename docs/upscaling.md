@@ -149,7 +149,7 @@ Active upscaling uses one scene sample; Off can restore four where supported. Re
 - **Invalid setting:** correct the named mode or technique. C++ throws `invalid_argument`; TypeScript reports an option error. The old request survives.
 - **Invalid vendor identity or path:** correct the named `Config.vendorUpscaling` field before constructing Pipeline. Missing files, rejected signatures or unsupported hardware are provider refusals; inspect `support` while the fallback draws.
 - **Not prepared:** while `preparing` is true, keep drawing and let the current technique run. If `upscale` was absent at construction, recreate with it present and the staged programs. For a bad C++ target index, use a current target.
-- **Program refused:** read the program name in `detail`; a fallback keeps drawing. Correct missing shader files or update a failing graphics driver, then choose Off and the mode again. In the browser that also repeats a failed download.
+- **Program refused:** read its name in `detail`; a fallback keeps drawing. Correct missing files or update the graphics driver, then choose Off and the mode again. In C++ that repeats a failed download; TypeScript needs a new renderer.
 - **Too little memory or an unsupported combination:** read `reason`, lower the size or choose Off. The renderer uses a fallback or keeps the last picture. To try again, choose Off and then the mode, or change the mode, the technique or the size. A refused history of earlier pictures also comes back by itself: the renderer asks again after 300 pictures.
 - **Device lost:** use the game’s device recovery. DLSS stays away until the game starts again: the new `Pipeline` reports `startupTooLate` and a fallback draws.
 
