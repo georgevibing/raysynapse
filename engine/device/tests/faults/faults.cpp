@@ -2,6 +2,7 @@
 // Refuses, delays or loses one call of the graphics API at a time, then draws on and compares with a run that had no
 // fault. Every case runs a second time without its fault and has to notice that.
 #include "../pictures/test-scene.hpp"
+#include "../pictures/test-sky.hpp"
 #include "../workers.hpp"
 #include "calls.hpp"
 #ifdef ENGINE_VULKAN
@@ -516,6 +517,44 @@ void hudRetry(const Lab& lab) {
         pictures[faulty] = game.picture();
     }
     same(pictures[1], pictures[0], "The HUD after the retry");
+}
+// The last pass of the game throws once under low clouds. The sky goes on from the view before, as if nothing had happened.
+void skyRetry(const Lab& lab) {
+    auto quality = stock(); // Without a history of the picture, which would begin again with a cut.
+    quality.openSky = quality.outputPass = true;
+    Failing pass;
+    constexpr unsigned lost = 24;
+    Picture pictures[2][2]; // The frame after the lost one, and one five frames later.
+    for (const bool fails : {false, true}) {
+        auto chosen = effects;
+        auto& sky = chosen.openSky;
+        sky = {.tier = render::SkyTier::low, .sun = {.6f, .8f, .5f}, .stars = 0};
+        Game game(lab, quality);
+        game.view.camera.forward = glm::normalize(glm::vec3(0, .4f, -1));
+        game.view.cut = true;
+        game.draw(0, chosen);
+        gpu::test::settleClearAir(*game.pipeline, game.view, light, chosen);
+        const auto clear = game.picture();
+        sky.clouds = {.cover = .8f, .heaps = .45f, .height = 1200, .thickness = 1100};
+        gpu::test::waitForClouds(*game.pipeline, game.view, light, chosen);
+        require(game.picture() != clear, "The sky has no clouds");
+        game.view.cut = false;
+        for (unsigned i = 1; i <= lost + 5; ++i) {
+            sky.time = i / 60.;
+            if (fails && i == lost) {
+                auto failing = chosen;
+                failing.lastPass = lab.faulty ? &pass : nullptr;
+                const auto error = failure([&] { game.draw(i, failing); });
+                require(!error.empty(), "The fault did not happen");
+                say("View %u under clouds was lost: %s", i, error.c_str());
+            }
+            game.draw(i, chosen);
+            if (i == lost) pictures[fails][0] = game.picture();
+        }
+        pictures[fails][1] = game.picture();
+    }
+    same(pictures[1][0], pictures[0][0], "The sky after the lost view");
+    same(pictures[1][1], pictures[0][1], "The sky five frames later");
 }
 
 // ---- Fields.
@@ -1973,6 +2012,7 @@ constexpr Case cases[]{
     {"views-refusal", viewsRefusal},
     {"views-partial", viewsPartial},
     {"hud-retry", hudRetry},
+    {"sky-retry", skyRetry},
     {"failed-submit", failedSubmit},
     {"partial-upload", partialUpload},
     {"async-cancel", asyncCancel},

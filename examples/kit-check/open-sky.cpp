@@ -470,6 +470,18 @@ struct Check {
                 look.camera.aspect = float(look.width) / float(look.height);
                 pipeline->renderTo(i, look, l, e, policy...);
             }
+            if (s("lost") && k == int(s("lost"))) { // `lost=24`: a pass of the game throws over that frame, which then draws once more.
+                struct Pass final : gpu::LastPass {
+                    enum class Lost { yes };
+                    void draw(const Frame&) override { throw Lost::yes; }
+                } pass;
+                e.lastPass = &pass;
+                bool lost = false;
+                try { pipeline->draw(view, l, e, policy...); } catch (Pass::Lost) { lost = true; }
+                e.lastPass = nullptr;
+                if (!lost)
+                    throw std::runtime_error("The pass of the game did not run");
+            }
             if (s("targets"))
                 pipeline->setHud(s("hud", 1) ? gpu::Hud().target(0, {0, 0, beside[0].width, beside[0].height}).target(1, {0, 0, beside[1].width, beside[1].height}) : gpu::Hud());
             pipeline->draw(view, l, e, policy...);

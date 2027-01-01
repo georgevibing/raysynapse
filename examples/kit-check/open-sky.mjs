@@ -81,6 +81,8 @@ const windows = {
 const pairs = {
   'same-clusters': [`width=480 height=270 ${models} tier=2 yaw=-24 rests=12 frames=20`, 'checked', 'open-sky', 'clusters=0'],
   'same-targets': [`${two} tier=2 fog-from=3 turn-at=8 turn-back=3 frames=30`, 'checked', 'open-sky', 'targets=0'],
+  // The last frame is lost in a pass of the game and drawn again. The clouds must go on as if it had not been.
+  'same-lost': [`${solid} sun=35 clouds=.8 tier=1 temporal=0 lost=24 frames=25`, 'checked', 'open-sky', 'lost=0'],
 };
 const change = (settings, changes) => [...settings.split(' ').filter((each) => !changes.some((one) => one.split('=')[0] === each.split('=')[0])), ...changes].join(' ');
 // For a real card, by name only. WARP of the runner takes minutes for the program that has lobes and shadow pages and
@@ -192,6 +194,10 @@ const clustered = (picture, state, levels) => [
 ].filter(Boolean);
 const wrong = {
   clusters: clustered, targets: besides, 'same-clusters': clustered, 'same-targets': besides,
+  'same-lost': ({ data }, state, whole) => {
+    const { pixels, most } = differ(data, whole.data);
+    return most > 1 ? [`the picture after a lost frame differs in ${pixels} pixels by up to ${most}/255`] : [];
+  },
   panes: beside([['at 400 m', 146, 102, 122], ['at 1500 m', 240, 102, 122], ['at 5000 m', 334, 102, 122]]), 'wet-panes': wetPlate, strike: struck,
   bounce: even, grid: even, patches: even,
   turning: (picture) => { const { dots, share } = marks(picture); return [dots > 9 && `${dots} dots`, !(share > .5) && `the pattern that hides steps is not in it (${share.toFixed(2)})`].filter(Boolean); },
