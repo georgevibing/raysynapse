@@ -39,7 +39,7 @@ test('every test file belongs to a regular run', t => {
   assert.deepEqual(compiles.filter(file => file !== 'packages/raysynapse/pack-shaders.test.mjs').sort(), shaderTests.toSorted());
 });
 
-test('every processor test of the device belongs to a target', t => {
+test('every shared test of the device belongs to a target', t => {
   let files;
   try {
     files = execFileSync('git', ['ls-files', 'engine/device/tests/*-tests.cpp'], {cwd: root, encoding: 'utf8'}).trim().split(/\r?\n/).filter(Boolean);
@@ -49,12 +49,16 @@ test('every processor test of the device belongs to a target', t => {
   assert.ok(files.length > 30);
   const list = text('engine/CMakeLists.txt');
   const families = new Set([...list.matchAll(/foreach\(family IN ITEMS ([^)]+)\)/g)].flatMap(([, names]) => names.split(/\s+/)));
+  const pictures = text('engine/device/CMakeLists.txt');
   const unlisted = names => names.filter(file => {
+    const [, picture] = file.match(/pictures\/([\w-]+)-tests\.cpp$/) ?? [];
+    if (picture) return !new RegExp(`_engine_compare_pipeline\\([\\w-]+ ${picture}\\)|tests/pictures/${picture}-tests\\.cpp`).test(pictures);
     const [, family] = file.match(/passes\/([\w-]+)-tests\.cpp$/) ?? [];
     return family && families.has(family) ? !list.includes(`engine-${family}-schedule-tests`) : !list.includes(file.replace('engine/', ''));
   });
   assert.deepEqual(unlisted(files), []);
-  assert.deepEqual(unlisted(['engine/device/tests/passes/new-tests.cpp']), ['engine/device/tests/passes/new-tests.cpp']);
+  for (const file of ['engine/device/tests/passes/new-tests.cpp', 'engine/device/tests/pictures/new-tests.cpp', 'engine/device/tests/pictures/ray-tests.cpp'])
+    assert.deepEqual(unlisted([file]), [file]);
 });
 
 test('every test program of the engine that a build makes also runs with the others', () => {
