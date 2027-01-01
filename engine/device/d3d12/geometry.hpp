@@ -102,6 +102,7 @@ struct SceneChange {
     bool grew = false;           // A buffer or the descriptor heap was replaced by a larger one. A new material alone need not do that.
     bool heapReplaced = false;   // The caller must write its reserved views again.
     std::vector<UINT> materials; // Materials whose table was written.
+    std::vector<Descriptors> tables; // With heapReplaced, an empty heap of the new size for each view.
 };
 
 struct Geometry {
@@ -174,10 +175,11 @@ struct Geometry {
                                              std::shared_ptr<Bindings> next,
                                              ID3D12QueryHeap* start = nullptr) const;
 
-    // Apply a caller's scene edit without waiting for the GPU. Throws std::invalid_argument
-    // before anything changes. Old buffers, tables and images go to `retired`.
+    // Apply a caller's scene edit without waiting for the GPU. Throws std::invalid_argument, or std::runtime_error
+    // without memory, before anything changes. Old buffers, tables and images go to `retired`. Each of the `views`
+    // has a heap of its own with the same tables.
     SceneChange edit(Context& context, Descriptors& heap, const render::Scene& scene,
-                     const render::SceneEdit& change);
+                     const render::SceneEdit& change, size_t views = 0);
     // Release what no submitted frame can read any more. Returns the bytes still held.
     UINT64 collect(const Context& context);
 

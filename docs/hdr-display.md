@@ -64,6 +64,7 @@ The browser maps display value 1 to its own SDR white, so there `paperWhite` cha
 - **A field is rejected.** `setOutput` throws `std::invalid_argument` naming the field. It never throws because a display lacks HDR: read `output().reason` instead.
 - **`Output::hdr requires Quality::outputPass`.** Create the pipeline with `Quality::outputPass` and stage `engine_stage_output`.
 - **`Draw or present the window before changing the output`.** `setOutput` cannot be called while a batch is open. Call it between frames.
+- **The window or the graphics card refuses the change.** `setOutput` throws what Windows or the driver said, and the old output stays. Go on drawing, or ask again.
 - **The display loses HDR.** Turning Windows HDR off or dragging the window to an SDR display switches back to 8-bit sRGB within 30 frames, and `output().reason` says why.
 - **A display query fails.** The frame still draws and the output stays as it is. `output().reason` says what failed and the next check asks again.
 - **Highlights clip flat in the browser.** Set `peak` to what the panel can show.

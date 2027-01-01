@@ -313,7 +313,7 @@ void partialUpload(const Lab& lab) {
 
 // ---- Views and the HUD.
 struct Views {
-    explicit Views(const Lab& lab) : game(lab) {
+    explicit Views(const Lab& lab, void* window = nullptr) : game(lab, lasting(), window) {
         const std::array<gpu::RenderTarget, 2> sizes{{{96, 64}, {96, 64}}};
         game.pipeline->setTargets(sizes);
         gpu::Hud hud;
@@ -345,6 +345,50 @@ Picture cleanViews(const Lab& lab, unsigned again = 4) {
         views.game.draw(i);
     }
     return views.game.picture();
+}
+
+// One more material needs larger tables, the views included. Each of them is refused in turn. The game takes its change
+// back and draws as before, and the same edit works later.
+void editRefusal(const Lab& lab) {
+    const auto change = [](Views& views) {
+        views.game.scene.materials.push_back({.name = "another", .base = {.1f, .7f, .2f, 1}});
+        views.game.scene.draws[1].material = 2;
+    };
+    const auto back = [](Views& views) {
+        views.game.scene.materials.pop_back();
+        views.game.scene.draws[1].material = 1;
+    };
+    const auto edit = [](Views& views) {
+        const render::SceneEdit::Range blocker{1, 1};
+        (void)views.game.pipeline->edit({.draws = {&blocker, 1}});
+    };
+    unsigned made = 0, thrown = 0;
+    for (;; ++made) {
+        Views views(lab), plain(lab);
+        const auto step = [&](unsigned i, const char* what) {
+            views.frame(i), plain.frame(i);
+            same(views.game.picture(), plain.game.picture(), what);
+        };
+        step(0, "The picture before");
+        change(views);
+        lab.refuse(Call::table, made);
+        const auto error = failure([&] { edit(views); });
+        if (!calls::refused()) {
+            require(error.empty(), "The edit failed without a refusal: " + error);
+            break;
+        }
+        require(made < 100, "The edit makes more than a hundred tables");
+        if (error.empty()) continue;
+        ++thrown;
+        say("Table %u refused: %s", made + 1, error.c_str());
+        back(views);
+        step(1, "The picture after the refusal");
+        change(views), change(plain);
+        edit(views), edit(plain);
+        step(2, "The picture after the edit");
+        step(3, "The picture after that");
+    }
+    require(thrown, "No refusal reached the game");
 }
 
 void viewsRefusal(const Lab& lab) {
@@ -1206,6 +1250,124 @@ void presentOrSurfaceError(const Lab& lab) {
 #endif
 }
 
+// present() shows the views of the frame with a panel. Each of its calls that can fail is refused in turn. Then the window
+// refuses the finished picture. Both times the next present shows the same views, and the frames after it draw as ever.
+void presentRefusal(const Lab& lab) {
+    auto sheet = std::make_shared<render::GlyphSheet>();
+    sheet->size = render::GlyphSheet::minSize;
+    sheet->coverage.assign(std::size_t(sheet->size) * sheet->size, 0);
+    const std::vector<render::GlyphQuad> quads{paint(*sheet, 8, 8, 16, 12)};
+    gpu::Hud panel;
+    panel.target(0, {8, 8, 96, 64}).target(1, {120, 8, 96, 64}).rect({16, 100, 90, 30}, {.2f, .7f, .4f, .8f}).glyphs(sheet, quads, {0, 0}, {1, .3f, .1f, 1});
+    const auto ready = [](Views& views, unsigned step) { views.render(0, step), views.render(1, step); };
+    const auto show = [&](Views& views) { views.game.pipeline->present(panel, {.1f, .2f, .3f, 1}); };
+    Picture wanted[2];
+    unsigned total = 0;
+    {
+        Views views(lab);
+        for (unsigned i = 0; i < 2; ++i) {
+            ready(views, i);
+            (void)calls::fallible();
+            show(views);
+            if (!i) total = calls::fallible();
+            wanted[i] = views.game.picture();
+        }
+        require(wanted[0] != wanted[1], "The picture does not depend on the views");
+    }
+    unsigned thrown = 0;
+    for (unsigned i = 0; i < total; ++i) {
+        Views views(lab);
+        ready(views, 0);
+        (void)calls::take();
+        lab.refuse(Call::any, i);
+        const auto error = failure([&] { show(views); });
+        require(calls::refused(), "The fault did not happen");
+        if (!error.empty()) {
+            ++thrown;
+            say("Call %u of %u refused: %s", i + 1, total, error.c_str());
+            require(!count(calls::take(), Kind::submit), "The refused present reached the queue");
+            if (const auto again = failure([&] { show(views); }); !again.empty()) { // See ended().
+                require(!vulkan && again.contains("Recreate") && error.contains("Close"), "The next present failed: " + again);
+                continue;
+            }
+        }
+        same(views.game.picture(), wanted[0], "The repeated present");
+        ready(views, 1);
+        show(views);
+        same(views.game.picture(), wanted[1], "The present after it");
+    }
+    require(thrown, "No refusal reached the game");
+    Picture pictures[2];
+    for (const bool faulty : {false, true}) {
+        const auto surface = window(lab);
+        Views views(lab, surface.get());
+        ready(views, 0);
+#ifdef ENGINE_VULKAN
+        constexpr long code = VK_ERROR_OUT_OF_DATE_KHR;
+#else
+        constexpr long code = DXGI_ERROR_INVALID_CALL;
+#endif
+        if (faulty) lab.refuse(Call::present, 0, code);
+        const auto error = failure([&] { show(views); });
+        require(calls::refused() == faulty && (faulty || error.empty()), "The fault did not happen");
+        if (faulty) say("The window refused the picture: %s", error.empty() ? "handled inside the library" : error.c_str());
+        show(views);
+        pictures[faulty] = look(views.game);
+    }
+    same(pictures[1], pictures[0], "The present after the window refused one");
+}
+// The change between SDR and HDR is refused at each of its steps. The game goes on with the old output as if it had never
+// asked, and the same request works once nothing refuses it.
+void outputRefusal(const Lab& lab) {
+    auto quality = lasting();
+    quality.outputPass = true;
+    const auto refuse = [&](const char* what, Call call, void* first = nullptr, void* second = nullptr) {
+        Game game(lab, quality, first), plain(lab, quality, second);
+        const auto change = [](Game& one, bool high) { one.pipeline->setOutput({.hdr = high ? gpu::Hdr::always : gpu::Hdr::off, .paperWhite = 160}); };
+        unsigned frame = 0;
+        const auto step = [&](const std::string& when) {
+            const auto picture = [&](Game& one) {
+                one.draw(frame % frames);
+                return first ? look(one) : one.picture();
+            };
+            const auto drawn = picture(game);
+            same(drawn, picture(plain), when.c_str());
+            ++frame;
+        };
+        step("The picture before");
+        for (const bool high : {true, false}) {
+            unsigned made = 0;
+            for (;; ++made) {
+                lab.refuse(call, made);
+                const auto error = failure([&] { change(game, high); });
+                if (!calls::refused()) {
+                    require(error.empty(), "The change failed without a refusal: " + error);
+                    break;
+                }
+                require(made < 100, "The change has more than a hundred steps");
+                if (error.empty()) { // The second try helped.
+                    change(game, !high);
+                    continue;
+                }
+                say("%s, %s, step %u: %s", what, high ? "to HDR" : "to SDR", made + 1, error.c_str());
+                const auto state = game.pipeline->output(), old = plain.pipeline->output();
+                require(state.hdr == old.hdr && state.format == old.format && state.paperWhite == old.paperWhite, "The report names the refused output");
+                step("The picture after the refusal");
+            }
+            require(made, std::string("Nothing was refused: ") + what);
+            change(plain, high);
+            require(game.pipeline->output().hdr == high, "The report does not name the new output");
+            step("The picture after the change");
+        }
+    };
+    refuse("The image without a window", Call::create);
+    if (vulkan) return; // A window of Vulkan offers HDR only on a display that shows it.
+    const Window windows[]{window(lab), window(lab)};
+    refuse("The images of the window", Call::resize, windows[0].get(), windows[1].get());
+    const Window others[]{window(lab), window(lab)};
+    refuse("The colours of the window", Call::colours, others[0].get(), others[1].get());
+}
+
 #ifdef ENGINE_VULKAN
 void presentFailure(const Lab& lab) {
     presentError(lab, Call::present, VK_ERROR_OUT_OF_DATE_KHR, "Present returned VK_ERROR_OUT_OF_DATE_KHR");
@@ -1412,6 +1574,9 @@ constexpr Case cases[]{
     {"profile-refusal", profileRefusal},
     {"forward-size-refusal", forwardSizeRefusal},
     {"forward-hud-refusal", forwardHudRefusal},
+    {"edit-refusal", editRefusal},
+    {"present-refusal", presentRefusal},
+    {"output-refusal", outputRefusal},
     {"first-targets", firstTargets},
     {"state-restoration", stateRestoration},
     {"delayed-descriptors", delayedDescriptors},
@@ -1422,9 +1587,11 @@ constexpr Case cases[]{
 } // namespace
 
 int main(int argc, char** argv) try {
-    require(argc == 3 || argc == 4, "Supply the staged shader directory, an output directory and optionally the names of cases with commas between them");
+    const bool debug = argc > 3 && std::string_view(argv[argc - 1]) == "--debug";
+    argc -= debug;
+    require(argc == 3 || argc == 4, "Supply the staged shader directory, an output directory, optionally the names of cases with commas between them, and optionally --debug");
     fs::create_directories(argv[2]);
-    Lab lab{{.width = 288, .height = 192, .shaderDirectory = argv[1]}, argv[2]};
+    Lab lab{{.width = 288, .height = 192, .shaderDirectory = argv[1], .debug = debug}, argv[2]};
     const std::string chosen = argc == 4 ? "," + std::string(argv[3]) + "," : "";
     unsigned failed = 0, ran = 0;
     for (const auto& test : cases) {

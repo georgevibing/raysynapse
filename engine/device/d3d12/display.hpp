@@ -26,7 +26,8 @@ class Display {
     [[nodiscard]] ID3D12Resource& surface(UINT index) const { return *images[index].Get(); }
     [[nodiscard]] ComPtr<IDXGISwapChain3>& chain() { return swap; }
 
-    // Switch between 8-bit sRGB and FP16 scRGB. Drains the queue when the format changes.
+    // Switch between 8-bit sRGB and FP16 scRGB. Drains the queue when the format changes. A change that the card or the
+    // window refuses leaves the old images in use.
     void encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_CLEAR_VALUE& hint);
     [[nodiscard]] bool hdr() const { return format == HDR_FORMAT; }
     // HDR state of the display that holds most of the window, or of the nearest

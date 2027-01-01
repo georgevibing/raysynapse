@@ -65,6 +65,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - A forward `Device` with [`Config::gpuCulling`](docs/culling.md#cull-forward-draws-on-the-gpu) starts with an empty scene, or with more draws than the graphics card tests, on Direct3D 12 and in a browser too: the processor culls, as on Vulkan, and the new `Device::cullingReason()` says why.
 - In a browser and on Vulkan one compressed image for both [sheen or specular maps](docs/surfaces.md#limits) of a material no longer costs the coats of the scene their maps.
 - On Direct3D 12 a HUD that finds no memory no longer costs the forward `Device`. The recorded views stay, and the next `present()` shows them.
+- On Direct3D 12 [`Pipeline::present`](docs/display.md) without memory for its HUD no longer costs the `Pipeline`. The views stay, and the next `present` shows them, as on Vulkan.
+- On Direct3D 12 a window that refuses the change between [SDR and HDR](docs/hdr-display.md#when-it-fails) goes on with the old output, as on Vulkan. The next frame crashed before, and `setOutput` did not try again.
+- On Direct3D 12 a scene edit that finds no memory for the materials of a [render target](docs/display.md) changes nothing. The targets could not be drawn any more before.
 - On Direct3D 12 the software adapter could crash when a game destroyed its pipeline after a [lost device](docs/graphics-failures.md#go-on-after-a-failure).
 - In a browser, water and other surfaces whose [shader looks behind them](docs/shaders.md) stayed without [traced reflections](docs/reflections.md) when a player turned those on during play.
 - In a browser with [screen reflections](docs/reflections.md), the shadows of a sun without [cascades](docs/sun-shadows.md) stood still or went missing after a player changed the shadow quality in play, until the window got another size. They follow the scene now.

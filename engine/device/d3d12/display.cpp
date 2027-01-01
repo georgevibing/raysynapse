@@ -1,6 +1,7 @@
 #include "display.hpp"
 #include "../../render/profile.hpp"
 #include <stdexcept>
+#include <utility>
 
 namespace engine::gpu::d3d12 {
 Display::~Display() {
@@ -103,21 +104,27 @@ void Display::encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_
     const auto next = hdr ? HDR_FORMAT : OUTPUT_FORMAT;
     if (next == format)
         return;
-    context.drain();
-    for (auto& image : images)
-        image.Reset();
-    format = next;
-    if (swap) {
-        check(swap->ResizeBuffers(FRAME_COUNT, width, height, format,
-                                  context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U),
-              "Change swap chain format");
-        const auto space = hdr ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        UINT support = 0;
-        if (SUCCEEDED(swap->CheckColorSpaceSupport(space, &support)) &&
-            (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
-            check(swap->SetColorSpace1(space), "Set swap chain colour space");
+    const auto change = [&](DXGI_FORMAT to) {
+        const auto kept = std::exchange(format, to);
+        try {
+            resize(context, rtvs, width, height, &hint);
+        } catch (...) {
+            format = kept; // Of the images that resize() leaves in use.
+            throw;
+        }
+    };
+    const auto before = format;
+    change(next);
+    if (!swap)
+        return;
+    const auto space = hdr ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    UINT support = 0;
+    if (FAILED(swap->CheckColorSpaceSupport(space, &support)) || !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+        return;
+    if (const auto set = swap->SetColorSpace1(space); FAILED(set)) {
+        change(before);
+        check(set, "Set swap chain colour space");
     }
-    resize(context, rtvs, width, height, &hint);
 }
 
 detail::DisplayProbe Display::probe() noexcept {

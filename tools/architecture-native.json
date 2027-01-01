@@ -58,7 +58,7 @@
   "engine/device/d3d12/display.cpp": {
     "Display::attach": "CreateRenderTargetView GetBuffer",
     "Display::create": "As Attach*2 CreateSwapChainForHwnd Detach MakeWindowAssociation",
-    "Display::encode": "CheckColorSpaceSupport Reset ResizeBuffers SetColorSpace1",
+    "Display::encode": "CheckColorSpaceSupport SetColorSpace1",
     "Display::end": "Reset*2",
     "Display::present": "GetDeviceRemovedReason Present",
     "Display::probe": "As CreateDXGIFactory2 EnumAdapters1 EnumOutputs GetDesc GetDesc1 IsCurrent Reset",

@@ -1014,7 +1014,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         (void)geometry.collect(context);
         const auto vertices = geometry.vbv.SizeInBytes / sizeof(render::Vertex);
         const auto indices = geometry.ibv.SizeInBytes / sizeof(std::uint32_t);
-        const auto result = geometry.edit(context, heap, scene, change);
+        auto result = geometry.edit(context, heap, scene, change, views ? views->targets.size() : 0);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
         // New streams need not obey the original alpha bounds. Avoid a full scan on edits.
         if (!change.vertices.empty() || !change.textures.empty())
@@ -1038,23 +1038,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 postViews(*alternate, heap);
             }
         }
-        if (views) {
-            std::vector<UINT> all(geometry.materialOffset.size());
-            for (UINT m = 0; m < all.size(); ++m)
-                all[m] = m;
-            for (auto& target : views->targets) {
-                if (target.heap.count() == heap.count()) {
-                    targetTables(target, result.materials);
-                    continue;
+        if (views)
+            for (size_t i = 0; i < views->targets.size(); ++i) {
+                auto& target = views->targets[i];
+                if (result.heapReplaced) {
+                    geometry.retired.push_back({serial, {}, std::exchange(target.heap, std::move(result.tables[i])), UINT32_MAX, 0});
+                    reservedViews(target.heap, &target);
                 }
-                Descriptors next;
-                next.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, heap.count());
-                geometry.retired.push_back({serial, {}, std::move(target.heap), UINT32_MAX, 0});
-                target.heap = std::move(next);
-                reservedViews(target.heap, &target);
-                targetTables(target, all);
+                targetTables(target, result.materials); // All of them in a new heap.
             }
-        }
         if (!change.textures.empty())
             hudPass.forget();
         context.diagnostics();
@@ -1710,10 +1702,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         ensureHud();
         detail::checkHud(overlay.quads(), geometry.formats(), v.drawn);
         checkDisplay();
-        v.failed = true;
         auto& slot = v.slots[v.cursor];
+        Unsent unsent{*this, 0};
+        unsent.scene = false;
         PassTimer::Submission timed(timing, context);
         auto& list = openCommands(context, slot);
+        unsent.list = &list;
         shared().begin(UINT(v.cursor));
         shared().open();
         const auto index = display.acquire();
@@ -1739,9 +1733,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
 #endif
         timed.close(list);
+        unsent.sent = submissionFailed = true; // As in a draw. Whether the card gets it is no longer sure.
         slot.serial = context.submit(list);
         passes::submitted(slot.serial, effectContext, hudPass);
         timed.sent(slot.serial);
+        submissionFailed = false;
 #ifdef ENGINE_STUDIO_BENCHMARK
         measureTarget(slot.serial, true);
         lastTargetSerial = slot.serial;
@@ -1753,7 +1749,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         display.present(context, vsync);
         context.diagnostics();
         rendered = true;
-        v.failed = false;
     }
 
     // The views share one pair of outline images, which must not shrink and grow as they take turns.
@@ -1793,6 +1788,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         d3d12::List* list = nullptr;        // Once it is open.
         d3d12::UpscalePart* upscale = nullptr;
         d3d12::UpscalePart::Ticket upscaleTicket{};
+        bool scene = true;                  // It draws the scene, not the HUD alone.
         bool opened = false;                // The sky has planned it.
         bool sent = false;
         bool vendorSubmitted = false;
@@ -1820,7 +1816,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         } catch (const std::exception&) { // The next call says that the device is lost. Any other mistake is in the log.
         }
         // Without that wait, as on a lost device, what they read stays until end() has let the queue go.
-        if (context.finished(context.latest()))
+        if (frame.scene && context.finished(context.latest()))
             passes::lost(rays, diffuse, rayShadows.scene, air, falling);
         if (frame.opened)
             openSky.lost();
@@ -2971,7 +2967,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     const detail::ThinDraws& thinDraws() const { return thin; }
     std::pair<std::uint64_t, bool> shownHistory() const { return {submittedBytes, submittedFiner}; }
     std::optional<ExposureReading> reading(unsigned slot) { return mapping.ready() ? mapping.latest(*effectContext, slot) : std::nullopt; }
-    void evaluate(const Output& next) { request = next, evaluate(); }
+    void evaluate(const Output& next) {
+        const auto before = std::exchange(request, next);
+        try {
+            evaluate();
+        } catch (...) {
+            request = before; // The window still shows the old output.
+            throw;
+        }
+    }
     bool stopped() const noexcept { return context.stopped(); }
     auto& terrain() { return requireUsable(), terrainLayers; }
     auto& hostPictures() { return pictures; }

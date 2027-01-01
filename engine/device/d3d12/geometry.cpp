@@ -501,7 +501,7 @@ UINT64 Geometry::collect(const Context& context) {
 }
 
 SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Scene& scene,
-                           const render::SceneEdit& change) {
+                           const render::SceneEdit& change, size_t views) {
     constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
     const auto width = [](const Resource& buffer) { return buffer ? buffer->GetDesc().Width : 0; };
     // The & of a ComPtr would empty it.
@@ -624,6 +624,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         const UINT64 room = std::bit_ceil(UINT64(end));
         nextHeap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                         static_cast<UINT>(std::min<UINT64>(room, limit)));
+        result.tables.resize(views);
+        for (auto& table : result.tables)
+            table.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, nextHeap.count());
         result.materials.resize(bindings.size());
         for (UINT m = 0; m < bindings.size(); ++m)
             result.materials[m] = m;

@@ -142,7 +142,7 @@ inline void clearTarget(List& list, const TargetView& view) {
 
 // Start a list that needs no frame constants. Waits only for this slot's previous use.
 inline List& openCommands(Context& context, Slot& slot) {
-    if (!slot.allocator) {
+    if (!slot.list) {
         slot.allocator = context.allocator();
         slot.list = context.commandList(*slot.allocator.Get());
     } else {

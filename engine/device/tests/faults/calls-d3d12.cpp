@@ -405,10 +405,24 @@ HRESULT STDMETHODCALLTYPE present(IDXGISwapChain1* self, UINT interval, UINT fla
     add(Kind::present, 0, std::uint64_t(UINT(result)));
     return result;
 }
+// A chain that refuses keeps its images, as it does while somebody still holds one of them.
+HRESULT STDMETHODCALLTYPE resizeImages(IDXGISwapChain1* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) {
+    if (const auto code = fails(Call::resize); FAILED(code)) return code;
+    return NEXT(self, ResizeBuffers)(self, count, width, height, format, flags);
+}
+HRESULT STDMETHODCALLTYPE setColours(IDXGISwapChain3* self, DXGI_COLOR_SPACE_TYPE space) {
+    if (const auto code = fails(Call::colours); FAILED(code)) return code;
+    return NEXT(self, SetColorSpace1)(self, space);
+}
 HRESULT STDMETHODCALLTYPE createChain(IDXGIFactory2* self, IUnknown* device, HWND window, const DXGI_SWAP_CHAIN_DESC1* desc,
     const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* full, IDXGIOutput* output, IDXGISwapChain1** out) {
     const auto result = NEXT(self, CreateSwapChainForHwnd)(self, device, window, desc, full, output, out);
-    if (SUCCEEDED(result)) hook((*out)->lpVtbl->Present, &present);
+    if (FAILED(result)) return result;
+    hook((*out)->lpVtbl->Present, &present);
+    hook((*out)->lpVtbl->ResizeBuffers, &resizeImages);
+    Owned<IDXGISwapChain3> chain;
+    ok((*out)->lpVtbl->QueryInterface(*out, IID_IDXGISwapChain3, chain.out()), "watch the colours of the window");
+    hook(chain->lpVtbl->SetColorSpace1, &setColours);
     return result;
 }
 template<class Function> Function exported(const wchar_t* library, const char* name) {

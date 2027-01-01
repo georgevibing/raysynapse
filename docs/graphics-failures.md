@@ -56,7 +56,7 @@ Every frame throws now, and so do changes such as `setTargets`. Destroy the old 
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. As soon as there is room, the picture is the one that it would have been. `Pipeline::resize` throws there too. The old size stays, so go on drawing or ask again.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. As soon as there is room, the picture is the one that it would have been. `Pipeline::resize` and `setOutput` throw there too. The old size or output stays, so go on drawing or ask again.
 
 ### Resize without memory in a browser
 
@@ -93,7 +93,7 @@ The old and new images need room together for a moment. Without it, make a new `
 
 ## When it fails
 
-- **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md). If it comes from `presentTargets`, make a new `Pipeline`.
+- **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md).
 - **`The graphics card has too little free memory for a window of ...` in a browser.** The scene [keeps the earlier size](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
 - **`WebGPU refused the images of the window`.** The first images of a new `Pipeline` did not fit. Choose a smaller size.
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.

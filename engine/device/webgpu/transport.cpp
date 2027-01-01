@@ -2798,7 +2798,15 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     std::pair<std::uint64_t, bool> shownHistory() const { return {lastHistoryBytes, lastSupersampled}; }
     std::optional<ExposureReading> reading(unsigned slot) { return mapping.ready() ? mapping.latest(*effectContext, slot) : std::nullopt; }
     void replaceMaps(std::span<const MaterialMap> maps) { replace(maps); }
-    void evaluate(const Output& next) { request = next, evaluate(); }
+    void evaluate(const Output& next) {
+        const auto before = std::exchange(request, next);
+        try {
+            evaluate();
+        } catch (...) {
+            request = before; // The canvas still shows the old output.
+            throw;
+        }
+    }
     auto& terrain() { return terrainLayers; }
     auto& hostPictures() { return pictures; }
     auto& clusters() { return picks; }
