@@ -625,7 +625,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             if (quality.weather) {
                 falling = webgpu::part(webgpu::makeWeather, "Quality::weather", "engine_stage_weather");
-                falling->create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, po::viewSlots, quality.shadowPages != 0);
+                std::vector<webgpu::EffectContext::SceneLayout> scenes{{sceneLayout, camera.samples}};
+                if (spareCamera)
+                    scenes.push_back({sceneLayout, spareCamera->samples});
+                falling->create(shared(), scenes, po::viewSlots, quality.shadowPages != 0);
             }
             if (quality.sky)
                 sky.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, *quality.sky);

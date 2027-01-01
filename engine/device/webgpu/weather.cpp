@@ -7,7 +7,7 @@ class WeatherPass final : public WeatherPart {
     Shared falling;
 
     void lost() noexcept override { falling.lost(); }
-    void create(EffectContext& effects, const EffectContext::SceneLayout& scene, unsigned views, bool pages) override { falling.create(effects, scene, views, pages); }
+    void create(EffectContext& effects, std::span<const EffectContext::SceneLayout> scenes, unsigned views, bool pages) override { falling.create(effects, scenes, views, pages); }
     std::uint64_t memory() const override { return falling.memory(); }
     Shared::Mapped roof(EffectContext& effects, EffectContext::Recorder& recorder, unsigned slot, const gpu::detail::ShelterPlan::View& plan,
                         const gpu::detail::FlashHead& strike, glm::vec3 eye, glm::vec2 motion, const Draws& draws) override {
@@ -21,7 +21,7 @@ class WeatherPass final : public WeatherPart {
                const Shared::Loans& loans, const EffectContext::Lent& scene, const EffectContext::Target& target, gpu::rhi::Extent size) override {
         falling.drops(effects, recorder, slot, turn, plan, loans, scene, target, size);
     }
-    void background(EffectContext::Scene scene, bool reversed) const override { falling.background(std::move(scene), reversed); }
+    void background(EffectContext::Scene scene, unsigned samples, bool reversed) const override { falling.background(std::move(scene), samples, reversed); }
     void release(unsigned slot) override { falling.release(slot); }
 };
 } // namespace

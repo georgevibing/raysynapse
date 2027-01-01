@@ -249,7 +249,7 @@ template<Api api, scene::RunsEffects View, class On>
                     own.behind(split || keeps);
                 },
                 [&] { effects.parts.fog.background(view.scene(), content.camera.view.reverse); },
-                [&] { effects.rain->background(view.scene(), content.camera.view.reverse); });
+                [&] { effects.rain->background(view.scene(), view.samples(), content.camera.view.reverse); });
             if (split) // Otherwise the blended surfaces go on in this pass.
                 view.close();
             return;

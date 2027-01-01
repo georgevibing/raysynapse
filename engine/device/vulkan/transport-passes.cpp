@@ -565,7 +565,8 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         if (quality.weather) {
             if (pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                 throw std::invalid_argument("Vulkan paged weather needs five compute storage buffers");
-            falling.create(shared(), {scenePass, sceneLayout, sceneBindings, samples, reversed, apartPass}, po::viewSlots, pages != nullptr);
+            const EffectContext::SceneLayout scene{scenePass, sceneLayout, sceneBindings, samples, reversed, apartPass};
+            falling.create(shared(), {&scene, 1}, po::viewSlots, pages != nullptr); // A switch of samples makes all passes anew.
             shelterMarks = std::make_unique<PageMarks>(ctx, config, quality, geometry, wrap, shared().marks(1, false), rhi::Look::page);
         }
         if (quality.fogTile)

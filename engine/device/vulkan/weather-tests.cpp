@@ -220,20 +220,23 @@ void pair(const gpu::Config& config, const fs::path& output) {
     draw("dropless", dropless, Order::last);
 }
 
-// Mist that takes all its light from the picture of the sky, without a grid for fog or smoke.
+// Mist that takes all its light from the picture of the sky, without a grid for fog or smoke. The camera changes its samples
+// in between. Each count has to look the same whether the pipeline starts with it or comes to it later.
 void mistUnderPicture(const gpu::Config& config, const fs::path& output) {
     auto scene = shelteredFloor();
     const auto around = engine::materials::bakeEnvironment(8, 4, std::vector<glm::vec3>(8 * 4, {.42f, .48f, .58f}), 32, 64);
     std::printf("Mist under a picture of the sky\n");
     for (const unsigned samples : {1u, 4u}) {
+        const gpu::RasterProfile first{samples, 128}, other{5 - samples, 128};
         gpu::Pipeline pipeline(scene, config,
-                               {.shadowResolution = 128,
-                                .sceneSamples = samples,
+                               {.shadowResolution = first.shadowResolution,
+                                .sceneSamples = first.sceneSamples,
                                 .photometric = true,
                                 .virtualGeometry = 0,
                                 .occlusionCulling = false,
                                 .environment = &around,
                                 .weather = true,
+                                .alternateRaster = other,
                                 .outputPass = true,
                                 .sunCache = false});
         auto view = gpu::test::camera(config);
@@ -244,9 +247,17 @@ void mistUnderPicture(const gpu::Config& config, const fs::path& output) {
             pipeline.draw(view, light, effects);
             pipeline.capture(output / ("weather-samples-" + std::to_string(samples) + "-" + name + ".png"));
         };
+        const auto change = [&](const gpu::RasterProfile& to) {
+            if (!pipeline.selectRaster(to) || pipeline.rasterProfile() != to)
+                throw std::runtime_error("The prepared samples are not there in mist");
+        };
         draw("clear");
         effects.weather = {.fog = .16f, .fogTop = 8, .fogFalloff = 1};
         draw("mist");
+        change(other);
+        draw("other");
+        change(first);
+        draw("back");
     }
 }
 

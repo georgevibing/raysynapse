@@ -791,8 +791,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (quality.fogTile)
             fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, passes::programs::Names::air(quality),
                        quality.shadowPages != 0, quality.fogTile, quality.fogSlices);
-        if (quality.weather)
-            falling.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, quality.shadowPages != 0);
+        if (quality.weather) {
+            std::vector<d3d12::EffectContext::SceneLayout> scenes{{primary.states.mesh.Get(), quality.sceneSamples}};
+            if (alternate && alternate->profile.sceneSamples != quality.sceneSamples)
+                scenes.push_back({primary.states.mesh.Get(), alternate->profile.sceneSamples});
+            falling.create(shared(), scenes, po::viewSlots, quality.shadowPages != 0);
+        }
         state.format = "R8G8B8A8_UNORM sRGB";
     }
 

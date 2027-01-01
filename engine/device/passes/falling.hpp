@@ -4,9 +4,12 @@
 #include "../page-frame.hpp"
 #include "../shelter.hpp"
 #include "air-volume.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace engine::gpu::passes::weather {
@@ -74,7 +77,8 @@ class Falling {
         [[nodiscard]] bool any() const { return drawn || shaded; }
     };
 
-    void create(Gpu& gpu, const typename Gpu::SceneLayout& scene, unsigned count, bool pages) {
+    // `scenes`: one for each number of samples that a scene can have. `count`: views.
+    void create(Gpu& gpu, std::span<const typename Gpu::SceneLayout> scenes, unsigned count, bool pages) {
         paged = pages;
         const auto lit = pages ? nearSlots.size() : 7;
         const auto close = std::span(nearSlots).first(lit), distant = std::span(distantSlots).first(lit);
@@ -94,7 +98,8 @@ class Falling {
         };
         paint = over("weather-drops-vs", "weather-drops-ps", "vsDrop", "psDrop", "Drops", true);
         veil = over("weather-veil-vs", "weather-veil-ps", "vsVeil", "psVeil", "Distant drops", false);
-        horizon = gpu.backdrop(scene, {"weather-sky-vs", "weather-sky-ps", "vsFogSky", "psFogSky", "Weather before the sky", true}, nullptr);
+        for (const auto& scene : scenes)
+            horizons.push_back({unsigned(scene.samples), gpu.backdrop(scene, {"weather-sky-vs", "weather-sky-ps", "vsFogSky", "psFogSky", "Weather before the sky", true}, nullptr)});
         roofTables.create(gpu, count, 1, shelterSlots, 0);
         behindTables.create(gpu, count, 2, behindSlots, 0);
         nearTables.create(gpu, count, 1, close, 0);
@@ -259,7 +264,12 @@ class Falling {
     }
 
     // The weather in front of the sky, where nothing wrote depth. The fog has the same for what its froxels hold.
-    void background(typename Gpu::Scene&& scene, bool reversed) const { scene.draw(horizon, reversed); }
+    void background(typename Gpu::Scene&& scene, unsigned samples, bool reversed) const {
+        const auto found = std::ranges::find(horizons, samples, &Horizon::samples);
+        if (found == horizons.end())
+            throw std::logic_error("The weather has no program for a scene with this many samples");
+        scene.draw(found->program, reversed);
+    }
     // Only while no submitted work can read the buffers of the view.
     void release(unsigned index) {
         auto& view = views.at(index);
@@ -294,7 +304,11 @@ class Falling {
         bool operator==(const Held&) const = default;
     };
     typename Gpu::Kernel pack, squares, mask, flash, sample, fall, glow, paint, veil;
-    typename Gpu::Backdrop horizon;
+    struct Horizon {
+        unsigned samples;
+        typename Gpu::Backdrop program;
+    };
+    std::vector<Horizon> horizons;
     rhi::LiveTables<Gpu> roofTables, behindTables, nearTables, distantTables, shownTables;
     std::optional<typename Gpu::Image> above, shine; // One for all views, as the two below.
     Buffer falling, behind;

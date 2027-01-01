@@ -62,7 +62,7 @@ struct WeatherPart {
 
     virtual ~WeatherPart() = default;
     virtual void lost() noexcept = 0;
-    virtual void create(EffectContext& effects, const EffectContext::SceneLayout& scene, unsigned views, bool pages) = 0;
+    virtual void create(EffectContext& effects, std::span<const EffectContext::SceneLayout> scenes, unsigned views, bool pages) = 0;
     [[nodiscard]] virtual std::uint64_t memory() const = 0;
     virtual Shared::Mapped roof(EffectContext& effects, EffectContext::Recorder& recorder, unsigned slot, const gpu::detail::ShelterPlan::View& plan,
                                 const gpu::detail::FlashHead& strike, glm::vec3 eye, glm::vec2 motion, const Draws& draws) = 0;
@@ -70,7 +70,7 @@ struct WeatherPart {
                        const EffectContext::Source* sky, Shared::Mapped roof) = 0;
     virtual void drops(EffectContext& effects, EffectContext::Recorder& recorder, unsigned slot, unsigned turn, const gpu::detail::DropPlan& plan,
                        const Loans& loans, const EffectContext::Lent& scene, const EffectContext::Target& target, gpu::rhi::Extent size) = 0;
-    virtual void background(EffectContext::Scene scene, bool reversed) const = 0;
+    virtual void background(EffectContext::Scene scene, unsigned samples, bool reversed) const = 0;
     virtual void release(unsigned slot) = 0;
 };
 

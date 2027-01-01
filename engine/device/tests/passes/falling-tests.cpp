@@ -81,7 +81,8 @@ struct Player {
 
     explicit Player(unsigned count = 1, bool paged = true) : views(count) {
         air.create(gpu);
-        pass.create(gpu, {.samples = 4}, count, paged);
+        constexpr std::array scenes{Recorded::SceneLayout{.samples = 1}, Recorded::SceneLayout{.samples = 4}};
+        pass.create(gpu, scenes, count, paged);
     }
     // The step of the air in a frame.
     Recorded::Recorder record(unsigned index) {
@@ -498,9 +499,13 @@ void drops() {
         refused("Invalid precipitation", [&] { (void)fall(0, true); });
         check(gpu.waits == 0, "Drops waited for the graphics card");
 
-        Recorded::Scene scene{gpu, 4};
-        player.pass.background(std::move(scene), true);
-        check(scene.draws.size() == 1 && scene.draws[0].program == "weather-sky-ps" && scene.draws[0].over && scene.draws[0].reversed, "The mist before the sky");
+        // The camera can change its samples at any time.
+        for (const unsigned samples : {4u, 1u, 4u}) {
+            Recorded::Scene scene{gpu, samples};
+            player.pass.background(std::move(scene), samples, true);
+            check(scene.draws.size() == 1 && scene.draws[0].program == "weather-sky-ps" && scene.draws[0].over && scene.draws[0].reversed, "The mist before the sky");
+        }
+        refused("no program for a scene with this many samples", [&] { player.pass.background(Recorded::Scene{gpu, 2}, 2, true); });
     }
 }
 

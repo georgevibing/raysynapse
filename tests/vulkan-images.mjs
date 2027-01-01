@@ -781,11 +781,13 @@ function weatherPair(load) {
   leavesMark(alone, get('dropless'), [0, 0, 384, 256], 4, .001);
 }
 
-// Mist with the light of a picture of the sky alone.
+// Mist with the light of a picture of the sky alone, in a pipeline that starts with each number of samples and changes to the other.
 function weatherSamples(load) {
   const get = (start, name) => load(`weather-samples-${start}-${name}`);
   for (const start of [1, 4]) {
-    leavesMark(get(start, 'mist'), get(start, 'clear'), [250, 20, 380, 100], 40, .9);
+    const mist = get(start, 'mist');
+    toggled([mist, get(start, 'clear'), get(start, 'back')], [250, 20, 380, 100], 40);
+    compare(mist, get(5 - start, 'other'), 0);
   }
 }
 
