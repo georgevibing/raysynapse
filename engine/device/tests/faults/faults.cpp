@@ -1665,6 +1665,7 @@ int main(int argc, char** argv) try {
     const bool debug = argc > 3 && std::string_view(argv[argc - 1]) == "--debug";
     argc -= debug;
     require(argc == 3 || argc == 4, "Supply the staged shader directory, an output directory, optionally the names of cases with commas between them, and optionally --debug");
+    require(argc == 4 || !debug, "Name the cases for --debug. Some count calls, and gpu-based-validation would go on with another graphics card");
     fs::create_directories(argv[2]);
     Lab lab{{.width = 288, .height = 192, .shaderDirectory = argv[1], .debug = debug}, argv[2]};
     const std::string chosen = argc == 4 ? "," + std::string(argv[3]) + "," : "";
