@@ -66,7 +66,7 @@ test('Off and back again retries a refusal, also when Off was never drawn', () =
   const requests = readFileSync(new URL('../transport.cpp', import.meta.url), 'utf8');
   assert.equal(requests.match(/\+\+view(?:\.|->)edits;/g)?.length, 2, 'The window and a target count their edits');
   const prepare = body(policy, 'Choice UpscalePolicy::prepare(');
-  assert.match(prepare, /std::exchange\(edits, owner\.edits\) != edits && anyRefused\(\);/);
+  assert.match(prepare, /std::exchange\(edits, owner\.edits\) != owner\.edits && anyRefused\(\);/);
   assert.match(prepare, /const bool edited = again \|\|/);
   assert.match(body(policy, 'bool UpscalePolicy::anyRefused()'), /return history \|\| enlarging \|\| std::ranges::any_of\(refused,/);
   assert.match(body(policy, 'void UpscalePolicy::forget()'), /refused = \{\};\s*history = enlarging = \{\};[\s\S]*wait\.retry\(\);/);
