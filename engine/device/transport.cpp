@@ -828,7 +828,8 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
         if (!planes.empty() && mirrorAvailable(unsigned(&target - targets.data())))
             out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples, reconstruction);
     }
-    if (reconstruction || !planes.empty() || preparedOptions.active[unsigned(detail::Option::Quality_scatterBlur)])
+    const bool late = !targets.empty() && !targetStorage(0); // The images of another set draw, or none.
+    if (reconstruction || !planes.empty() || late || preparedOptions.active[unsigned(detail::Option::Quality_scatterBlur)])
         chargeViewStorage(out);
     return out;
 }
@@ -1235,6 +1236,7 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
     if (!batch && (!photometric || tracing() || !mapState.empty() || bendSize))
         throw std::logic_error("A present without views needs photometric raster with fixed maps and no compute "
                                "bend. Otherwise draw a view with setHud");
+    batch.require(detail::Batch::shown(hud.quads()));
     presentTargets(hud, clear);
     endBatch();
     renderer.reset();

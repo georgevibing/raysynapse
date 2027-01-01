@@ -85,10 +85,12 @@ void divide(std::span<const RenderTarget>, std::span<Share>, const Room&, const 
 // then a rest with the stock resolve before the view asks again.
 class HistoryWait {
     visibility::MemoryWait wait;
-    bool compact = false, failed = false; // The card refused the larger pair, or both of them.
+    std::uint64_t larger = 0; // Of one buffer of a larger pair that the card refused.
+    bool failed = false;      // And the compact one.
 
   public:
-    // Bytes of one buffer to ask for, where `planned` fits the budget.
+    // Bytes of one buffer that come together with another set of images, where `planned` fits the budget. A refused pair
+    // takes the whole set with it. So one below a refused pair does not come along, and the view asks for it afterwards.
     [[nodiscard]] std::uint64_t fits(std::uint64_t planned, rhi::Extent) const;
     // Once for each view without a pair. Zero while the stock resolve draws.
     [[nodiscard]] std::uint64_t next(std::uint64_t planned, rhi::Extent);
@@ -96,7 +98,7 @@ class HistoryWait {
     [[nodiscard]] std::uint64_t refuse(std::uint64_t bytes, rhi::Extent);
     void granted() noexcept { failed = false; }
     // A scene edit, a new size or another view profile asks at once.
-    void retry() noexcept { wait.retry(), compact = false; }
+    void retry() noexcept { wait.retry(), larger = 0; }
     [[nodiscard]] bool refused() const noexcept { return failed; }
 
     // Instead of next() where the card answers at once. `make` says whether the view has a pair of this size now.

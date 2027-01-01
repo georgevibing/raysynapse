@@ -314,7 +314,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         UpscaleReason failure = UpscaleReason::memoryRefused;
         std::string fault;
     } rasterCandidate;
+    // The list of setTargets while the images of an earlier one draw. With `lazyRaster` rasterCandidate brings its own,
+    // together with those of the camera, and otherwise nextTargets.
     std::optional<std::vector<RenderTarget>> targetRequest;
+    webgpu::NextTargets nextTargets;
+    passes::visibility::MemoryWait targetWait;
+    std::string targetReason; // Of the last refusal of this list.
     unsigned targetGeneration = 0; // Accepted scene-image generation, including profile changes.
     passes::temporal::SampleSwitch sampleSwitch;
     bool reconstruction = false; // Quality::temporalScale prepared the programs.
@@ -366,9 +371,24 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (!hudPass.ready())
             hudPass.create(shared(), 2);
     }
+    // Black for a target without images. See targetRequest.
+    Image noFeed;
+    const wgpu::TextureView& feedView(std::size_t index) {
+        if (index < display.items.size())
+            return display.items[index].view;
+        if (!noFeed.view) {
+            constexpr wgpu::Extent3D one{1, 1, 1};
+            constexpr std::array<std::uint8_t, 4> black{0, 0, 0, 255};
+            noFeed = image(one, OUTPUT, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst, "Render target without images");
+            const wgpu::TexelCopyTextureInfo to{.texture = noFeed.texture};
+            const wgpu::TexelCopyBufferLayout layout{.bytesPerRow = 4, .rowsPerImage = 1};
+            queue.WriteTexture(&to, black.data(), black.size(), &layout, &one);
+        }
+        return noFeed.view;
+    }
     void prepareHud(unsigned view, const Hud& quads) {
         hudPass.prepare(shared(), view, quads, {canvas.width, canvas.height}, hdrActive, 0, formats(), [&](std::uint32_t key) {
-            return webgpu::EffectContext::Source{.view = key & HudQuad::feed ? display.items.at(key & ~HudQuad::feed).view : sceneViews.at(key)};
+            return webgpu::EffectContext::Source{.view = key & HudQuad::feed ? feedView(key & ~HudQuad::feed) : sceneViews.at(key)};
         });
     }
     std::filesystem::path shaderDirectory;
@@ -792,6 +812,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         lateImages.retry();
         latePages.retry();
         historyWait.retry();
+        targetWait.retry();
         SceneStorage outcome{};
         editSubmission.observe(gpu, [&] { outcome = replaceScene(change, maps); });
         return outcome;
@@ -1193,7 +1214,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool settle(bool view) {
         using Late = decltype(lateImages);
         for (bool taken = false;;) {
-            const auto answer = !nextWindow.grant.asked()    ? leaving ? Late::Answer::later : Late::Answer::none
+            const auto answer = !nextWindow.grant.asked()    ? leaving || nextTargets.grant.asked() ? Late::Answer::later : Late::Answer::none
                                 : nextWindow.grant.pending() ? Late::Answer::later
                                 : nextWindow.grant.refused() ? Late::Answer::no
                                 : nextUpscale()              ? Late::Answer::yes
@@ -1204,6 +1225,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Late::Step::stay:
                 return taken;
             case Late::Step::ask:
+                // It is for the images in use, and would need room beside these.
+                dropHistory();
                 try {
                     nextWindow.grant.ask(gpu, [&] { makeNext(true); });
                 } catch (const std::exception& error) {
@@ -1283,7 +1306,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             completeView(view, pixels, out, share);
         };
         try {
-            // One that was refused does not hold up the rest. The window asks for it again by itself.
+            // One that was refused does not hold up the rest. The window asks for it by itself then.
             if (const gpu::rhi::Extent pixels{wanted.width, wanted.height};
                 history && (camera.window.temporal.bytes || (windowDrew && wanted.views != old && !historyWait.refused())) && reconstruction && !field &&
                 (upscales.empty() || !upscales[0].policy.missesHistory()))
@@ -1497,10 +1520,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return bytes;
     }
     std::uint64_t rasterCandidateBytes() const {
-        auto bytes = rasterImageBytes(rasterCandidate.images);
-        for (const auto& target : rasterCandidate.targets.items) {
+        return rasterImageBytes(rasterCandidate.images) + targetBytes(rasterCandidate.targets, rasterCandidate.replaceTargets);
+    }
+    // Of images that no frame uses yet.
+    static std::uint64_t targetBytes(const DisplayTargets& set, bool pictures) {
+        std::uint64_t bytes = 0;
+        for (const auto& target : set.items) {
             bytes += rasterImageBytes(target.scene);
-            if (rasterCandidate.replaceTargets && target.texture)
+            if (pictures && target.texture)
                 bytes += std::uint64_t(target.shape.width) * target.shape.height * 4;
         }
         return bytes;
@@ -1931,7 +1958,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return commands;
     }
 
-    void acceptTargets(DisplayTargets& next, bool replacement) {
+    // What the views of the targets keep from frame to frame, apart from their images.
+    void forgetTargets() {
         for (unsigned i = 1; i < po::viewSlots; ++i) {
             if (mapping.ready())
                 mapping.forget(*effectContext, i);
@@ -1940,6 +1968,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (spareCamera)
                 spareCamera->post.release(i);
         }
+    }
+
+    void acceptTargets(DisplayTargets& next, bool replacement) {
+        forgetTargets();
         std::swap(display, next);
         hudPass.forget();
         // A new scene-image generation never inherits another generation's history.
@@ -1977,10 +2009,77 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             targetRequest = std::move(next);
             return;
         }
-        if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape)) return;
-        DisplayTargets next;
-        (void)buildTargets(list, camera, shares, next, false, true);
-        acceptTargets(next, true);
+        const bool here = std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape);
+        if (here && !targetRequest) return;
+        std::vector<RenderTarget> next(list.begin(), list.end());
+        dropTargets();
+        targetRequest.reset();
+        targetReason.clear();
+        targetWait = {};
+        if (!here && (repeatable || list.empty())) {
+            DisplayTargets made;
+            (void)buildTargets(list, camera, shares, made, false, true);
+            acceptTargets(made, true);
+            return;
+        }
+        // The images in use go on, for other views. Each of them starts again.
+        forgetTargets();
+        std::ranges::fill(display.rendered, std::uint8_t(0));
+        if (here) return;
+        targetRequest = std::move(next);
+    }
+    void askTargets(bool finer = true) {
+        nextTargets.views = profile;
+        try {
+            nextTargets.grant.ask(gpu, [&] {
+                auto shares = shareViews(*targetRequest, camera.samples);
+                if (!finer)
+                    for (auto& share : shares)
+                        share.history = 0;
+                nextTargets.clear = buildTargets(*targetRequest, camera, shares, nextTargets.set, false, false);
+            });
+        } catch (const std::exception& error) {
+            nextTargets.fault = error.what(); // The answer counts as a refusal.
+        }
+    }
+    void dropTargets() {
+        for (const auto& target : nextTargets.set.items)
+            target.retire(gpu, true);
+        nextTargets = {};
+    }
+    // Once before each view that begins a frame. Returns whether the targets have new images, and nothing without news.
+    std::optional<bool> settleTargets() {
+        auto& next = nextTargets;
+        if (!targetRequest || lazyRaster || next.grant.pending())
+            return {};
+        if (!next.grant.asked()) { // Images of the window come first, and so does the memory of those that leave.
+            if (!nextWindow.grant.asked() && !leaving && !targetWait.next())
+                askTargets();
+            return {};
+        }
+        if (next.views != profile) { // The window has taken another view profile since. The next view asks again.
+            dropTargets();
+            return {};
+        }
+        if (next.grant.refused()) {
+            const bool finer = std::ranges::any_of(next.set.items, [](const auto& target) { return target.scene.temporal.bytes != 0; });
+            const auto fault = next.fault.empty() ? next.grant.fault() : next.fault;
+            dropTargets();
+            if (finer) { // They can do without their finer histories.
+                askTargets(false);
+                return {};
+            }
+            webgpu::explain(targetReason, fault, "these render targets", display.items.empty() ? "They stay black" : "The earlier ones stay");
+            targetWait.refuse();
+            return false;
+        }
+        queue.Submit(1, &next.clear);
+        next.set.monitor = monitorMaterials(next.set.items); // An edit can have changed the materials since.
+        auto made = std::exchange(next, {});
+        targetRequest.reset();
+        targetReason.clear();
+        acceptTargets(made.set, true);
+        return true;
     }
 
     bool prepareRasterTargets(unsigned samples) {
@@ -2071,8 +2170,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         validateLighting({.clear = clear});
         requireFixedMaps();
         ensureHud();
-        // A rejected HUD leaves the recorded views ready for another present.
-        detail::checkHud(overlay.quads(), formats(), display.rendered);
+        // A rejected HUD leaves the recorded views ready for another present. The caller has checked its targets.
+        std::array<uint8_t, maxTargets> declared;
+        declared.fill(1);
+        detail::checkHud(overlay.quads(), formats(), std::span(declared).first(targetRequest ? targetRequest->size() : display.items.size()));
         checkDisplay();
         posing.presented();
         const auto output = acquire();
@@ -2902,6 +3003,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             now.imagesReason += ". There is no memory for this picture either, so the window stays empty";
         if (latePages.refused())
             now.imagesReason += (now.imagesReason.empty() ? "" : ". ") + pagesReason;
+        if (!targetReason.empty())
+            now.imagesReason += (now.imagesReason.empty() ? "" : ". ") + targetReason;
         return now;
     }
     static bool traces() { return false; }
@@ -2963,6 +3066,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
     auto& p = *impl_;
     const unsigned slot = target == UINT32_MAX ? 0 : target + 1;
     if (p.upscales.size() <= slot) p.upscales.resize(slot + 1);
+    // The policy makes the finer history itself by now. Nobody else would look at the one that windowDetail() asked for.
+    if (!slot && (p.camera.window.temporal.bytes || p.upscales[0].policy.missesHistory())) p.dropHistory();
     // Images, bindings and answers of one view. UpscalePolicy decides.
     struct Host final : passes::temporal::UpscaleHost {
         Pipeline& pipeline;
@@ -3202,7 +3307,7 @@ bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
 
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& items = impl_->display.items;
-    if (index >= targets.size() || index >= items.size()) return 0;
+    if (index >= targets.size() || index >= items.size() || impl_->targetRequest) return 0;
     return impl_->targetImages(index) + impl_->scatter.bytes(1 + index);
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
@@ -3213,6 +3318,11 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     unsigned slot = 0;
     for (const auto& item : impl_->display.items)
         storage.targets += item.scene.temporal.bytes + item.scene.mirrorExtra() + impl_->scatter.bytes(++slot);
+    if (impl_->targetRequest && !impl_->lazyRaster) { // The shared list describes images that are not there yet.
+        storage.targets = Impl::targetBytes(impl_->nextTargets.set, true);
+        for (unsigned i = 0; i < impl_->display.items.size(); ++i)
+            storage.targets += impl_->targetImages(i) + impl_->scatter.bytes(1 + i);
+    }
     if (!impl_->upscales.empty()) {
         const auto candidateWindow = Impl::rasterImageBytes(impl_->rasterCandidate.images);
         storage.window += candidateWindow;
@@ -3256,6 +3366,31 @@ void Pipeline::settleWindow(bool view) {
         acceptWindow();
     if (view && impl_->settlePages(askedPageSize))
         acceptPages(pageCount, askedPageSize);
+    if (const auto images = view ? impl_->settleTargets() : std::nullopt) {
+        batch.answered(*images);
+        if (*images) {
+            ++targetSet;
+            for (auto& target : views) {
+                target->renderer.reset();
+                target->history.exposureFresh = true;
+            }
+        }
+    }
+}
+bool Pipeline::prepareTarget(unsigned target, render::ViewInput& input, glm::uvec2& size) {
+    if (!impl_->targetRequest)
+        return true;
+    const auto& items = impl_->display.items;
+    if (target >= items.size()) {
+        batch.missed(target, impl_->targetReason.empty());
+        return false;
+    }
+    if (input.width == size.x && input.height == size.y) { // The view refuses any other.
+        size = {items[target].shape.width, items[target].shape.height};
+        input.width = size.x;
+        input.height = size.y;
+    }
+    return true;
 }
 void Pipeline::prepareWindow(render::ViewInput& input) {
     settleWindow();

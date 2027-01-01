@@ -1131,11 +1131,19 @@ class Pipeline final {
     // and D3D12 waits for the GPU once. A target that no frame draws costs only this memory. Each
     // has its own camera, history and exposure. The same list again does nothing. Another list
     // replaces them all without pictures, and leaves the window's picture and history alone.
-    // In a browser with Quality::upscale the images of the targets answer in a later frame. Until then
-    // drawing and presenting keep the last window picture, and upscaleState reports waiting.
+    // A browser says some frames later whether it has the memory. Until then, and after a refusal, the
+    // earlier images stay: a target draws into the one with its index, at the size that it had. Without
+    // one renderTo draws nothing. Until the answer the window keeps its last picture where the HUD shows
+    // such a target, and after a refusal the HUD shows it black. output().imagesReason then says why.
+    // The pipeline asks again after an edit or 300 views, and for another list at once. An empty list
+    // and Config::repeatable take effect in the call.
+    // In a browser with Quality::upscale drawing and presenting keep the last window picture until the
+    // images are there, and upscaleState reports waiting.
     // Its history then goes on. It restarts when the samples of the camera change with the targets.
     void setTargets(std::span<const RenderTarget> targets);
-    // Bytes charged for this configured target's images, or zero for an absent index.
+    // Bytes charged for this configured target's images, or zero for an absent index. In a browser also
+    // zero until the images of the last setTargets are there. To draw a target once, call renderTo until
+    // this is not zero behind the call.
     // D3D12 includes allocation padding. WebGPU reports logical texel storage.
     // Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
@@ -1329,9 +1337,12 @@ class Pipeline final {
         if (target >= views.size())
             throw std::invalid_argument("Render target out of range");
         views[target]->history.pendingCut |= input.cut;
+        glm::uvec2 size(targets[target].width, targets[target].height);
 #ifdef __EMSCRIPTEN__
         settleWindow();
         if (upscaleInitial && !prepareTargetFrame())
+            return;
+        if (!prepareTarget(target, input, size))
             return;
 #endif
         auto& view = *views[target];
@@ -1339,7 +1350,7 @@ class Pipeline final {
         if (batch.drawn(target))
             finishVendorFrame();
 #endif
-        if (run(view.renderer, view.history, target, targets[target].width, targets[target].height,
+        if (run(view.renderer, view.history, target, size.x, size.y,
                 input, lighting, effects, std::forward<Policy>(policy), nullptr, stats))
             batch.add(target);
         else
@@ -1397,6 +1408,7 @@ class Pipeline final {
     // The images of another size or view profile come some frames after the call that asked for them.
     void settleWindow(bool view = true);
     void prepareWindow(render::ViewInput& input); // Also gives the view the size that draws.
+    bool prepareTarget(unsigned target, render::ViewInput& input, glm::uvec2& size); // The same. False without images.
     void acceptWindow();
 #endif
     size_t bendSize{};

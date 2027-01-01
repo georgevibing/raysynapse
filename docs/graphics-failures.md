@@ -80,13 +80,13 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 
 ## Cost
 
-`markPasses` writes four bytes at the start and the end of each step, and a frame has 20 to 60 of them. The report costs nothing before a failure. `debug` slows the processor down, and `debugShaders` makes a frame many times slower. Leave both out of the game that you ship.
+`markPasses` writes four bytes at the start and the end of each step, and a frame has 20 to 60 of them. The report costs nothing before a failure. `debug` slows the processor down, and `debugShaders` makes a frame many times slower. Leave both out of the game you ship.
 
 ## Limits
 
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
 - **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md). The steps have the same names there.
-- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [size, view profile, shadow pages and finer history](#resize-without-memory-in-a-browser) wait.
+- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [size, view profile, shadow pages, finer history](#resize-without-memory-in-a-browser) and [render targets](display.md#when-it-fails) wait.
 - **Nothing is sent.** Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.
@@ -97,10 +97,10 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 - **`The graphics card has too little free memory for ...` in a browser.** The game [goes on with less](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
 - **`WebGPU refused the images of the window` or `the shadow pages`.** The first ones of a new `Pipeline` did not fit. Choose a smaller size.
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
-- **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise please [report it](https://github.com/georgevibing/raysynapse/issues).
+- **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise [report it](https://github.com/georgevibing/raysynapse/issues).
 - **`... still holds its lost device`.** Destroy every `Pipeline` of the lost device first. A library of your game can hold it too.
 - **The report has no step on Windows.** `markPasses` was off, or the card cannot mark its work.
-- **It took longer than Windows allows.** Look for a loop without an end in your own shader, or for a setting that is far too high for this card. Then lower the [quality](reach.md).
+- **It took longer than Windows allows.** Look for a loop without an end in your own shader, or for a setting that is too high for this card. Then lower the [quality](reach.md).
 - **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
 - **`The graphics driver refused ... Its surfaces may be missing`.** A confirmed refusal skips the affected surfaces in both direct and GPU-culled draws. Other materials can still draw. Make the named shader shorter, or turn off a setting that its material uses. Wait with the first frame until `pipeline->compiling()` is 0, as the starter does. A program that is needed sooner and refused stops the graphics card.
 - **`memory access out of bounds` in a browser.** In a build of your own the stack may be too small. Link with [`-sSTACK_SIZE=1048576`](../engine/device/webgpu/README.md#browser-startup-and-lifetime), as the starter does.

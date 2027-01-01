@@ -196,7 +196,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
     assert.deepEqual(makes, ['windowImages.observe(gpu, [&] { makeNext(false); });', 'nextWindow.grant.ask(gpu, [&] { makeNext(true); });']);
     assert.match(body('void checkEdits() const {'), /windowImages\.check\(/);
     assert.match(body('case Late::Step::drop:'), /if \(answer == Late::Answer::no\)\s*refuseNext\(\);\s*else\s*leaving\.begin\(queue\);\s*discardNext\(\);/, 'No refusal without a reason');
-    assert.match(text, /!nextWindow\.grant\.asked\(\)\s*\? leaving \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
+    assert.match(text, /!nextWindow\.grant\.asked\(\)\s*\? leaving \|\| nextTargets\.grant\.asked\(\) \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
     assert.match(body('case Late::Step::take:'), /^case Late::Step::take:\s*leaving\.begin\(queue\);/);
     // A canvas is empty after it changed its size. An upscaler that starts again there would leave it empty.
     assert.match(text, /nextWindow\.grant\.refused\(\)\s*\? Late::Answer::no\s*: nextUpscale\(\)\s*\? Late::Answer::yes\s*: Late::Answer::later/, 'The upscaler of the new size comes with its images');
@@ -206,7 +206,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
   check(source);
   assert.throws(() => check(source.replace('nextWindow.grant.ask(gpu, [&] { makeNext(true); });', 'makeNext(true);')));
   assert.throws(() => check(source.replace('refuseNext();\n', '')));
-  assert.throws(() => check(source.replace('leaving ? Late::Answer::later : ', '')));
+  assert.throws(() => check(source.replace('leaving || nextTargets.grant.asked() ? Late::Answer::later : ', '')));
   assert.throws(() => check(source.replace('take:\n                leaving.begin(queue);', 'take:')));
   assert.throws(() => check(source.replace(/: nextUpscale\(\)\s*\? Late::Answer::yes\s*: Late::Answer::later/, ': Late::Answer::yes')));
   assert.throws(() => check(source.replace('view.part = std::move(made.upscale);', '')));
@@ -252,6 +252,9 @@ test('WebGPU draws the stock resolve until the window has its finer history, and
     assert.match(take, /profile = made\.shape\.views;\s*dropHistory\(\);/);
     assert.match(take, /if \(made\.window\.temporal\.bytes\)\s*historyWait\.granted\(\);\s*else\s*historyWait = \{\};/, 'Another size asks at once');
     assert.match(body('SceneStorage edit(const render::SceneEdit& change) {'), /historyWait\.retry\(\);/, 'An edit asks at once');
+    // Nobody reads the one on its way once the images leave or the upscaler makes its own.
+    assert.match(body('bool settle(bool view) {'), /case Late::Step::ask:\s*dropHistory\(\);\s*try \{\s*nextWindow\.grant\.ask/, 'Three sets never need room at once');
+    assert.match(text, /if \(!slot && \(p\.camera\.window\.temporal\.bytes \|\| p\.upscales\[0\]\.policy\.missesHistory\(\)\)\) p\.dropHistory\(\);\s*struct Host final/);
   }
   check(source);
   for (const [from, to] of [
@@ -262,6 +265,44 @@ test('WebGPU draws the stock resolve until the window has its finer history, and
     ['.picture = target || !historyStarts', '.picture = true'],
     ['profile = made.shape.views;\n        dropHistory();', 'profile = made.shape.views;'],
     ['historyWait.retry();', ''],
+    ['dropHistory();\n                try', 'try'],
+    ['missesHistory())) p.dropHistory();', 'missesHistory())) {}'],
+  ]) {
+    assert.ok(source.includes(from), from);
+    assert.throws(() => check(source.replace(from, to)), from);
+  }
+});
+
+test('WebGPU keeps the earlier render targets until it has the images of others, and a refusal never ends the pipeline', () => {
+  function check(text) {
+    const body = name => text.slice(text.indexOf(name), text.indexOf('\n    }\n', text.indexOf(name)));
+    const set = body('void configureTargets(std::span<const RenderTarget> list) {'), settle = body('std::optional<bool> settleTargets() {');
+    // A refusal outside of a Grant ends the pipeline. Only Config::repeatable and an empty list use the images at once.
+    assert.equal([...text.matchAll(/\bbuildTargets\(/g)].length, 4, 'The definition, the one at once, the one with a Grant and the one of upscaling');
+    assert.match(set, /if \(!here && \(repeatable \|\| list\.empty\(\)\)\) \{\s*DisplayTargets made;\s*\(void\)buildTargets\([^;]+;\s*acceptTargets\(made, true\);\s*return;\s*\}/);
+    assert.match(body('void askTargets(bool finer = true) {'), /try \{\s*nextTargets\.grant\.ask\(gpu, \[&\] \{[\s\S]*?nextTargets\.clear = buildTargets\([^;]+, false, false\);\s*\}\);\s*\} catch/);
+    assert.match(settle, /if \(!targetRequest \|\| lazyRaster \|\| next\.grant\.pending\(\)\)\s*return \{\};/, 'The earlier ones draw until the answer is there');
+    assert.match(settle, /if \(!nextWindow\.grant\.asked\(\) && !leaving && !targetWait\.next\(\)\)\s*askTargets\(\);/, 'Two new sets never need room at once');
+    assert.match(body('bool settle(bool view) {'), /!nextWindow\.grant\.asked\(\)\s*\? leaving \|\| nextTargets\.grant\.asked\(\) \? Late::Answer::later : Late::Answer::none/);
+    assert.match(settle, /if \(next\.views != profile\) \{\s*dropTargets\(\);\s*return \{\};/, 'Images for an earlier view profile');
+    assert.match(settle, /dropTargets\(\);\s*if \(finer\) \{\s*askTargets\(false\);\s*return \{\};\s*\}\s*webgpu::explain\(targetReason,[^;]+;\s*targetWait\.refuse\(\);\s*return false;/, 'No refusal stays without a reason');
+    assert.match(settle, /next\.set\.monitor = monitorMaterials\(next\.set\.items\);/, 'The materials of before an edit');
+    assert.match(body('SceneStorage edit(const render::SceneEdit& change) {'), /targetWait\.retry\(\);/, 'An edit asks at once');
+    assert.match(text, /if \(!targetReason\.empty\(\)\)\s*now\.imagesReason \+= [^;]+targetReason;/);
+    const draws = text.slice(text.indexOf('bool Pipeline::prepareTarget('));
+    assert.match(draws, /if \(target >= items\.size\(\)\) \{\s*batch\.missed\(target, impl_->targetReason\.empty\(\)\);\s*return false;/, 'A view without images');
+  }
+  check(source);
+  for (const [from, to] of [
+    ['(repeatable || list.empty())', 'true'],
+    ['lazyRaster || next.grant.pending()', 'lazyRaster'],
+    ['!leaving && !targetWait', '!targetWait'],
+    ['leaving || nextTargets.grant.asked() ?', 'leaving ?'],
+    ['if (next.views != profile) {', 'if (false) {'],
+    ['targetWait.refuse();\n', ''],
+    ['next.set.monitor = monitorMaterials(next.set.items);', ''],
+    ['targetWait.retry();', ''],
+    ['batch.missed(target, impl_->targetReason.empty());', ''],
   ]) {
     assert.ok(source.includes(from), from);
     assert.throws(() => check(source.replace(from, to)), from);

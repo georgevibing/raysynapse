@@ -3572,8 +3572,8 @@ export interface OutputState {
   /** @defaultValue 0 */
   readonly height: number;
   /**
-   * Why the window still has the images of an earlier size or ViewProfile, or shadow pages of an
-   * earlier size. Empty otherwise.
+   * Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an
+   * earlier size or with the render targets of an earlier setTargets. Empty otherwise.
    */
   readonly imagesReason: string;
 }

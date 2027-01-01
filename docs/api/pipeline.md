@@ -286,7 +286,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `UpscaleState upscaleState() const` — Owned snapshot; reads do not wait for the GPU. Before the first completed view active is off and dimensions zero; support already describes all prepared techniques.; `UpscaleState upscaleState(unsigned target) const` — The corresponding target's last completed view, with independent history/exposure. Invalid target throws out_of_range.
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
 - `void setTargets(std::span<const RenderTarget> targets)` — Declare the offscreen views, between frames and best while loading: it allocates every image, and D3D12 waits for the GPU once.
-- `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. WebGPU reports logical texel storage.
+- `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. In a browser also zero until the images of the last setTargets are there. To draw a target once, call renderTo until this is not zero behind the call. WebGPU reports logical texel storage.
 - `RasterStorage rasterStorage() const noexcept`
 - `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Show the batch's targets through the HUD and present the window without a view of its own. Without a renderTo in the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a loading screen; it then restarts every target's history. Needs the same pipeline as setTargets: photometric raster, fixed maps and no compute bend.
 - `void setOutput(const Output& output)` — Choose SDR or HDR for the window between frames. Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
@@ -399,7 +399,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `std::string reason` — Why HDR was requested and not used. Empty otherwise.
 - `unsigned width = 0` — The size the scene is drawn at before it is shown, in pixels.
 - `unsigned height = 0`
-- `std::string imagesReason` — Why the window still has the images of an earlier size or ViewProfile, or shadow pages of an earlier size. Empty otherwise.
+- `std::string imagesReason` — Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an earlier size or with the render targets of an earlier setTargets. Empty otherwise.
 
 ### `engine::gpu::RayShadows` — Rays find what stands between a pixel and its light, so a shadow is as fine as the mesh that throws it.
 - `bool enabled = false`

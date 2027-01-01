@@ -314,7 +314,7 @@ pipeline.present(hud);
 - One set can use up to 768 MiB. Replacing it briefly needs room for both sets. [`targetStorage(index)`](../../docs/frame-stats.md#read-target-storage) reports the image bytes charged to that index in the current set or zero if absent. D3D12 includes adapter padding. WebGPU reports logical payload. This excludes the window, shared resources and pending releases.
 - Every view repeats the directional light pass, scene and resolve.
 - Targets need photometric raster without compute bends and with fixed material maps. Share a CPU or [GPU pose](../../docs/stage.md#share-one-gpu-pose-across-cameras) between views. Directional shadows, fog and spots from `setLights` work in every view. Reserve `Quality::shadowPages` to [shadow selected lights](../../docs/display.md#cast-spotlight-shadows-in-every-view) in all of them.
-- If `setTargets` reports a limit, the old set still works. If `present` rejects the HUD, correct it and call `present` again. If Direct3D 12 reports a failed submission, recreate the pipeline.
+- If `setTargets` reports a limit, the old set still works. A browser answers about the memory some frames later. Until then, and after a refusal, the old images draw and [the state says why](../../docs/display.md#when-it-fails). If `present` rejects the HUD, correct it and call `present` again. If Direct3D 12 reports a failed submission, recreate the pipeline.
 - A window that draws a view of its own shows targets too. Put them in the HUD of `setHud`, call `renderTo` for each and finish with `draw` instead of `present`. See [a live view in the HUD](../../docs/display.md#show-a-live-view-in-the-hud).
 - Call `setTargets({})` to release the targets.
 

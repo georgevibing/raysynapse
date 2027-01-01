@@ -117,16 +117,21 @@ std::uint64_t windowHistory(rhi::Extent size, const Room& room) {
     const auto left = std::min(temporal::windowBudget, room.free.value_or(temporal::windowBudget));
     return detail::temporalBytes(room.history, size.width, size.height, room.limit, left - left % (2 * room.unit));
 }
+static std::uint64_t compact(rhi::Extent size) { return 8ull * size.width * size.height; }
 std::uint64_t HistoryWait::fits(std::uint64_t planned, rhi::Extent size) const {
-    return compact && planned ? 8ull * size.width * size.height : planned;
+    if (!larger || planned <= compact(size))
+        return planned;
+    return planned < larger ? 0 : compact(size);
 }
 std::uint64_t HistoryWait::next(std::uint64_t planned, rhi::Extent size) {
-    return planned && !wait.next() ? fits(planned, size) : 0;
+    if (!planned || wait.next())
+        return 0;
+    return larger && planned >= larger ? compact(size) : planned;
 }
 std::uint64_t HistoryWait::refuse(std::uint64_t bytes, rhi::Extent size) {
-    compact = temporal::finer(bytes, {size.width, size.height});
-    if (compact)
-        return fits(bytes, size);
+    larger = bytes > compact(size) ? bytes : 0;
+    if (larger)
+        return compact(size);
     failed = true;
     wait.refuse();
     return 0;

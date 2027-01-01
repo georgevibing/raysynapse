@@ -150,7 +150,7 @@ Expect a live picture inside the panel. The window looks and costs the same as w
 |---|---|
 | Keep its edges clean | Give the view `Sampling::temporal` and draw it in every frame that shows it. It is then as clean as the window, with its own history and exposure |
 | Close it | Stop calling `renderTo`. The target keeps its last picture and starts its history again when you draw it next |
-| Draw it once, for an icon | Call `renderTo` for it in one frame. Under an [open sky](open-sky.md) call it in every frame until `openSkyState().cloudsComing` is false, or its clouds are missing |
+| Draw it once, for an icon | Call `renderTo` for it in one frame. In a browser repeat it until `targetStorage(id)` is not 0 after the call, for the images come some frames after `setTargets`. Under an [open sky](open-sky.md) call it in every frame until `openSkyState().cloudsComing` is false, or its clouds are missing |
 | Open it on something else | Set `ViewInput::cut` for the first frame, so that automatic exposure starts there too |
 | Place the character | Put a second copy in the same scene where the window's camera does not see it, such as behind its far plane. Give the view its own `Lighting`, and an `Effects::center` and `extent` around the copy |
 | Turn the character | Move the copy with `stage.move` |
@@ -297,7 +297,7 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 | | Direct3D 12 | WebGPU |
 |---|---|---|
 | How the 768 MiB is counted | Allocation sizes reported by the adapter, which can be larger than the pixel total | The pixel total above, as on Vulkan |
-| Changing the set | Waits for the GPU | Does not wait. The browser frees old images after submitted work |
+| Changing the set | Waits for the GPU | Does not wait. The browser says some frames later whether it has the memory. Until then a target draws into the earlier image with its ID, at the size of that one. Without one the window waits if the HUD shows the target. With [upscaling](upscaling.md) the window always waits. With `Config::repeatable` the set changes at once |
 | `renderTo` calls per window frame | No separate check | Up to 64 |
 | Largest side | 16,384 pixels | The smaller of 16,384 and the device texture limit |
 
@@ -306,6 +306,7 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 | What happens | What to do |
 |---|---|
 | A target keeps plainer edges, and `temporalState().historyBytes` is 0 after you drew it | There was no memory for its finer history. Call `setTargets({})` and then set your list again |
+| In a browser a target stays black or keeps its earlier size, and `output().imagesReason` names render targets | There was no memory for the new set. The earlier one goes on, and the window draws as before. Set fewer or smaller targets, or `setTargets({})` first. The pipeline asks for the same set again after an edit of the scene or 300 views |
 | `setTargets` throws `std::length_error` | This synchronous rejection keeps the old set. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
 | `setTargets` rejects a size, material ID or clear hint | The current set stays. Correct the value. Hints must be finite and within 0 to 1 |
 | `setTargets` asks for photometric raster with fixed maps and no compute bend | Recreate the pipeline without ray tracing, `materialMaps` or `computeBend`, or draw one view with `draw` |

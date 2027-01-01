@@ -328,7 +328,7 @@ class Batch {
     // A new set has no pictures.
     void configure(size_t targets) noexcept {
         count = targets;
-        used = pictures = waiting = 0;
+        used = pictures = waiting = late = blank = 0;
     }
     void add(unsigned target) noexcept {
         used |= 1u << target;
@@ -338,11 +338,20 @@ class Batch {
     [[nodiscard]] bool drawn(unsigned target) const noexcept { return (used >> target & 1u) != 0; }
     // renderTo was called and drew nothing yet, because programs or memory of the view are still being prepared.
     void wait(unsigned target) noexcept { waiting |= 1u << target; }
+    // renderTo was called for a target without images. While a browser has not said whether there is memory for them the
+    // window waits, also in a frame that leaves the target out. After a refusal the HUD shows it black.
+    void missed(unsigned target, bool coming) noexcept { (coming ? late : blank) |= 1u << target; }
+    // The browser has said it. New images are black, and a frame that does not draw one of them again is no mistake.
+    void answered(bool images) noexcept {
+        blank |= std::exchange(late, 0u);
+        if (images)
+            blank |= std::exchange(pictures, 0u);
+    }
     // True when the HUD shows a target whose first picture is on its way. The window then keeps its last picture. A
     // target that nobody draws is a mistake of the caller, which require reports.
     [[nodiscard]] bool holds(uint32_t shown) const noexcept {
-        const uint32_t missing = shown & ~pictures;
-        return missing != 0 && (missing & ~waiting) == 0;
+        const uint32_t missing = shown & ~pictures, coming = waiting | late;
+        return (missing & coming) != 0 && (missing & ~(coming | blank)) == 0;
     }
     explicit operator bool() const noexcept { return used != 0; }
     // One bit for each target that a HUD shows.
@@ -359,7 +368,7 @@ class Batch {
             if (shown >> id & 1) {
                 if (id >= count)
                     missingTarget(id, count);
-                if (!(pictures >> id & 1))
+                if (!((pictures | blank) >> id & 1))
                     emptyTarget(id);
             }
     }
@@ -379,6 +388,7 @@ class Batch {
     size_t count = 0;
     uint32_t used = 0, pictures = 0; // Drawn in this batch, and at any time.
     uint32_t waiting = 0;            // Asked for in this batch and not drawn yet.
+    uint32_t late = 0, blank = 0;    // Asked for without images, before and after the answer about them.
     uint64_t turn = 0;
 };
 

@@ -30,7 +30,7 @@ const auto active = pipeline.targetStorage(feed) + pipeline.targetStorage(eye);
 const auto idle = pipeline.targetStorage(map);
 ```
 
-Missing indices return zero. `setTargets({})` releases the set. D3D12 charges the adapter's allocation sizes for each target's six images. WebGPU and Vulkan charge their logical texel payload. In [Night Shift](night-shift.md#switch-cameras-without-rebuilding-targets) **G** shows active and idle MiB.
+Missing indices return zero, and so does a browser until it has the images of the set. `setTargets({})` releases the set. D3D12 charges the adapter's allocation sizes for each target's six images. WebGPU and Vulkan charge their logical texel payload. In [Night Shift](night-shift.md#switch-cameras-without-rebuilding-targets) **G** shows active and idle MiB.
 
 ### Predict a direct packet
 

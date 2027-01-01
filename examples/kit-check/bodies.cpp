@@ -544,6 +544,7 @@ struct Cost {
     float turned = 0; // The camera, away from the bodies, in radians.
     bool rays = false; // For the shadows.
     bool baked = false; // Quality::bakedLight, as in Look::baked.
+    glm::uvec2 feed{}; // A render target of this size shows the same view in a corner of the window. See refused.mjs.
 
     Cost(fs::path programs, fs::path floor, fs::path town, int many, float away) : shaders(std::move(programs)), plate(std::move(floor)), world(std::move(town)), count(many), distance(away) {}
     void spawn(const fs::path& body) {
@@ -629,6 +630,11 @@ struct Cost {
         view.cut = drawn++ == 0;
         const auto policy = place->policy();
         const auto& scene = place->scene();
+        if (feed.x) {
+            auto beside = view;
+            beside.width = feed.x, beside.height = feed.y;
+            pipeline->renderTo(0, beside, l, e, policy);
+        }
         const auto draw = [&](const auto& with) {
             pipeline->draw(view, l, e, with);
             seen = 0;
@@ -642,6 +648,16 @@ struct Cost {
             draw(Walk(policy, scene, float(drawn % 60) / 60));
         else
             draw(policy);
+    }
+    void show(glm::uvec2 size) {
+        feed = size;
+        gpu::Hud hud;
+        pipeline->setHud(hud);
+        const gpu::RenderTarget shape{.width = size.x, .height = size.y};
+        pipeline->setTargets({&shape, size.x ? 1u : 0u});
+        if (size.x)
+            hud.target(0, {64, 64, 480, 270});
+        pipeline->setHud(hud);
     }
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();
@@ -703,6 +719,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* costReason() {
     text = cost->pipeline->output().imagesReason;
     return text.c_str();
 }
+// Another render target, or none, and the bytes of the one that is there. See refused.mjs.
+extern "C" EMSCRIPTEN_KEEPALIVE int costTarget(int width, int height) try {
+    cost->show({width, height});
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE double costTargetBytes() { return double(cost->pipeline->targetStorage(0)); }
 // How the last view was resolved, the bytes of its finer history and how many frames it goes on from.
 extern "C" EMSCRIPTEN_KEEPALIVE const char* costTemporal() {
     const auto state = cost->pipeline->temporalState();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // What a pipeline needs while the browser has not said whether it has the memory for a window of another size or view
-// profile or for shadow pages of another size, and after it said no.
+// profile, for shadow pages of another size or for other render targets, and after it said no.
 
 #include "../passes/visibility.hpp"
 #include "scene-pass.hpp"
@@ -114,6 +114,15 @@ struct NextWindow {
 // A finer history of the window that no frame uses yet.
 struct NextHistory {
     TemporalBuffers buffers;
+    Grant grant;
+    std::string fault; // Of a refusal that was not about memory.
+};
+
+// Render targets of another list that no frame uses yet.
+struct NextTargets {
+    DisplayTargets set;
+    wgpu::CommandBuffer clear; // Of their pictures. For the queue once they are granted.
+    gpu::ViewProfile views;    // They were made for this one.
     Grant grant;
     std::string fault; // Of a refusal that was not about memory.
 };

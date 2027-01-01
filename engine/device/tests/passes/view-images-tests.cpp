@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/view-images.hpp"
 #include "../../passes/reflection-trace.hpp"
+#include "../../hud.hpp"
 #include "../../transport.hpp"
 #include "recorded.hpp"
 #include <algorithm>
@@ -221,6 +222,38 @@ void window() {
     require(!view::windowMirror(uhd, room).mirror, "A mirror above its limit");
 }
 
+// What the HUD of a window may show while a browser has not said whether it has the images of its render targets.
+void lateTargets() {
+    const auto throws = [](const detail::Batch& batch, std::uint32_t shown) {
+        try {
+            batch.require(shown);
+        } catch (const std::logic_error&) {
+            return true;
+        }
+        return false;
+    };
+    detail::Batch batch;
+    batch.configure(2);
+    require(!batch.holds(1) && throws(batch, 1), "A target that nobody draws is no mistake");
+    batch.missed(0, true);
+    (void)batch.end();
+    require(batch.holds(1) && !batch.holds(3), "The window does not wait for a target of an earlier frame");
+    batch.answered(false);
+    require(!batch.holds(1) && !throws(batch, 1) && throws(batch, 2), "A refusal stops the window");
+    batch.missed(1, false);
+    require(!batch.holds(3) && !throws(batch, 3), "The window waits for a target that was refused");
+    batch.configure(2);
+    batch.add(0);
+    batch.answered(true);
+    require(!batch.holds(1) && !throws(batch, 1) && throws(batch, 2), "New images make an earlier picture a mistake");
+    batch.wait(1);
+    require(batch.holds(3), "The window does not wait for the programs of a target");
+    batch.wait(0);
+    require(batch.holds(1), "The window shows a new image black while the programs of its view are on their way");
+    batch.configure(2);
+    require(throws(batch, 1), "Another set keeps a picture");
+}
+
 // A card that refuses what the budget allows: the larger pair, the compact one, a rest, and both again.
 void refusedHistory() {
     constexpr rhi::Extent hd{1920, 1080};
@@ -231,6 +264,12 @@ void refusedHistory() {
     // An answer that comes later. A view that is told no asks for the compact pair at once.
     require(wait.refuse(high, hd) == low && !wait.refused(), "The compact pair does not follow the larger one");
     require(wait.fits(high, hd) == low && !wait.fits(0, hd), "Another set of images asks for a pair that was refused");
+    // Another size is another question. A smaller larger pair may fit, but it must not take the images of the window with it.
+    constexpr rhi::Extent small{1280, 720}, uhd{3840, 2160};
+    constexpr std::uint64_t pixels = 1280 * 720;
+    require(!wait.fits(40 * pixels, small) && wait.next(40 * pixels, small) == 40 * pixels, "A smaller window keeps the compact pair");
+    require(wait.fits(8 * pixels, small) == 8 * pixels, "A compact pair does not come with its images");
+    require(wait.fits(4 * high, uhd) == 4 * low && wait.next(4 * high, uhd) == 4 * low, "A larger window asks for more than the card refused");
     require(!wait.refuse(low, hd) && wait.refused(), "No rest after both pairs");
     for (unsigned i = 1; i < pause; ++i)
         require(!wait.next(high, hd) && wait.refused(), "View " + std::to_string(i) + " asked too early");
@@ -369,6 +408,7 @@ int main() {
         joined();
         window();
         refusedHistory();
+        lateTargets();
         leaving();
         refusals();
         std::cout << "Images of a view passed\n";

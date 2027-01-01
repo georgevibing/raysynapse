@@ -1753,12 +1753,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             ++changedLayouts;
         }
         if constexpr (physical) {
-            if (previous != changedLayouts) {
+            if (previous != changedLayouts)
                 storage = {};
-                const unsigned views = next ? 4u : split ? 3u : 2u;
-                for (unsigned i = 0; i < views; ++i)
-                    storage[i] = device.targetStorage(i);
-            }
             charges = targetCharges(storage, split, next.has_value());
         } else {
             storage = {};
@@ -1778,6 +1774,14 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         renderedWidth = unsigned(std::lround(mainImage.width / larger));
         renderedHeight = unsigned(std::lround(mainImage.height / larger));
         cut = cut || viewChanged || previous != changedLayouts;
+    }
+    if constexpr (physical) {
+        if (!storage[0]) { // A browser has the images of another set some frames later.
+            const unsigned views = keptScales ? 4u : split ? 3u : 2u;
+            for (unsigned i = 0; i < views; ++i)
+                storage[i] = device.targetStorage(i);
+            charges = targetCharges(storage, split, keptScales.has_value());
+        }
     }
     if (reportKeep) {
         note(!retain ? "SPARE VIEWS OFF" : keptScales ? "BOTH VIEWS READY" : "ACTIVE VIEWS ONLY");

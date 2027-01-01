@@ -207,9 +207,9 @@ async function fires(open, browser, out, failures) {
 // in their place, so the next frame has to name them. The first finer history of a window has the stock resolve.
 async function pages(open, browser, out, failures) {
   const SMALL = 256, LARGE = 1024, COUNT = 4, bytes = (side) => COUNT * side * side * 4;
-  const visit = async () => {
+  const visit = async (watched = { createTexture: ['Shadow pages'], createBuffer: ['Temporal history'] }) => {
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
-    await page.addInitScript(hook, { createTexture: ['Shadow pages'], createBuffer: ['Temporal history'] });
+    await page.addInitScript(hook, watched);
     await open(page, '?cost');
     await page.evaluate(() => window.ready);
     return page;
@@ -280,6 +280,9 @@ async function pages(open, browser, out, failures) {
   page = await visit();
   await histories(page, out, failures);
   await page.close();
+  page = await visit({ createTexture: ['HDR display target'] });
+  await targets(page, out, failures);
+  await page.close();
 }
 
 // The browser refuses the window its finer history: both pairs, or only the larger one. Each pair has two buffers. The same
@@ -326,6 +329,65 @@ async function histories(page, out, failures) {
     writeFileSync(join(out, `history-${name.replaceAll(' ', '-')}.png`), run.picture);
     console.log(`${wrong.length ? 'WRONG ' : ''}the finer history, ${name}: ${start} frames of the stock resolve, then ${run.states.at(-1)?.technique} with ${run.states.at(-1)?.bytes} bytes, ${run.asks.length} buffers asked for, up to ${worst.toFixed(2)}% of the blocks stray. ${run.said[0] ?? ''}`);
     if (wrong.length) failures.push(`the finer history, ${name}: ${wrong.join('. ')}`);
+  }
+}
+
+// A camera beside the window's, in a corner of its HUD. The browser refuses a larger picture for it, with its finer history
+// and then without. The earlier one goes on, and without an earlier one the corner is black. A smaller one is granted at
+// once, and the same one after a rest. The steps: [size, requests to refuse, frames].
+async function targets(page, out, failures) {
+  const SMALL = [480, 270], LARGE = [960, 540], SMALLER = [320, 180], NONE = [0, 0], REST = PAUSE + 30;
+  const MEMORY = `The graphics card has ${REASON} for these render targets`, STAY = `${MEMORY}. The earlier ones stay`, BLACK = `${MEMORY}. They stay black`;
+  const pixels = ([w, h]) => w * h * (20 + 16 + 4 + 5 * 16); // Images at one sample, and the finer history.
+  const steps = [
+    { name: 'the first one', size: SMALL, refuse: 0, frames: 30, bytes: pixels(SMALL), asks: 1 },
+    { name: 'a larger one refused', size: LARGE, refuse: 2, frames: 30, reason: STAY, asks: 2, lives: true },
+    { name: 'then a smaller one', size: SMALLER, refuse: 0, frames: 30, bytes: pixels(SMALLER), asks: 1 },
+    { name: 'none', size: NONE, refuse: 0, frames: 5, asks: 0 },
+    { name: 'a large one without an earlier one refused', size: LARGE, refuse: 2, frames: 30, reason: BLACK, asks: 2, black: true },
+    { name: 'the same one after a rest', size: null, refuse: 0, frames: REST, bytes: pixels(LARGE), asks: 1 },
+  ];
+  await page.evaluate(async () => {
+    window.said = [], window.say = window.errors.push;
+    window.errors.push = (text) => (text.includes('too little free memory') ? window.said.push(text) : window.say.call(window.errors, text)); // The log.
+    window.costGroup(1, 3);
+    window.costOpen(1, 0, false, true);
+    for (let i = 0; i < 4; ++i) await window.costFrame();
+    await window.programs();
+  });
+  for (const step of steps) {
+    const run = await page.evaluate(async ({ size, refuse, frames }) => {
+      window.asks = [], window.frames = [], window.said.length = 0, window.plan = { from: refuse ? 1 : 0, to: refuse };
+      let threw = '', late = 0;
+      try {
+        if (size) window.costTarget(...size);
+        for (let i = 0; i < frames; ++i) {
+          await window.costFrame();
+          if (!window.costTargetState().bytes) ++late;
+          if (i === 1) await window.programs();
+        }
+      } catch (error) { threw = String(error.message).slice(0, 300); }
+      // The corner has 30 by 16 whole blocks of the frame, from the fourth on.
+      const corner = window.frames.slice(-12).map((frame) => Array.from({ length: 16 * 30 }, (_, i) => frame.subarray(3 * (120 * (4 + Math.floor(i / 30)) + 4 + (i % 30))).slice(0, 3)));
+      const most = (test) => Math.max(...corner.flatMap((blocks, i) => blocks.map((block, k) => test(block, corner[0][k], i))));
+      return {
+        ...window.costTargetState(), threw, late, asks: window.asks, said: [...window.said], count: window.frames.length, errors: window.errors.splice(0).map((text) => text.slice(0, 300)),
+        light: most((block) => Math.max(...block)), moved: most((block, first) => Math.max(...block.map((value, k) => Math.abs(value - first[k])))),
+      };
+    }, step);
+    const wrong = [], shown = step.size !== NONE && !step.black;
+    if (run.threw || run.errors.length) wrong.push(`errors: ${run.threw || run.errors[0]}`);
+    if (run.count !== step.frames) wrong.push(`${run.count} of ${step.frames} frames`);
+    if (run.bytes !== (step.bytes ?? 0)) wrong.push(`${run.bytes} bytes, not ${step.bytes ?? 0}`);
+    if (run.reason !== (step.reason ?? '')) wrong.push(`the reason is "${run.reason}"`);
+    if (run.said.length !== (step.reason ? 1 : 0)) wrong.push(`the log has ${run.said.length} lines`);
+    if (run.asks.length !== step.asks || run.asks.some((one) => !one.scoped)) wrong.push(`${run.asks.length} requests: ${JSON.stringify(run.asks)}`);
+    if (step.bytes && run.late > (step.size ? ANSWER : PAUSE)) wrong.push(`the new one came after ${run.late} frames`);
+    if (step.black ? run.light > 1 : run.light < 16) wrong.push(`the corner has ${run.light.toFixed(0)} codes of light`);
+    if (shown && run.moved < 2) wrong.push('its picture stands still');
+    writeFileSync(join(out, `target-${step.name.replaceAll(' ', '-')}.png`), await page.locator('#view').screenshot());
+    console.log(`${wrong.length ? 'WRONG ' : ''}a render target, ${step.name}: ${run.bytes} bytes, ${run.late} frames without them, ${run.asks.length} requests, moves by ${run.moved.toFixed(0)} codes. ${run.reason}`);
+    if (wrong.length) failures.push(`a render target, ${step.name}: ${wrong.join('. ')}`);
   }
 }
 
