@@ -68,6 +68,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - On Direct3D 12 [`Pipeline::present`](docs/display.md) without memory for its HUD no longer costs the `Pipeline`. The views stay, and the next `present` shows them, as on Vulkan.
 - On Direct3D 12 a window that refuses the change between [SDR and HDR](docs/hdr-display.md#when-it-fails) goes on with the old output, as on Vulkan. The next frame crashed before, and `setOutput` did not try again.
 - On Direct3D 12 a scene edit that finds no memory for the materials of a [render target](docs/display.md) changes nothing. The targets could not be drawn any more before.
+- On Direct3D 12 a window that [follows its display](docs/hdr-display.md) and finds no memory for a new size keeps the old one. It mixed the two sizes before.
 - On Direct3D 12 the software adapter could crash when a game destroyed its pipeline after a [lost device](docs/graphics-failures.md#go-on-after-a-failure).
 - On Direct3D 12 a new `Pipeline` beside another one of a [lost device](docs/graphics-failures.md#go-on-after-a-failure) says that you have to destroy every `Pipeline` of it first. It started on another graphics card before, or said that there was none.
 - In a browser, water and other surfaces whose [shader looks behind them](docs/shaders.md) stayed without [traced reflections](docs/reflections.md) when a player turned those on during play.

@@ -3380,12 +3380,12 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     return configured->targets[index].residentBytes() + impl_->scatter.bytes(1 + index) + (part ? part->bytes() : 0);
 }
 void Pipeline::resize(unsigned w, unsigned h) {
+    const bool changes = w != width || h != height;
+    if (changes && impl_->request.hdr == Hdr::available)
+        impl_->evaluate(); // A resize often follows a move to another display. A refusal leaves the old size, as below.
     impl_->resize(w, h);
-    if (w != width || h != height) {
+    if (changes)
         reset();
-        if (impl_->request.hdr == Hdr::available)
-            impl_->evaluate(); // A resize often follows a move to another display.
-    }
     width = w;
     height = h;
 }

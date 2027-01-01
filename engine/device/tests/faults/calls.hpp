@@ -61,6 +61,8 @@ void mark(unsigned value);
 void part(unsigned number);
 // The pixels of the image that the window was last asked to show, also when that was refused. Direct3D 12.
 [[nodiscard]] std::vector<char> shown();
+// From here on every display says that it shows HDR, or that it does not. Direct3D 12.
+void displays(bool hdr);
 // What another author would leave behind in this command list.
 void disturb(void* commands);
 // What the validation of Direct3D 12 said since the last question, at the moment when it said it.

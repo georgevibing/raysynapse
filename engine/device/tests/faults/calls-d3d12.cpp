@@ -46,6 +46,7 @@ std::uint64_t latestDevice = 0;
 unsigned number = 0;                      // The part of the test that makes objects now.
 thread_local bool presenting = false;     // DXGI submits work of its own in there.
 std::vector<char> pixels;                 // Of the last image for the window.
+int bright = -1;                          // What the displays say about HDR, or nothing of its own.
 ID3D12Fence* gate = nullptr;
 UINT64 gates = 0;
 
@@ -425,6 +426,24 @@ HRESULT STDMETHODCALLTYPE createChain(IDXGIFactory2* self, IUnknown* device, HWN
     hook(chain->lpVtbl->SetColorSpace1, &setColours);
     return result;
 }
+HRESULT STDMETHODCALLTYPE describeDisplay(IDXGIOutput6* self, DXGI_OUTPUT_DESC1* out) {
+    const auto result = NEXT(self, GetDesc1)(self, out);
+    if (SUCCEEDED(result) && bright >= 0) out->ColorSpace = bright ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    return result;
+}
+// A factory goes out of date when a display changes. Here that may be at any time.
+BOOL STDMETHODCALLTYPE upToDate(IDXGIFactory2* self) { return bright < 0 && NEXT(self, IsCurrent)(self); }
+void watchDisplays(IDXGIFactory2* factory) {
+    for (UINT i = 0;; ++i) {
+        Owned<IDXGIAdapter1> adapter;
+        if (FAILED(factory->lpVtbl->EnumAdapters1(factory, i, &adapter.object))) return;
+        Owned<IDXGIOutput> output;
+        Owned<IDXGIOutput6> newer;
+        if (FAILED(adapter->lpVtbl->EnumOutputs(adapter.object, 0, &output.object)) ||
+            FAILED(output->lpVtbl->QueryInterface(output.object, IID_IDXGIOutput6, newer.out()))) continue;
+        return hook(newer->lpVtbl->GetDesc1, &describeDisplay);
+    }
+}
 template<class Function> Function exported(const wchar_t* library, const char* name) {
     const auto module = LoadLibraryExW(library, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto function = module ? GetProcAddress(module, name) : nullptr;
@@ -489,6 +508,7 @@ std::vector<Event> take() {
 std::uint64_t device() { return latestDevice + number; }
 void part(unsigned value) { number = value; }
 std::vector<char> shown() { return pixels; }
+void displays(bool hdr) { bright = hdr; }
 void disturb(void* commands) {
     auto* list = static_cast<List*>(commands);
     list->lpVtbl->ClearState(list, nullptr); // Program, layout, tables, viewport, scissor and targets are gone.
@@ -525,6 +545,10 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID iid, void** out)
     using Create = HRESULT(WINAPI*)(UINT, REFIID, void**);
     static const auto create = exported<Create>(L"dxgi.dll", "CreateDXGIFactory2");
     const auto result = create(flags, iid, out);
-    if (SUCCEEDED(result)) hook(static_cast<IDXGIFactory2*>(*out)->lpVtbl->CreateSwapChainForHwnd, &createChain);
+    if (FAILED(result)) return result;
+    auto* factory = static_cast<IDXGIFactory2*>(*out);
+    hook(factory->lpVtbl->CreateSwapChainForHwnd, &createChain);
+    hook(factory->lpVtbl->IsCurrent, &upToDate);
+    watchDisplays(factory);
     return result;
 }

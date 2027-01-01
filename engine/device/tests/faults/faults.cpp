@@ -409,26 +409,32 @@ void viewsRefusal(const Lab& lab) {
 void viewsPartial(const Lab& lab) {
     const auto wanted = cleanViews(lab, 2);
     require(wanted != cleanViews(lab), "The picture does not depend on the history of the second view");
-    Views views(lab);
-    views.frame(0);
-    views.frame(1);
-    (void)calls::take();
-    (void)calls::fallible();
-    views.render(0, 2);
-    const auto total = calls::fallible();
-    require(count(calls::take(), Kind::submit) == 1, "The first view was not submitted once");
-    // The last call that can fail and leaves a pipeline that goes on.
-    lab.refuse(Call::any, total - (vulkan ? 1 : 2));
-    const auto error = failure([&] { views.render(1, 2); });
-    const auto events = calls::take();
-    require(calls::refused() && !error.empty(), "The fault did not happen");
-    require(!count(events, Kind::submit), "The second view reached the queue");
-    require(!vulkan || count(events, Kind::draw), "The second view did not fail after it was recorded");
-    say("Second view recorded %u draws and was refused: %s", count(events, Kind::draw), error.c_str());
-    views.render(1, 2);
-    views.game.draw(2);
-    views.frame(3);
-    same(views.game.picture(), wanted, "The picture after the second view failed");
+    // The last call that can fail and leaves a pipeline that goes on. On Direct3D 12 it is not the one that closes the
+    // list, and the debug layer adds calls of its own.
+    for (unsigned last = 1;; ++last) {
+        Views views(lab);
+        views.frame(0);
+        views.frame(1);
+        (void)calls::take();
+        (void)calls::fallible();
+        views.render(0, 2);
+        const auto total = calls::fallible();
+        require(count(calls::take(), Kind::submit) == 1, "The first view was not submitted once");
+        lab.refuse(Call::any, total - last);
+        const auto error = failure([&] { views.render(1, 2); });
+        const auto events = calls::take();
+        require(calls::refused() && !error.empty(), "The fault did not happen");
+        require(!count(events, Kind::submit), "The second view reached the queue");
+        require(!vulkan || count(events, Kind::draw), "The second view did not fail after it was recorded");
+        say("Second view recorded %u draws and was refused: %s", count(events, Kind::draw), error.c_str());
+        if (const auto stopped = failure([&] { views.render(1, 2); }); !stopped.empty()) {
+            require(!vulkan && last < 3, "The second view cannot be drawn again: " + stopped);
+            continue;
+        }
+        views.game.draw(2);
+        views.frame(3);
+        return same(views.game.picture(), wanted, "The picture after the second view failed");
+    }
 }
 
 render::GlyphQuad paint(render::GlyphSheet& sheet, unsigned x, unsigned y, unsigned size, float left) {
@@ -1354,7 +1360,7 @@ void outputRefusal(const Lab& lab) {
                 require(state.hdr == old.hdr && state.format == old.format && state.paperWhite == old.paperWhite, "The report names the refused output");
                 step("The picture after the refusal");
             }
-            require(made, std::string("Nothing was refused: ") + what);
+            require(made || (vulkan && !high), std::string("Nothing was refused: ") + what); // The smaller image of SDR finds memory that Vulkan still holds.
             change(plain, high);
             require(game.pipeline->output().hdr == high, "The report does not name the new output");
             step("The picture after the change");
@@ -1514,6 +1520,45 @@ void partialExecution(const Lab& lab) {
     require(next.value() == 3, "The next submission is wrong");
     say("Serial %llu stayed, the next submission has serial %llu", static_cast<unsigned long long>(before), static_cast<unsigned long long>(context.latest()));
 }
+// A window that follows its display gets a new size there. The display shows HDR, and the images are refused, once for the
+// change to HDR and once for the size. Both times the window goes on at the old size.
+void followRefusal(const Lab& lab) {
+    auto quality = lasting();
+    quality.outputPass = true;
+    const Window windows[]{window(lab), window(lab)};
+    Game game(lab, quality, windows[0].get()), plain(lab, quality, windows[1].get());
+    const auto follow = [](Game& one) { one.pipeline->setOutput({.hdr = gpu::Hdr::available, .paperWhite = 160}); };
+    const auto larger = [](Game& one) { one.pipeline->resize(432, 288); };
+    unsigned frame = 0;
+    const auto step = [&](const char* what) {
+        game.draw(frame % frames);
+        const auto drawn = look(game);
+        plain.draw(frame++ % frames);
+        same(drawn, look(plain), what);
+    };
+    for (unsigned i = 0; i < 2; ++i) {
+        calls::displays(false);
+        follow(game), follow(plain);
+        require(!game.pipeline->output().hdr, "The window does not follow its display");
+        step("The picture before");
+        calls::displays(true);
+        lab.refuse(Call::resize, i);
+        const auto error = failure([&] { larger(game); });
+        require(calls::refused() && !error.empty(), "The fault did not happen");
+        const bool hdr = game.pipeline->output().hdr;
+        require(hdr == (i == 1), "The report names another output than the window shows");
+        say("%s refused: %s", i ? "The size" : "HDR", error.c_str());
+        if (hdr) follow(plain);
+        step("The picture at the old size");
+    }
+    for (auto* one : {&game, &plain}) {
+        larger(*one);
+        one->view.width = 432, one->view.height = 288;
+        one->view.camera.aspect = 1.5f;
+    }
+    require(game.pipeline->output().hdr, "The window does not follow its display");
+    step("The picture at the new size");
+}
 void descriptorDelay(const Lab& lab) {
     auto game = std::make_unique<Game>(lab, mapped());
     const auto red = cache(*game, 0);
@@ -1553,6 +1598,7 @@ constexpr Case cases[]{
 #else
     {"partial-execution", partialExecution},
     {"descriptor-delay", descriptorDelay},
+    {"follow-refusal", followRefusal},
 #endif
     {"field-map-failure", fieldMapFailure},
     {"field-delayed-destruction", fieldDelayedDestruction},
