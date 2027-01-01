@@ -285,7 +285,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     keepStill = quality.movingShadows;
     directionalRefinement = quality.directionalRefinement;
     pageCount = reservedPageCount = quality.shadowPages;
-    pageSize = reservedPageSize = quality.pageSize;
+    pageSize = askedPageSize = reservedPageSize = quality.pageSize;
     if (quality.sunCascades) {
         setSunCascades(quality.sunCascades, quality.sunDistance, quality.sunReach);
         selectPagePool(pageSize, quality.sunPoolMiB);
@@ -849,6 +849,13 @@ bool Pipeline::selectRaster(RasterProfile profile) {
     return true;
 }
 
+void Pipeline::acceptPages(unsigned count, unsigned side) {
+    pageCount = count;
+    pageSize = side;
+    shadowSet->reset();
+    reset();
+}
+
 void Pipeline::selectPagePool(unsigned side, unsigned budgetMiB) {
     using namespace render::shadows;
     const auto select = [&](unsigned count, unsigned size, bool optional) {
@@ -856,12 +863,10 @@ void Pipeline::selectPagePool(unsigned side, unsigned budgetMiB) {
             return true;
         if (!resizePages(count, size, optional))
             return false;
-        pageCount = count;
-        pageSize = size;
-        shadowSet->reset();
-        reset();
+        acceptPages(count, size);
         return true;
     };
+    askedPageSize = side;
     // Budget the whole replacement while the last usable pool is still live.
     const bool asked = budgetMiB && sunCache && shadowOptions.sunDistance > 0 && reservedPageCount < TILE_COUNT;
     const unsigned need = SUN_POOL_MIB * (keepStill ? 2 : 1);

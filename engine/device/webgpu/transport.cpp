@@ -223,7 +223,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return available(*depth, {!material.doubleSided, material.doubleSided}) ? Status::ready : Status::pending;
         });
     }
-    std::vector<wgpu::TextureView> pageLayers;
     std::vector<wgpu::BindGroup> pageGroups;
     std::vector<detail::PageFrame> transforms;
     bool tiled = false;    // A tile-based GPU.
@@ -720,7 +719,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             {bindTo<Reads::frame>(constants ? constants : frame), bindTo<Reads::instances>(instances), bindTo<Reads::wrap>(wrap),
              bindTo<Reads::normalDepth>(map.normals.view), bindTo<Reads::radianceMap>(map.flux.view), bindTo<Reads::lightSet>(localData()),
              bindTo<Reads::irradianceAtlas>(skyLit ? openSky->atlas() : environment.view), bindTo<Reads::shadowTable>(pageTable),
-             bindTo<Reads::shadowAtlas>(pageArray), bindTo<Reads::shadowCompare>(pageCompare), bindTo<Reads::shadowNearest>(pageNearest),
+             bindTo<Reads::shadowAtlas>(pageImages.all), bindTo<Reads::shadowCompare>(pageCompare), bindTo<Reads::shadowNearest>(pageNearest),
              bindTo<Reads::atmosphereAtlas>(atmosphere.view), bindTo<Reads::fogVolume>(air.buffer().buffer), bindTo<Reads::occlusionField>(field),
              bindTo<Reads::reflectionImage>(reflected ? reflected : noReflection.view), bindTo<Reads::sceneColour>(copy ? copy : noColourImage.view),
              bindTo<Reads::reflectedMotion>(velocity ? velocity : noReflection.view)});
@@ -747,7 +746,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (spareSun)
             prepare(*spareSun);
         pageGroups.clear();
-        for (unsigned i = 0; i < pageLayers.size(); ++i)
+        for (unsigned i = 0; i < pageImages.layers.size(); ++i)
             pageGroups.push_back(depthGroup(pageMatrices, sizeof(detail::PageFrame) * i, sizeof(detail::PageFrame)));
     }
 
@@ -770,12 +769,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool incompleteEdit = false;
 
     void checkEdits() const {
+        // First what was refused, then the views that could not draw with it.
+        windowImages.check("WebGPU refused the images of the window. Recreate the pipeline with a smaller size or a lower quality");
+        pageCheck.check("WebGPU refused the shadow pages. Recreate the pipeline with fewer or smaller ones");
         historySubmission.check("WebGPU rejected a view update. Recreate the pipeline and restore the scene");
         fieldSubmission.check("Unconfirmed WebGPU field update. Recreate the pipeline and restore the field");
         if (incompleteEdit)
             throw std::runtime_error("Incomplete WebGPU scene bindings. Recreate the pipeline before drawing");
         editSubmission.check("WebGPU rejected a scene update. Recreate the pipeline from the current scene");
-        windowImages.check("WebGPU refused the images of the window. Recreate the pipeline with a smaller size or a lower quality");
     }
 
     SceneStorage edit(const render::SceneEdit& change) {
@@ -788,6 +789,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             (void)render::boundLobeMaps(scene); // Refuse a wrong map before anything changes.
         if (lazyRaster && rasterCandidate.checked) retryRaster();
         lateImages.retry();
+        latePages.retry();
         SceneStorage outcome{};
         editSubmission.observe(gpu, [&] { outcome = replaceScene(change, maps); });
         return outcome;
@@ -818,31 +820,38 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return {result.uploaded, reserved(), result.retiring, skins.reserved(), result.grew};
     }
 
-    unsigned pageSide = 0;
-    Image pageDepth, pageStill; // pageStill holds the depth of what stands still, with Quality::movingShadows.
-    wgpu::TextureView pageArray; // All layers of pageDepth.
-    void allocatePages(unsigned count, unsigned side, bool keepStill) {
+    // Those of another size come beside the ones in use, as the next images of the window. See settlePages.
+    webgpu::PageImages pageImages;
+    webgpu::NextPages nextPages;
+    passes::visibility::LateImages<unsigned> latePages;
+    webgpu::SubmissionCheck pageCheck; // For those that are used at once: the first ones, and with Config::repeatable.
+    std::string pagesReason;
+
+    void fillPages(webgpu::PageImages& to, unsigned count, unsigned side, bool keepStill) const {
         const auto usage = keepStill ? ATTACH | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst : ATTACH;
-        pageDepth = image({side, side, count}, DEPTH, usage, "Shadow pages");
-        pageSide = side;
+        to.side = side;
+        to.depth = image({side, side, count}, DEPTH, usage, "Shadow pages");
         if (keepStill)
-            pageStill = image({side, side, count}, DEPTH, usage, "Shadow pages that stand still");
+            to.still = image({side, side, count}, DEPTH, usage, "Shadow pages that stand still");
         const wgpu::TextureViewDescriptor all{.dimension = wgpu::TextureViewDimension::e2DArray};
-        pageArray = pageDepth.texture.CreateView(&all);
-        pageLayers.clear();
+        to.all = to.depth.texture.CreateView(&all);
         for (unsigned i = 0; i < count; ++i) {
             const wgpu::TextureViewDescriptor layer{
                 .dimension = wgpu::TextureViewDimension::e2D, .baseArrayLayer = i, .arrayLayerCount = 1};
-            pageLayers.push_back(pageDepth.texture.CreateView(&layer));
+            to.layers.push_back(to.depth.texture.CreateView(&layer));
         }
     }
-    void resizePages(unsigned side) {
-        const auto old = pageDepth, oldStill = pageStill;
-        allocatePages(unsigned(pageLayers.size()), side, oldStill.texture != nullptr);
+    void askPages(unsigned side) { fillPages(nextPages.images, unsigned(pageImages.layers.size()), side, pageImages.still.texture != nullptr); }
+    void takePages() {
+        std::swap(pageImages, nextPages.images);
         bindScene();
-        old.texture.Destroy(); // After every frame already submitted.
-        if (oldStill.texture)
-            oldStill.texture.Destroy();
+        dropPages(); // After every frame already submitted.
+    }
+    void dropPages() {
+        for (const auto* old : {&nextPages.images.depth, &nextPages.images.still})
+            if (old->texture)
+                old->texture.Destroy();
+        nextPages = {};
     }
     // The browser still compiles what an outline needs, so a frame shows without outlines and the page goes on. A refused
     // program is not on its way. It reports itself when it draws.
@@ -862,7 +871,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     void makePages(const Quality& quality) {
         const auto count = quality.shadowPages;
         const auto side = quality.pageSize;
-        allocatePages(count, side, quality.movingShadows);
+        pageCheck.observe(gpu, [&] { fillPages(pageImages, count, side, quality.movingShadows); });
         pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES, nullptr, "Shadow page table");
         pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count, nullptr, "Shadow page table");
         transforms.resize(count);
@@ -930,7 +939,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto history = passes::view::windowHistory({size.width, size.height}, viewRoom(camera.samples));
         if (!history)
             return false;
-        window.temporal = makeHistory(size, history);
+        windowImages.observe(gpu, [&] { window.temporal = makeHistory(size, history); });
         if (spareCamera && !lazyRaster)
             spareCamera->window.temporal = window.temporal;
         return true;
@@ -1207,16 +1216,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     }
     void refuseNext() {
         const auto pixels = [](unsigned w, unsigned h) { return std::to_string(w) + " x " + std::to_string(h); };
-        if (nextWindow.fault.empty())
-            nextWindow.fault = nextWindow.grant.fault();
-        auto text = nextWindow.fault.empty() ? std::string("The graphics card has too little free memory for ") : "The images were refused for ";
-        text += nextWindow.sized ? "a window of " + pixels(nextWindow.shape.width, nextWindow.shape.height) + ". It shows the scene at " + pixels(size.width, size.height)
-                           : std::string("another view profile. The earlier one stays");
-        if (!nextWindow.fault.empty())
-            text += ". " + nextWindow.fault;
-        if (text != imagesReason)
-            render::writeLog(render::LogLevel::warning, "gpu", text);
-        imagesReason = std::move(text);
+        const auto& next = nextWindow;
+        webgpu::explain(imagesReason, next.fault.empty() ? next.grant.fault() : next.fault,
+                        next.sized ? "a window of " + pixels(next.shape.width, next.shape.height) : "another view profile",
+                        next.sized ? "It shows the scene at " + pixels(size.width, size.height) : "The earlier one stays");
     }
 
     // `history` also makes what the first frame of the window would otherwise ask for by itself.
@@ -1352,6 +1355,58 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             spare.retire(gpu);
             gpu.retire(spare.depth.texture);
         }
+    }
+
+    // Returns whether other shadow pages draw from now on.
+    bool replacePages(unsigned side) {
+        if (!repeatable)
+            return false; // settlePages asks for them and takes them.
+        pageCheck.observe(gpu, [&] { askPages(side); });
+        takePages();
+        return true;
+    }
+    // As settle, for a view that wants shadow pages of this size.
+    bool settlePages(unsigned side) {
+        using Late = decltype(latePages);
+        while (pageImages.side) {
+            const auto answer = !nextPages.grant.asked()    ? leaving ? Late::Answer::later : Late::Answer::none
+                                : nextPages.grant.pending() ? Late::Answer::later
+                                : nextPages.grant.refused() ? Late::Answer::no
+                                                            : Late::Answer::yes;
+            switch (latePages.next(pageImages.side, side, answer)) {
+            case Late::Step::stay:
+                return false;
+            case Late::Step::ask:
+                try {
+                    nextPages.grant.ask(gpu, [&] { askPages(side); });
+                } catch (const std::exception& error) {
+                    nextPages.fault = error.what(); // The answer counts as a refusal.
+                }
+                return false;
+            case Late::Step::take:
+                leaving.begin(queue);
+                if (nextPages.images.side != side) { // The game asked for a third size meanwhile.
+                    dropPages();
+                    break;
+                }
+                takePages();
+                latePages.done();
+                return true;
+            case Late::Step::drop:
+                if (answer == Late::Answer::no)
+                    refusePages();
+                else
+                    leaving.begin(queue);
+                dropPages();
+                break;
+            }
+        }
+        return false;
+    }
+    void refusePages() {
+        const auto pixels = [](unsigned side) { return std::to_string(side) + " x " + std::to_string(side); };
+        webgpu::explain(pagesReason, nextPages.fault.empty() ? nextPages.grant.fault() : nextPages.fault,
+                        "shadow pages of " + pixels(nextPages.images.side), "Those of " + pixels(pageImages.side) + " stay");
     }
 
     // The attachment for the window while its canvas has another size than the scene. Null when the browser refuses even that.
@@ -2036,7 +2091,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto poseView = posing.begin(packet.windowFrame, target != nullptr, packet.view.reset, skin);
         passes::pages::Batch pageWork;
         if (pageTable)
-            pageWork = {packet.shadowWords, packet.changes, pageSide, pageLayers.size(), bool(pageStill.texture)};
+            pageWork = {packet.shadowWords, packet.changes, pageImages.side, pageImages.layers.size(), bool(pageImages.still.texture)};
         auto& images = target ? target->scene : camera.window;
         if (!target)
             checkDisplay();
@@ -2372,7 +2427,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Loan::motion: return {{.view = images.motion.view}};
             case Loan::light: return {{.buffer = localData()}};
             case Loan::sunNormals: return {{.view = sun.normals.view}};
-            case Loan::pages: return {{.view = pageTable ? pageArray : wgpu::TextureView{}}};
+            case Loan::pages: return {{.view = pageTable ? pageImages.all : wgpu::TextureView{}}};
             case Loan::pageTable: return {{.buffer = pageTable}};
             case Loan::air: return {{.buffer = air.buffer().buffer}};
             case Loan::fogSamples: return {};
@@ -2470,9 +2525,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 sceneView.pass().SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
         };
         const detail::Holes casterHoles(packet.instances);
-        PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered}, {pageDepth, pageStill, pageSide},
+        PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered}, {pageImages.depth, pageImages.still, pageImages.side},
                           [&](const rhi::Opening& opening) -> ScenePlace {
-                              return {.depth = pageLayers.at(opening.layer), .group = pageGroups.at(opening.change), .empty = 0};
+                              return {.depth = pageImages.layers.at(opening.layer), .group = pageGroups.at(opening.change), .empty = 0};
                           },
                           [&](rhi::Look look, const mr::Program& program, std::span<const unsigned>) -> Chosen {
                               return {sides(look, program.shader), painted(program.shader)};
@@ -2789,6 +2844,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             now.imagesReason = imagesReason;
         if (earlier.refused())
             now.imagesReason += ". There is no memory for this picture either, so the window stays empty";
+        if (latePages.refused())
+            now.imagesReason += (now.imagesReason.empty() ? "" : ". ") + pagesReason;
         return now;
     }
     static bool traces() { return false; }
@@ -3071,8 +3128,7 @@ void Pipeline::configureTargets(std::span<const RenderTarget> list) {
 bool Pipeline::resizePages(unsigned, unsigned side, bool optional) {
     if (optional)
         return false; // No local memory budget to size a larger array.
-    impl_->resizePages(side);
-    return true;
+    return impl_->replacePages(side);
 }
 bool Pipeline::prepareDetail(unsigned target) {
     if (target == UINT32_MAX)
@@ -3094,6 +3150,7 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
+    storage.pages += impl_->nextPages.images.bytes();
     storage.window += impl_->camera.window.mirrorExtra() + impl_->scatter.bytes(0) +
                       impl_->outlines.bytes() + impl_->debugShapes.bytes() + impl_->nextBytes();
     unsigned slot = 0;
@@ -3136,8 +3193,12 @@ void Pipeline::acceptWindow() {
 }
 void Pipeline::settleWindow(bool view) {
     // The views of one frame keep their images. A call that asks for others is legal at any time.
-    if (!batch && !preparing && impl_->settle(view))
+    if (batch || preparing)
+        return;
+    if (impl_->settle(view))
         acceptWindow();
+    if (view && impl_->settlePages(askedPageSize))
+        acceptPages(pageCount, askedPageSize);
 }
 void Pipeline::prepareWindow(render::ViewInput& input) {
     settleWindow();

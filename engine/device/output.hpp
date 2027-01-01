@@ -67,7 +67,9 @@ struct OutputState {
     // The size the scene is drawn at before it is shown, in pixels. A browser says a frame or two after a resize whether
     // it has the memory. Until then, and after a refusal, the window shows the scene of the earlier size, scaled.
     unsigned width = 0, height = 0;
-    std::string imagesReason; // Why the window still has the images of an earlier size or ViewProfile. Empty otherwise.
+    // Why the window still has the images of an earlier size or ViewProfile, or shadow pages of an earlier size.
+    // Empty otherwise.
+    std::string imagesReason;
 };
 
 namespace detail {

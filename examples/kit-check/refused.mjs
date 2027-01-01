@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// check.mjs --refused: a browser that has no memory for a buffer of virtual geometry or of occlusion culling, or for the
-// images and buffers of a fire. The page takes the place of the browser: each one that a shot asks for is refused once, and
+// check.mjs --refused: a browser that has no memory for a buffer of virtual geometry or of occlusion culling, for the
+// images and buffers of a fire or for shadow pages of another size. The page takes the place of the browser: each one that a shot asks for is refused once, and
 // then it and all after it.
 // A shot draws a scene that stays or one that grows while it runs. The limits:
 //  - the browser reports no error, so nothing ever uses a refused buffer, and every buffer is asked for in an error scope;
@@ -203,6 +203,86 @@ async function fires(open, browser, out, failures) {
   await page.close();
 }
 
+// A game goes from small shadow pages to large ones, and the browser has no memory for those. The first history of a window
+// has nothing in its place, so the next frame has to name what was refused.
+async function pages(open, browser, out, failures) {
+  const SMALL = 256, LARGE = 1024, COUNT = 4, bytes = (side) => COUNT * side * side * 4;
+  const visit = async () => {
+    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+    await page.addInitScript(hook, { createTexture: ['Shadow pages'], createBuffer: ['Temporal history'] });
+    await open(page, '?cost');
+    await page.evaluate(() => window.ready);
+    return page;
+  };
+  // Opens a pipeline, draws until its programs are there and takes the steps: [pages to ask for, 1 to refuse them, frames].
+  const play = async (page, steps) => {
+    const run = await page.evaluate(async (steps) => {
+      const states = [], said = [], push = window.errors.push, frames = async (count) => { for (let i = 0; i < count; ++i) await window.costFrame(); };
+      let threw = '';
+      window.errors.push = (text) => (text.includes('too little free memory') ? said.push(text) : push.call(window.errors, text)); // The log.
+      try {
+        window.plan = { from: 0, to: 0 };
+        window.costGroup(1, 3);
+        window.costOpen(1, 0, false, true);
+        await frames(4);
+        await window.programs();
+        for (const [side, refused, count] of steps) {
+          window.asks = [], window.plan = { from: refused, to: refused };
+          window.costPages(side);
+          await frames(count);
+          states.push({ ...window.costPageState(), asks: window.asks });
+        }
+      } catch (error) { threw = String(error.message).slice(0, 300); }
+      window.errors.push = push;
+      return { states, said, threw, errors: window.errors.splice(0).map((text) => text.slice(0, 300)) };
+    }, steps);
+    return { ...run, picture: await page.locator('#view').screenshot() };
+  };
+  const report = (name, run, wrong) => {
+    if (run.threw || run.errors.length) wrong.push(`errors: ${run.threw || run.errors[0]}`);
+    if (run.said.length !== run.states.filter((one) => one.reason).length) wrong.push(`the log has ${run.said.length} lines`);
+    console.log(`${wrong.length ? 'WRONG ' : ''}shadow pages, ${name}: ${JSON.stringify(run.states.map(({ bytes, reason, asks }) => [bytes, reason, asks.length]))}`);
+    if (wrong.length) failures.push(`shadow pages, ${name}: ${wrong.join('. ')}`);
+  };
+  const expect = (run, wanted) => wanted.flatMap(([side, reason, asks], i) => {
+    const state = run.states[i];
+    if (!state) return [`step ${i + 1} is missing`];
+    return [
+      ...(state.bytes === bytes(side) ? [] : [`${state.bytes} bytes of pages after step ${i + 1}, not ${bytes(side)}`]),
+      ...((reason ? state.reason.includes(reason) && state.reason.includes(REASON) : !state.reason) ? [] : [`the reason after step ${i + 1} is "${state.reason}"`]),
+      ...(state.asks.length === asks ? [] : [`${state.asks.length} requests in step ${i + 1}, not ${asks}`]),
+      ...state.asks.filter((one) => !one.scoped).map(() => 'nobody asks whether there is memory for the pages'),
+    ];
+  });
+  let page = await visit();
+  const settle = [SMALL, 0, 20], stays = await play(page, [settle, [SMALL, 0, 20]]), grows = await play(page, [settle, [LARGE, 0, 20]]);
+  report('small ones that stay', stays, expect(stays, [[SMALL, '', 1], [SMALL, '', 0]]));
+  report('larger ones', grows, [...expect(grows, [[SMALL, '', 1], [LARGE, '', 1]]), ...(grows.picture.equals(stays.picture) ? ['the same picture as with small ones'] : [])]);
+  const refusal = `shadow pages of ${LARGE} x ${LARGE}. Those of ${SMALL} x ${SMALL} stay`;
+  const refused = await play(page, [settle, [LARGE, 1, 20]]), again = await play(page, [settle, [LARGE, 1, 20], [SMALL, 0, 4], [LARGE, 0, 20]]);
+  report('larger ones refused', refused, [...expect(refused, [[SMALL, '', 1], [SMALL, refusal, 1]]), ...(refused.picture.equals(stays.picture) ? [] : ['not the picture of the small ones'])]);
+  report('larger ones refused and then granted', again, expect(again, [[SMALL, '', 1], [SMALL, refusal, 1], [SMALL, '', 0], [LARGE, '', 1]]));
+  for (const [name, { picture }] of Object.entries({ small: stays, large: grows, refused })) writeFileSync(join(out, `pages-${name}.png`), picture);
+  await page.close();
+  // What a pipeline uses at once. The first error of the renderer has to name it, and not the views that could not draw.
+  for (const [early, label, text] of [[true, 'Shadow pages', 'WebGPU refused the shadow pages'], [false, 'Temporal history', 'WebGPU refused the images of the window']]) {
+    page = await visit();
+    const { refused, errors } = await page.evaluate(async (early) => {
+      const refuse = () => { window.asks = [], window.plan = { from: 1, to: 1 }; };
+      window.costGroup(1, 3);
+      if (early) refuse();
+      try { window.costOpen(1, 0, false, true); } catch { /* window.errors has it. */ }
+      if (!early) refuse();
+      for (let i = 0; i < 10; ++i) await window.costFrame().catch(() => {}); // The browser answers after the first ones.
+      return { refused: window.asks[0]?.label, errors: window.errors };
+    }, early);
+    const said = errors.find((one) => one.startsWith('WebGPU re')) ?? errors[0] ?? 'no error', right = refused === label && said.includes(text);
+    console.log(`${right ? '' : 'WRONG '}the first ${label.toLowerCase()} refused: ${said.slice(0, 200)}`);
+    if (!right) failures.push(`the first ${label.toLowerCase()} refused (${refused}): ${said.slice(0, 300)}`);
+    await page.close();
+  }
+}
+
 export async function check(serve, players, out, only) {
   mkdirSync(out);
   const failures = [];
@@ -210,6 +290,14 @@ export async function check(serve, players, out, only) {
     const { browser, open, close } = await serve(players[0]);
     try {
       await fires(open, browser, out, failures);
+    } finally {
+      await close();
+    }
+  }
+  if (!only || only === 'pages') {
+    const { browser, open, close } = await serve(players[1]);
+    try {
+      await pages(open, browser, out, failures);
     } finally {
       await close();
     }

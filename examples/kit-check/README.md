@@ -424,11 +424,13 @@ A board with images of 1,024 texels is drawn from its pack, from a file, from a 
 
 Then it refuses the images and buffers of a [fire](../../docs/volumes.md#when-it-fails) behind glass in the same way. After one refusal the fire burns in the reduced version, after two the scene looks as if there was none. The reason names the memory each time.
 
+Last it refuses larger [shadow pages](../../docs/sun-shadows.md). The small ones go on, the picture is the one that they draw and the reason names both sizes. When the game asks again, it gets the large ones. The first pages and the first history of a window have nothing in their place, so there the error of the next frame has to name them.
+
 ```sh
 node examples/kit-check/check.mjs --refused out/kit-check-web/player out/kit-check-web/bodies-player out/refused
 ```
 
-All of it takes several minutes. Add `smoke`, `clusters`, `culling` or `bodies` for one kind of shot, or `rests` for the long runs alone.
+All of it takes several minutes. Add `smoke`, `pages`, `clusters`, `culling` or `bodies` for one kind of shot, or `rests` for the long runs alone.
 
 Any browser error fails the check. Using a refused buffer causes one. Every frame must show the models as the simpler versions do, and none may be coarser. For the growing crowd the run with enough memory must itself stay close to the detail levels in every frame. At the end `reason` must name the memory, unless the picture is the same as without the refusal. A shot that got its memory after all first cuts and draws 64 frames more, so that no colour from before is left. Only one code of difference is allowed, in at most twice as many pixels as differed between runs with enough memory. A run without a refusal follows, and has to look like the first. No size may be asked for more than twice as often as without one. At the end the device goes twice while an answer is on its way. The next frame must then fail, and nothing may wait for ever.
 

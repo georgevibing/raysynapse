@@ -214,6 +214,28 @@ test('WebGPU notices a refusal of every image that another window size or view p
   assert.throws(() => check(source.replace('wanted = {w, h, first', 'fillViewImages(camera);\n        wanted = {w, h, first')));
 });
 
+test('WebGPU notices a refusal of its shadow pages and of the first history of the window', () => {
+  function check(text) {
+    const body = name => text.slice(text.indexOf(name), text.indexOf('\n    }\n', text.indexOf(name)));
+    const makes = [...text.matchAll(/^.*\b(?:fillPages|askPages)\([^)]*\).*;.*$/gm)].map(([line]) => line.trim()).filter(line => !line.startsWith('void '));
+    assert.deepEqual(makes, ['pageCheck.observe(gpu, [&] { fillPages(pageImages, count, side, quality.movingShadows); });',
+      'pageCheck.observe(gpu, [&] { askPages(side); });', 'nextPages.grant.ask(gpu, [&] { askPages(side); });']);
+    const settle = body('bool settlePages(unsigned side) {');
+    assert.match(settle, /!nextPages\.grant\.asked\(\)\s*\? leaving \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
+    assert.match(settle, /if \(answer == Late::Answer::no\)\s*refusePages\(\);/, 'No refusal without a reason');
+    assert.match(body('bool replacePages(unsigned side) {'), /if \(!repeatable\)\s*return false;/, 'The pages in use stay until the answer is there');
+    assert.match(body('bool windowDetail() {'), /windowImages\.observe\(gpu, \[&\] \{ window\.temporal = makeHistory\(/);
+    const checks = [...body('void checkEdits() const {').matchAll(/(\w+)\.check\(/g)].map(([, name]) => name);
+    assert.deepEqual(checks.slice(0, 3), ['windowImages', 'pageCheck', 'historySubmission'], 'The cause comes before the views that it spoiled');
+  }
+  check(source);
+  assert.throws(() => check(source.replace('nextPages.grant.ask(gpu, [&] { askPages(side); });', 'askPages(side);')));
+  assert.throws(() => check(source.replace('refusePages();\n', '')));
+  assert.throws(() => check(source.replace(/if \(!repeatable\)\s*return false;/, '')));
+  assert.throws(() => check(source.replace('windowImages.observe(gpu, [&] { window.temporal = makeHistory(size, history); });', 'window.temporal = makeHistory(size, history);')));
+  assert.throws(() => check(source.replace(/pageCheck\.check\([^;]+;/, '')));
+});
+
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
   const shared = file => stored(new URL('../engine/device/passes/' + file, import.meta.url));
   // after() can end the walk behind a step, and the view then hands over what it has.
@@ -247,7 +269,7 @@ test('WebGPU records the field after the last wait and publishes it once, after 
 });
 
 test('WebGPU rejects late media failures before mutating another view', () => {
-  assert.match(source, /void checkEdits\(\) const {\s*historySubmission\.check\([^;]+;\s*fieldSubmission\.check\(/);
+  assert.match(source, /void checkEdits\(\) const {\s*windowImages\.check\([^;]+;\s*pageCheck\.check\([^;]+;\s*historySubmission\.check\([^;]+;\s*fieldSubmission\.check\(/);
   assert.match(record, /\.occlusion = occlusion\.running\(\), \.current = occlusion\.current\(\),/);
   assert.match(record, /const bool media = opened \|\| falling \|\| fog\.ready\(\) \|\| \(packet\.volumes && !packet\.volumes->empty\(\)\)/);
   assert.match(record, /fieldSubmission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);

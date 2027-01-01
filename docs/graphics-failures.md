@@ -54,13 +54,13 @@ Every frame throws now, and so do changes such as `setTargets`. Destroy every `P
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. As soon as there is room, the picture is the one that it would have been. `Pipeline::resize` and `setOutput` throw there too. The old size or output stays, so go on drawing or ask again.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. Once there is room, the picture is as it would have been. `Pipeline::resize` and `setOutput` throw there too. The old size or output stays, so go on drawing or ask again.
 
 ### Resize without memory in a browser
 
 A browser says after the frame whether it had memory for a larger window. Until then, for a few frames, the scene, also when [upscaled](upscaling.md), keeps the earlier size and shows scaled. Your HUD already has the new size.
 
-After a refusal the earlier size stays and nothing throws. The log says so once, and the state has the reason:
+After a refusal the earlier size stays and nothing throws. The log and the state say why:
 
 ```cpp
 const auto shown = pipeline->output();
@@ -68,9 +68,9 @@ if (!shown.imagesReason.empty())
     tellPlayer(shown.imagesReason); // The scene draws at shown.width x shown.height.
 ```
 
-The renderer asks again after 300 views, after a scene edit, and at once for another size. `selectViews` keeps the earlier history and reflections in the same way.
+The renderer asks again after 300 views, after a scene edit, and at once for another size. `selectViews` keeps the earlier history and reflections in the same way, and `selectRaster` the earlier shadow pages.
 
-The old and new images need room together for a moment. Without it, make a new `Pipeline` of the new size.
+Old and new images briefly need room together. Without it, make a new `Pipeline` of the new size.
 
 ### Test without a graphics card
 
@@ -84,7 +84,7 @@ The old and new images need room together for a moment. Without it, make a new `
 
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
 - **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md). The steps have the same names there.
-- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [another window size or view profile](#resize-without-memory-in-a-browser) waits for its answer.
+- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [a change of size, view profile or shadow pages](#resize-without-memory-in-a-browser) waits.
 - **Nothing is sent.** Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.
@@ -92,8 +92,8 @@ The old and new images need room together for a moment. Without it, make a new `
 ## When it fails
 
 - **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md).
-- **`The graphics card has too little free memory for a window of ...` in a browser.** The scene [keeps the earlier size](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
-- **`WebGPU refused the images of the window`.** The first images of a new `Pipeline` did not fit. Choose a smaller size.
+- **`The graphics card has too little free memory for ...` in a browser.** The scene or its shadows [keep the earlier size](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
+- **`WebGPU refused the images of the window` or `the shadow pages`.** The first ones of a new `Pipeline` did not fit. Choose a smaller size.
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
 - **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise please [report it](https://github.com/georgevibing/raysynapse/issues).
 - **`... still holds its lost device`.** Destroy every `Pipeline` of the lost device first. A library of your game can hold it too.

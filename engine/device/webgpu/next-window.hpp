@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// What a window needs while the browser has not said whether it has the memory for images of another size or view
-// profile, and after it said no.
+// What a pipeline needs while the browser has not said whether it has the memory for a window of another size or view
+// profile or for shadow pages of another size, and after it said no.
 
 #include "../passes/visibility.hpp"
 #include "scene-pass.hpp"
@@ -66,6 +66,31 @@ class Grant {
                     --to->left;
                 });
     }
+};
+
+// Why the images in use stay. `what` was refused, for memory or for a `fault`. The log says each reason once.
+inline void explain(std::string& reason, const std::string& fault, const std::string& what, const std::string& stays) {
+    auto text = (fault.empty() ? "The graphics card has too little free memory for " : "The images were refused for ") + what + ". " + stays;
+    if (!fault.empty())
+        text += ". " + fault;
+    if (text != reason)
+        render::writeLog(render::LogLevel::warning, "gpu", text);
+    reason = std::move(text);
+}
+
+struct PageImages {
+    unsigned side = 0;
+    Image depth, still;    // `still` holds the depth of what stands still, with Quality::movingShadows.
+    wgpu::TextureView all; // All layers of `depth`.
+    std::vector<wgpu::TextureView> layers;
+    [[nodiscard]] std::uint64_t bytes() const { return std::uint64_t(side) * side * layers.size() * (still.texture ? 8 : 4); }
+};
+
+// Shadow pages of another size, which no frame uses yet.
+struct NextPages {
+    PageImages images;
+    Grant grant;
+    std::string fault; // Of a refusal that was not about memory.
 };
 
 struct WindowShape {

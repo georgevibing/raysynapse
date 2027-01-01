@@ -103,7 +103,7 @@ const given = {
   webgpu: {
     frame: /^(constants \? constants : frame|frame|matrices)$/, instances: /^instances$/, wrap: /^wrap$/, normalDepth: /^map\.normals\.view$/,
     radianceMap: /^map\.flux\.view$/, lightSet: /^localData\(\)$/, irradianceAtlas: /^skyLit \? openSky->atlas\(\) : environment\.view$/,
-    shadowTable: /^pageTable$/, shadowAtlas: /^pageArray$/, shadowCompare: /^pageCompare$/, shadowNearest: /^pageNearest$/,
+    shadowTable: /^pageTable$/, shadowAtlas: /^pageImages\.all$/, shadowCompare: /^pageCompare$/, shadowNearest: /^pageNearest$/,
     atmosphereAtlas: /^atmosphere\.view$/, fogVolume: /^air\.buffer\(\)\.buffer$/, occlusionField: /^field$/,
     reflectionImage: /^reflected \? reflected : noReflection\.view$/, sceneColour: /^copy \? copy : noColourImage\.view$/,
     reflectedMotion: /^velocity \? velocity : noReflection\.view$/,

@@ -4901,7 +4901,10 @@ export interface OutputState {
     readonly width: number;
     /** @defaultValue 0 */
     readonly height: number;
-    /** Why the window still has the images of an earlier size or ViewProfile. Empty otherwise. */
+    /**
+     * Why the window still has the images of an earlier size or ViewProfile, or shadow pages of an
+     * earlier size. Empty otherwise.
+     */
     readonly imagesReason: string;
 }
 /** What a view metered and used. */

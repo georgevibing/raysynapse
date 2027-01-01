@@ -63,6 +63,8 @@ window.ready = (async () => {
         window.costGroup = (count, distance) => checked(mod._costGroup(count, distance));
         window.costOpen = (draws, file, baked, game = false) => checked(mod._costOpen(draws, file, baked, game));
         window.costTurn = away => mod._costTurn(away);
+        window.costPages = side => checked(mod._costPages(side));
+        window.costPageState = () => ({bytes: mod._costPageBytes(), reason: mod.UTF8ToString(mod._costReason())});
         window.costState = () => mod.UTF8ToString(mod._costState());
         const MOST = 1024;
         const stamps = gpu.createQuerySet({type: 'timestamp', count: MOST});

@@ -690,6 +690,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE int costOpen(int draws, int file, int baked, int
     return 0;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void costTurn(float away) { cost->turned = away; }
+// Shadow pages of another size, and what the pipeline says of them. See refused.mjs.
+extern "C" EMSCRIPTEN_KEEPALIVE int costPages(int side) try {
+    cost->pipeline->selectRaster(cost->pipeline->rasterProfile(), 4, 80, unsigned(side));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE double costPageBytes() { return double(cost->pipeline->rasterStorage().pages); }
+extern "C" EMSCRIPTEN_KEEPALIVE const char* costReason() {
+    text = cost->pipeline->output().imagesReason;
+    return text.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int costFrame() try {
     cost->frame();
     return 1;

@@ -1085,7 +1085,9 @@ class Pipeline final {
     // directional pages. Invalid or unprepared requests leave the old set live.
     // pageSide selects smaller power-of-two pages (128..1024). Zero uses the reserved size. Only
     // pages of the selected size stay in memory. A change of size allocates them, redraws every
-    // page and restarts history. D3D12 waits for the GPU once.
+    // page and restarts history. D3D12 waits for the GPU once. A browser changes to them some
+    // frames later, once it has the memory. After a refusal the earlier ones stay. See
+    // OutputState::imagesReason.
     // reach follows setSunCascades. sunPoolMiB replaces the optional Quality budget for this level.
     void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0,
                       float reach = 0, unsigned sunPoolMiB = 0);
@@ -1515,6 +1517,7 @@ class Pipeline final {
     std::unique_ptr<render::shadows::Set> shadowSet;
     render::shadows::Options shadowOptions;
     unsigned pageCount = 0, pageSize = 0, reservedPageCount = 0, reservedPageSize = 0;
+    unsigned askedPageSize = 0; // A browser has these pages some frames later.
     bool sunPoolRefused = false;
     bool sunCache = false;
     bool keepStill = false; // Quality::movingShadows with shadow pages.
@@ -1547,7 +1550,8 @@ class Pipeline final {
     bool configureViews(const ViewProfile& profile); // False when the images come later.
     void acceptViews(const ViewProfile& profile);
     void selectPagePool(unsigned side, unsigned budgetMiB);
-    bool resizePages(unsigned count, unsigned side, bool optional);
+    bool resizePages(unsigned count, unsigned side, bool optional); // False when the pages in use stay, for now or for good.
+    void acceptPages(unsigned count, unsigned side);
     void adopt(const Quality&); // Before initShadows, on every device.
     void initShadows(const render::Scene&, const Quality&);
     clusters::Store* clusterStore = nullptr; // Of the device. Null where Quality::virtualGeometry cannot draw.
