@@ -170,8 +170,8 @@ test('Vulkan capture and benchmark read only the last successful window submissi
 });
 
 test('WebGPU camera and surface retries submit a prefix without changing the persistent field', () => {
-  assert.ok(/const auto sendUnseen\s*=[^{}]+{\s*cameraWork\.seal\(false\);\s*const auto prefix = [^{}]+{[^{}]*queue\.Submit\([^;]+;\s*};\s*if \(media \|\| occlusion\.running\(\)\)\s*historySubmission\.submit\(gpu, prefix\);\s*else\s*prefix\(\);\s*submittedScene\(\);\s*return false;/.test(record),
-    'The wait path must submit the earlier command prefix and report no picture');
+  assert.ok(/const auto sendUnseen\s*=[^{}]+{\s*cameraWork\.seal\(false\);\s*const auto prefix = [^{}]+{[^{}]*queue\.Submit\([^;]+;\s*};\s*if \(media \|\| occlusion\.running\(\)\)\s*historySubmission\.submit\(gpu, prefix\);\s*else\s*prefix\(\);\s*submittedScene\(\);\s*submission\.submitted\(\);[^\n]*\s*return false;/.test(record),
+    'The wait path must submit the earlier command prefix, count its maps as sent and report no picture');
   assert.ok(/if \(cameraPending\(\)[^;]+return sendUnseen\(\);/.test(record),
     'Missing late camera retry boundary');
   assert.ok(/if \(!surfaceImage\)\s*{[^{}]+return sendUnseen\(\);/.test(record),
