@@ -439,6 +439,47 @@ void culling(const gpu::Config& config) {
     });
 }
 
+// A monitor culls, and then the card fills up before the window finds anything to test. The window alone goes without.
+void cullingViews(const gpu::Config& config) {
+    auto scene = gpu::test::receiverAndBlocker();
+    constexpr unsigned copies = gpu::hidden::LEAST;
+    scene.draws[1].firstIndex = unsigned(scene.indices.size());
+    scene.draws[1].indexCount = 6 * copies;
+    for (unsigned i = 0; i < copies; ++i)
+        scene.indices.insert(scene.indices.end(), {0, 1, 2, 0, 2, 3});
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128, .photometric = true, .shadowPages = 1, .pageSize = 256, .virtualGeometry = 0, .occlusionCulling = true, .sunCache = false});
+    pipeline.setSunCascades(1, 5);
+    const gpu::RenderTarget monitor{config.width, config.height};
+    pipeline.setTargets({&monitor, 1});
+    const auto frame = [&](const char* name) { // Why the window does not test, and then the monitor.
+        step = std::string("Culling of two views, ") + name;
+        const gpu::Lighting light{.clear = {0, 0, 0, 1}};
+        const gpu::Effects effects{.feedback = 0, .reflections = 0};
+        scene.nodes[1].visible = true;
+        pipeline.renderTo(0, gpu::test::camera(config), light, effects);
+        scene.nodes[1].visible = name != std::string_view("warm");
+        pipeline.draw(gpu::test::camera(config), light, effects);
+        return std::pair(pipeline.occlusionCulling().reason, pipeline.occlusionCulling(0).reason);
+    };
+    for (unsigned i = 0; i < 6; ++i)
+        (void)frame("warm");
+    full = Full::all;
+    for (unsigned i = 0; i < pause + 2; ++i) {
+        const unsigned before = refusals;
+        const auto [window, beside] = frame("full");
+        require(window == gpu::passes::visibility::MemoryWait::noMemory, "The window says \"" + window + "\" on a full card");
+        require(beside.empty(), "A refusal of the window stopped the monitor: " + beside);
+        require((refusals != before) == (i % pause == 0), "The window asked at the wrong time beside a monitor");
+    }
+    full = Full::no;
+    const render::SceneEdit::Range tile{1, 1};
+    pipeline.edit({.draws = {&tile, 1}});
+    const auto [window, beside] = frame("the return");
+    require(window.empty() && beside.empty(), "Culling did not return: " + window + beside);
+    std::puts("Occlusion culling of two views: a refusal stays with its own view");
+}
+
 struct Casters : render::ScenePolicy {
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
         style.castsShadow = id == 1;
@@ -718,6 +759,7 @@ int main(int argc, char** argv) try {
     check([&] { clusters(config); });
     check([&] { parts(config, argv[2]); });
     check([&] { culling(config); });
+    check([&] { cullingViews(config); });
     check([&] { rays(config, "Trees of traced shadows", false, Full::all); });
 #ifdef ENGINE_VULKAN_MEMORY
     check([&] { rays(config, "Samples of traced shadows", false, Full::plain); });
