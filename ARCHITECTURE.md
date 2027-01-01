@@ -198,7 +198,7 @@ Contact shadows, in `contact-shadows.hpp`, are a good one to copy. They read the
 
 No adapter records a command for the effect. If the interface lacks an operation, add it there, to all three adapters and to the [stand-in](engine/device/tests/passes/recorded.hpp), which plays the graphics card in tests.
 
-**Nothing complains if you forget** a rule in `frame-order.hpp`, a field of `Has`, `split`, a depth that you borrow without `sample`, a pass or a readable depth in an adapter, the size of an image of your own, a call for what the effect keeps, or its memory. The picture is then wrong in some views only, or on one API. An effect that changes the view without a field of `Effects` or `Lighting`, such as one that moves with time, also counts in `unchangedSurfaces` in `view.cpp`, or a still picture blurs it. So draw the effect alone, and then beside glass, skin, smoke and an upscaler.
+**Nothing complains if you forget** a rule in `frame-order.hpp`, a field of `Has`, `split`, a depth that you borrow without `sample`, a pass or a readable depth in an adapter, the size of an image of your own, or its memory. The picture is then wrong in some views only, or on one API. The architecture test does name an effect of the set that an adapter leaves out of `submitted` or `lost`. An effect that changes the view without a field of `Effects` or `Lighting`, such as one that moves with time, also counts in `unchangedSurfaces` in `view.cpp`, or a still picture blurs it. So draw the effect alone, and then beside glass, skin, smoke and an upscaler.
 
 **Tests.** One of its own, its case in `frame-steps-tests.cpp` and `frame-order-tests.cpp`, its tables in `tables-tests.cpp`, and a picture test.
 

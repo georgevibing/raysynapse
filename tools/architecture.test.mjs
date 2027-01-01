@@ -448,6 +448,68 @@ test('ARC-02: a view that goes away releases every effect of the set that keeps 
   assert.deepEqual(missing(added), ['another']);
 });
 
+test('ARC-02: every device tells each shared effect which view it sent and which it gave up', () => {
+  const headers = [...files].filter(([file]) => /^engine\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
+  const body = name => headers.map(text => new RegExp(`^(?:class|struct) ${name} (?:final )?\\{\\n([^]*?)^\\};`, 'm').exec(text)?.[1]).find(Boolean);
+  const members = text => [...text.matchAll(/^ +(?:std::unique_ptr<)?(?:passes::(\w+)::)?(\w+)(?:<Context>)?>? (\w+); +\/\/ /gm)].map(match => match.slice(1));
+  // Each adapter makes these two in its own way, so they stand beside the set.
+  const beside = [['sky', 'OpenSky', 'openSky'], ['weather', 'Falling', 'falling']];
+  // What an effect wants to hear: its own calls, and those of a Pending that it fills for a view.
+  const wants = text => [...members(text), ...beside].flatMap(([space, type, name]) => {
+    const own = body(type === 'Clusters' ? 'ClusterPass' : type);
+    assert.ok(own, 'Where is ' + type);
+    return [
+      ...(/^    void submitted\(/m.test(own) ? [[name, 'submitted']] : []),
+      // A plan that begins with lost() finds out by itself.
+      ...(/^    void lost\(/m.test(own) && !/^    void plan\([^;{]*\{\n +lost\(\);/m.test(own) ? [[name, 'lost']] : []),
+      ...(/\bPending& \w+/.test(own) ? [[name, 'pending', space]] : []),
+    ];
+  });
+  const cut = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+  // The part that records a view, and the names that an adapter has of its own: what wraps an effect, or a pointer to it.
+  const devices = {
+    'd3d12/transport.cpp': [text => cut(text, 'bool record(const Packet&', 'Pipeline::Pipeline('), {}],
+    'webgpu/transport.cpp': [text => cut(text, 'bool record(const Packet&', 'MORE_COPIES'), {}],
+    'vulkan/transport-passes.cpp': [text => cut(text, 'void TransportPasses::render(', 'void TransportPasses::present('),
+      { mapping: 'finishing', picks: 'pool', openSky: 'opened' }],
+  };
+  const plain = file => files.get('engine/device/' + file).replace(/\/\/[^\n]*/g, '');
+  const missing = (file, set, text = plain(file)) => {
+    const [view, names] = devices[file], record = view(text);
+    const list = (code, call) => [...code.matchAll(new RegExp(`\\b${call}\\(([^;]+)\\);`, 'g'))].map(match => match[1]).join(', ');
+    const heard = (code, call, name) => new RegExp(`\\b${name}\\b`).test(list(code, 'passes::' + call)) || new RegExp(`\\b${name}(?:\\.|->)${call}\\(`).test(code);
+    // WebGPU hands some effects to a Recording, which passes both calls on.
+    const recorded = name => new RegExp(`\\b${name}\\b`).test(list(record, 'passes::weather::Recording weatherRecording'));
+    return wants(set).filter(([name, call, space]) => {
+      const own = names[name] ?? name;
+      if (call === 'submitted')
+        return !heard(record, call, own) && !(recorded(own) && heard(record, call, 'weatherRecording'));
+      if (call === 'lost') // Direct3D 12 gives up outside of the function that records.
+        return !heard(text, call, own) && !recorded(own);
+      const pending = new RegExp(`\\bpasses::${space}::Pending (\\w+);`).exec(record)?.[1];
+      return !pending || !heard(record, 'submitted', pending);
+    }).map(([name, call]) => `${name} ${call}`);
+  };
+  const set = files.get('engine/device/passes/effect-set.hpp');
+  assert.deepEqual(wants(set).map(([name, call]) => `${name} ${call}`), ['picks submitted', 'field submitted', 'lightBuffer submitted',
+    'occlusion submitted', 'air lost', 'fog pending', 'volumes pending', 'mapping submitted', 'hudPass submitted', 'openSky submitted', 'falling lost']);
+  const added = set.replace(/struct ViewEffects \{\n/, '$&    passes::output::HudPass<Context> another; // One more.\n    passes::weather::AirVolume<Context> more; // And one.\n');
+  for (const [file, [view, names]] of Object.entries(devices)) {
+    assert.deepEqual(missing(file, set), [], file);
+    // The same check sees each name that an adapter leaves out, and an effect that is new in the set.
+    const text = plain(file), record = view(text);
+    for (const [name, call, space] of wants(set)) {
+      const own = call === 'pending' ? new RegExp(`\\bpasses::${space}::Pending (\\w+);`).exec(record)[1] : names[name] ?? name;
+      const left = text.replace(/\b(?:passes::(?:submitted|lost)|passes::weather::Recording weatherRecording)\([^;]+\);/g, calls => calls.replace(new RegExp(`\\b${own}\\b`, 'g'), 'other'))
+        .replace(new RegExp(`\\b${own}(?=(?:\\.|->)(?:submitted|lost)\\()`, 'g'), 'other');
+      assert.deepEqual(missing(file, set, left), [`${name} ${call}`], `${file} without ${name}`);
+    }
+    assert.deepEqual(missing(file, added), ['another submitted', 'more lost'], file);
+  }
+  const web = plain('webgpu/transport.cpp').replace('fogWork, weatherRecording)', 'fogWork)');
+  assert.deepEqual(missing('webgpu/transport.cpp', set, web), ['openSky submitted']);
+});
+
 test('ARC-02: one plan says which effects a pipeline has, and every device follows it', () => {
   const words = 'This device allows too few resources for a compute shader';
   const faults = all => [
