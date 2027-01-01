@@ -50,7 +50,7 @@ Name some modes with commas between them instead of `all` for a short run. A wit
 
 ## Create every staged program
 
-This check reads a folder of staged shaders and the Ninja file that made them. It creates each program on the graphics card with the layout that its own bytes declare, and prints the name, digest, stage and number of bindings. Then it repeats a small group with one file missing, cut, changed or without a binding. The program has to refuse each by name and take the restored files again.
+This check reads a folder of staged shaders and the Ninja file that made them. It creates each program on the graphics card with the layout that its own bytes declare, and prints the name, digest, stage and number of bindings. Then it repeats a small group with one file missing, cut, changed or without a binding. The program has to refuse each by name and take the restored files again. The first run compiles everything and takes about 100 seconds on an RTX 4090. Later ones find the results in the cache of the driver and take a few seconds.
 
 ```sh
 node tools/staging/hardware/check-programs.mjs --api d3d12 --program out/tri-dx/indexed.exe --staged out/dx/device/shaders --recipe out/dx/build.ninja --out out/programs-dx

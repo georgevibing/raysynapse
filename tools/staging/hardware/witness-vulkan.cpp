@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -20,6 +21,7 @@ namespace hardware::witness {
 namespace {
 using Kind = Event::Kind;
 std::vector<Event> events;
+std::mutex creation; // For the calls that may come from several threads.
 std::uint64_t issued = 0;
 std::map<std::uint64_t, std::uint64_t> numbers;
 
@@ -47,6 +49,10 @@ Event& add(Kind kind, std::uint64_t object = 0) {
     event.kind = kind;
     event.object = object;
     return event;
+}
+void addPipeline() {
+    const std::scoped_lock lock(creation);
+    add(Kind::pipeline);
 }
 std::uint64_t assign(auto handle) { return numbers[key(handle)] = ++issued; }
 void use(std::uint64_t object, Word word) {
@@ -214,6 +220,7 @@ VK VkResult CALL vkCreateImageView(VkDevice device, const VkImageViewCreateInfo*
 VK VkResult CALL vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* info, const VkAllocationCallbacks* a, VkRenderPass* out) {
     const auto result = NEXT(vkCreateRenderPass)(device, info, a, out);
     const auto& color = info->pAttachments[0];
+    const std::scoped_lock lock(creation);
     if (result == VK_SUCCESS)
         passes[*out] = {color.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD ? 0u : color.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? 1u : 2u,
                         color.storeOp == VK_ATTACHMENT_STORE_OP_STORE ? 0u : 1u};
@@ -226,12 +233,12 @@ VK VkResult CALL vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateI
 }
 VK VkResult CALL vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
     const VkGraphicsPipelineCreateInfo* infos, const VkAllocationCallbacks* a, VkPipeline* out) {
-    add(Kind::pipeline);
+    addPipeline();
     return NEXT(vkCreateGraphicsPipelines)(device, cache, count, infos, a, out);
 }
 VK VkResult CALL vkCreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
     const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* a, VkPipeline* out) {
-    add(Kind::pipeline);
+    addPipeline();
     return NEXT(vkCreateComputePipelines)(device, cache, count, infos, a, out);
 }
 VK void CALL vkUpdateDescriptorSets(VkDevice device, uint32_t count, const VkWriteDescriptorSet* writes, uint32_t copies, const VkCopyDescriptorSet* copy) {

@@ -37,6 +37,7 @@ struct Event {
 }
 
 namespace witness {
+// Pipelines and render passes may be created on several threads, in any order. Every other call comes from one.
 void watch(); // Call once before the first device.
 [[nodiscard]] std::vector<Event> take(); // Everything since the last call.
 void mark(unsigned value);               // A line of our own between native calls.

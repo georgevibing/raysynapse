@@ -140,8 +140,9 @@ async function createAll(adapter, { programs, narrow }) {
 function native(program, folder, list, out, narrow) {
   const file = join(out, 'list.txt');
   writeFileSync(file, list.join('\n') + '\n');
+  // Only a program that hangs should meet this limit. Without the driver's cache all programs take about 100 s.
   const run = spawnSync(program, ['programs', folder, file, ...narrow ? [narrow] : []],
-    { cwd: out, timeout: 110_000, killSignal: 'SIGKILL', encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
+    { cwd: out, timeout: 300_000, killSignal: 'SIGKILL', encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
   if (run.error) throw run.error;
   return { status: run.status, log: run.stdout, errors: run.stderr };
 }

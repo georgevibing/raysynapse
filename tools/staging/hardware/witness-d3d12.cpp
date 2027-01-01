@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -40,6 +41,7 @@ UINT step = 0;
 UINT64 tables[2]{};
 std::uint64_t vertices = 0, indices = 0, issued = 0;
 std::vector<Event> events;
+std::mutex creation; // For the calls that may come from several threads.
 
 ID3D12Device* latest = nullptr;
 std::vector<ID3D12InfoQueue*> logs; // One per device, with the debug layer only.
@@ -148,12 +150,16 @@ HRESULT STDMETHODCALLTYPE createHeap(ID3D12Device* self, const D3D12_HEAP_DESC* 
     watch(static_cast<ID3D12Heap*>(*out), Kind::free, id);
     return result;
 }
-HRESULT STDMETHODCALLTYPE createGraphics(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, REFIID iid, void** out) {
+void addPipeline() {
+    const std::scoped_lock lock(creation);
     add(Kind::pipeline);
+}
+HRESULT STDMETHODCALLTYPE createGraphics(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, REFIID iid, void** out) {
+    addPipeline();
     return NEXT(self, CreateGraphicsPipelineState)(self, desc, iid, out);
 }
 HRESULT STDMETHODCALLTYPE createCompute(ID3D12Device* self, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID iid, void** out) {
-    add(Kind::pipeline);
+    addPipeline();
     return NEXT(self, CreateComputePipelineState)(self, desc, iid, out);
 }
 HRESULT STDMETHODCALLTYPE createSignature(ID3D12Device* self, const D3D12_COMMAND_SIGNATURE_DESC* desc, ID3D12RootSignature* root,
