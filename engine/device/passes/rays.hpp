@@ -46,6 +46,26 @@ inline constexpr std::uint64_t triangleBudget = 500'000;
     return !used || (used < triangleBudget && triangles <= triangleBudget - used);
 }
 
+// The memory of the card, as far as an adapter knows it. Trees leave half of it to the game.
+struct Card {
+    std::optional<std::uint64_t> free; // Bytes that the driver says are free now.
+    std::uint64_t all = 0;             // Where it does not tell: those of the whole card, or none when that is unknown too,
+    std::uint64_t held = 0;            // and what rays have of them already.
+
+    [[nodiscard]] constexpr bool room(std::uint64_t bytes) const {
+        if (free)
+            return bytes <= *free / 2;
+        return !all || (held <= all / 2 && bytes <= all / 2 - held);
+    }
+};
+// What the trees that a view misses will take, before anybody asks the card for it. They have `missing` triangles, and
+// memory for `whole` of them. A finished triangle takes about 64 bytes. A new one takes 160 more, for its build and until a
+// card has packed it. This shrinks faster than half of what is free as trees arrive, so a scene that fits at first fits to
+// the end.
+[[nodiscard]] constexpr std::uint64_t coming(std::uint64_t missing, std::uint64_t whole) {
+    return 64 * whole + 160 * std::min(missing, triangleBudget);
+}
+
 // Shader and acceleration structure addresses are device addresses, not
 // offsets from the allocation. Align the first byte before checking space.
 [[nodiscard]] inline std::uint64_t bind(std::uint64_t address, std::uint64_t capacity,

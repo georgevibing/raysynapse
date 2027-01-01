@@ -28,7 +28,7 @@
 
 namespace {
 // `plain` spares the memory of acceleration structures, so that only what reads them is short. `room` lets every
-// allocation pass and says that nothing is free, on Direct3D 12. `soon` lets `spare` more of them pass.
+// allocation pass and says that nothing is free. `soon` lets `spare` more of them pass.
 enum class Full { no, plain, all, room, soon };
 std::atomic<Full> full = Full::no;
 std::atomic<int> spare = 0;
@@ -54,6 +54,19 @@ extern "C" VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhys
         reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("vulkan-1.dll"), "vkGetPhysicalDeviceMemoryProperties")));
     loader(physical, found);
     kinds = *found;
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice physical,
+                                                                           VkPhysicalDeviceMemoryProperties2* found) {
+    static const auto loader = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("vulkan-1.dll"), "vkGetPhysicalDeviceMemoryProperties2")));
+    loader(physical, found);
+    for (auto* next = static_cast<VkBaseOutStructure*>(found->pNext); full == Full::room && next; next = next->pNext)
+        if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT) {
+            auto& budget = *reinterpret_cast<VkPhysicalDeviceMemoryBudgetPropertiesEXT*>(next);
+            ++refusals;
+            for (unsigned i = 0; i < VK_MAX_MEMORY_HEAPS; ++i)
+                budget.heapUsage[i] = (std::max)(budget.heapUsage[i], budget.heapBudget[i]);
+        }
 }
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info,
                                                            const VkAllocationCallbacks* callbacks, VkDeviceMemory* memory) {
@@ -468,6 +481,81 @@ void rays(const gpu::Config& config, const char* name, bool cutout, Full level) 
     });
 }
 
+// A second body comes into view on a full card. The trees of the first one stay meanwhile, so rays are back in the same view
+// in which nothing is missing any more, also without any free memory.
+void treesStay(const gpu::Config& config) {
+    constexpr unsigned across = 100, body = 2 * across * across;
+    auto scene = gpu::test::receiverAndBlocker();
+    const auto corner = unsigned(scene.vertices.size());
+    for (unsigned i = 0; i <= across; ++i)
+        for (unsigned k = 0; k <= across; ++k) {
+            auto& v = scene.vertices.emplace_back(scene.vertices[0]);
+            v.position = glm::vec3(2.f * float(k) / across - 1, 2.f * float(i) / across - 1, .05f * float((i * 7 + k * 3) % 5));
+        }
+    for (unsigned copy = 0; copy < 2; ++copy) {
+        if (copy)
+            scene.draws.push_back(scene.draws[1]), scene.nodes.push_back(scene.nodes[1]);
+        auto& draw = scene.draws[1 + copy];
+        draw.node = 1 + copy, draw.firstIndex = unsigned(scene.indices.size()), draw.indexCount = 3 * body;
+        for (unsigned i = 0; i < across; ++i)
+            for (unsigned k = 0; k < across; ++k) {
+                const unsigned a = corner + i * (across + 1) + k, b = a + across + 1;
+                scene.indices.insert(scene.indices.end(), {a, a + 1, b + 1, a, b + 1, b});
+            }
+    }
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .shadowPages = 1,
+                            .pageSize = 256,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .rayShadows = true,
+                            .sunCache = false});
+    pipeline.setShadowPages(render::shadows::Options::sun(1, 5));
+    struct Bodies : render::ScenePolicy {
+        void configure(unsigned id, const render::Material&, render::DrawStyle& style) const { style.castsShadow = style.moves = id > 0; }
+    };
+    const auto draw = [&](const char* name) {
+        step = std::string("Trees stay, ") + name;
+        gpu::Effects effects{.extent = 3, .indirect = 0, .reflections = 0};
+        effects.rayShadows = {.enabled = true, .lamps = 0, .rays = 8};
+        pipeline.draw(gpu::test::camera(config), {.ambient = glm::vec3(.08f), .direction = {1, .25f, 1}}, effects, Bodies{});
+        return pipeline.rayShadows();
+    };
+    const auto arrive = [&](const char* name, unsigned triangles) {
+        for (unsigned i = 0; i < 16; ++i)
+            if (const auto state = draw(name); state.drawn) {
+                require(state.triangles == triangles, std::string(name) + " has the wrong trees");
+                return;
+            }
+        throw std::runtime_error(std::string(name) + " has no traced shadow");
+    };
+    const auto edit = [&] { // Of the second body alone. It ends the rest.
+        const render::SceneEdit::Range second{2, 1};
+        pipeline.edit({.draws = {&second, 1}});
+    };
+    scene.nodes[2].visible = false;
+    arrive("the first body", body);
+    full = Full::room;
+    scene.nodes[2].visible = true;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto state = draw("a second body on a full card");
+        require(!state.drawn && state.reason == gpu::passes::rays::noMemory, "A full card took new trees: " + std::string(state.reason));
+        require(state.triangles == body && state.bytes, "A refusal dropped the trees of the first body");
+    }
+    scene.nodes[2].visible = false;
+    edit();
+    require(draw("the first body alone").drawn, "Rays did not return at once with the trees that stayed");
+    full = Full::no;
+    scene.nodes[2].visible = true;
+    edit();
+    arrive("both bodies", 2 * body);
+    const auto state = draw("the end");
+    std::printf("Trees stay on a full card: %llu triangles, %.1f bytes each\n", static_cast<unsigned long long>(state.triangles), double(state.bytes) / double(state.triangles));
+}
+
 // The light buffer grows for a large target, while the window has stopped to use an effect that read the old one. The old
 // one has to go. It holds the lights and the bounce light as well, so it takes more than what the growth adds.
 void growth(const gpu::Config& config) {
@@ -634,9 +722,9 @@ int main(int argc, char** argv) try {
 #ifdef ENGINE_VULKAN_MEMORY
     check([&] { rays(config, "Samples of traced shadows", false, Full::plain); });
     check([&] { rays(config, "Cutout masks of traced shadows", true, Full::plain); });
-#else
-    check([&] { rays(config, "Room for the trees of traced shadows", false, Full::room); });
 #endif
+    check([&] { rays(config, "Room for the trees of traced shadows", false, Full::room); });
+    check([&] { treesStay(config); });
     if (failed)
         return 1;
     std::puts("A full card is asked once for each pause");

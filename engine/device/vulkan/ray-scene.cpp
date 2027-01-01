@@ -162,7 +162,7 @@ struct RayScene::State {
         vkGetPhysicalDeviceMemoryProperties(ctx.physical, &heaps);
         for (uint32_t i = 0; i < heaps.memoryHeapCount; ++i)
             if (heaps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-                budget = (std::max)(budget, heaps.memoryHeaps[i].size / 2);
+                card = (std::max)(card, heaps.memoryHeaps[i].size);
     }
     Context& context;
     using Trees = passes::rays::Trees<Tree>;
@@ -183,7 +183,7 @@ struct RayScene::State {
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
     passes::rays::Builds plan;
     bool trace{}, full{}, encoded{};
-    VkDeviceSize allocationLimit{}, budget{};
+    VkDeviceSize allocationLimit{}, card{}; // The second one: the largest memory of the card.
 
     [[nodiscard]] VkDeviceSize resident() const noexcept {
         VkDeviceSize sum = 0;
@@ -193,12 +193,18 @@ struct RayScene::State {
         return sum;
     }
 
-    // Keep room for raster fallback and account for old and new allocations
-    // existing together when growing an instance, scratch or scene buffer.
+    // What is free now if the driver tells it, otherwise the whole card and what the trees hold of it.
+    [[nodiscard]] passes::rays::Card memory() const {
+        return {.free = context.headroom(), .all = card, .held = plus(plus(resident(), scene.bytes), plus(instances.size, scratch.size))};
+    }
+    // Account for old and new allocations existing together when growing an instance, scratch or scene buffer. The trees of
+    // shadows have asked for their room already where the driver tells what is free. Full transport asks once, at the start,
+    // and may take half of the card.
     void require(VkDeviceSize bytes) const {
-        const auto treesSize = plus(resident(), scene.bytes);
-        const auto total = plus(treesSize, plus(instances.size, scratch.size));
-        if (bytes > allocationLimit || plus(total, bytes) > budget)
+        auto now = memory();
+        const bool asked = reserved.empty() && now.free;
+        now.free.reset();
+        if (bytes > allocationLimit || (!asked && !now.room(bytes)))
             throw OutOfMemory("Vulkan ray-query storage exceeds device budget");
     }
 
@@ -224,24 +230,10 @@ struct RayScene::State {
             scene.reset();
     }
 
-    void clear() noexcept {
-        scene.reset();
-        trees = Trees(false);
-        reserved.clear();
-        batches.clear();
-        previous.clear();
-        builds.clear();
-        shapes.clear();
-        commands.clear();
-        ranges.clear();
-        owners.clear();
-        visible.clear();
-        cuts.clear();
-        scratch = {};
-        instances = {};
-        full = false;
-        plan = {};
-        trace = encoded = false;
+    // There is no memory for this view. What it began goes. The trees from before stay, so that rays return at once.
+    void refuse() {
+        scene.ready = false; // It may name a tree that this view has begun.
+        begin();
     }
 
     struct Source {
@@ -432,6 +424,10 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
         });
     (void)p.trees.dropped();
     result.mapped = found.mapped;
+    if (found.missing && !p.memory().room(passes::rays::coming(found.missing, found.whole))) {
+        result.full = true; // The trees from before stay.
+        return result;
+    }
     if (p.visible.empty()) {
         result.empty = true;
         return result;
@@ -442,15 +438,12 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
     VkDeviceSize bytes = 0;
     for (const auto& some : p.share)
         for (const auto i : some) {
-            auto& job = p.builds.emplace_back(p.fresh(p.trees.at(i), from));
+            auto& job = p.builds.emplace_back(p.fresh(p.trees.build(i), from)); // A refusal below takes it back.
             job.offset = bytes;
             bytes = plus(bytes, job.bytes);
         }
     if (bytes)
         p.allocateMeshes(bytes);
-    for (const auto& some : p.share)
-        for (const auto i : some)
-            p.trees.build(i);
     if (complete) {
         if (p.trees.late())
             p.trees.pose([&](State::Trees::Mesh& mesh, bool follows) {
@@ -473,7 +466,7 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
     p.schedule();
     return result;
 } catch (const OutOfMemory&) {
-    state->clear();
+    state->refuse();
     return {.full = true};
 }
 

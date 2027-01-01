@@ -171,7 +171,7 @@ The scene view knows no image by its name. Its answers are short functions that 
 ### What an adapter still records
 
 - **Clouds over the scene.** The march through them is shared. Each adapter lays the result over its camera.
-- **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees. `rays.hpp` decides technique, quality and order, and `ray-trees.hpp` which trees a view builds, updates or drops. A browser has none and draws the shared fallback.
+- **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees. `rays.hpp` decides technique, quality, order and how much memory new trees may take, and `ray-trees.hpp` which trees a view builds, updates or drops. A browser has none and draws the shared fallback.
 - **Upscalers of NVIDIA and AMD.** Their libraries take native objects of Direct3D 12. The [steps around an upscaler](engine/device/passes/upscale.hpp), its images and [FSR 3.1](engine/device/passes/fsr31.hpp) are shared.
 - **Memory and presenting**, with the copies of an edit and reading back.
 - **Culling of instances for a game**, a public helper for [Direct3D 12](engine/device/d3d12/visibility.hpp) and [JavaScript](engine/device/webgpu/visibility.mjs).
@@ -261,7 +261,7 @@ A game reserves a feature once in `Quality` and controls it for each draw in `Ef
 
 1. Add the field, off by default, with a comment on its unit, cost and needs. That comment becomes the [API page](docs/api/pipeline.md).
 2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. The message names the setting and says what to do. A field of `Effects` that changes from frame to frame restarts the history of the picture, unless `sharesHistory` in `pipeline.hpp` leaves it out.
-3. Choose the technique in shared code, from what the adapter says it can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws.
+3. Choose the technique in shared code, from what the adapter says it can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws. After a no it rests before it asks again. [visibility.hpp](engine/device/passes/visibility.hpp) has that wait, `MemoryWait`, and one for each view, `ViewWaits`.
 4. Where the device cannot run it, the nearest technique that runs everywhere draws. Report what drew, and why, in [a call](#a-public-call) that the game can read, such as `rayShadows()`.
 5. Write its guide, with a row in the [feature matrix](tools/features.mjs) and one in the [map](docs/map.mjs). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
 

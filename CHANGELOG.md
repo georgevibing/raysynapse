@@ -56,6 +56,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Direct3D 12 and Vulkan give back the upload memory of a large load after 300 submissions without a use, and a part above 16 MB after 68. They kept it until the program ended.
 - On Direct3D 12 a resolve of your own that you turn off with `Effects::resolve.enabled` gives way to the stock one, as on Vulkan and in a browser.
 - On Direct3D 12 and Vulkan a view that found no memory for [occlusion culling](docs/culling.md#when-it-fails) stopped it in every other view too. Each view now waits and asks again by itself, as the guide says.
+- On Vulkan [ray-traced shadows](docs/ray-traced-shadows.md#limits) take at most half of the graphics memory that is free, as on Direct3D 12. They took up to half of the card before, however much of it was in use. When a new object finds no room, the trees of the others stay, and `RayShadowState` counts them while the maps draw.
 - On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) were too dark.
 - With `TemporalHistory::surface` a [view that stands still](docs/lighting-motion.md) averaged [fire and smoke](docs/volumes.md) that moved in it, and the light of their lamps. They smeared, and a fire that went out faded for seconds. The view now averages only while the gas rests.
 - In a browser with [upscaling](docs/upscaling.md), a new set of [render targets](docs/display.md) no longer restarts the history of the window, which could show as a short flicker when a monitor or a portrait opened.

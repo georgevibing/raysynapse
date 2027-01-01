@@ -53,6 +53,31 @@ void transport() {
     require(!motion.shadowPages, "Motion-only fallback reserved shadow pages");
 }
 
+// A scene of a million triangles comes in beside a game that has taken most of the card, on every native API.
+void memory() {
+    constexpr std::uint64_t GB = 1ull << 30, triangles = 1'000'000;
+    const auto need = rays::coming(triangles, triangles);
+    require(need == 64 * triangles + 160 * rays::triangleBudget && !rays::coming(0, 0), "Bytes of missing trees");
+    require(rays::Card{.free = 2 * need}.room(need) && !rays::Card{.free = 2 * need - 1}.room(need), "Trees take at most half of what is free");
+    require(!rays::Card{.free = 0}.room(need) && rays::Card{.free = 0}.room(0), "A full card has no room for new trees");
+    // 11 of 12 GB are in use. What the whole card has does not count when the driver says what is free.
+    require(!rays::Card{.free = GB / 4, .all = 12 * GB}.room(need) && rays::Card{.free = GB, .all = GB / 8}.room(need),
+            "The free memory decides, and not the size of the card");
+    // A driver that does not tell.
+    require(rays::Card{.all = 2 * need}.room(need) && !rays::Card{.all = 2 * need, .held = 1}.room(need) &&
+                !rays::Card{.all = 2 * need, .held = 3 * need}.room(0), "Otherwise half of the card is for all trees together");
+    require(rays::Card{}.room(UINT64_MAX), "Without any answer the allocation itself has to tell");
+
+    // What fits at first fits to the end, also where a finished triangle keeps twice as much.
+    for (std::uint64_t kept : {64, 128}) {
+        std::uint64_t left = 5 * triangles, free = 2 * rays::coming(left, left);
+        for (; left; left -= rays::triangleBudget) {
+            require(rays::Card{.free = free}.room(rays::coming(left, left)), "A scene stopped in the middle of its trees");
+            free -= (std::min)(free, kept * rays::triangleBudget);
+        }
+    }
+}
+
 void hierarchy() {
     require(rays::admit(0, 700'000) && !rays::admit(700'000, 1) &&
                 rays::admit(250'000, 250'000) && !rays::admit(250'000, 250'001), "Incremental work bound");
@@ -271,6 +296,7 @@ void reasons() {
 int main() try {
     reasons();
     transport();
+    memory();
     hierarchy();
     builds();
     shadows();

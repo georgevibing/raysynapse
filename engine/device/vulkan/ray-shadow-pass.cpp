@@ -3,6 +3,7 @@
 #include "ray-device.hpp"
 #include "../passes/rays.hpp"
 #include "../passes/visibility.hpp"
+#include <utility>
 
 namespace engine::gpu::vk {
 namespace {
@@ -282,14 +283,11 @@ void RayShadowPass::encode(VkCommandBuffer cmd) const {
 }
 
 void RayShadowPass::submitted() noexcept {
-    if (prepared) {
+    if (!state)
+        return;
+    if (std::exchange(prepared, false))
         state->scene.submitted();
-        prepared = false;
-        if (last.drawn) {
-            last.triangles = state->scene.triangles();
-            last.bytes = state->scene.bytes();
-        }
-    }
+    last.triangles = state->scene.triangles(), last.bytes = state->scene.bytes(); // The trees stay while the maps draw.
 }
 
 void RayShadowPass::posed() {
