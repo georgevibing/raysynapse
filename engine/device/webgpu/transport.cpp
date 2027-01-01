@@ -1987,6 +1987,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 old.retire(gpu, replacement);
             } else old.destroy();
         }
+        // The browser frees them once the frames on their way are done. Another set or size asks for memory after that.
+        if (!lazyRaster && !repeatable && !next.items.empty())
+            leaving.begin(queue);
     }
 
     void configureTargets(std::span<const RenderTarget> list) {
@@ -2042,9 +2045,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             nextTargets.fault = error.what(); // The answer counts as a refusal.
         }
     }
+    // No frame has used them, so their memory is free for the next question.
     void dropTargets() {
         for (const auto& target : nextTargets.set.items)
-            target.retire(gpu, true);
+            target.destroy();
         nextTargets = {};
     }
     // Once before each view that begins a frame. Returns whether the targets have new images, and nothing without news.

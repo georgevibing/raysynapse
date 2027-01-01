@@ -1798,8 +1798,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     auto light = lighting();
     if constexpr (physical)
         lightRoom(device, light);
-    // New images and camera cuts start with a new picture on the monitor too.
-    const bool feed = cut || !feedWait;
+    // New images and camera cuts start with a new picture on the monitor too. A browser has new images some frames later.
+    const bool feed = cut || !feedWait || (physical && !storage[0]);
     feedWait = feed ? feedInterval - 1 : feedWait - 1;
     if (showCounts) {
         counts[0] = counts[2] = {};

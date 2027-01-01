@@ -96,7 +96,9 @@ struct DisplayTarget {
             if (own)
                 own.Destroy();
         if (scene.colour)
-            scene.colour->picture.colour.texture.Destroy();
+            for (const auto& item : {scene.colour->picture.colour.texture, scene.colour->picture.distance.texture})
+                if (item)
+                    item.Destroy();
         if (scene.reflect)
             scene.reflect->destroy();
         scene.temporal.destroy();

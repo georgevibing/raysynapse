@@ -306,7 +306,7 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 | What happens | What to do |
 |---|---|
 | A target keeps plainer edges, and `temporalState().historyBytes` is 0 after you drew it | There was no memory for its finer history. Call `setTargets({})` and then set your list again |
-| In a browser a target stays black or keeps its earlier size, and `output().imagesReason` names render targets | There was no memory for the new set. The earlier one goes on, and the window draws as before. Set fewer or smaller targets, or `setTargets({})` first. The pipeline asks for the same set again after an edit of the scene or 300 views |
+| In a browser a target stays black or keeps its earlier size, and `output().imagesReason` names render targets | There was no memory for the new set. The earlier one goes on, and the window draws as before. Set fewer or smaller targets, or `setTargets({})` first. The pipeline asks for the same set again after an edit of the scene or 300 views. With [upscaling](upscaling.md) the window keeps its last picture, `upscaleState()` has the reason, and only another set goes on |
 | `setTargets` throws `std::length_error` | This synchronous rejection keeps the old set. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
 | `setTargets` rejects a size, material ID or clear hint | The current set stays. Correct the value. Hints must be finite and within 0 to 1 |
 | `setTargets` asks for photometric raster with fixed maps and no compute bend | Recreate the pipeline without ray tracing, `materialMaps` or `computeBend`, or draw one view with `draw` |

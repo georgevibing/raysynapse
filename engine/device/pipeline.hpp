@@ -1136,9 +1136,10 @@ class Pipeline final {
     // one renderTo draws nothing. Until the answer the window keeps its last picture where the HUD shows
     // such a target, and after a refusal the HUD shows it black. output().imagesReason then says why.
     // The pipeline asks again after an edit or 300 views, and for another list at once. An empty list
-    // and Config::repeatable take effect in the call.
+    // and Config::repeatable take effect in the call. New images are black until you draw each again.
     // In a browser with Quality::upscale drawing and presenting keep the last window picture until the
-    // images are there, and upscaleState reports waiting.
+    // images are there, and upscaleState reports waiting. After a refusal it has the reason, and only
+    // another list goes on, also an empty one.
     // Its history then goes on. It restarts when the samples of the camera change with the targets.
     void setTargets(std::span<const RenderTarget> targets);
     // Bytes charged for this configured target's images, or zero for an absent index. In a browser also
