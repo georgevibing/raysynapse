@@ -378,6 +378,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     mx::Sequence cameraOrder;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
+    bool lastOutlined = false;
     d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on a card that can trace.
     RayShadowState lastRays;
     d3d12::Descriptors apart; // Where the scene draws its two images.
@@ -2055,6 +2056,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         lastRays = prepared.rays;
         lastContact = contact;
         lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
+        lastOutlined = overlays.outline;
         const auto sceneImage = [&](UINT attachment) {
             return reinterpret_cast<std::uintptr_t>(surface(*raster, attachment, offscreen).Get());
         };
@@ -3412,6 +3414,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .points = impl_->lastPoints,
         .contact = impl_->lastContact,
         .lamps = impl_->lastContactLamps,
+        .outlined = impl_->lastOutlined,
         .rays = impl_->lastRays,
         .scatter = impl_->lastScatter,
         .layer = PictureLayer(effects.finish.debug),

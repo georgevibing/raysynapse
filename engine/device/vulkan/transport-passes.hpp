@@ -74,6 +74,7 @@ class TransportPasses {
     [[nodiscard]] RayShadowState rayShadows() const;
     [[nodiscard]] bool contactShadows() const;
     [[nodiscard]] unsigned contactLamps() const;
+    [[nodiscard]] bool outlined() const noexcept;
     struct FlightPlan {
         unsigned flight = 0;
         bool stagePending = false;

@@ -518,6 +518,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .points = impl_->passes->points(),
         .contact = impl_->passes->contactShadows(),
         .lamps = impl_->passes->contactLamps(),
+        .outlined = impl_->passes->outlined(),
         .rays = std::move(rays),
         .scatter = impl_->passes->scatterMode(),
         .layer = PictureLayer(effects.finish.debug),

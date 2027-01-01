@@ -922,6 +922,12 @@ void submittedViews() {
     require(accepted.picture->layer == PictureLayer::baseColor && first.picture->layer == PictureLayer::finished,
             "A warmed layer changed the earlier picture");
     auto& picture = accepted.picture.value();
+    detail::OutlineWork marked;
+    marked.draws = {3, 5};
+    marked.area = {8, 4, 32, 16};
+    require(picture.outlines(marked, 4) == OutlineState{.samples = 4}, "Outlines that no pass drew were reported");
+    picture.outlined = true;
+    require(picture.outlines(marked, 4) == OutlineState{2, {8, 4, 32, 16}, 4}, "Lost the outlines that were drawn");
     require(picture.technique(true, true) == DiffuseTechnique::probes &&
                 picture.technique(true, false) == DiffuseTechnique::surface,
             "Stock diffuse selection disagrees with the packet");

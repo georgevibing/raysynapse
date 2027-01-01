@@ -77,6 +77,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activePoints = picture.points;
     activeContact = picture.contact;
     activeContactLamps = picture.lamps;
+    activeOutline = picture.outlines(packet.outline, outlineSamples);
     activeRays = std::move(picture.rays);
     activeScatter = picture.scatter;
     activeLayer = picture.layer;

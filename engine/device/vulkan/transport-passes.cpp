@@ -172,6 +172,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     Pass windowClear; // As windowOverlay, for a present with its own background.
     bool lastContact = false;
     unsigned lastContactLamps = 0;
+    bool lastOutlined = false;
     mx::Sequence cameraOrder;
     std::unique_ptr<RayShadowPass> rays;
     SetLayout sunBindings, sceneBindings;
@@ -1143,6 +1144,9 @@ unsigned TransportPasses::contactLamps() const {
     return state->lastContactLamps;
 }
 
+bool TransportPasses::outlined() const noexcept {
+    return state->lastOutlined;
+}
 
 ScatterMode TransportPasses::scatterMode() const noexcept {
     return state->scattering;
@@ -1515,6 +1519,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (copy)
         camera.copy->prepare(sceneSet, camera.write, reflecting);
     const po::Overlays overlays(view, packet.outline.active(), packet.debug.active(), hud && !hud->empty(), effects.lastPass != nullptr);
+    p.lastOutlined = overlays.outline;
     if (overlays.debug) {
         if (!p.debugShapes.ready())
             throw std::invalid_argument("Effects::debugDraw requires Quality::debugDraw");

@@ -3,6 +3,7 @@
 
 #include "../light-points.hpp"
 #include "../open-sky.hpp"
+#include "../outline.hpp"
 #include "../picture-layers.hpp"
 #include "../ray-shadows.hpp"
 #include "../upscaling.hpp"
@@ -71,6 +72,7 @@ struct Submission {
         LightPointState points{};
         bool contact = false;
         unsigned lamps = 0;
+        bool outlined = false; // A browser leaves the outlines out while it compiles their programs.
         RayShadowState rays{};
         ScatterMode scatter{};
         PictureLayer layer = PictureLayer::finished;
@@ -82,6 +84,9 @@ struct Submission {
             if (!enabled)
                 return DiffuseTechnique::off;
             return diffuse.value_or(probes ? DiffuseTechnique::probes : DiffuseTechnique::surface);
+        }
+        [[nodiscard]] OutlineState outlines(const detail::OutlineWork& work, unsigned samples) const noexcept {
+            return outlined ? OutlineState{unsigned(work.draws.size()), work.area, samples} : OutlineState{.samples = samples};
         }
     };
 

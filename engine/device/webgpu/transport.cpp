@@ -352,6 +352,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     LightPointState lastPoints;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
+    bool lastOutlined = false;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastDiffuseTail = 0;
     std::optional<Camera> spareCamera;
@@ -2154,6 +2155,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         lastScatter = scatterMode;
         lastContact = contact;
         lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
+        lastOutlined = overlays.outline;
         const auto* const linearImage = linear && !kept ? &mapping.picture(outputSlot) : nullptr;
         const auto linearTarget = linearImage ? linearImage->view : wgpu::TextureView{};
         const st::Frame streams(skin, packet.instances, draws.size(), vertices.GetSize(), instances.GetSize(),
@@ -3156,6 +3158,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         .points = impl_->lastPoints,
         .contact = impl_->lastContact,
         .lamps = impl_->lastContactLamps,
+        .outlined = impl_->lastOutlined,
         .rays = passes::rays::shadows(effects.rayShadows.enabled, passes::rays::noBrowser, false, 0),
         .scatter = impl_->lastScatter,
         .layer = shown,
