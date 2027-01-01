@@ -66,6 +66,14 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Not measured yet.** The time to the first picture in a browser with the new order of requests, the shadow pages by themselves, the refused window size on a full card, and a run of all profiles with the validation layers.
 
+## Give the picture tests a shared folder
+
+1 January 2027. Repository. Somebody who had never seen the code added an effect to the finished picture with the [architecture page](../ARCHITECTURE.md) alone, and found a dead end: the picture tests of all three APIs stood in the folder of the Vulkan adapter. They are in [tests/pictures](../engine/device/tests/pictures) now, 63 files with the scenes and shaders they share. Only includes and paths changed, and the list of tests refuses a picture test that no target builds.
+
+All 47 sets were drawn again on an RTX 4090 with Direct3D 12 and Vulkan, and 44 of them with WebGPU, because a browser has no ray tracing. Between the APIs the largest difference is 2/255. Against the pictures from before the shared code every set has as many equal and different ones as before the move. 32 fault cases on Direct3D 12 and 31 on Vulkan pass.
+
+The [exception register](../tools/architecture-exceptions.json) names one of these tests. CI refused the move for that, as it refuses each changed entry. A second reader compared the two: the path is the only difference, and the test is the same.
+
 ## Find the processor time of two large scenes
 
 1 January 2027. Rendering. Before the last tests the two large timing scenes were measured alone on the computer. On the processor three of six runs missed the 4 ms that the [release gate](qualification.md#the-shared-release-gate) allows at p95, and the version from before this work missed it in the same three.

@@ -429,7 +429,7 @@ Whoever changes a rule or a boundary writes down why, and changes the documents 
 - Change this page, the guide, the example, the tests and the exported headers with it, and let somebody else review it. Only the owner changes a decision of the owner.
 - An exception goes into the [exception register](tools/architecture-exceptions.json) by exact file, symbol and operation, with owner, reason, safety, test and a date or event to look again. Never exempt a folder or widen an old entry. Remove it when its reason is gone.
 
-**Checked by** the architecture test and by CI, which compares the exceptions with the accepted ones.
+**Checked by** the architecture test and by CI, which compares the exceptions with the accepted ones. It refuses every changed entry, even one whose test only moved, until somebody else has read it.
 
 ### What a source check cannot see
 
