@@ -526,7 +526,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         moving = detail::movingShaders(config.shaderDirectory, quality, sceneTraits.layerVertices);
         seeing = detail::seeingShaders(config.shaderDirectory, quality);
         lobedHosts = detail::lobedShaders(config.shaderDirectory, quality);
-        readableDepth = !seeing.empty();
         detail::checkPicturesRead(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
@@ -543,7 +542,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
 #endif
         reverse = quality.reversedDepth;
         upscalePrepared = quality.photometric && quality.upscale.has_value();
-        readableDepth |= upscalePrepared;
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
         primary.profile = {quality.sceneSamples, quality.shadowResolution};
         detail::checkBaked(scene, quality.bakedLight);
@@ -561,8 +559,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             splitView = {splitIndices->GetGPUVirtualAddress(), UINT(split.size_bytes()), DXGI_FORMAT_R32_UINT};
         });
         const auto plan = passes::effects::plan(quality, {.traces = trace, .seeing = !seeing.empty(),
+                                                          .rayShadows = !trace && context.raytracing, .upscales = upscalePrepared,
                                                           .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory, sceneTraits),
                                                           .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
+        readableDepth = plan.depthFirst || plan.depthAfter;
         clusterReason = plan.noClusters ? plan.noClusters : "", cullingReason = plan.noHiding ? plan.noHiding : "";
         if (plan.picks) {
             clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
@@ -576,7 +576,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             farthest.add(shared(), po::viewSlots, 1, false);
             if (plan.draws(4))
                 farthest.add(shared(), po::viewSlots, 4, false);
-            readableDepth = true;
         }
         primary.states.create(shared(), context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value(), quality.outlineSamples != 0);
         if (quality.field.enabled())
@@ -689,7 +688,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
                                local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);
                 openSky.views(*context.gpu.Get(), heap);
-                readableDepth = true; // The clouds end at the surfaces.
             }
             if (plan.hosted)
                 hosted = std::make_unique<passes::resolve::HostResolve<EffectContext>>(shared(), quality.resolve, quality.sceneSamples);
@@ -700,11 +698,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             lightPrefix = lightBytes;
             probeLight = quality.diffuseGrid;
             canPoint = plan.lightPoints, canTouch = plan.contacts;
-            readableDepth |= canPoint || canTouch;
-            if (quality.rayShadows && !trace && context.raytracing) {
+            if (quality.rayShadows && !trace && context.raytracing)
                 rayShadows.create(context, config.shaderDirectory);
-                readableDepth = true;
-            }
             if (quality.diffuseGrid && plan.history)
                 (void)diffuse.prepare(context, shared(), airName, geometry, scene, skin.firstDraw(), DiffuseLight::shared);
         }
@@ -755,14 +750,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             if (alternate)
                 lightTargets(*alternate);
         }
-        if (quality.ambientOcclusion) {
+        if (quality.ambientOcclusion)
             occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, passes::programs::Names::air(quality), true);
-            readableDepth = true;
-        }
-        if (quality.volumes) {
+        if (quality.volumes)
             volumes.create(shared(), po::viewSlots, quality.volumes, passes::programs::Names::air(quality), quality.shadowPages != 0, quality.sceneSamples);
-            readableDepth = true;
-        }
         clearHint = config.offscreenClear;
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         if (primary.states.detailed)

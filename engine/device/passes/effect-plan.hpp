@@ -28,6 +28,8 @@ struct Abilities {
     bool traces = false;      // The camera follows rays, and nothing is drawn from the light.
     bool pointsAlone = true;  // The camera has programs that read the light points without shadow pages.
     bool seeing = false;      // A shader of the game reads the picture behind its surface.
+    bool rayShadows = false;  // The card and the programs that Quality::rayShadows needs are there.
+    bool upscales = false;    // An upscaler can take the picture of this raster profile, with its depth.
     // What the scene, the settings or the files lack for them, or null: detail::geometryObstacle and cullingObstacle.
     const char* clusters = nullptr;
     const char* hiding = nullptr;
@@ -45,6 +47,11 @@ struct Plan {
     bool air = false;         // The header that says how thick the air is, also without fog.
     bool sceneCopy = false;   // The picture behind glass.
     bool history = false;     // A view goes on from its earlier pictures, so poses and reflections keep theirs.
+    // What the depth of a camera has to allow. An adapter makes its images and passes for that and asks no effect.
+    bool depthBefore = false; // An effect reads it before the surfaces draw.
+    bool depthFirst = false;  // It draws before them, for such an effect or to choose clusters again.
+    bool depthAfter = false;  // An effect reads it once they have drawn.
+    bool resumes = false;     // Blended surfaces can go on in another pass, as `split` in frame-steps.hpp asks.
     // Samples of a pixel in the raster profiles that can draw from the start. 0 where there is no second one.
     std::array<unsigned, 2> samples{};
     [[nodiscard]] bool draws(unsigned count) const { return count && (samples[0] == count || samples[1] == count); }

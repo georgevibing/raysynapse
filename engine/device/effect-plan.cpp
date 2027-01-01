@@ -32,6 +32,10 @@ Plan plan(const Quality& q, const Abilities& can) {
     p.air = lit && !q.atmosphere;
     p.sceneCopy = q.lobes || can.seeing;
     p.history = q.temporalScale != TemporalScale::off || (q.photometric && q.upscale.has_value());
+    p.depthBefore = p.hiding || p.contacts || p.lightPoints || (q.rayShadows && can.rayShadows);
+    p.depthFirst = p.depthBefore || p.picks;
+    p.resumes = q.volumes || q.openSky || p.sceneCopy;
+    p.depthAfter = q.ambientOcclusion || q.volumes || q.openSky || can.seeing || can.upscales;
     p.samples[0] = unsigned(q.sceneSamples);
     // An upscaler draws with one profile at a time, and makes what the other needs when it is chosen.
     if (q.alternateRaster && !q.upscale && q.alternateRaster->sceneSamples != q.sceneSamples)

@@ -382,11 +382,13 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             sunPass = colorPass(d, sunDepth, sampled, hdr, true);
         seeing = detail::seeingShaders(directory, quality);
         lobedHosts = detail::lobedShaders(directory, quality);
+        if (quality.rayShadows)
+            rays = std::make_unique<RayShadowPass>(ctx, config, quality, ctx.rayQueries);
+        const bool queries = rays && rays->available();
         // The pipeline has turned off what this device, the scene or the files do not allow.
-        const auto plan = passes::effects::plan(quality, {.traces = trace != nullptr, .pointsAlone = false, .seeing = !seeing.empty()});
-        const bool copies = plan.sceneCopy;
-        const bool readDepth = quality.ambientOcclusion || quality.volumes || copies || quality.openSky ||
-                               (quality.upscale && samples == VK_SAMPLE_COUNT_1_BIT);
+        const auto plan = passes::effects::plan(quality, {.traces = trace != nullptr, .pointsAlone = false, .seeing = !seeing.empty(), .rayShadows = queries,
+                                                          .upscales = quality.upscale && samples == VK_SAMPLE_COUNT_1_BIT});
+        const bool copies = plan.sceneCopy, readDepth = plan.depthAfter || plan.resumes; // A pass that goes on tests against it.
         const bool split = !ctx.features.independentBlend;
         const auto airPrefix = quality.openSky ? (quality.weather ? "weather-" : "sky-") : "";
         if (quality.openSky && split)
@@ -401,12 +403,8 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         if (canPoint)
             lightPoints.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), quality.diffuseGrid,
                             quality.ambientOcclusion);
-        if (quality.rayShadows)
-            rays = std::make_unique<RayShadowPass>(ctx, config, quality, ctx.rayQueries);
-        const bool queries = rays && rays->available();
-        const bool early = hiding.ready() || quality.contactShadows || canPoint || queries || quality.virtualGeometry;
         // A prepass samples the same image even if the final camera discards depth.
-        if (readDepth || early)
+        if (readDepth || plan.depthFirst)
             depthUsage |= VK_IMAGE_USAGE_SAMPLED_BIT;
         depthType = depthFormat(ctx, {depthUsage, samples, reversed});
         scenePass = colorPass(d, depthType, sampled, hdr, true, samples, readDepth);
@@ -417,16 +415,16 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                 sceneKept = colorPass(d, depthType, sampled, hdr, true, samples, false, false, {.keepDepth = true});
             }
         }
-        if (quality.volumes || copies || quality.openSky)
+        if (plan.resumes)
             resumeScene = colorPass(d, depthType, sampled, hdr, true, samples, readDepth, false, {.resume = true});
-        if (early) {
+        if (plan.depthFirst) {
             depthPass = depthOnlyPass(d, depthType, samples);
             if (hiding.ready())
                 depthLoadPass = depthOnlyPass(d, depthType, samples, true);
         }
         if (plan.contacts)
             contacts.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples));
-        if (hiding.ready() || quality.contactShadows || canPoint || queries) {
+        if (plan.depthBefore) {
             afterDepth = colorPass(d, depthType, sampled, hdr, true, samples, readDepth, true);
             if (sceneKept)
                 afterKept = colorPass(d, depthType, sampled, hdr, true, samples, false, true, {.keepDepth = true});

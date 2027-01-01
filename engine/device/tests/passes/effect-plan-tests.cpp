@@ -101,6 +101,46 @@ void views() {
     q.photometric = false;
     require(!fx::plan(q, {}).history, "A plain picture keeps no history for an upscaler");
 }
+
+// What each effect asks of the depth of a camera. An adapter makes its images and passes for all that are on.
+void depths() {
+    struct Reader {
+        const char* name;
+        void (*on)(Quality&, fx::Abilities&);
+        bool before, first, after, resumes;
+    };
+    constexpr Reader readers[]{
+        {"hidden objects", [](Quality& q, fx::Abilities&) { q.occlusionCulling = true; }, true, true, false, false},
+        {"clusters", [](Quality& q, fx::Abilities&) { q.virtualGeometry = 256; }, false, true, false, false},
+        {"contact shadows", [](Quality& q, fx::Abilities&) { q.contactShadows = true; }, true, true, false, false},
+        {"light points", [](Quality& q, fx::Abilities&) { q.diffuseGrid = true; }, true, true, false, false},
+        {"shadow rays", [](Quality& q, fx::Abilities& can) { q.rayShadows = can.rayShadows = true; }, true, true, false, false},
+        {"ambient occlusion", [](Quality& q, fx::Abilities&) { q.ambientOcclusion = true; }, true, true, true, false}, // With points.
+        {"smoke", [](Quality& q, fx::Abilities&) { q.volumes = 64; }, false, false, true, true},
+        {"open sky", [](Quality& q, fx::Abilities&) { q.openSky = true; }, false, false, true, true},
+        {"glass", [](Quality& q, fx::Abilities&) { q.lobes = true; }, false, false, false, true},
+        {"a shader that looks behind", [](Quality&, fx::Abilities& can) { can.seeing = true; }, false, false, true, true},
+        {"upscaling", [](Quality& q, fx::Abilities& can) { q.upscale = Upscale{}, can.upscales = true; }, false, false, true, false},
+    };
+    for (unsigned set = 0; set < 1u << std::size(readers); ++set) {
+        Quality q;
+        q.photometric = true, q.occlusionCulling = false, q.virtualGeometry = 0, q.tracing = Tracing::raster;
+        fx::Abilities can;
+        Reader sum{};
+        for (unsigned i = 0; i < std::size(readers); ++i)
+            if (const auto& one = readers[i]; set >> i & 1) {
+                one.on(q, can);
+                sum.before |= one.before, sum.first |= one.first, sum.after |= one.after, sum.resumes |= one.resumes;
+                sum.name = one.name;
+            }
+        const auto p = fx::plan(q, can);
+        if (p.depthBefore != sum.before || p.depthFirst != sum.first || p.depthAfter != sum.after || p.resumes != sum.resumes)
+            throw std::runtime_error(std::string("The depth of a camera does not fit ") + (sum.name ? sum.name : "a pipeline without effects"));
+    }
+    Quality q;
+    q.photometric = q.rayShadows = true, q.occlusionCulling = false, q.virtualGeometry = 0;
+    require(!fx::plan(q, {}).depthFirst, "A card without rays draws the depth first for them");
+}
 } // namespace
 
 int main() try {
@@ -108,6 +148,7 @@ int main() try {
     abilities();
     limits();
     views();
+    depths();
     std::cout << "Effects follow the settings, the scene, the files and the limits of a device\n";
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';
