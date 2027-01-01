@@ -142,7 +142,7 @@ class Check {
             characters(rig);
         }
         const gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders",
-                                 .debug = debug, .offscreenClear = {0, 0, 0, 1}};
+                                 .debug = debug, .offscreenClear = {0, 0, 0, 1}, .repeatable = true};
         gpu::Quality quality{.photometric = true};
         quality.temporalScale = gpu::TemporalScale::native;
         quality.skinning = cast.skinning();
