@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include <emscripten/emscripten.h>
 #include <optional>
+#include <utility>
 
 namespace engine::webgpu {
 
@@ -22,6 +23,7 @@ class MapScene : public ScenePass {
     std::vector<SurfaceMaterial> groups;
     int owner = 0;
     bool hidden = false;
+    bool unsent = false; // Published, and no frame with these maps has gone to the queue.
 
     static int cost(const gpu::detail::MapSet& plan, uint64_t resolvedBytes) {
         // Reserve three padded copies (using resolved GPU bytes, not compressed source
@@ -61,6 +63,7 @@ class MapScene : public ScenePass {
         }
         materials.swap(next);
         pending.reset();
+        unsent = true;
     }
 
     static const render::Scene& checked(const render::Scene& scene, bool enabled) {
@@ -96,7 +99,7 @@ class MapScene : public ScenePass {
 
     bool selectResident(bool enabled) {
         checkMaps();
-        if (pending)
+        if (pending || unsent)
             return false;
         // Keep the submitted ticket and validation scopes attached to this set.
         // Only a new submission or close may retire it after its final use.
@@ -149,35 +152,36 @@ class MapScene : public ScenePass {
 
     // Only the first draw of a newly published generation owns scopes.
     // Stable draws are covered by the retirement marker at the last use.
+    // A frame that throws before submitted() leaves the maps to the next one, as on Direct3D 12.
     class Submission {
-        int id = 0;
+        MapScene* scene = nullptr;
+
+        void finish(bool sent) noexcept {
+            if (auto* const from = std::exchange(scene, nullptr)) {
+                from->unsent &= !sent;
+                EM_ASM({ Module.mapRetirement.finish($0, $1); }, from->owner, sent);
+            }
+        }
 
       public:
-        explicit Submission(MapScene& scene) {
-            if (!scene.pending)
+        explicit Submission(MapScene& from) {
+            if (!from.pending && !from.unsent)
                 return;
-            id = scene.owner;
-            if (!EM_ASM_INT({ return Module.mapRetirement.begin($0); }, id))
+            if (!EM_ASM_INT({ return Module.mapRetirement.begin($0); }, from.owner))
                 throw std::runtime_error("WebGPU map queue failed");
+            scene = &from;
             try {
-                scene.publish();
+                if (from.pending)
+                    from.publish();
             } catch (...) {
-                EM_ASM({ Module.mapRetirement.finish($0, false); }, id);
+                finish(false);
                 throw;
             }
         }
         Submission(const Submission&) = delete;
         Submission& operator=(const Submission&) = delete;
-        ~Submission() {
-            if (id)
-                EM_ASM({ Module.mapRetirement.finish($0, false); }, id);
-        }
-        void submitted() {
-            if (id) {
-                EM_ASM({ Module.mapRetirement.finish($0, true); }, id);
-                id = 0;
-            }
-        }
+        ~Submission() { finish(false); }
+        void submitted() { finish(true); }
     };
 };
 #else

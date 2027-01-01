@@ -4,7 +4,9 @@
 #include "test-scene.hpp"
 #include <chrono>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -234,12 +236,83 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     view.sampling = render::Sampling::single;
     draw("disabled", Mode::off, Active::off, 0);
 }
+
+#ifdef ENGINE_MATERIAL_MAPS
+// A card that starts to blend needs another program. A browser shows nothing until it has compiled that one, and the maps
+// of the same frame must be in the next picture.
+void maps(const gpu::Config& config, const fs::path& output) {
+    auto scene = cards();
+    scene.materials[2].blend = false;
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .materialMaps = true,
+                            .outputPass = true,
+                            .upscale = request(Mode::quality)});
+    const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    auto view = gpu::test::camera(config);
+    view.sampling = render::Sampling::temporal;
+    view.cut = true;
+    unsigned tick = 0;
+    // Returns how many frames waited for a program of the camera.
+    const auto draw = [&](const char* name) {
+        const auto deadline = gpu::test::preparationLimit(config);
+        unsigned waited = 0;
+        for (view.time = float(++tick) / 60;;) {
+            gpu::FrameStats::Totals stats{};
+            pipeline.draw(view, {}, effects, render::ScenePolicy{}, nullptr, &stats);
+            const auto drawn = pipeline.upscaleState();
+            if (stats.views && !drawn.preparing)
+                break;
+            waited += drawn.detail.starts_with("The browser is compiling the camera programs");
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw std::runtime_error(std::string("upscale-maps-") + name + " could not finish preparation. " + drawn.detail);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        pipeline.capture(output / (std::string("upscale-maps-") + name + ".png"));
+        return waited;
+    };
+    (void)draw("off");
+    const render::Texture green{"green", 1, 1, 1, render::Format::srgb8, {0, 255, 0, 255}};
+    const gpu::MaterialMap map{0, gpu::Channel::albedo, &green};
+    pipeline.setMaterialMaps({&map, 1});
+    scene.materials[2].blend = true;
+    [[maybe_unused]] const auto waited = draw("green");
+#ifdef __EMSCRIPTEN__
+    if (!waited)
+        throw std::runtime_error("upscale-maps-green waited for no program, so it tests nothing");
+#endif
+    pipeline.setMaterialMaps({});
+    (void)draw("reset");
+
+    // A panel of the game that throws takes its frame away, and not the maps of that frame.
+    struct Panel final : gpu::LastPass {
+        void draw(const Frame&) override { throw std::runtime_error("No panel"); }
+    } panel;
+    auto covered = effects;
+    covered.lastPass = &panel;
+    pipeline.setMaterialMaps({&map, 1});
+    try {
+        pipeline.draw(view, {}, covered);
+        throw std::logic_error("The panel of upscale-maps-again did not throw");
+    } catch (const std::runtime_error& error) {
+        if (error.what() != std::string_view("No panel"))
+            throw;
+    }
+    (void)draw("again");
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     for (bool reverse : {false, true})
         check(config, argv[2], reverse);
+#ifdef ENGINE_MATERIAL_MAPS
+    maps(config, argv[2]);
+#endif
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Upscaling test failed. %s\n", error.what());

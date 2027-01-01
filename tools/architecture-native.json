@@ -584,9 +584,7 @@
     "sampler": "CreateSampler"
   },
   "engine/device/webgpu/map-scene.hpp": {
-    "MapScene::Submission::Submission": "finish",
-    "MapScene::Submission::submitted": "finish",
-    "MapScene::Submission::~Submission": "finish"
+    "MapScene::Submission::finish": "finish"
   },
   "engine/device/webgpu/next-window.hpp": {
     "Grant::ask": "PushErrorScope*2",

@@ -2141,7 +2141,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 return word;
             },
             [&] { return reflect.ready() && profile.screenReflections ? &images.reflect->trace.past : nullptr; });
-        Submission submission(*this); // Behind what can refuse the view: one that it leaves unfinished ends the queue of the maps.
+        Submission submission(*this); // Behind what can refuse the view, which then uploads no maps.
         const auto& uniforms = prepared.frame;
         const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
         const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = prepared.lights;
@@ -2287,6 +2287,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             else
                 prefix();
             submittedScene();
+            submission.submitted(); // The queue has the maps, whether or not this view shows them.
             return false;
         };
         if (fsr) upPart->beginMasks(encoder);

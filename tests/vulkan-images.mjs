@@ -2582,6 +2582,11 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'sprites-on.png'))) sprites(load);
   if (existsSync(join(folder, 'order-zero-copies.png'))) order(folder, load);
   if (existsSync(join(folder, 'upscale-forward-off.png'))) upscaling(folder, load);
+  if (existsSync(join(folder, 'upscale-maps-green.png'))) {
+    checkPixel(load('upscale-maps-green'), 16, 16, [0, 156, 0, 255], 'map that a frame without a picture brought');
+    compare(load('upscale-maps-green'), load('upscale-maps-again'), 0);
+    for (const name of ['off', 'reset']) checkPixel(load('upscale-maps-' + name), 16, 16, [156, 156, 156, 255], 'material without its map');
+  }
   if (existsSync(join(folder, 'upscale-effects-forward-ambient-off.png'))) upscaleEffects(load);
   if (existsSync(join(folder, 'outline-1-off.png'))) outline(load, browser);
   if (existsSync(join(folder, 'upscale-display-forward-sharp.png'))) upscaleDisplay(load);

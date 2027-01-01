@@ -72,6 +72,11 @@
       poison(e);
     }
   }
+  // For a generation that no frame showed. Once one had begun to publish it, the queue can still write its textures.
+  function drop(ticket) {
+    if (ticket?.checked) retire(ticket);
+    else state.used -= ticket?.bytes ?? 0;
+  }
   function valid(id) {
     return !!sessions.has(id) && !state.error && device === module.preinitializedWebGPUDevice;
   }
@@ -95,7 +100,7 @@
     commit(id, ok) {
       const o = sessions.get(id);
       if (ok) {
-        state.used -= o.pending?.bytes ?? 0;
+        drop(o.pending);
         o.pending = o.scratch;
       } else {
         state.used -= o.scratch.bytes;
@@ -119,15 +124,15 @@
         return 0;
       }
     },
+    // `submitted` is false for a frame that was given up before the queue had it. Its maps wait for the next one.
+    // Only what the browser reports stops the maps of a device, never a frame of one of its pipelines.
     finish(id, submitted) {
       const o = sessions.get(id);
-      if (o.scopes) o.pending.checked = checkScopes(o);
-      if (!submitted) {
-        poison('Failed while publishing replacement textures');
-        return;
-      }
+      const ticket = o.pending;
+      if (o.scopes) ticket.checked = Promise.all([ticket.checked, checkScopes(o)]);
+      if (!submitted) return;
       retire(o.active);
-      o.active = o.pending.bytes ? o.pending : null;
+      o.active = ticket.bytes ? ticket : null;
       o.pending = null;
     },
     close(id) {
@@ -138,7 +143,8 @@
         checkScopes(o);
       }
       if (!state.error) {
-        state.used -= (o.pending?.bytes ?? 0) + (o.scratch?.bytes ?? 0);
+        state.used -= o.scratch?.bytes ?? 0;
+        drop(o.pending);
         retire(o.active);
       }
       sessions.delete(id);
