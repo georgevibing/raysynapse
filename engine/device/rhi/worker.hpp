@@ -19,12 +19,14 @@ class Worker {
     }
     void add(std::function<void()> job) {
         const std::lock_guard held(lock);
-        jobs.push_back(std::move(job));
-        if (!std::exchange(busy, true))
+        // The thread finds the job once the lock is open. When none can start, the job is not kept, and the next one tries again.
+        if (!busy)
             thread = std::async(std::launch::async, [this] {
                 while (const auto next = take())
                     next();
             });
+        busy = true;
+        jobs.push_back(std::move(job));
     }
 
   private:

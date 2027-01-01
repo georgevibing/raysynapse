@@ -44,14 +44,16 @@ std::atomic<std::uint64_t> taken = 0; // Bytes of graphics memory that the rende
 } // namespace
 
 #ifdef ENGINE_VULKAN_MEMORY
-// The renderer is a static library, so its calls arrive here before the loader.
+// The renderer is a static library, so its calls arrive here before the loader. Its own entry points serve every device.
+template<class Function> static Function exported(const char* name) {
+    return reinterpret_cast<Function>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("vulkan-1.dll"), name)));
+}
 static VkPhysicalDeviceMemoryProperties kinds{};
 static std::map<VkDeviceMemory, VkDeviceSize> sizes;
 static std::mutex guard;
 extern "C" VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice physical,
                                                                           VkPhysicalDeviceMemoryProperties* found) {
-    static const auto loader = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("vulkan-1.dll"), "vkGetPhysicalDeviceMemoryProperties")));
+    static const auto loader = exported<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
     loader(physical, found);
     kinds = *found;
 }
@@ -76,8 +78,8 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, cons
     const bool graphics = kinds.memoryTypes[info->memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     if (graphics && refuses(traced))
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    static const auto driver = reinterpret_cast<PFN_vkAllocateMemory>(vkGetDeviceProcAddr(device, "vkAllocateMemory"));
-    const auto result = driver(device, info, callbacks, memory);
+    static const auto loader = exported<PFN_vkAllocateMemory>("vkAllocateMemory");
+    const auto result = loader(device, info, callbacks, memory);
     if (graphics && result == VK_SUCCESS) {
         const std::scoped_lock lock(guard);
         sizes[*memory] = info->allocationSize, taken += info->allocationSize;
@@ -85,13 +87,13 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, cons
     return result;
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks* callbacks) {
-    static const auto driver = reinterpret_cast<PFN_vkFreeMemory>(vkGetDeviceProcAddr(device, "vkFreeMemory"));
+    static const auto loader = exported<PFN_vkFreeMemory>("vkFreeMemory");
     {
         const std::scoped_lock lock(guard);
         if (const auto found = sizes.extract(memory))
             taken -= found.mapped();
     }
-    driver(device, memory, callbacks);
+    loader(device, memory, callbacks);
 }
 #endif
 

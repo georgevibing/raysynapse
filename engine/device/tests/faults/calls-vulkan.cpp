@@ -94,14 +94,12 @@ void hold() {
     queue.held = true;
 }
 void release() {
-    Queue open;
-    {
-        const std::lock_guard lock(mutex);
-        const auto it = queues.find(held);
-        if (it == queues.end() || !it->second.held) return;
-        open = it->second;
-        it->second.held = false;
-    }
+    // The signal can wake a thread that destroys this device. It waits for the lock before it does.
+    const std::lock_guard lock(mutex);
+    const auto it = queues.find(held);
+    if (it == queues.end() || !it->second.held) return;
+    it->second.held = false;
+    const Queue& open = it->second;
     VkSemaphoreSignalInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
     info.semaphore = open.gate;
     info.value = open.value;
