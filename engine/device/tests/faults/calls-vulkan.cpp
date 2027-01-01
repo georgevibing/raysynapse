@@ -27,7 +27,7 @@ namespace {
 using Kind = Event::Kind;
 std::recursive_mutex mutex;
 std::vector<Event> events;
-struct Refusal { Call call; unsigned skip; VkResult code; };
+struct Refusal { Call call; unsigned skip; VkResult code; unsigned times; };
 std::pair<bool, Refusal> wanted{};
 bool happened = false;
 unsigned counted = 0;
@@ -53,8 +53,9 @@ VkResult fails(Call call) {
     const bool common = call == Call::create || call == Call::map || call == Call::begin || call == Call::close;
     counted += common;
     auto& [armed, refusal] = wanted;
-    if (!armed || (refusal.call != call && !(refusal.call == Call::any && common)) || refusal.skip--) return VK_SUCCESS;
-    armed = false;
+    if (!armed || (refusal.call != call && !(refusal.call == Call::any && common))) return VK_SUCCESS;
+    if (refusal.skip) return --refusal.skip, VK_SUCCESS;
+    armed = --refusal.times;
     happened = true;
     return refusal.code ? refusal.code : VK_ERROR_OUT_OF_HOST_MEMORY;
 }
@@ -72,9 +73,9 @@ void wait() {
 }
 } // namespace
 
-void refuse(Call call, unsigned skip, long code) {
+void refuse(Call call, unsigned skip, long code, unsigned times) {
     const std::lock_guard lock(mutex);
-    wanted = {true, {call, skip, VkResult(code)}};
+    wanted = {true, {call, skip, VkResult(code), times}};
     happened = false;
 }
 bool refused() {

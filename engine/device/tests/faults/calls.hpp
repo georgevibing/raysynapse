@@ -23,8 +23,8 @@ enum class Call : unsigned {
     resize,     // The images of the window in another size or format. Direct3D 12.
     colours,    // What the numbers in those images mean. Direct3D 12.
 };
-// Fails one call after `skip` others of its kind, with this code of the API or one for missing memory.
-void refuse(Call call, unsigned skip = 0, long code = 0);
+// Fails `times` calls after `skip` others of their kind, with this code of the API or one for missing memory.
+void refuse(Call call, unsigned skip = 0, long code = 0, unsigned times = 1);
 [[nodiscard]] bool refused();              // Whether that happened. Also takes back a refusal that nothing met.
 [[nodiscard]] unsigned fallible();         // Calls of Call::any since the last question.
 

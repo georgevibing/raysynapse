@@ -231,6 +231,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         std::array<bool, 2> filled{true, true}; // Whether each of them can hold more than zeros.
         DetailPair locks;
         VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
+        passes::visibility::MemoryWait detailWait; // How long the window keeps the stock resolve after a refused pair.
         std::unique_ptr<CopySets> copy;
         Framebuffer blending, moving; // Its colour and its motion for apartPass.
         Framebuffer skin, over; // For the surfaces of the skin light, and for what an effect blends into the picture.
@@ -863,6 +864,7 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
         // A profile change cuts history. The last colour and the monitors stay.
         const auto cut = [](State::Camera& camera) {
             camera.locks = {};
+            camera.detailWait.retry();
             camera.last.picture = false;
         };
         if (switched)
@@ -879,7 +881,7 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
 }
 
 bool TransportPasses::prepareDetail(unsigned target) {
-    const auto& p = *state;
+    auto& p = *state;
     if (!p.reconstructs() || p.profile.temporalScale == TemporalScale::off)
         return false;
     const bool window = target == UINT32_MAX;
@@ -892,11 +894,12 @@ bool TransportPasses::prepareDetail(unsigned target) {
     const auto bytes = window ? passes::view::windowHistory({shape.width, shape.height}, p.viewRoom(p.profile)) : detailShare(slot);
     if (!bytes)
         return false;
+    // The window has the stock resolve until there is room. A new size or view profile and an edit ask at once.
+    if (window)
+        return !p.window->detailWait.next() && p.window->detailWait.reserve<OutOfMemory>([&] { makeDetail(slot, bytes); });
     try {
         makeDetail(slot, bytes);
     } catch (const OutOfMemory&) {
-        if (window)
-            throw;
         // A target refused even the compact pair keeps stock resolve until reconfigured.
         p.feeds.cameras[target]->pendingField = 0;
         return false;
@@ -1089,6 +1092,7 @@ void TransportPasses::edit(Geometry& geometry, const render::SceneEdit& change, 
     else if (!summary.dirtyMaterials.empty() && !p.feeds.monitors.sets.empty())
         monitorViews = p.feeds.monitorViews(summary.maps.size());
     commit(wait);
+    p.window->detailWait.retry();
     if (p.rays && !change.levelsOnly)
         p.rays->edited(change, summary.vertices, summary.indices, geometry.source);
     if (summary.instancesGrew) {

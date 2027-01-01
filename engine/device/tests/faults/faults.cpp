@@ -4,6 +4,7 @@
 #include "../../vulkan/test-scene.hpp"
 #include "calls.hpp"
 #ifdef ENGINE_VULKAN
+#include "../../passes/visibility.hpp"
 #include "../../vulkan/surface.hpp"
 #else
 #include "../../d3d12/context.hpp"
@@ -74,6 +75,10 @@ struct Lab {
 
     void refuse(Call call, unsigned skip = 0, long code = 0) const {
         if (faulty) calls::refuse(call, skip, code);
+    }
+    // The card has no memory left until calls::refused().
+    void fill() const {
+        if (faulty) calls::refuse(Call::create, 0, 0, ~0u);
     }
     void hold() const {
         if (faulty) calls::hold();
@@ -1170,6 +1175,57 @@ void crossDeviceTeardown(const Lab& lab) {
     other.draw(0);
 }
 
+#ifdef ENGINE_VULKAN
+// The card is full, and the view of the game finds no room for the history of its shared resolve after a new size. It draws
+// with the stock one and asks again after a rest or an edit. Direct3D 12 refuses the size instead, see size-refusal.
+void historyRefusal(const Lab& lab) {
+    constexpr unsigned pause = gpu::passes::visibility::MemoryWait::pause;
+    Game game(lab), plain(lab), still(lab);
+    const std::array all{&game, &plain, &still};
+    still.pipeline->selectViews({.temporalScale = gpu::TemporalScale::off});
+    const auto size = [](Game& one, unsigned width, unsigned height) {
+        one.pipeline->resize(width, height);
+        one.view.width = width, one.view.height = height;
+        one.view.camera.aspect = float(width) / float(height);
+    };
+    const auto compare = [&](Game& other, const char* what) {
+        for (auto* one : {&game, &other}) {
+            one->pipeline->reset();
+            one->draw(0, frames);
+        }
+        same(game.picture(), other.picture(), what);
+    };
+    const auto stocked = [&] { return game.pipeline->temporalState().technique == gpu::TemporalTechnique::stock; };
+    for (auto* one : all) one->draw(0, 3);
+    require(!stocked(), "The view begins without the shared resolve");
+    for (auto* one : all) size(*one, 432, 288);
+    const auto refusedFrame = [&](unsigned i) {
+        lab.fill();
+        const auto error = failure([&] { game.draw(i % frames); });
+        const bool asked = calls::refused();
+        require(error.empty(), "Frame " + std::to_string(i) + " of the new size failed: " + error);
+        return asked;
+    };
+    require(refusedFrame(0), "The fault did not happen");
+    require(stocked(), "The view without a history does not say that it draws the stock resolve");
+    for (unsigned i = 1; i <= pause; ++i)
+        require(refusedFrame(i) == (i == pause), "Frame " + std::to_string(i) + " after a refusal asked too early or not at all");
+    compare(still, "The picture without the history");
+    const render::SceneEdit::Range blocker{1, 1};
+    (void)game.pipeline->edit({.draws = {&blocker, 1}});
+    game.draw(0);
+    require(!stocked(), "An edit did not ask again");
+    compare(plain, "The picture after the history came");
+    for (auto* one : all) size(*one, 288, 192);
+    require(refusedFrame(0) && stocked(), "Another size did not ask");
+    size(game, 432, 288), size(plain, 432, 288);
+    game.draw(0);
+    require(!stocked(), "The next size did not ask at once");
+    compare(plain, "The picture of the last size");
+    say("Two refused histories in %u frames. The view drew the stock resolve meanwhile", pause + 1);
+}
+#endif
+
 using Window = std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)>;
 Window window(const Lab& lab) {
     Window made(CreateWindowExW(0, L"STATIC", L"Fault check", WS_POPUP, 0, 0, int(lab.config.width), int(lab.config.height), nullptr, nullptr,
@@ -1624,6 +1680,7 @@ constexpr Case cases[]{
 #ifdef ENGINE_VULKAN
     {"surface-reacquire", surfaceReacquire},
     {"present-failure", presentFailure},
+    {"history-refusal", historyRefusal},
 #else
     {"partial-execution", partialExecution},
     {"descriptor-delay", descriptorDelay},

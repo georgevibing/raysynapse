@@ -33,7 +33,7 @@ constexpr GUID tombstone{0x3b0c61d7, 0x52e9, 0x4c0f, {0x8e, 0x15, 0x90, 0x7a, 0x
 std::recursive_mutex mutex;
 std::unordered_map<void*, void*> originals; // Table entry to the function that was there.
 std::vector<Event> events;
-struct Refusal { Call call; unsigned skip; HRESULT code; };
+struct Refusal { Call call; unsigned skip; HRESULT code; unsigned times; };
 std::pair<bool, Refusal> wanted{};
 bool happened = false;
 HRESULT signalFails = S_OK;
@@ -87,8 +87,9 @@ HRESULT fails(Call call) {
     const bool common = call == Call::create || call == Call::map || call == Call::begin || call == Call::close;
     counted += common;
     auto& [armed, refusal] = wanted;
-    if (!armed || (refusal.call != call && !(refusal.call == Call::any && common)) || refusal.skip--) return S_OK;
-    armed = false;
+    if (!armed || (refusal.call != call && !(refusal.call == Call::any && common))) return S_OK;
+    if (refusal.skip) return --refusal.skip, S_OK;
+    armed = --refusal.times;
     happened = true;
     return refusal.code ? refusal.code : E_OUTOFMEMORY;
 }
@@ -452,9 +453,9 @@ template<class Function> Function exported(const wchar_t* library, const char* n
 }
 } // namespace
 
-void refuse(Call call, unsigned skip, long code) {
+void refuse(Call call, unsigned skip, long code, unsigned times) {
     const std::lock_guard lock(mutex);
-    wanted = {true, {call, skip, HRESULT(code)}};
+    wanted = {true, {call, skip, HRESULT(code), times}};
     happened = false;
 }
 bool refused() {
