@@ -19,7 +19,7 @@ A game stands above this table. It owns the window, the loop, the content and th
 | Hardware interface | [engine/device/rhi](engine/device/rhi) | The words for images, buffers, programs, draws and order. It knows no scene and no setting | Itself |
 | Adapters | [d3d12](engine/device/d3d12), [vulkan](engine/device/vulkan), [webgpu](engine/device/webgpu) | The commands, memory, queue and window of one graphics API | Every layer above, never another adapter |
 
-Shared passes are templates over an adapter. They never include one, and a call through the interface costs nothing extra in a frame. One build has one adapter.
+Shared passes are templates over an adapter. They never include one, and a call through the interface costs nothing extra in a frame.
 
 The programs of the graphics card are in [shaders](engine/device/shaders), one Slang source for all three APIs. [CMakeLists.txt](engine/device/CMakeLists.txt) lists them, [compile.cmake](engine/device/compile.cmake) builds them, and [stage.cmake](engine/device/stage.cmake) copies the ones that a game asks for. The other folders of `engine/` are [optional modules](engine/README.md#choose-modules), such as sound and physics. They never call a graphics API.
 
@@ -41,13 +41,11 @@ The programs of the graphics card are in [shaders](engine/device/shaders), one S
 | Test a change | [A test](#a-test) |
 | Find out why a frame crashes, looks wrong or stops the graphics card | [Find a fault](#find-a-fault) |
 
-Some wishes need no change: a game can bring [a shader for its own surfaces](docs/shaders.md) and draw [a panel over the picture](docs/own-panels.md).
-
 ## How a frame is drawn
 
 A game draws the window or a render target. Each such picture is a **view**. The window is **slot** 0, render target `i` is slot `1 + i`, and an effect keeps its images and tables by slot. `run` in [pipeline.hpp](engine/device/pipeline.hpp) takes a view through four stages:
 
-1. **Prepare.** `prepareView` in [view.cpp](engine/device/view.cpp) checks the request and settles its size, history and light. The renderer in [engine/render](engine/render/renderer.hpp) then chooses the draws. The result is a **packet**: the camera, the draws, the lights and all else that this one view shows.
+1. **Prepare.** `prepareView` in [view.cpp](engine/device/view.cpp) checks the request and settles its size, its light and its **history**, which is what it may take from the frames before. The renderer in [engine/render](engine/render/renderer.hpp) then chooses the draws. The result is a **packet**: the camera, the draws, the lights and all else that this one view shows.
 2. **Plan.** `submitView` calls `submit`, and that calls `encodeView` of the adapter. It hands the facts of its API to `view::prepare` in [view-plan.hpp](engine/device/passes/view-plan.hpp), which decides once what the view needs and finishes its constants, before the first command.
 3. **Record.** `encodeView` goes on with `frame::record` in [frame-steps.hpp](engine/device/passes/frame-steps.hpp), which walks the steps from the sky to the finished scene. `output::picture` in [picture-steps.hpp](engine/device/passes/picture-steps.hpp) makes the picture from it. Then the adapter sends the commands to the queue.
 4. **Accept.** `submit` in [transport.cpp](engine/device/transport.cpp) then publishes which techniques drew, and `acceptView` in `view.cpp` makes this view the past of the next one. A view that was not submitted changes neither.
@@ -64,7 +62,7 @@ The order is one list in [frame-order.hpp](engine/device/passes/frame-order.hpp)
 | `lights`, `smoke` | The list of lamps, and the simulation of fire and smoke, which also sets the lamps of its fires | [effect-steps.hpp](engine/device/passes/effect-steps.hpp), [light-buffer.hpp](engine/device/passes/light-buffer.hpp), [smoke.hpp](engine/device/passes/smoke.hpp) |
 | `pose`, `trees` | Skinned and bent vertices, and the search trees that rays need | `world-steps.hpp`, [skinning.hpp](engine/device/passes/skinning.hpp), [bend.hpp](engine/device/passes/bend.hpp), [ray-trees.hpp](engine/device/passes/ray-trees.hpp) |
 | `bounce` | Light that comes off surfaces | `effect-steps.hpp`, [diffuse-light.hpp](engine/device/passes/diffuse-light.hpp) |
-| `pages`, `sun` | Shadow maps, and a map of what the sun hits, as a source of bounce light | [page-steps.hpp](engine/device/passes/page-steps.hpp), [scene-steps.hpp](engine/device/passes/scene-steps.hpp) |
+| `pages`, `sun` | Shadow maps, kept in **pages**, and the **sun map**: what the sun hits, as a source of bounce light | [page-steps.hpp](engine/device/passes/page-steps.hpp), [scene-steps.hpp](engine/device/passes/scene-steps.hpp) |
 | `air` | Mist, wet ground and what keeps rain away | `world-steps.hpp`, [air-volume.hpp](engine/device/passes/air-volume.hpp), [falling.hpp](engine/device/passes/falling.hpp) |
 | `fog`, `smokeLight` | Fog, and the light on smoke | `effect-steps.hpp`, [fog-volume.hpp](engine/device/passes/fog-volume.hpp), `smoke.hpp` |
 | `clusters` | The pieces of virtual geometry that the camera needs | `effect-steps.hpp`, [clusters.hpp](engine/device/passes/clusters.hpp) |
@@ -96,7 +94,7 @@ A step without work records nothing. What a game has edited is copied before the
 
 1. The [resolve](engine/device/passes/resolve.hpp), the [resolve of a game](engine/device/passes/host-resolve.hpp) or an upscaler joins the scene with the frames before it.
 2. Strips thinner than a pixel, such as wires, drops of rain and the [blur of a lens](engine/device/passes/focus.hpp) follow.
-3. The [display](engine/device/passes/display.hpp) step sets the exposure, adds [bloom](engine/device/passes/bloom.hpp) and maps the colours. Where nothing needs a linear picture, the resolve does this itself.
+3. The [display](engine/device/passes/display.hpp) step sets the exposure, adds [bloom](engine/device/passes/bloom.hpp) and maps the colours. Where nothing needs the picture before that, the **linear picture**, the resolve does this itself.
 4. [Outlines](engine/device/passes/outline.hpp), [debug shapes](engine/device/passes/debug-draw.hpp), the [HUD](engine/device/passes/hud.hpp) and the [last pass](engine/device/last-pass.hpp) of the game go on top.
 
 A `Device`, the simpler public call without this pipeline, has [a frame of its own](engine/device/passes/forward-device.hpp): checks, culling, one pass and the HUD.
@@ -120,9 +118,9 @@ The steps share these parts of [passes](engine/device/passes), and an adapter ad
 | What do these programs read? | [scene-table.hpp](engine/device/passes/scene-table.hpp) | A layout made from the list, and a resource bound to each name |
 | Which images does the view draw into? | [view-images.hpp](engine/device/passes/view-images.hpp) | The images, and how much memory is free |
 
-A step opens a place, splits its draws into runs of one shader where an API needs that, and draws each run with a look. The scene view hands it the program and the table of each material. When a program is missing, for example while a browser compiles it, the step leaves its draws out.
+A step opens a place, splits its draws into runs of one shader where an API needs that, and draws each run with a look. The scene view hands it the program and the table of each material. While a browser compiles a program, another look draws these surfaces or the page waits for it. Only what the driver refused is left out, in `record` of `scene-draws.hpp`. `programState()` counts both.
 
-**A difference between the APIs has a name.** That is a **trait**. `Traits` in `scene-programs.hpp` says, for example, that an API draws the depth inside the pass of the camera. `Early` in `scene-steps.hpp`, `Capture` in `capture-steps.hpp` and `Blending` in `front-steps.hpp` do the same for a step. Shared code asks for the trait and never for the API.
+**A difference between the APIs has a name.** That is a **trait**. `Traits` in `scene-programs.hpp` says, for example, that an API draws the depth inside the pass of the camera. `Early` in `scene-steps.hpp`, `Capture` in `capture-steps.hpp` and `Blending` in `front-steps.hpp` do the same for a step.
 
 ## What an adapter does
 
@@ -160,11 +158,11 @@ The scene view knows no image by its name. Its answers are short functions that 
 | Which images and constants has this place? | The first function that `sceneView` gets. `pageView` has the same for shadow pages, on Vulkan in [pages.cpp](engine/device/vulkan/pages.cpp) |
 | Which program draws this look? | The second function that `sceneView` gets. On Vulkan `State::place` also names the render pass of each look |
 | What does this material bind? | `surface` in `scene-view.hpp` of the adapter, on Direct3D 12 through `fill` in the transport |
-| Has this view lamps, bounce light, shadow pages, a sun map? | `Has` says which steps a view has. The adapter fills these four in `.has`, where it makes the `Body`. The rest is filled in `frame-steps.hpp` from the plan and in `frame-order.hpp` from the camera |
-| The commands are sent. What counts now? | `passes::submitted`. Direct3D 12 and WebGPU call it twice: for the work of the scene, which counts even without a picture, and for the picture. What prepares the scene joins the first call. An effect that needs more than a number stands beside it, as `occlusion.submitted` does |
-| They were not sent. What is given up? | `passes::lost`, for effects that change what they keep while they record. Direct3D 12 calls it in `giveUp`, Vulkan in the next view, WebGPU for the effects that `weatherRecording` is made with |
+| Has this view lamps, bounce light, shadow pages, a sun map? | `Has` in `frame-order.hpp` lists the steps that a view can lack. The adapter fills these four where it makes the `Body`. Shared code fills the rest from the plan and the camera |
+| The commands are sent. What counts now? | `passes::submitted`. Direct3D 12 and WebGPU call it twice: for the work of the scene, which counts even without a picture, and for the picture. What prepares the scene joins the first call. If an effect has to know more than the number of the submission, call it beside `passes::submitted`, as `occlusion.submitted` is |
+| They were not sent. What is given up? | `passes::lost`, for effects that change what they keep while they record. Direct3D 12 calls it in `giveUp`, Vulkan in the next view. On WebGPU name your effect among the arguments of `weatherRecording`, which calls it when the view ends unsent |
 | A view gets other images. What is let go? | `passes::released`: on Direct3D 12 in `resize`, `unbindWindow` and `releaseTargets`, on Vulkan in `resize` and `setTargets`, on WebGPU in `acceptTargets`. WebGPU does not call it for the window. So an effect with images of the size of the view compares the size itself, as `reserve` in the shared `scatter.hpp` does |
-| The game has edited the scene. Who kept something of the old one? | The function that calls `skins.edited`: `edit` on Direct3D 12 and Vulkan, `replaceScene` on WebGPU |
+| The game has edited the scene. Who kept something of the old one? | The function that calls `skins.edited`: `edit` on Direct3D 12 and Vulkan, `replaceScene` on WebGPU. An effect with a table on an image of the scene stands outside the condition on `levelsOnly` there, as the HUD does, because streaming replaces images alone |
 | The light buffer has grown. Who holds the old one? | `reserveLight` on Direct3D 12 names each effect with a table on it. The others notice by themselves |
 | How much memory do the effects of a view take? | `chargeViewStorage`. `rasterStorage` in the shared `transport.cpp` calls it only for the settings in its last condition, so add yours there. It counts the images of a view by hand |
 
@@ -176,7 +174,7 @@ The scene view knows no image by its name. Its answers are short functions that 
 - **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees. `rays.hpp` decides technique, quality and order, and `ray-trees.hpp` which trees a view builds, updates or drops. A browser has none and draws the shared fallback.
 - **Upscalers of NVIDIA and AMD.** Their libraries take native objects of Direct3D 12. The [steps around an upscaler](engine/device/passes/upscale.hpp), its images and [FSR 3.1](engine/device/passes/fsr31.hpp) are shared.
 - **Memory and presenting**, with the copies of an edit and reading back.
-- **Culling of instances for a game**, a public helper for [Direct3D 12](engine/device/d3d12/visibility.hpp) and [JavaScript](engine/device/webgpu/visibility.mjs). A browser module without the engine takes its dispatches from the C++ schedule, and a [check](tools/particle-batch/schedules.cpp) compares both.
+- **Culling of instances for a game**, a public helper for [Direct3D 12](engine/device/d3d12/visibility.hpp) and [JavaScript](engine/device/webgpu/visibility.mjs).
 
 ## Add to a frame
 
@@ -195,8 +193,8 @@ Contact shadows, in `contact-shadows.hpp`, are a good one to copy. They read the
 7. **Give it a step.** In `frame-order.hpp` add its name, its rules with their reasons, and its place in the list. If not every view has it, add it to `Has` and fill that. Then add its case to `frame-steps.hpp`. The case calls a function in the `-steps.hpp` file that fits, which borrows the images and starts the effect. Three things need care:
    - **Before `opaque`, with the depth.** The depth exists only if `prepass` in [mixed.hpp](engine/device/passes/mixed.hpp) counts your effect. Give it a `Reader` there and record it through `sample`, as light points do. That throws when the depth is not there yet.
    - **After `opaque`, with the picture.** Glass draws on in the same pass unless `split` in `frame-steps.hpp` counts your effect. Its step stands after `skin` and before `snapshot`.
-   - **Both need images and passes that are made with the pipeline.** Direct3D 12 makes a depth that programs can read only for the settings that set `readableDepth`. On Vulkan add yours to `readDepth` for the depth after `opaque`, to `early` and the condition of `afterDepth` for the depth before it, and to that of `resumeScene` if you count in `split`. A missing `resumeScene` throws, the others do not. WebGPU needs nothing.
-8. **Lend what it reads.** The effect asks the view for an image by its name in `Image`. If the name is new, `lend` of each adapter says which image it is. No program can read an image that it draws into. To change the colour, draw on `Effects::picture`, as the light in skin does. An effect that also reads the colour first copies it into an image of its own. The [copy for glass](engine/device/passes/scene-copy.hpp) is there only in a view that needs it, and later.
+   - **Both need images and passes that the constructor of an adapter makes.** On Direct3D 12 add your setting to `readableDepth` in `transport.cpp`. On Vulkan add it in `transport-passes.cpp` to `readDepth` for the depth after `opaque`, to `early` and `afterDepth` for the depth before it, and to `resumeScene` if you count in `split`. A missing `resumeScene` throws, the others do not. WebGPU needs nothing.
+8. **Lend what it reads.** The effect asks the view for an image by its name in `Image`. If the name is new, `lend` of each adapter says which image it is. No program can read an image that it draws into. To change the colour, draw on `effects.picture` of the `Body`, as the light in skin does. An effect that also reads the colour first copies it into an image of its own. The [copy for glass](engine/device/passes/scene-copy.hpp) is there only in a view that needs it, and later.
 
 No adapter records a command for the effect. If the interface lacks an operation, add it there, to all three adapters and to the [stand-in](engine/device/tests/passes/recorded.hpp), which plays the graphics card in tests.
 
@@ -230,7 +228,7 @@ Look at the [limits](#limits-that-are-nearly-reached) first. There is no room fo
 - **A value of a material**, such as a second roughness. Add it to [material.hpp](engine/render/material.hpp), or to [lobes.hpp](engine/render/lobes.hpp) if it belongs to a **lobe**, an extra layer of light such as clear coat, sheen, glass or hair. `renderer.hpp` packs it into the `Instance` of a draw. That struct stands in [frame.hpp](engine/render/frame.hpp) and again in [types.slang](engine/device/shaders/types.slang), and both must agree. It is full, so use a component that is free for this kind of material, and compare it beside `unchangedSurfaces` in `renderer.hpp`. Otherwise a still picture keeps the old value. For a shader of a game the lobes travel behind the lamps instead, see `appendLobes` in [transport.hpp](engine/device/transport.hpp). No adapter changes. The [pack](engine/assets/pack.cpp) and the [material files](engine/materials) need the value too if it can come from a file.
 - **A map of a material.** Add its place in [bindings.hpp](engine/render/bindings.hpp) and in the shader. Each adapter binds it in its table of materials.
 - **A value that all surfaces read.** Add it to `Constants` in `transport.hpp` and in [constants.slang](engine/device/shaders/constants.slang). Programs of a shadow page do not get it. They read the few values of the page.
-- **An image or a buffer that all surfaces read.** Add a row to `scene-table.hpp`, with `corners` if vertex programs read it. A row reaches the programs of the camera only. If shadows read it, add it to `depthTable` and `sunTable` at the end of that file as well. Declare it in the shader under the same name. Make and fill it in shared code, as `light-buffer.hpp` does, and bind it by its name in each adapter. On Direct3D 12 it also needs an argument in `SceneRoot`.
+- **An image or a buffer that all surfaces read.** Add a row to `scene-table.hpp`, with `corners` if vertex programs read it. A row reaches the programs of the camera only. If shadows read it, add it to `depthTable` and `sunTable` at the end of that file as well. Declare it in the shader under the same name. Make and fill it in shared code, as `light-buffer.hpp` does, and bind it by its name in each adapter. On Direct3D 12 it also needs an argument in `SceneRoot`. If its content can change without a field of `Effects` or `Lighting`, count that in `unchangedSurfaces` in `view.cpp`, or a still picture keeps the old one.
 - **Something that moves vertices.** Ask first whether `pose` can write them once, as `bend.hpp` does. The camera, the shadows and the rays then follow. If the vertex programs move them, also give the last position for the motion, wider bounds, and a new revision for shadow pages that are kept, as [vertex-motion.hpp](engine/device/vertex-motion.hpp) does.
 
 **Tests.** [scene-table.test.mjs](tools/scene-table.test.mjs) compares the list with the shaders and with what each adapter binds. Tell it the new binding in `given` for Vulkan and WebGPU, in `root` and `fills` for Direct3D 12. `scene-table-tests.cpp` refuses one more image or buffer until you have looked at the limits. [frame-tests.cpp](engine/render/frame-tests.cpp) covers what a draw carries.
@@ -262,8 +260,8 @@ Targets beyond the budget are refused before anything is made. When the device r
 A game reserves a feature once in `Quality` and controls it for each draw in `Effects`. Both are in `pipeline.hpp`.
 
 1. Add the field, off by default, with a comment on its unit, cost and needs. That comment becomes the [API page](docs/api/pipeline.md).
-2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. The message names the setting and says what to do.
-3. Choose the technique in shared code, from what the adapter says it can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. Never ask which API runs.
+2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. The message names the setting and says what to do. A field of `Effects` that changes from frame to frame restarts the history of the picture, unless `sharesHistory` in `pipeline.hpp` leaves it out.
+3. Choose the technique in shared code, from what the adapter says it can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws.
 4. Where the device cannot run it, the nearest technique that runs everywhere draws. Report what drew, and why, in [a call](#a-public-call) that the game can read, such as `rayShadows()`.
 5. Write its guide, with a row in the [feature matrix](tools/features.mjs) and one in the [map](docs/map.mjs). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
 
@@ -448,7 +446,5 @@ A command that moves into a loop, a second call of a registered helper, or an ad
 
 ## Special paths
 
-[How the features work](docs/engineering/how-it-works.md#resource-lifetime-and-command-order) says more.
-
 - **Fields.** A game can keep records on the graphics card and step them with [programs of its own](engine/device/README.md#program-a-field). Start at [field-simulation.hpp](engine/device/passes/field-simulation.hpp).
-- **The render graph.** [plan.hpp](engine/device/graph/plan.hpp) checks a batch of passes as a whole, such as those of a field. An effect orders its own steps. A test can compare them with a plan, as [that of focus blur](engine/device/tests/graph/focus.cpp) does.
+- **The render graph.** [plan.hpp](engine/device/graph/plan.hpp) checks a batch of passes as a whole, such as those of a field. An effect orders its own steps.
