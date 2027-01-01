@@ -23,12 +23,24 @@ function rowsOf(text) {
 const shaders = ['constants', 'mesh', 'forward', 'transport', 'transport-air', 'transport-occlusion', 'transport-visibility', 'lights', 'bounce', 'behind', 'fog', 'sky',
   'shadow-pages', 'lobes'];
 const others = { pageVP: 'frame', sceneDistance: 'reflectedMotion' }; // The matrix of a page, and the distance behind a surface.
+// Number and register stand in one declaration, or in two with the same name: one for a browser and one for the others.
+const register = String.raw` : register\(([a-z])(\d+)(?:, ?space(\d+))?\)`, kind = String.raw`(\w+(?:<[^>]*>)?)`;
 function declared(sources) {
-  const found = [];
-  for (const [file, text] of Object.entries(sources))
-    for (const [, number, type, name, letter, place, space] of text.matchAll(
-      /\[\[vk::binding\((\d+), ?0\)\]\] (\w+(?:<[^>]*>)?) (\w+) : register\(([a-z])(\d+)(?:, ?space(\d+))?\)/g))
-      found.push({ file, name: others[name] ?? name, number: +number, type, letter, place: +place, space: +(space ?? 0) });
+  const found = [], unread = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const firstSet = [...text.matchAll(/\bvk::binding\(([^)]*)\)/g)].map(([, at]) => at).filter(at => !/^\d+, ?[1-9]\d*$/.test(at));
+    let read = 0;
+    for (const [, number, type, name, letter, place, space] of text.matchAll(new RegExp(String.raw`\[\[vk::binding\((\d+), ?0\)\]\] ${kind} (\w+)(?:${register})?;`, 'g'))) {
+      const halves = letter ? [[type, letter, place, space]]
+        : [...text.matchAll(new RegExp(String.raw`^${kind} ${name}${register};`, 'gm'))].map(([, ...half]) => half);
+      if (halves.length) ++read;
+      for (const [other, letter, place, space] of halves)
+        for (const each of new Set([type, other]))
+          found.push({ file, name: others[name] ?? name, number: +number, type: each, letter, place: +place, space: +(space ?? 0) });
+    }
+    if (read !== firstSet.length) unread.push(`${file}: ${firstSet.length} bindings of the first set (${firstSet.join('; ')}), and this test understands ${read}`);
+  }
+  assert.deepEqual(unread, []);
   return found;
 }
 const kinds = {
@@ -55,8 +67,21 @@ const swapped = (rows, a, b) => {
 };
 
 test('the shaders of the scene and the list name the same places', () => {
-  const rows = rowsOf(code('passes/scene-table.hpp')), found = declared(Object.fromEntries(shaders.map(name => [name, code(`shaders/${name}.slang`)])));
+  const rows = rowsOf(code('passes/scene-table.hpp')), sources = Object.fromEntries(shaders.map(name => [name, code(`shaders/${name}.slang`)]));
+  const found = declared(sources);
   assert.deepEqual(misplaced(rows, found), []);
+  assert.deepEqual(shaders.filter(name => !found.some(at => at.file === name)), [], 'Each file of the list declares something of it');
+  // Both halves of a declaration in two parts, and forms that this test cannot read.
+  const sky = (from, to) => {
+    assert.equal(sources.sky.split(from).length, 2, from);
+    return declared({ ...sources, sky: sources.sky.replace(from, to) });
+  };
+  for (const [from, to] of [['binding(2,0)', 'binding(3,0)'], ['binding(11,0)', 'binding(12,0)'], ['register(t4,space1)', 'register(t5,space1)'], ['register(s0)', 'register(s1)']]) {
+    const problems = misplaced(rows, sky(from, to));
+    assert.ok(problems.length === 1 && problems[0].startsWith('sky: '), `${from} cannot become ${to}`);
+  }
+  for (const [from, to] of [['binding(2,0)', 'binding(WRAP,0)'], ['binding(2,0)', 'binding(2)'], ['SamplerState wrap : register(s0);', '']])
+    assert.throws(() => sky(from, to), /this test understands 1/);
   // Two resources of one kind, which no compiler tells apart.
   for (const [a, b] of [['normalDepth', 'radianceMap'], ['lightSet', 'fogVolume'], ['irradianceAtlas', 'sceneColour'], ['shadowTable', 'occlusionField'],
     ['reflectionImage', 'reflectedMotion']])
