@@ -54,7 +54,7 @@ Every frame throws now, and so do changes such as `setTargets`. Destroy every `P
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. Once there is room, the picture is as it would have been. `Pipeline::resize` and `setOutput` throw there too. The old size or output stays, so go on drawing or ask again.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. Once there is room, the picture is as it would have been. Ambient occlusion and fog go on from the last picture. `Pipeline::resize` and `setOutput` throw there too. The old size or output stays, so go on drawing or ask again.
 
 ### Resize without memory in a browser
 

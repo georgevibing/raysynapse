@@ -20,6 +20,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -181,14 +182,16 @@ struct Panel : gpu::LastPass {
 struct Run {
     static constexpr unsigned WIDE = 480, HIGH = 270, SIDE = 256;
     static constexpr int AFTER = 10;
-    enum class Way { plain, given, refused, panel }; // `given`: up before the renderer began the frame, where `refuse` and `then` are 0.
+    // `given`: up before the renderer began the frame, where `refuse` and `then` are 0. `anew`: plain, and the targets are set again.
+    enum class Way { plain, given, refused, panel, anew };
 
     std::vector<std::string> said; // What each frame threw. Empty for one that drew.
     std::vector<std::string> names;
     std::vector<char> before, held, next, last; // What the window shows before that frame and after it, in the next one and in the last.
     std::string state;
     gpu::UpscaleState upscaleMiss, upscaleFinal;
-    std::uint64_t totalBytes = 0;
+    std::map<std::string, std::uint64_t> sizes; // What each use of graphics memory holds in the end.
+    bool again = false; // The targets were set again, because one has no memory for its finer history.
     int asked = 0, came = 0; // Pieces of memory, and programs of the clouds.
     // The programs of the clouds are made in the background. The frame that asks for them waits for all of them, so that
     // clouds come at the same moment in every run.
@@ -364,8 +367,16 @@ struct Run {
                 if(frame==moment+scene.lost) set(gpu::UpscaleMode::off);
                 if(frame==moment+scene.lost+1) set(gpu::UpscaleMode::quality);
             }
-            // The last picture shows what is there and not how it came.
-            view.cut = frame == 0 || frame == moment + AFTER || (scene.fsr && (frame == moment + scene.lost || frame == moment + scene.lost + 1)) || ((scene.haze || scene.sky()) && way == Way::given && frame == moment + scene.lost);
+            // A target without memory for its finer history draws the stock resolve until the targets are set again.
+            if (scene.target && !scene.fsr && frame == moment + AFTER - 1 && (way == Way::anew || !pipeline.temporalState().historyBytes))
+                attempt([&] { // The same list alone changes nothing.
+                    again = true;
+                    pipeline.setTargets({});
+                    pipeline.setTargets({&screen, 1});
+                });
+            // The last picture shows what is there and not how it came. Shade and fog go on from the last picture that was drawn
+            // when a frame is lost, so nothing begins again after one, except under a sky.
+            view.cut = frame == 0 || frame == moment + AFTER || (scene.fsr && (frame == moment + scene.lost || frame == moment + scene.lost + 1)) || (scene.sky() && way == Way::given && frame == moment + scene.lost);
             // A wireframe is refused before the renderer records anything.
             place.scene().materials[0].wireframe = now && way == Way::given && (opens ? refuse : then) == 0;
             e.lastPass = now && way == Way::panel ? &panel : nullptr;
@@ -394,7 +405,7 @@ struct Run {
                         upscaleMiss=status; state="memory refused: "+status.detail;
                     }
                     upscaleFinal=status;
-                    const auto memory=pipeline.memory(); totalBytes=memory.bytes;
+                    const auto memory=pipeline.memory();
                     if(!memory.tracked || memory.bytes > (1ull<<30)) text="FSR refusal fixture exceeded 1 GiB";
                 }
                 const bool frameHeld=!status.preparing && status.heldLastPicture;
@@ -423,6 +434,8 @@ struct Run {
                 text = "No rays draw here";
             if (text.empty() && scene.contact && (!pipeline.occlusionTraced() || pipeline.lightPoints().occlusion != (frame < GROWS)))
                 text = "Contact is not traced here";
+            if (text.empty() && scene.target && !scene.fsr && frame == moment + AFTER && !pipeline.temporalState().historyBytes)
+                text = "The target has no finer history after it was set again";
             if (scene.target)
                 attempt([&] { pipeline.present(gpu::Hud().target(0, {0, 0, WIDE, HIGH})); });
             if (scene.sky() && (frame == 0 || (frame == 1 && moment == 0 && Card::programs == 0)))
@@ -449,43 +462,60 @@ struct Run {
                                 std::string(pipeline.rayShadows().drawn ? "" : pipeline.rayShadows().reason)})
             if (why.contains("memory"))
                 state += (state.empty() ? "" : ", ") + why;
+        // Pieces for what a frame loads stay for many frames. How many there are says how far the graphics card was behind.
+        for (const auto memory = pipeline.memory(); const auto& use : memory.uses)
+            if (use.name != "What a frame loads")
+                sizes[std::string(use.name)] += use.bytes;
         adapter = pipeline.adapter();
     }
     std::string adapter;
 };
 
+// How many pixels of two pictures differ, and by how many steps of 255 at most.
+struct Difference {
+    int pixels = 0, steps = 0;
+};
+constexpr Difference difference(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) {
+    if (a.size() != b.size() || a.empty())
+        return {INT_MAX, 255};
+    Difference all;
+    for (std::size_t at = 0; at < a.size(); at += 4) {
+        int steps = 0;
+        for (std::size_t i = at; i < at + 4; ++i)
+            steps = (std::max)(steps, a[i] > b[i] ? a[i] - b[i] : b[i] - a[i]);
+        all.pixels += steps != 0, all.steps = (std::max)(all.steps, steps);
+    }
+    return all;
+}
 // For the frame after a refusal under an open sky, and no other. In 12 of 804 runs one or two of its pixels were one step
 // of 255 away. The cause is not known. Whatever a refusal really loses shows in more pixels or in larger steps.
-constexpr bool rounding(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) {
-    if (a.size() != b.size() || a.empty())
-        return false;
-    int pixels = 0;
-    for (std::size_t at = 0; at < a.size(); at += 4) {
-        bool differs = false;
-        for (std::size_t i = at; i < at + 4; ++i) {
-            if (a[i] > b[i] + 1 || b[i] > a[i] + 1)
-                return false;
-            differs |= a[i] != b[i];
-        }
-        pixels += differs;
-    }
-    return pixels <= 8;
-}
+constexpr bool rounding(const Difference& all) { return all.pixels <= 8 && all.steps <= 1; }
 constexpr bool allows(int pixels, int step) {
     std::array<std::uint8_t, 40> a{}, b{};
     for (int i = 0; i < pixels; ++i)
         b[std::size_t(i) * 4 + 1] = std::uint8_t(step);
-    return rounding(a, b) && rounding(b, a);
+    return rounding(difference(a, b)) && rounding(difference(b, a));
 }
 static_assert(allows(0, 0) && allows(8, 1) && !allows(9, 1) && !allows(1, 2));
 
-bool rounded(const std::vector<char>& a, const std::vector<char>& b, const fs::path& out) {
+Difference difference(const std::vector<char>& a, const std::vector<char>& b, const fs::path& out) {
     const auto pixels = [&](const std::vector<char>& png) {
         const auto file = out / "compared.png";
         std::ofstream(file, std::ios::binary).write(png.data(), std::streamsize(png.size()));
         return upscale_host::readPngRgba(file);
     };
-    return !a.empty() && !b.empty() && rounding(pixels(a), pixels(b));
+    return a.empty() || b.empty() ? Difference{INT_MAX, 255} : difference(pixels(a), pixels(b));
+}
+// The first use of graphics memory with another size, or nothing.
+std::string unlike(const std::map<std::string, std::uint64_t>& a, const std::map<std::string, std::uint64_t>& b) {
+    auto all = a;
+    all.insert(b.begin(), b.end());
+    for (const auto& [name, bytes] : all) {
+        const auto of = [&](const auto& sizes) { return sizes.contains(name) ? sizes.at(name) : 0; };
+        if (of(a) != of(b))
+            return name + " " + std::to_string(of(a)) + " instead of " + std::to_string(of(b));
+    }
+    return {};
 }
 } // namespace
 
@@ -541,6 +571,7 @@ int main(int argc, char** argv) try {
                 Run given, late;
             };
             std::map<int, Control> controls;
+            std::optional<Run> anew;
             const auto control = [&](int up) -> const Control& {
                 const int a = up & 1 ? 0 : Card::NEVER, b = up & 2 ? 0 : Card::NEVER;
                 const auto at = controls.find(up);
@@ -567,11 +598,15 @@ int main(int argc, char** argv) try {
                 const bool draws = !up || scene.beside;
                 // The gas starts again after a frame that did not draw, and the light of a sky is a frame behind.
                 bool apart = false;
+                // The renderer lets go of what it can and asks again. What it gets then was not refused.
+                const bool given = !all && now.empty() && run.upscaleMiss.reason == gpu::UpscaleReason::none && run.asked > plain.asked;
                 const auto same = [&](std::vector<char> Run::* picture, bool begins, bool mayRound = false) {
                     const auto like = [&](const Run& other) {
-                        return run.*picture == other.*picture || (mayRound && rounded(run.*picture, other.*picture, out) && (apart = true));
+                        return run.*picture == other.*picture || (mayRound && rounding(difference(run.*picture, other.*picture, out)) && (apart = true));
                     };
-                    return like(draws || !begins ? plain : control(up).given) || (!draws && begins && like(control(up).late));
+                    if (run.again && !anew)
+                        anew.emplace(play(Run::Way::anew));
+                    return like(run.again ? *anew : draws || !begins ? plain : control(up).given) || (!draws && begins && like(control(up).late));
                 };
                 const std::string what = panel ? Panel::TEXT : all ? "everything" : plain.names[std::size_t(i)];
                 std::vector<std::string> wrong;
@@ -581,7 +616,7 @@ int main(int argc, char** argv) try {
                     wrong.push_back(std::to_string(lost) + " of the next ten frames do not draw, first: " + *std::find_if(after, run.said.end(), [](const auto& s) { return !s.empty(); }));
                 if(scene.fsr) {
                     const bool optional=what.starts_with("FSR ") || what.starts_with("Upscale ") || what=="Temporal detail";
-                    if(optional) {
+                    if(optional && !given) {
                         if(!now.empty()) wrong.push_back("optional upscaling refusal escaped into the game");
                         if(run.upscaleMiss.reason!=gpu::UpscaleReason::memoryRefused || !run.upscaleMiss.detail.contains(what))
                             wrong.push_back("upscaleState does not name its refused allocation");
@@ -590,8 +625,8 @@ int main(int argc, char** argv) try {
                             wrong.push_back("upscaling refusal has no fallback or held picture");
                     }
                     if(run.upscaleFinal.active!=expectedUpscale) wrong.push_back("FSR did not recover after off then Quality");
-                    if(run.upscaleFinal.gpuBytes!=plain.upscaleFinal.gpuBytes || run.totalBytes!=plain.totalBytes)
-                        wrong.push_back("refused graph left GPU memory or a noted size behind");
+                    if(run.upscaleFinal.gpuBytes!=plain.upscaleFinal.gpuBytes || run.sizes!=plain.sizes)
+                        wrong.push_back("refused graph left GPU memory or a noted size behind: "+unlike(run.sizes,plain.sizes));
                     if(!lost && run.last!=plain.last) wrong.push_back("FSR recovery differs after the same reset");
                 }
                 if (!now.empty() && !all && !now.contains(what))
@@ -600,9 +635,16 @@ int main(int argc, char** argv) try {
                     wrong.push_back("the window does not keep the last picture");
                 if (!lost && run.state.empty() && !same(&Run::last, scene.fire || scene.sky()))
                     wrong.push_back("still another picture after ten frames");
-                else if (!lost && run.state.empty() && !(scene.all && moment < GROWS) && !same(&Run::next, true, scene.sky())) // There trees and clusters come a frame apart.
+                else if (!lost && run.state.empty() && !run.again && !(scene.all && moment < GROWS) && !same(&Run::next, true, scene.sky())) // There trees and clusters come a frame apart.
                     wrong.push_back("another picture in the next frame");
-                std::cout << "  " << what << ": " << (now.empty() ? run.state.empty() ? "draws" : "draws, " + run.state : now) << (apart ? ", a few pixels one step apart" : "");
+                // Shade and fog could tear in the same way in the run to compare with. So the picture also stays near that of a run
+                // that lost nothing. Edges differ, because the history of the picture begins again: 21,454 pixels where four bodies
+                // come, and 4,883 before. A fog history that was made wrong on purpose changed 31,712.
+                if (const int differing = scene.haze && !lost ? difference(run.next, plain.next, out).pixels : 0; differing > 25'000)
+                    wrong.push_back("in the next frame " + std::to_string(differing) + " pixels differ from a run that lost nothing");
+                std::cout << "  " << what << ": " << (now.empty() ? run.state.empty() ? "draws" : "draws, " + run.state : now)
+                          << (given ? ", with memory at the second request" : "") << (run.again ? ", stock resolve until the targets are set again" : "")
+                          << (apart ? ", a few pixels one step apart" : "");
                 for (const auto& each : wrong)
                     std::cout << " | " << each;
                 std::cout << std::endl;

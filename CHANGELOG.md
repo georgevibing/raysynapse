@@ -17,6 +17,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - On Vulkan a still view builds nothing for [ray-traced shadows](docs/ray-traced-shadows.md), and a scene edit drops only the ray trees that it touches. Every frame updated all visible bodies before.
 - The memory report of Direct3D 12 names the images of a view as a browser does, for example `Camera light` and `Picture history`.
 - The [upscaling](docs/upscaling.md) state gives the same reasons and the same wording on Direct3D 12, on Vulkan and in a browser when there is no room for FSR. On Vulkan a budget that is too small is `memoryBudget`, where it was `memoryRefused`. On Direct3D 12 a refused descriptor table is `memoryRefused`, where it was `evaluationFailed`.
+- On Direct3D 12 [ambient occlusion](docs/ambient-occlusion.md) and [fog](docs/fog.md) keep their history after a frame that [found no memory](docs/graphics-failures.md#go-on-after-a-frame-without-memory). Both began again before.
 - The [profiler](docs/profiler.md) gives nearly every pass the same name on Direct3D 12, on Vulkan and in a browser. If a script of yours looks for the old names, change these:
 
   | API | Before | Now |

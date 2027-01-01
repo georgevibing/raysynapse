@@ -305,6 +305,7 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 
 | What happens | What to do |
 |---|---|
+| A target keeps plainer edges, and `temporalState().historyBytes` is 0 after you drew it | There was no memory for its finer history. Call `setTargets({})` and then set your list again |
 | `setTargets` throws `std::length_error` | This synchronous rejection keeps the old set. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
 | `setTargets` rejects a size, material ID or clear hint | The current set stays. Correct the value. Hints must be finite and within 0 to 1 |
 | `setTargets` asks for photometric raster with fixed maps and no compute bend | Recreate the pipeline without ray tracing, `materialMaps` or `computeBend`, or draw one view with `draw` |
