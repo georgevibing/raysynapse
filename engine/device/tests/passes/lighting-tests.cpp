@@ -382,6 +382,15 @@ void lightBuffer() {
         Recorded::Recorder recorder(gpu);
         lights.record(gpu, recorder, packet, room - 4, {});
     });
+    // The same before any frame was sent. The next one has to find a buffer, or it would draw without any light.
+    Recorded young;
+    Buffer first;
+    require(first.reserve(young, room), "No room for the first lights");
+    young.world->memory = room;
+    reject<std::runtime_error>("Allocation failed", [&] { (void)first.reserve(young, 2ull * room); });
+    require(first.bytes() == room && young.alive() == 1, "A refusal left a new pipeline without lights");
+    const auto lit = draw(young, first);
+    require(lit.size() == 2 && lit[0].kernel == "zero" && lit[1].kernel == "load", "The first lights do not reach the card after a refusal");
 }
 // The light of a surface grid stands right behind the words that it was worked out for, and a frame with the same words uses it
 // again. A frame without a picture can change it in two ways. Its list was sent and worked out light of its own, on any API. Or the

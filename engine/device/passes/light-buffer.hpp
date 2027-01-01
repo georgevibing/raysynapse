@@ -35,7 +35,8 @@ class LightBuffer {
     bool reserve(Gpu& gpu, std::uint64_t size) {
         if (size <= bytes())
             return false;
-        next = {}, wanted = 0;
+        if (held) // Otherwise the first one stays until there is a larger one: no frame can draw without any.
+            next = {}, wanted = 0;
         next = gpu.buffer({.bytes = size, .label = "Lights and bounce light", .zeroed = true});
         wanted = size;
         return true;
