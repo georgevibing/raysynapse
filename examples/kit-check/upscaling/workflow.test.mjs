@@ -323,10 +323,11 @@ test('workflow checks reject a hardware run, dropped part, hidden failure, stale
 });
 
 test('main CI compiles both adapters and the renderer with DLSS enabled and proves WARP fallbacks', () => {
-  const core = job(ciWorkflow, 'cpp-core');
-  assert.equal(scalar(core, 'timeout-minutes'), '25', 'Do not lengthen cpp-core timeout');
+  assert.equal(scalar(job(ciWorkflow, 'cpp-core'), 'timeout-minutes'), '25', 'Do not lengthen cpp-core timeout');
+  const core = job(ciWorkflow, 'cpp-packages');
+  assert.equal(scalar(core, 'timeout-minutes'), '25', 'Do not lengthen cpp-packages timeout');
   const adapterStep = steps(core).find(step => step.includes('ENGINE_ENABLE_STREAMLINE=ON'));
-  assert.ok(adapterStep, 'Windows cpp-core compiles both native upscaler adapters');
+  assert.ok(adapterStep, 'Windows cpp-packages compiles both native upscaler adapters');
   assert.equal(scalar(adapterStep, 'timeout-minutes'), '6', 'Keep adapter step timeout at 6 minutes');
   assert.match(adapterStep, /-DENGINE_ENABLE_STREAMLINE=ON\s+-DENGINE_ENABLE_FSR_SIGNED=ON/);
   for (const target of ['engine-upscale', 'upscaling-adapters', 'engine-upscale-tests',

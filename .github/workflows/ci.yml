@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   cpp-core:
-    name: C++23 CPU core and examples (${{ matrix.os }})
+    name: C++23 CPU core (${{ matrix.os }})
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -43,6 +43,29 @@ jobs:
           cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build out/core --config Release --parallel 4
           ctest --test-dir out/core -C Release --parallel 4 --output-on-failure --no-tests=error
+
+  # A job of its own, because together with the core Windows needs more time than one job may take.
+  cpp-packages:
+    name: C++ SDK, game modules and examples (${{ matrix.os }})
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The SDK test takes the sources of GLM from here. The job above builds and tests them.
+      - name: Configure the C++23 CPU core
+        shell: bash
+        run: cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Compile both native upscaler adapters and run their CPU tests
         if: runner.os == 'Windows'
