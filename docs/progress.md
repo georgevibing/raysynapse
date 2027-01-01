@@ -65,6 +65,20 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Not measured yet.** The time to the first picture in a browser with the new order of requests, the shadow pages by themselves, the refused window size on a full card, and a run of all profiles with the validation layers.
 
+## Repair what the last reading of the shared code found
+
+1 January 2027. Rendering. Before the last tests the shared code was read again from beginning to end, and the player that refuses memory ran through all its scenes. Most of what they found is older than that code. The first two entries came with it.
+
+- **Solid surfaces beside skin in a browser.** Skin leaves the run of its shader after the depth step has asked for its programs. While the program of the skin's side still compiled, the rest of the run drew behind a depth that nobody had laid, and the sky covered cloth, eyes and car paint. The depth of stock surfaces no longer waits for that answer. The [test of the scene steps](../engine/device/tests/passes/scene-steps-tests.cpp) failed before.
+- **A black frame without memory.** A new pipeline gave its first light buffer up before it had the larger one of the first view. When the graphics card refused that one, the next frame drew without any light. The first buffer stays now.
+- **Sun map after a change of quality in a browser.** With screen reflections the camera went on with the map that the sun no longer drew. Each swap of the two profiles makes its groups new.
+- **Mist.** Its program for the sky was made for one number of samples. A switch of upscaling or of the raster profile lost the whole picture in a browser, and Direct3D 12 does not define it. Each number has its own program now. Mist under a picture of the sky takes the light of that picture on all three. Direct3D 12 and a browser left it out without fog or smoke.
+- **Smoke under a camera that stands still.** `TemporalHistory::surface` averaged fire and smoke that moved. A view averages only while the gas rests.
+- **Live material maps in a browser.** A frame that ended unseen, or a panel of the game that threw, stopped the maps of every pipeline on that graphics device. The next frame shows them now.
+- **Direct3D 12 without memory.** A present, a change between SDR and HDR, a larger table of an edit, a window that follows its display and the trees of traced bounce light each lose only themselves. The [fault tests](../engine/device/tests/faults/faults.cpp) refuse each step in turn and failed before. A new pipeline beside a lost one says what has to go first, and no longer takes another graphics card.
+- **First frame after a failed one.** With `recoverEdges` at 67% it came without the samples of the full size, one frame long.
+- **Reports.** `outlineState()` and the scale of smoke speak only of what a view has drawn. A refused upscaler names the image or buffer that found no memory.
+
 ## Repair what the pictures of the shared effects showed
 
 31 December 2026. Rendering. The first full run of the image profiles after [each effect was written once](#write-each-effect-once) and the checks beside it left a few faults. Most of them are older than that change.
@@ -2757,7 +2771,7 @@ New buffers of the shade after another size were not left out, so that line is o
 
 The processor times say little. One program took between 0.53 and 0.72 ms for the same picture. An earlier round against `c9057350` pointed the other way: 0.44, 0.48 and 0.65 ms before, 0.43, 0.45 and 0.63 ms with the repair. A cost below 0.05 ms could hide in this. Under an open sky a copy of its plan comes on top, 12 KB and about 6 µs.
 
-**What stays.** `presentTargets`, which draws the window when it only shows render targets, still needs a new `Pipeline` after a refusal. In a browser nothing throws, see [the limits](graphics-failures.md#limits). A refusal in `resize` is covered there since [31 December 2026](graphics-failures.md#resize-without-memory-in-a-browser). There a frame can also find no surface to draw on. When the light of the probes was due in it, the next frame does it now. That branch is read and not tested, because no test can stand in for the browser's surface.
+**What stays.** `presentTargets`, which draws the window when it only shows render targets, needed a new `Pipeline` after a refusal until [1 January 2027](#repair-what-the-last-reading-of-the-shared-code-found). In a browser nothing throws, see [the limits](graphics-failures.md#limits). A refusal in `resize` is covered there since [31 December 2026](graphics-failures.md#resize-without-memory-in-a-browser). There a frame can also find no surface to draw on. When the light of the probes was due in it, the next frame does it now. That branch is read and not tested, because no test can stand in for the browser's surface.
 
 ## Clouds that look the same at every start
 
