@@ -2198,8 +2198,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             bindings.view(VERTICES, geometry.vertices->GetGPUVirtualAddress());
             bindings.view(INDICES, geometry.indices->GetGPUVirtualAddress());
             bindings.view(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
-        } else
-            bindings.table(SUN, raster->srv + NORMALS);
+        }
         if (atmosphere)
             bindings.table(ATMOSPHERE, firstMaterial - 1);
         if (rays || colour) // Lobes read the scene copy there.
@@ -2213,12 +2212,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             bindings.table(states.reflectTable, RESERVED);
             bindings.table(states.reflectTable + 1, RESERVED);
         }
-        if (shadowDepth) {
-            bindings.view(PAGE_TABLE, localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
-            bindings.table(DEPTH_PAGES, RESERVED + 1);
-        }
-        if (states.fogVolume)
-            bindings.view(states.fogVolume, airAddress());
         if (states.pictures)
             bindings.table(states.pictures, pictures.base);
         if (picking) {
@@ -2500,6 +2493,17 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 if (breathing)
                     transition(list, *air.buffer().resource.Get(), step == fo::air ? EffectContext::RESTS : D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                step == fo::air ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS);
+                if (step == fo::air)
+                    break;
+                // Only light reads these. The pages, the map of the sun and the air are written until here.
+                if (!rays)
+                    bindings.table(SUN, raster->srv + NORMALS);
+                if (shadowDepth) {
+                    bindings.view(PAGE_TABLE, localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
+                    bindings.table(DEPTH_PAGES, RESERVED + 1);
+                }
+                if (states.fogVolume)
+                    bindings.view(states.fogVolume, airAddress());
                 break;
             case fo::reflections:
                 if (kept && packet.mirror.moving)
