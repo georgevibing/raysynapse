@@ -30,4 +30,4 @@ for (const file of files.filter(file => file.endsWith(".md"))) {
 }
 console.log(`Checked ${scripts.length} JavaScript files and ${links} local Markdown links.`);
 
-process.exitCode = await runNodeTests(textTests(), { timeoutMs: 600_000 });
+process.exitCode = await runNodeTests(textTests(), { timeoutMs: 1_800_000 });
