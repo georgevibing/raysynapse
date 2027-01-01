@@ -3,18 +3,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { dxil, spirv, wgsl } from './staging/bindings.mjs';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const source = join(root, 'engine/device/shaders');
 const read = file => readFileSync(join(source, file), 'utf8');
-const local = join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
-const compiler = process.env.SLANGC || (existsSync(local) ? local : 'slangc');
-const missing = [compiler, 'cmake', 'ninja'].find(tool =>
-  spawnSync(tool, [tool === compiler ? '-version' : '--version']).error?.code === 'ENOENT');
 
 test('ARC-06 compiled WebGPU depth fragments preserve their bindings and biased sampling', t => {
   const windows = process.platform === 'win32', cxx = process.env.CXX || (windows ? 'cl.exe' : 'c++');
@@ -32,7 +29,7 @@ int main() {
   const args = msvc ? ['/nologo', '/std:c++latest', '/EHsc', '/W4', '/WX', '/I' + root, 'depth.cpp', '/Fe:' + binary]
     : ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', root, 'depth.cpp', '-o', binary];
   const build = spawnSync(cxx, args, { cwd: dir, encoding: 'utf8' });
-  if (build.error?.code === 'ENOENT') {
+  if (build.error?.code === 'ENOENT' && process.env.RAYSYNAPSE_REQUIRE_SLANG !== '1') {
     rmSync(dir, { recursive: true });
     return t.skip('Provide a C++ compiler on PATH or set CXX');
   }
@@ -84,8 +81,7 @@ for (const [backend, extension, inspect] of [
   ['D3D12', 'dxil', dxil], ['Vulkan', 'spv', data => spirv(data).slots], ['WebGPU', 'wgsl', wgsl],
 ]) {
   const direct = backend === 'D3D12';
-  const skip = missing ? 'Provide CMake, Ninja and Slang (SLANGC or PATH). Missing ' + missing
-    : direct && process.platform !== 'win32' ? 'Run the DXIL check on Windows with DXC' : false;
+  const skip = lacks('CMake', 'Ninja', 'Slang') || (direct && process.platform !== 'win32' && 'Run the DXIL check on Windows with DXC');
   test('ARC-06 ' + backend + ' grid camera requires the selected occlusion field', { skip, timeout: 180000 }, () => {
     const out = join(root, 'out');
     mkdirSync(out, { recursive: true });
@@ -102,7 +98,7 @@ for (const [backend, extension, inspect] of [
     const configure = enabled => cmake(['-S', 'tools/staging/transport', '-B', dir, '-G', 'Ninja',
       '-DRaySynapse_DEVICE_BACKEND=' + backend, '-DENGINE_NODE=' + process.execPath,
       '-DRAYSYNAPSE_EXPERIMENTAL_PANEL_GI=' + (enabled ? 'ON' : 'OFF'),
-      ...(compiler === 'slangc' ? [] : ['-DSLANGC=' + resolve(compiler)])]);
+      '-DSLANGC=' + resolve(slangc)]);
     const build = failure => cmake(['--build', dir, '--target', 'compare', '--parallel', '1'], failure);
     const file = name => join(dir, 'cameras', name + '.' + extension);
     const plain = file('grid-physical-center-pages-ps');

@@ -2,13 +2,13 @@
 // CPU shader and CMake contracts; no native player, GPU, network or downloads.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const folder = join(root, 'out/upscaling-ray-contracts');
-const compiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
 const read = file => readFileSync(join(root, file), 'utf8');
 const started = Date.now();
 function run(command, args) {
@@ -18,7 +18,6 @@ function run(command, args) {
   assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
   return result;
 }
-const cmake = spawnSync('cmake', ['--version']).status === 0;
 const slash = text => text.replaceAll('\\', '/');
 let manifests;
 function inventories() {
@@ -74,7 +73,7 @@ const rayNames = [
   'rays-material-host-center-pages-ps.dxil', 'rays-plain-material-host-center-pages-ps.dxil',
   'rays-material-kept-lobes-center-pages-ps.dxil',
 ];
-test('source and installed packages supply the selected ordinary, biased and blended ray cameras', { skip: !cmake }, () => {
+test('source and installed packages supply the selected ordinary, biased and blended ray cameras', { skip: lacks('CMake', 'Ninja') }, () => {
   const { source, installed, absent } = inventories();
   assert.deepEqual([...source.keys()].sort(), [...installed.keys()].sort(), 'the whole installed camera inventory matches the source build');
   for (const name of rayNames) for (const prefix of ['', 'upscale-camera-', 'upscale-camera-blend-']) {
@@ -99,7 +98,7 @@ function compile(recipe, name, extra = []) {
   const output = join(folder, `${name}.hlsl`);
   const flags = [...recipe.flags];
   flags[flags.indexOf('-target') + 1] = 'hlsl';
-  const result = run(compiler, [recipe.source, '-entry', recipe.entry, '-stage', recipe.stage,
+  const result = run(slangc, [recipe.source, '-entry', recipe.entry, '-stage', recipe.stage,
     '-I', join(root, 'engine'), ...flags, ...extra, '-o', output]);
   assert.doesNotMatch(result.stderr, /warning\[/i, name);
   return readFileSync(output, 'utf8');
@@ -107,7 +106,7 @@ function compile(recipe, name, extra = []) {
 const bindings = code => [...code.matchAll(/register\(([^)]+)\)/g)].map(([, slot]) => slot).sort();
 const outputs = code => [...code.matchAll(/:\s*SV_Target(\d+)/gi)].map(([, slot]) => Number(slot));
 test('compiled ray cameras keep resource slots, receiver motion and ray reads while adding bias and blend masks',
-  { skip: !cmake || !existsSync(compiler), timeout: 290000 }, () => {
+  { skip: lacks('CMake', 'Ninja', 'Slang'), timeout: 290000 }, () => {
     const { source } = inventories();
     for (const name of rayNames) {
       const ordinary = compile(source.get(name), `${name}-ordinary`);
@@ -131,7 +130,7 @@ test('compiled ray cameras keep resource slots, receiver motion and ray reads wh
   });
 
 test('compiled ray depth and denoising use the same bounded render-size grid',
-  { skip: !cmake || !existsSync(compiler), timeout: 290000 }, () => {
+  { skip: lacks('CMake', 'Ninja', 'Slang'), timeout: 290000 }, () => {
     const { source } = inventories();
     for (const name of ['depth', 'depth4', 'first', 'first-cut', 'edge', 'edge-cut', 'smooth']) {
       const code = compile(source.get(`ray-${name}.dxil`), `ray-${name}`);

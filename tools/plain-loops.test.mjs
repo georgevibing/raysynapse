@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { plainLoops, withoutIndents, withoutSpaces } from '../engine/device/plain-loops.mjs';
+import { lacks, slangc } from './shader-tools.mjs';
 
 // Run a program written in the part of WGSL that is nearly JavaScript, and keep what it shows with see().
 const evaluate = (code, ...values) => {
@@ -310,10 +311,9 @@ test('four-sample temporal resolve keeps its outer gathers rolled only for Direc
 });
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const slangCompiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
 
 test('resolve emits [loop] only for Direct3D 12 four-sample temporal programs and leaves other branches byte-identical', {
-  skip: !existsSync(slangCompiler) ? 'Set SLANGC to the local compiler; nothing is downloaded' : false,
+  skip: lacks('Slang'),
 }, () => {
   const shaders = join(root, 'engine/device/shaders');
   const source = readFileSync(join(shaders, 'resolve.slang'), 'utf8');
@@ -324,7 +324,7 @@ test('resolve emits [loop] only for Direct3D 12 four-sample temporal programs an
     const emit = (input, name, target, defines) => {
       const out = join(folder, `${name}.${target}`);
       const flags = target === 'hlsl' ? ['-profile', 'sm_6_5'] : ['-DWEB=1'];
-      const step = spawnSync(slangCompiler, [input, '-stage', 'fragment', '-entry', 'psResolve', '-target', target,
+      const step = spawnSync(slangc, [input, '-stage', 'fragment', '-entry', 'psResolve', '-target', target,
         '-matrix-layout-column-major', '-O2', ...flags, ...defines, '-I', shaders, '-o', out], { encoding: 'utf8', timeout: 60000 });
       assert.ifError(step.error);
       assert.equal(step.status, 0, `${name}\n${step.stdout}${step.stderr}`);

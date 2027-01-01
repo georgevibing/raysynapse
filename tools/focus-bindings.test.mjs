@@ -3,16 +3,13 @@
 // Check the slots the compiler emits. A driver run must still verify the bound views.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { dxil, spirv, wgsl } from './staging/bindings.mjs';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const local = join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
-const compiler = process.env.SLANGC || (existsSync(local) ? local : 'slangc');
-const missing = [compiler, 'cmake', 'ninja'].find(tool =>
-  spawnSync(tool, [tool === compiler ? '-version' : '--version']).error?.code === 'ENOENT');
 
 function cmake(...args) {
   const result = spawnSync('cmake', args, { cwd: root, encoding: 'utf8', timeout: 60000 });
@@ -55,15 +52,13 @@ for (const [backend, extension, inspect] of [
   ['Vulkan', 'spv', data => spirv(data).slots], ['WebGPU', 'wgsl', wgsl],
 ]) {
   const direct = backend === 'D3D12';
-  const skip = missing ? `Missing ${missing}. Provide CMake, Ninja and Slang (SLANGC or PATH).`
-    : direct && process.platform !== 'win32' ? 'Run the DXIL check on Windows with DXC' : false;
+  const skip = lacks('CMake', 'Ninja', 'Slang') || (direct && process.platform !== 'win32' && 'Run the DXIL check on Windows with DXC');
   const checks = backend === 'Vulkan' ? 'focus and outline bindings, sampled formats and storage formats' : 'focus bindings';
   test(`ARC-06 ${backend} validates emitted ${checks}`, { skip }, () => {
     const out = join(root, 'out');
     mkdirSync(out, { recursive: true });
     const dir = mkdtempSync(join(out, 'focus-bindings-'));
-    cmake('-S', 'tools/staging/focus', '-B', dir, '-G', 'Ninja', `-DENGINE_NODE=${process.execPath}`,
-      ...(compiler === 'slangc' ? [] : [`-DSLANGC=${resolve(compiler)}`]));
+    cmake('-S', 'tools/staging/focus', '-B', dir, '-G', 'Ninja', `-DENGINE_NODE=${process.execPath}`, `-DSLANGC=${resolve(slangc)}`);
     cmake('--build', dir, '--target', backend, '--parallel', '1');
     if (backend === 'Vulkan') checkFormats(join(dir, 'shaders'));
 

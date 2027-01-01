@@ -6,19 +6,19 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const compiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
-const base = 'e0e60887', introduced = 'fb513d6b';
+// CI fetches these four commits by their whole names, because it has no history.
+const base = 'e0e6088794d4ea7ba38fab0a3adea2e41a0d56f7', introduced = 'fb513d6b4a09eed270dbe3a8d06d7544438fc9bd';
 // Include later tiled shadows and grid lighting in both sides. A pinned
 // revision keeps the control independent of the current checkout.
-const lighting = 'e170db0d';
+const lighting = 'e170db0d7a5a19511d62850a2fb3cb3b5b9a432c';
 // Later the coarse half of a position came from a function that all programs
 // share. The control takes that function and the one call, and nothing else.
-const halves = '1870641e';
+const halves = '1870641e1fb4ea672de267cacb7080d8a4fbfa7e';
 const folder = join(root, 'out/upscaling-camera-contracts');
-const skip = !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded'
-  : !existsSync(join(root, '.git')) ? 'The pinned base source is available only in a checkout' : false;
+const skip = lacks('Slang') || (!existsSync(join(root, '.git')) && 'The pinned base source is available only in a checkout');
 
 function run(command, args, timeout = 20000) {
   const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024 });
@@ -72,7 +72,7 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
       '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', '-DPHOTOMETRIC=1',
       ...row.flags.map(flag => `-D${flag}=1`), ...(kind === 'biased' ? ['-DUPSCALE_CAMERA=1'] : []),
       '-I', join(source, 'engine'), '-o', file];
-    const result = run(compiler, args, Math.max(1, 280000 - (Date.now() - started)));
+    const result = run(slangc, args, Math.max(1, 280000 - (Date.now() - started)));
     assert.doesNotMatch(result.stderr, /warning\[/i, `${row.name}/${kind}: compiler warning`);
     const code = withoutIndents(plainLoops(readFileSync(file, 'utf8')));
     writeFileSync(file, code);

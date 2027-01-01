@@ -2,17 +2,17 @@
 // CPU/compiler contracts only. No browser, GPU, network or downloaded compiler.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
 import { checkLoops } from './upscaling-wgsl.mjs';
+import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const source = join(root, 'engine/device/shaders/upscaling/upscale-finish.slang');
 const finish = readFileSync(source, 'utf8');
 const stock = readFileSync(join(root, 'engine/device/shaders/resolve.slang'), 'utf8');
-const compiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
 const folder = join(root, 'out/upscaling-finish-contracts');
 const clean = code => code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, '');
 
@@ -89,7 +89,7 @@ test('linear bloom uses the stock prior GPU exposure and leaves direct display i
 });
 
 test('optional display shaders compile with a linear-only exposure binding and bounded gathers', {
-  skip: !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded' : false,
+  skip: lacks('Slang'),
   timeout: 90000,
 }, () => {
   mkdirSync(folder, { recursive: true });
@@ -99,7 +99,7 @@ test('optional display shaders compile with a linear-only exposure binding and b
       const file = join(folder, `${entry}.${target}`);
       const args = [source, '-stage', stage, '-entry', entry, '-target', target, '-matrix-layout-column-major', '-O2',
         ...(target === 'wgsl' ? ['-DWEB=1'] : []), '-o', file];
-      const result = spawnSync(compiler, args, { cwd: root, encoding: 'utf8', timeout: Math.max(1, 85000 - (Date.now() - started)), maxBuffer: 8 * 1024 * 1024 });
+      const result = spawnSync(slangc, args, { cwd: root, encoding: 'utf8', timeout: Math.max(1, 85000 - (Date.now() - started)), maxBuffer: 8 * 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, `${entry}/${target}\n${result.stdout}${result.stderr}`);
       assert.doesNotMatch(result.stderr, /warning\[/i, `${entry}/${target}: compiler warning`);
@@ -121,7 +121,6 @@ test('optional display shaders compile with a linear-only exposure binding and b
   }
 });
 
-const cxx = process.env.CXX ?? 'clang++';
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout: 25000, maxBuffer: 8 * 1024 * 1024 });
   assert.ifError(result.error);
@@ -129,7 +128,7 @@ function run(command, args) {
 }
 
 test('compiled temporal masks keep signed depth and sky decisions at every tap with grid scheduling on and off', {
-  skip: !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded' : false,
+  skip: lacks('Slang', 'C++'),
   timeout: 90000,
 }, () => {
   mkdirSync(folder, { recursive: true });
@@ -166,7 +165,7 @@ RWStructuredBuffer<uint2> result;
     for(uint t=0;t<25;++t) taps[t]=uint2(0,f32tof16(t==id.x ? depths[id.z] : 2.)<<16u);
     result[id.x+25*(id.y+4*id.z)]=uint2(fallback(r,taps),scheduled(r,taps));
 }`);
-  run(compiler, [probe, '-stage', 'compute', '-entry', 'probe', '-target', 'cpp', '-O2', '-o', join(folder, 'mask-probe.hpp')]);
+  run(slangc, [probe, '-stage', 'compute', '-entry', 'probe', '-target', 'cpp', '-O2', '-o', join(folder, 'mask-probe.hpp')]);
   const host = join(folder, 'mask-probe.cpp');
   writeFileSync(host, `#include "mask-probe.hpp"
 #include <cstdio>
@@ -187,12 +186,12 @@ int main() {
     }
 }`);
   const binary = join(folder, `mask-probe${process.platform === 'win32' ? '.exe' : ''}`);
-  run(cxx, ['-std=c++17', '-O1', host, '-o', binary]);
+  run(cxx, program(host, binary));
   run(binary, []);
 });
 
 test('compiled finish applies one adapted local bloom and preserves the meter', {
-  skip: !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded' : false,
+  skip: lacks('Slang', 'C++'),
   timeout: 90000,
 }, () => {
   mkdirSync(folder, { recursive: true });
@@ -204,7 +203,7 @@ RWStructuredBuffer<float4> probeResult;
 }
 `);
   const cppFile = join(folder, 'finish-probe.cpp');
-  run(compiler, [probe, '-stage', 'compute', '-entry', 'probe', '-target', 'cpp', '-matrix-layout-column-major', '-O2', '-o', cppFile]);
+  run(slangc, [probe, '-stage', 'compute', '-entry', 'probe', '-target', 'cpp', '-matrix-layout-column-major', '-O2', '-o', cppFile]);
   const cpp = readFileSync(cppFile, 'utf8');
   const symbol = name => {
     const found = cpp.match(new RegExp(`\\b${name}_\\d+\\b`));
@@ -282,7 +281,7 @@ int main() {
 }
 `);
   const binary = join(folder, `finish-probe-host${process.platform === 'win32' ? '.exe' : ''}`);
-  run(cxx, ['-std=c++17', '-O1', host, '-o', binary]);
+  run(cxx, program(host, binary));
   run(binary, []);
 });
 

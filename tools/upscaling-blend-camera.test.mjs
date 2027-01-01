@@ -2,16 +2,16 @@
 // CPU/compiler checks. GPU attachment validation and motion review run in the player.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const read = file => readFileSync(join(root, file), 'utf8');
-const compiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
 const folder = join(root, 'out/upscaling-blend-camera-contracts');
-const skip = !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded' : false;
+const skip = lacks('Slang');
 const slots = code => [...code.matchAll(/@binding\((\d+)\)\s*@group\((\d+)\)/g)]
   .map(([, binding, group]) => `${group}:${binding}`).sort();
 const outputs = code => [...(code.match(/struct Result_\d+\s*\{([\s\S]*?)\}/)?.[1] ?? '').matchAll(/@location\((\d+)\)/g)]
@@ -25,7 +25,7 @@ function compile(name, flags) {
   const args = ['engine/device/shaders/transport.slang', '-stage', 'fragment', '-entry', 'psScene',
     '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', '-DPHOTOMETRIC=1',
     ...flags.map(flag => `-D${flag}=1`), '-I', 'engine', '-I', folder, '-o', file];
-  const result = spawnSync(compiler, args, { cwd: root, encoding: 'utf8', timeout: 50000, maxBuffer: 8 * 1024 * 1024 });
+  const result = spawnSync(slangc, args, { cwd: root, encoding: 'utf8', timeout: 50000, maxBuffer: 8 * 1024 * 1024 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, `${name}: ${result.stdout}${result.stderr}`);
   assert.doesNotMatch(result.stderr, /warning\[/i, `${name}: compiler warning`);

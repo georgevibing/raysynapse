@@ -3,17 +3,17 @@
 // Set UPSCALING_WGSL_DIR to inspect an existing set, or SLANGC for a local compiler.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
 import { checkLoops, checkProgram, contracts } from './upscaling-wgsl.mjs';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..'), contract = contracts(readFileSync(join(root, 'engine/device/upscaling/fsr31.hpp'), 'utf8'));
-const compiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
 const supplied = process.env.UPSCALING_WGSL_DIR;
 const folder = resolve(supplied || process.env.UPSCALING_WGSL_OUT || join(root, 'out/upscaling-contracts'));
-const skip = !supplied && !existsSync(compiler) ? 'Set SLANGC or UPSCALING_WGSL_DIR for the 18 emitted-program checks; no compiler is downloaded' : false;
+const skip = !supplied && lacks('Slang');
 
 test('all 18 FSR programs have bounded loops and the C++ bindings/formats', { skip, timeout: 290000 }, () => {
   mkdirSync(folder, { recursive: true });
@@ -22,7 +22,7 @@ test('all 18 FSR programs have bounded loops and the C++ bindings/formats', { sk
     const file = join(folder, `${pass.stem}-${tier}.wgsl`);
     if (!supplied) {
       const args = [join(root, `engine/device/shaders/upscaling/${pass.stem}.slang`), '-stage', 'compute', '-entry', 'main', '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', ...(tier === 'wide' ? ['-DFSR31_WIDE=1'] : []), '-o', file];
-      const result = spawnSync(compiler, args, { encoding: 'utf8', timeout: Math.max(1, 280000 - (Date.now() - started)), maxBuffer: 8 * 1024 * 1024 });
+      const result = spawnSync(slangc, args, { encoding: 'utf8', timeout: Math.max(1, 280000 - (Date.now() - started)), maxBuffer: 8 * 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, `${file}\n${result.stdout}${result.stderr}`);
       assert.doesNotMatch(result.stderr, /warning\[/i, `${file}: warnings cannot hide an unsupported format`);

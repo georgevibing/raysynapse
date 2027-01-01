@@ -2,19 +2,17 @@
 // Shader/compiler and CPU execution checks for high-cloud masks and FSR atmosphere sky.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const read = file => readFileSync(join(root, file), 'utf8');
 const cloudShader = 'engine/device/shaders/upscaling/upscale-clouds.slang';
 const skyShader = 'engine/device/shaders/sky.slang';
 const folder = join(root, 'out/upscaling-clouds-contracts');
-const compiler = process.env.SLANGC ?? join(root, 'out/tools/slang-2026.24/bin', process.platform === 'win32' ? 'slangc.exe' : 'slangc');
-const skip = !existsSync(compiler) ? 'Set SLANGC to the local compiler; nothing is downloaded' : false;
-const cxx = process.env.CXX ?? 'clang++';
-const cpuSkip = skip || (spawnSync(cxx, ['--version'], { encoding: 'utf8' }).status !== 0 ? 'A local C++ compiler is needed for shader CPU execution' : false);
+const skip = lacks('Slang'), cpuSkip = skip || lacks('C++');
 
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout: 50000, maxBuffer: 8 * 1024 * 1024 });
@@ -27,7 +25,7 @@ function compile(source, name, entry, stage, target = 'wgsl', flags = []) {
   mkdirSync(folder, { recursive: true });
   const file = join(folder, `${name}.${target}`);
   const targetFlags = target === 'hlsl' ? ['-profile', 'sm_6_5'] : ['-DWEB=1'];
-  run(compiler, [source, '-stage', stage, '-entry', entry, '-target', target, '-matrix-layout-column-major', '-O2',
+  run(slangc, [source, '-stage', stage, '-entry', entry, '-target', target, '-matrix-layout-column-major', '-O2',
     ...targetFlags, ...flags, '-I', 'engine', '-o', file]);
   return readFileSync(file, 'utf8');
 }
@@ -198,7 +196,7 @@ int main() {
 }
 `);
   const binary = join(folder, `${stem}-host${process.platform === 'win32' ? '.exe' : ''}`);
-  run(cxx, ['-std=c++17', '-O1', host, '-o', binary]);
+  run(cxx, program(host, binary));
   return spawnSync(binary, [], { encoding: 'utf8', timeout: 10000 });
 }
 

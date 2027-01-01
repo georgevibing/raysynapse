@@ -9,7 +9,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { softwareParts } from './diagnostic-native-checks.mjs';
 import { catalogEffectNames } from './effect-list.mjs';
-import { textTests } from '../../../tools/run-tests.mjs';
+import { shaderTests, textTests } from '../../../tools/run-tests.mjs';
 
 const stored = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const root = resolve(import.meta.dirname, '../../..');
@@ -339,12 +339,14 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
 
   const starter = job(ciWorkflow, 'starter-project');
   assert.equal(scalar(starter, 'timeout-minutes'), '60', 'Do not lengthen starter-project timeout');
-  const fallbackStep = steps(starter).find(step => step.includes('kit-check-upscale-fallbacks'));
-  assert.ok(fallbackStep, 'Windows starter-project builds the renderer with DLSS enabled and runs WARP fallbacks');
+  assert.doesNotMatch(starter, /kit-check/, 'That job has no time left for the kit check');
+  const shaders = job(ciWorkflow, 'shaders-windows');
+  assert.equal(scalar(shaders, 'runs-on'), 'windows-latest');
+  const fallbackStep = steps(shaders).find(step => step.includes('kit-check-upscale-fallbacks'));
+  assert.ok(fallbackStep, 'A Windows job builds the renderer with DLSS enabled and runs WARP fallbacks');
   assert.match(fallbackStep, /"-DENGINE_ENABLE_STREAMLINE=ON",\s*"-DENGINE_ENABLE_FSR_SIGNED=ON",\s*"-DENGINE_UPSCALE_TESTING=ON"/);
   assert.match(fallbackStep, /"kit-check-host-shaders",\s*"kit-check-upscale-fallbacks",\s*"kit-check-dlss-pc"/);
-  assert.match(fallbackStep, /tools\/upscaling-vendors-transport\.test\.mjs/);
-  assert.match(fallbackStep, /RAYSYNAPSE_REQUIRE_SLANG:\s*"1"/);
+  assert.match(fallbackStep, /host-shaders\.mjs out\/kit-check\/host-shaders-player\/kit-check-host-shaders\.exe out\/drawn\/host-shaders/);
   assert.match(fallbackStep, /kit-check-upscale-fallbacks\.exe out\/drawn\/upscale-fallbacks --software --debug/);
   const lint = textTests();
   for (const testFile of [
@@ -356,11 +358,17 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
     'examples/kit-check/upscaling/workflow.test.mjs',
     'engine/device/d3d12/upscale-transport.test.mjs',
   ]) assert.ok(lint.includes(testFile), `tools/lint.mjs must run ${testFile} in CI node-tests`);
-  const block = fallbackStep.match(/^        run: \|\r?\n((?: {10}[^\n]*\n|\n)*)/m)?.[1];
-  assert.ok(block, 'fallback step has a Bash body');
-  const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 5000 });
-  assert.equal(parsed.error, undefined);
-  assert.equal(parsed.status, 0, parsed.stderr);
+  const slangStep = steps(shaders).find(step => step.includes('...shaderTests'));
+  assert.ok(slangStep, 'The same job runs every test that compiles shaders');
+  assert.match(slangStep, /RAYSYNAPSE_REQUIRE_SLANG:\s*"1"/);
+  assert.ok(shaderTests.includes('tools/upscaling-vendors-transport.test.mjs'));
+  for (const step of [fallbackStep, slangStep]) {
+    const block = step.match(/^        run: \|\r?\n((?: {10}[^\n]*\n|\n)*)/m)?.[1];
+    assert.ok(block, 'The step has a Bash body');
+    const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 5000 });
+    assert.equal(parsed.error, undefined);
+    assert.equal(parsed.status, 0, parsed.stderr);
+  }
   assert.match(ciWorkflow, /^permissions:\s*\n  contents: read\s*$/m, 'Keep read-only CI permissions');
   assert.doesNotMatch(ciWorkflow, /\bsecrets\./, 'CI workflow requires no secrets');
 });

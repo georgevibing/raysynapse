@@ -4,9 +4,10 @@
 // binaries or a Windows GPU.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const windows = process.platform === 'win32';
@@ -36,19 +37,6 @@ function compileAndRun(name, sources, defines = [], includeDirs = []) {
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   return run.stdout;
-}
-
-function findSlangc() {
-  const tools = join(root, 'out/tools');
-  if (existsSync(tools)) {
-    const folders = readdirSync(tools).filter(entry => entry.startsWith('slang-')).sort().reverse();
-    for (const folder of folders) {
-      const candidate = join(tools, folder, 'bin', windows ? 'slangc.exe' : 'slangc');
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  const probe = spawnSync(windows ? 'slangc.exe' : 'slangc', ['-v'], { encoding: 'utf8', timeout: 5000 });
-  return probe.error ? null : (windows ? 'slangc.exe' : 'slangc');
 }
 
 test('portable vendor selection order and every UpscaleReason pass strict C++23 compilation', { timeout: 180000 }, () => {
@@ -304,14 +292,8 @@ test('upscale-vendor.slang compiles cleanly for SM 6.5 and matches vendor-part r
   assert.match(part, /maskOutputs\{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,\s*2,\s*0,\s*0,\s*0\}/);
   assert.match(part, /exposureOutput\{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,\s*1,\s*2,\s*0,\s*0\}/);
 
-  const slangc = findSlangc();
-  if (!slangc) {
-    if (process.env.RAYSYNAPSE_REQUIRE_SLANG === '1') {
-      assert.fail('RAYSYNAPSE_REQUIRE_SLANG=1 but slangc was not found in out/tools or PATH');
-    }
-    t.diagnostic('slangc not present in out/tools or PATH; ran source/register checks only (set RAYSYNAPSE_REQUIRE_SLANG=1 to require SM 6.5 compile)');
-    return;
-  }
+  const reason = lacks('Slang');
+  if (reason) return t.diagnostic(`Ran the source and register checks only. ${reason}`);
   const entries = [
     ['masks', 'compute', ['register(b0)', 'register(t1)', 'register(u0)', 'register(u1)']],
     ['exposure', 'compute', ['register(u2)']],

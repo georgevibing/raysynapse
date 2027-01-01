@@ -2,18 +2,16 @@
 // CPU/compiler checks. Real reflection motion and disocclusion still need player footage.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const shader='engine/device/shaders/upscaling/upscale-reflections.slang';
 const read=file=>readFileSync(join(root,file),'utf8');
 const folder=join(root,'out/upscaling-reflection-contracts');
-const compiler=process.env.SLANGC??join(root,'out/tools/slang-2026.24/bin',process.platform==='win32'?'slangc.exe':'slangc');
-const skip=!existsSync(compiler)?'Set SLANGC to the local compiler; nothing is downloaded':false;
-const cxx=process.env.CXX??'clang++';
-const cpuSkip=skip||(spawnSync(cxx,['--version'],{encoding:'utf8'}).status!==0?'A local C++ compiler is needed for shader CPU execution':false);
+const skip=lacks('Slang'),cpuSkip=skip||lacks('C++');
 function run(command,args){
   const result=spawnSync(command,args,{cwd:root,encoding:'utf8',timeout:50000,maxBuffer:8*1024*1024});
   assert.ifError(result.error);assert.equal(result.status,0,result.stdout+result.stderr);
@@ -23,7 +21,7 @@ function run(command,args){
 function compile(source,name,entry,stage,target='wgsl',flags=[]){
   mkdirSync(folder,{recursive:true});
   const file=join(folder,`${name}.${target}`);
-  run(compiler,[source,'-stage',stage,'-entry',entry,'-target',target,'-matrix-layout-column-major','-O2',
+  run(slangc,[source,'-stage',stage,'-entry',entry,'-target',target,'-matrix-layout-column-major','-O2',
     ...(target==='wgsl'?['-DWEB=1']:[]),...flags,'-I','engine','-o',file]);
   return readFileSync(file,'utf8');
 }
@@ -169,7 +167,7 @@ int main(){
 }
 `);
   const binary=join(folder,`${stem}-host${process.platform==='win32'?'.exe':''}`);
-  run(cxx,['-std=c++17','-O1',host,'-o',binary]);
+  run(cxx,program(host,binary));
   return spawnSync(binary,[],{encoding:'utf8',timeout:10000});
 }
 test('actual mask follows receiver-relative reflected change, depth, exposure and empty inputs',{skip:cpuSkip,timeout:210000},()=>{

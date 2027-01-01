@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { lacks, slangc } from '../../../tools/shader-tools.mjs';
 import { buildReferenceSuite } from '../finish-oracle.mjs';
 import {
   PROBE_SLANG,
@@ -51,9 +52,9 @@ test('resolve functions come verbatim from the selected engine, not a local equa
   assert.doesNotMatch(probe, /float3 (?:opticalBloom|bloomPixel|toFinishedDisplay)\(/);
 });
 
-test('Slang emits real raster and compute paths', {skip: !process.env.SLANGC && 'set SLANGC to compile'}, () => {
+test('Slang emits real raster and compute paths', {skip: lacks('Slang')}, () => {
   const { wgslSource, vertex, fragment } = compileProbeShader({
-    outPath: resolve(REPO_ROOT,'out/finish-probe/qa/probe.wgsl'),
+    outPath: resolve(REPO_ROOT,'out/finish-probe/qa/probe.wgsl'), slangc,
   });
   assert.match(vertex, /@vertex/);
   assert.match(fragment, /@builtin\(sample_index\)/);

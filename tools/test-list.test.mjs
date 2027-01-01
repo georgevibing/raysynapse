@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync, readdirSync} from 'node:fs';
 import {matchesGlob, resolve} from 'node:path';
 import test from 'node:test';
-import {apart, textTests} from './run-tests.mjs';
+import {apart, shaderTests, textTests} from './run-tests.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const text = file => readFileSync(resolve(root, file), 'utf8');
@@ -21,7 +21,9 @@ test('every test file belongs to a regular run', t => {
   }
   assert.ok(files.length > 100);
   const workflows = readdirSync(resolve(root, '.github/workflows')).map(name => '.github/workflows/' + name);
-  const lint = textTests(), steps = [...named(workflows.map(text).join('\n'))];
+  const jobs = workflows.map(text).join('\n');
+  assert.match(jobs, /"--test", \.\.\.shaderTests\]/, 'a job runs the whole list');
+  const lint = textTests(), steps = [...named(jobs), ...shaderTests];
   const patterns = [...steps, ...named(['Makefile', 'package.json'].map(text).join('\n'))];
   assert.deepEqual(missing(files, [...patterns, ...lint]), []);
   assert.deepEqual(missing(['engine/device/new.test.mjs'], patterns), ['engine/device/new.test.mjs']);
@@ -31,6 +33,10 @@ test('every test file belongs to a regular run', t => {
   assert.deepEqual(Object.keys(apart).filter(file => !files.includes(file)), [], 'remove the stale name');
   for (const [file, reason] of Object.entries(apart)) assert.equal(/step of its own/.test(reason), !local([file]).length, file);
   assert.ok(lint.includes('tools/scene-table.test.mjs'));
+  // A test that compiles shaders skips where Slang is missing. Only the job that demands it shows that the test still passes.
+  const compiles = files.filter(file => /shader-tools\.mjs|process\.env\.(?:RAYSYNAPSE_REQUIRE_SLANG|SLANGC)/.test(text(file)));
+  // This one has Slang on the path in the job of the TypeScript package.
+  assert.deepEqual(compiles.filter(file => file !== 'packages/raysynapse/pack-shaders.test.mjs').sort(), shaderTests.toSorted());
 });
 
 test('every processor test of the device belongs to a target', t => {

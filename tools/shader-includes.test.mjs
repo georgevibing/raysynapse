@@ -4,15 +4,16 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {delimiter, dirname, join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {lacks, slangc} from './shader-tools.mjs';
 
 const compiler = fileURLToPath(new URL('../engine/device/compile.cmake', import.meta.url)).replaceAll('\\', '/');
-const available = ['cmake', 'ninja', 'slangc'].every(tool =>
-  !spawnSync(tool, [tool === 'slangc' ? '-version' : '--version']).error);
+const skip = lacks('CMake', 'Ninja', 'Slang');
+if (slangc) process.env.PATH = dirname(slangc) + delimiter + process.env.PATH; // CMake looks for it there.
 
-test('Ninja rebuilds only shaders using a changed nested include on all three targets', {skip: !available}, () => {
+test('Ninja rebuilds only shaders using a changed nested include on all three targets', {skip}, () => {
   const root = mkdtempSync(join(tmpdir(), 'shader include '));
   const run = (...args) => {
     const result = spawnSync('cmake', args, {cwd: root, encoding: 'utf8'});
@@ -56,7 +57,7 @@ endforeach()
   }
 });
 
-test('native Ninja pin upgrade reuses unchanged stock shaders', {skip: !available}, () => {
+test('native Ninja pin upgrade reuses unchanged stock shaders', {skip}, () => {
   const root = mkdtempSync(join(tmpdir(), 'shader pin '));
   const exec = (...args) => spawnSync('cmake', args, {cwd: root, encoding: 'utf8'});
   const run = (...args) => {

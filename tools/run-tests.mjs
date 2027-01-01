@@ -23,7 +23,16 @@ export function textTests() {
   return files.map(file => file.replaceAll('\\', '/')).filter(file => !Object.hasOwn(apart, file)).sort();
 }
 
-// What it leaves out, and why.
+// The tests that compile shaders, or have a part that does. A Windows job of CI runs them all with Slang, and a missing tool
+// fails there. See shader-tools.mjs.
+export const shaderTests = [
+  'examples/model-viewer/finish-probe/probe.test.mjs', 'tools/focus-bindings.test.mjs', 'tools/plain-loops.test.mjs', 'tools/shader-includes.test.mjs',
+  'tools/transport-bindings.test.mjs', 'tools/upscaling.test.mjs', 'tools/upscaling-blend-camera.test.mjs', 'tools/upscaling-blend-masks.test.mjs',
+  'tools/upscaling-camera.test.mjs', 'tools/upscaling-clouds.test.mjs', 'tools/upscaling-finish.test.mjs', 'tools/upscaling-ray-camera.test.mjs',
+  'tools/upscaling-reflections.test.mjs', 'tools/upscaling-vendors-transport.test.mjs',
+];
+
+// What lint leaves out, and why.
 export const apart = {
   'examples/starter/level.test.mjs': 'asks a player that was built on this computer',
   'examples/starter/player-key.test.mjs': 'builds a player with CMake and Ninja',
@@ -31,12 +40,12 @@ export const apart = {
   'packaging/games.test.mjs': 'reads the packed games in out/games',
   'tools/import-matrix.test.mjs': 'has a step of its own in CI',
   'tools/long-messages.test.mjs': 'has a step of its own in CI, with Emscripten',
-  'tools/shader-includes.test.mjs': 'builds shaders with Slang and Ninja',
+  'tools/shader-includes.test.mjs': 'has a step of its own in CI, with Slang',
   'tools/skinned-clusters.test.mjs': 'calculates for 20 seconds',
   'tools/staging.test.mjs': 'has a step of its own in CI, with CMake',
-  'tools/upscaling-blend-masks.test.mjs': 'compiles shaders with Slang and C++',
-  'tools/upscaling-camera.test.mjs': 'compiles shaders with Slang',
-  'tools/upscaling-clouds.test.mjs': 'compiles shaders with Slang and C++',
+  'tools/upscaling-blend-masks.test.mjs': 'has a step of its own in CI, with Slang',
+  'tools/upscaling-camera.test.mjs': 'has a step of its own in CI, with Slang',
+  'tools/upscaling-clouds.test.mjs': 'has a step of its own in CI, with Slang',
   'tools/upscaling-vendors-transport.test.mjs': 'has a step of its own in CI, with Slang',
   'tools/vulkan-options.test.mjs': 'has a step of its own in CI, with CMake',
 };

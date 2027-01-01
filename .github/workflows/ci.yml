@@ -410,25 +410,6 @@ jobs:
           ls out/first-words/player/shaders/*.dxil > /dev/null
           out/first-words/player/first-words.exe --help
 
-      # Surface shaders that look behind their surface or keep glass, cloth and lacquer, plus
-      # the whole renderer built with both native upscaler adapters and software-card fallbacks.
-      - name: Compare surface shaders and upscaler fallbacks with Direct3D 12
-        if: matrix.player == 'windows'
-        shell: bash
-        run: |
-          node --input-type=module -e '
-            import { spawnSync } from "node:child_process";
-            import { activate } from "./tools/toolchain.mjs";
-            const env = await activate(process.env);
-            for (const step of [
-              ["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_ENABLE_STREAMLINE=ON", "-DENGINE_ENABLE_FSR_SIGNED=ON", "-DENGINE_UPSCALE_TESTING=ON"],
-              ["--build", "out/kit-check", "--target", "kit-check-host-shaders", "kit-check-upscale-fallbacks", "kit-check-dlss-pc"],
-            ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
-            if (spawnSync(process.execPath, ["--test", "tools/upscaling-vendors-transport.test.mjs"], { env: { ...env, RAYSYNAPSE_REQUIRE_SLANG: "1" }, stdio: "inherit" }).status !== 0) process.exit(1);
-          '
-          node examples/kit-check/host-shaders.mjs out/kit-check/host-shaders-player/kit-check-host-shaders.exe out/drawn/host-shaders
-          out/kit-check/upscale-fallbacks-player/kit-check-upscale-fallbacks.exe out/drawn/upscale-fallbacks --software --debug
-
       # The machine has no graphics card, so Windows draws with the processor. Slow, and the same Direct3D 12 code.
       - name: Draw with Direct3D 12, and lose the graphics device
         if: matrix.player == 'windows'
@@ -469,7 +450,83 @@ jobs:
           test -s out/web/player/game.wasm
           test "$(cat .raysynapse/renderer-*/.revision)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
 
-  # Beside the job above, since both take half an hour. Windows draws with the processor here too.
+  # A job of its own, because the one above has no time left for it.
+  shaders-windows:
+    name: Surface shaders, upscalers and Slang on Windows
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Set up pnpm for the pictures
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288
+        with:
+          version: 12.29.0
+
+      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      - name: Keep the pinned Basis Universal files between builds
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/basis-1.50.0.2
+          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+
+      # Surface shaders that look behind their surface or keep glass, cloth and lacquer, plus
+      # the whole renderer built with both native upscaler adapters and software-card fallbacks.
+      - name: Compare surface shaders and upscaler fallbacks with Direct3D 12
+        shell: bash
+        run: |
+          node engine/assets/basis.mjs --fetch
+          export RAYSYNAPSE_BASIS_DIR="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/tools/basis-1.50.0.2"
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate, fetchSlang } from "./tools/toolchain.mjs";
+            await fetchSlang(process.env);
+            const env = await activate(process.env);
+            for (const step of [
+              ["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_ENABLE_STREAMLINE=ON", "-DENGINE_ENABLE_FSR_SIGNED=ON", "-DENGINE_UPSCALE_TESTING=ON"],
+              ["--build", "out/kit-check", "--target", "kit-check-host-shaders", "kit-check-upscale-fallbacks", "kit-check-dlss-pc"],
+            ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+          node examples/kit-check/host-shaders.mjs out/kit-check/host-shaders-player/kit-check-host-shaders.exe out/drawn/host-shaders
+          out/kit-check/upscale-fallbacks-player/kit-check-upscale-fallbacks.exe out/drawn/upscale-fallbacks --software --debug
+
+      # Elsewhere these skip without Slang, CMake, Ninja or a C++ compiler. Here a missing one fails. One of them compares
+      # cameras with four older commits, which a checkout without history has to fetch. Another reads GLM from the build above.
+      - name: Test what Slang makes of the shaders
+        if: always()
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          git fetch --no-tags --depth 1 origin $(grep -oE "'[0-9a-f]{40}'" tools/upscaling-camera.test.mjs | tr -d "'")
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { shaderTests } from "./tools/run-tests.mjs";
+            import { activate } from "./tools/toolchain.mjs";
+            const env = { ...await activate(process.env), RAYSYNAPSE_REQUIRE_SLANG: "1" };
+            process.exit(spawnSync(process.execPath, ["--test", ...shaderTests], { env, stdio: "inherit" }).status ?? 1);
+          '
+
+      - name: Keep the pictures of the shaders and upscalers
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-shaders-drawn
+          path: out/drawn
+          if-no-files-found: ignore
+
+  # Beside the new game, since both take half an hour. Windows draws with the processor here too.
   open-sky-windows:
     name: Open sky, rain and snow on Windows
     if: github.event.repository.private == false
