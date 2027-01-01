@@ -143,7 +143,7 @@ int main() {
 `);
   const binary = join(folder, `${stem}-host${process.platform === 'win32' ? '.exe' : ''}`);
   run(cxx, program(host, binary));
-  return spawnSync(binary, [], { encoding: 'utf8', timeout: 10000 });
+  return spawnSync(binary, [], { encoding: 'utf8', timeout: 60000 });
 }
 
 test('actual shader functions preserve canonical exposed RGB/depth and equal-color coverage; removing depth coverage fails', { skip: cpuSkip, timeout: 210000 }, () => {

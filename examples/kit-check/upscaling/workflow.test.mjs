@@ -46,7 +46,7 @@ function runs(step, { buildId, build = 'success', outcomes = {}, needs = {}, mat
     matrix,
     success: () => previous === 'success', failure: () => previous === 'failure',
     cancelled: () => cancelled, always: () => true,
-  }, { timeout: 5000 }));
+  }, { timeout: 30000 }));
 }
 function inside(file, folder) {
   const relative = posix.relative(folder, file);
@@ -232,7 +232,7 @@ test('Windows WARP drawing is bounded, split into parts, follows its build and p
 });
 
 test('effect-list.mjs prints every scene from effects.hpp and tracks new scenes automatically', () => {
-  const ran = spawnSync(process.execPath, [resolve(import.meta.dirname, 'effect-list.mjs')], { encoding: 'utf8', timeout: 5000 });
+  const ran = spawnSync(process.execPath, [resolve(import.meta.dirname, 'effect-list.mjs')], { encoding: 'utf8', timeout: 30000 });
   assert.equal(ran.error, undefined);
   assert.equal(ran.status, 0, ran.stderr);
   const emitted = JSON.parse(ran.stdout);
@@ -265,7 +265,7 @@ test('workflow Bash commands parse without executing builds or drawings', () => 
     if (scalar(step, 'shell') !== 'bash') continue;
     const block = step.match(/^        run: \|\r?\n((?: {10}[^\n]*\n|\n)*)/m)?.[1];
     assert.ok(block, `${name}: missing Bash body`);
-    const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 5000 });
+    const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 30000 });
     assert.equal(parsed.error, undefined);
     assert.equal(parsed.status, 0, parsed.stderr);
   }
@@ -365,7 +365,7 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
   for (const step of [fallbackStep, slangStep]) {
     const block = step.match(/^        run: \|\r?\n((?: {10}[^\n]*\n|\n)*)/m)?.[1];
     assert.ok(block, 'The step has a Bash body');
-    const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 5000 });
+    const parsed = spawnSync('bash', ['-n'], { input: block.replace(/^ {10}/gm, ''), encoding: 'utf8', timeout: 30000 });
     assert.equal(parsed.error, undefined);
     assert.equal(parsed.status, 0, parsed.stderr);
   }

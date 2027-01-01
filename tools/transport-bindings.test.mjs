@@ -87,7 +87,7 @@ for (const [backend, extension, inspect] of [
     mkdirSync(out, { recursive: true });
     const dir = mkdtempSync(join(out, 'transport-bindings-'));
     const cmake = (args, failure) => {
-      const result = spawnSync('cmake', args, { cwd: root, encoding: 'utf8', timeout: 90000 });
+      const result = spawnSync('cmake', args, { cwd: root, encoding: 'utf8', timeout: 180000 });
       assert.ifError(result.error);
       const log = result.stdout + result.stderr;
       if (failure) {

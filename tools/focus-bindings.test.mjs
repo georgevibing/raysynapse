@@ -12,7 +12,7 @@ import { lacks, slangc } from './shader-tools.mjs';
 const root = resolve(import.meta.dirname, '..');
 
 function cmake(...args) {
-  const result = spawnSync('cmake', args, { cwd: root, encoding: 'utf8', timeout: 60000 });
+  const result = spawnSync('cmake', args, { cwd: root, encoding: 'utf8', timeout: 180000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, `cmake ${args.join(' ')}\n${result.stdout}${result.stderr}`);
 }

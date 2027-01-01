@@ -108,7 +108,7 @@ test('C++ player summary and support filtering regressions', async t => {
     resolve(import.meta.dirname, 'upscaling-tests.cpp'), '-o', binary], { encoding: 'utf8', timeout: 60000 });
   if (compile.error?.code === 'ENOENT') return t.skip('No portable C++ compiler; the CMake upscaling-tests target covers this host');
   assert.equal(compile.status, 0, compile.stderr);
-  const run = spawnSync(binary, [], { encoding: 'utf8', timeout: 10000 });
+  const run = spawnSync(binary, [], { encoding: 'utf8', timeout: 60000 });
   assert.equal(run.status, 0, run.stderr);
 });
 

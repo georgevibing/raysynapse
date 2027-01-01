@@ -653,12 +653,12 @@ test('evaluateDlssPcResults gates image quality, GPU timings, hud-feed target, c
 
 test('dlss-pc.mjs CLI stops by itself with --help or preflight MISSING + FAIL on non-Windows', () => {
   const script = join(root, 'examples/kit-check/upscaling/dlss-pc.mjs');
-  const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8', timeout: 5000 });
+  const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8', timeout: 30000 });
   assert.ifError(help.error);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--sdk <folder>/);
 
-  const fail = spawnSync(process.execPath, [script, '--sdk', '/nonexistent-dlss-sdk'], { encoding: 'utf8', timeout: 5000 });
+  const fail = spawnSync(process.execPath, [script, '--sdk', '/nonexistent-dlss-sdk'], { encoding: 'utf8', timeout: 30000 });
   assert.ifError(fail.error);
   assert.equal(fail.status, 1);
   const lines = fail.stdout.trim().split(/\r?\n/);

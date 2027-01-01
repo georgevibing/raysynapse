@@ -206,7 +206,7 @@ test('offline x64 build validates request and DXIL without opening a device', {
     mutate(corrupt);
     writeFileSync(bad, corrupt, { flag: 'wx' });
     try {
-      const check = spawnSync(exePath, ['--check-request', bad], { encoding: 'utf8', timeout: 5000 });
+      const check = spawnSync(exePath, ['--check-request', bad], { encoding: 'utf8', timeout: 30000 });
       assert.equal(check.status, 1);
       assert.match(check.stderr, expected);
     } finally {

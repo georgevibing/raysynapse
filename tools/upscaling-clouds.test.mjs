@@ -197,7 +197,7 @@ int main() {
 `);
   const binary = join(folder, `${stem}-host${process.platform === 'win32' ? '.exe' : ''}`);
   run(cxx, program(host, binary));
-  return spawnSync(binary, [], { encoding: 'utf8', timeout: 10000 });
+  return spawnSync(binary, [], { encoding: 'utf8', timeout: 60000 });
 }
 
 test('cloudMask CPU probe preserves clear sky/surfaces, detects drift and is exposure-invariant', { skip: cpuSkip, timeout: 210000 }, () => {

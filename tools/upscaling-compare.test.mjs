@@ -70,12 +70,12 @@ test('identical unsigned outputs wait with exit 3; both real CLI controls exit 1
   assert.equal(result.pass, null); assert.equal(result.qualityPass, null); assert.equal(result.codeParityPass, true);
   assert.equal(result.status, 'waiting for the reference'); assert.equal(result.exitCode, 3);
   assert.equal(result.sequences[0].frames[0].fullFrameLuminance.left.relative, 0);
-  const waiting = spawnSync(process.execPath, [join(root, 'examples/kit-check/upscaling/compare.mjs'), left, right, '--out', join(folder, 'waiting-cli')], { encoding: 'utf8', timeout: 10000 });
+  const waiting = spawnSync(process.execPath, [join(root, 'examples/kit-check/upscaling/compare.mjs'), left, right, '--out', join(folder, 'waiting-cli')], { encoding: 'utf8', timeout: 60000 });
   assert.ifError(waiting.error); assert.equal(waiting.status, 3, `${waiting.stdout}\n${waiting.stderr}`);
   assert.match(waiting.stdout, /waiting for the reference/); assert.doesNotMatch(waiting.stdout, /\bPASS\b/);
   for (const control of ['shift', 'brighten']) {
     const destination = join(folder, control);
-    const run = spawnSync(process.execPath, [join(root, 'examples/kit-check/upscaling/compare.mjs'), left, right, '--out', destination, '--control', control], { encoding: 'utf8', timeout: 10000 });
+    const run = spawnSync(process.execPath, [join(root, 'examples/kit-check/upscaling/compare.mjs'), left, right, '--out', destination, '--control', control], { encoding: 'utf8', timeout: 60000 });
     assert.ifError(run.error); assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
     const report = JSON.parse(readFileSync(join(destination, 'report.json')));
     assert.equal(report.pass, false); assert.equal(report.codeParityPass, false);

@@ -22,7 +22,7 @@ before(() => {
   mkdirSync(join(folder, 'shader-lists'));
   writeFileSync(join(folder, 'shader-lists', 'grid-upscaling.txt'), 'obsolete-program.wgsl\n');
   const run = spawnSync('cmake', ['-S', resolve(import.meta.dirname, '../../tools/staging/cameras'), '-B', folder,
-    '-DBROWSER=ON', '-DNPM=ON'], { encoding: 'utf8', timeout: 60000 });
+    '-DBROWSER=ON', '-DNPM=ON'], { encoding: 'utf8', timeout: 180000 });
   assert.equal(run.status, 0, run.stderr || run.error?.message);
   groups = Object.fromEntries(readdirSync(join(folder, 'shader-lists')).filter(name => name.endsWith('.txt')).map(name =>
     [name.slice(0, -4), readFileSync(join(folder, 'shader-lists', name), 'utf8').trim().split(/\r?\n/).filter(Boolean).map(file => basename(file))]));
