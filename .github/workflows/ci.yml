@@ -631,14 +631,13 @@ jobs:
       - name: Compile the Vulkan device and every test program
         shell: bash
         run: |
-          export VULKAN_SDK="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/vulkan-sdk"
           node --input-type=module -e '
             import { spawnSync } from "node:child_process";
             import { activate, fetchSlang } from "./tools/toolchain.mjs";
             await fetchSlang(process.env);
-            const env = await activate(process.env);
+            const env = await activate(process.env), sdk = process.cwd().replaceAll("\\", "/") + "/out/vulkan-sdk";
             for (const step of [
-              ["-S", "engine", "-B", "out/vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DENGINE_MATERIAL_MAPS=ON"],
+              ["-S", "engine", "-B", "out/vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DENGINE_MATERIAL_MAPS=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
               ["--build", "out/vulkan", "--target", "device/all", "engine-hardware-tests"],
             ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
