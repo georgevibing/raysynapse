@@ -59,7 +59,7 @@ The Windows build compiles a second version of each camera program with shadow p
 
 ## Limits
 
-- **Hardware support.** Use DXR on Windows or Vulkan 1.2 with ray queries and acceleration structures. Vulkan uses the centre filter on shadow pages. Try the [paired checks](../engine/device/vulkan/ray-shadow-tests.cpp) for cutout casters, material, grid and baked lighting cameras. `rayShadows().reason` explains a whole-view fallback. It stays empty when rays and maps share the view.
+- **Hardware support.** Use DXR on Windows or Vulkan 1.2 with ray queries and acceleration structures. Vulkan uses the centre filter on shadow pages. Try the [paired checks](../engine/device/tests/pictures/ray-shadow-tests.cpp) for cutout casters, material, grid and baked lighting cameras. `rayShadows().reason` explains a whole-view fallback. It stays empty when rays and maps share the view.
 - **The maps still draw.** Hair, light through thin leaves and what comes in during a load read them. Set `movingShadows` to keep them cheap.
 - **A scene comes in over some frames.** The card builds half a million triangles a frame, and the maps draw until all of it is there. A new object below that size has its shadow in its first frame.
 - **Some objects keep their maps.** Rays see neither how a host shader bends grass or cuts holes, nor the finest pieces of a [model that streams](virtual-geometry.md#read-the-detail-while-you-play). While such an object casts, the maps count as well, so no shadow is missing.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // For tests of the library's own threads on Windows: a scene that needs them, and the list of those that run.
-#include "../vulkan/test-scene.hpp"
+#include "pictures/test-scene.hpp"
 #include <stdexcept>
 #include <vector>
 #ifndef WIN32_LEAN_AND_MEAN

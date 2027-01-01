@@ -3,7 +3,7 @@
     "name": "Device, queue and memory",
     "native": "Queues, fences, heaps, loss and the messages of a driver follow a different contract on each API.",
     "owner": ["engine/device/passes/submission.hpp", "engine/device/rhi/flight.hpp"],
-    "tests": ["engine/device/d3d12/recovery-tests.cpp", "engine/device/d3d12/failure-tests.cpp", "engine/device/vulkan/state-tests.cpp", "engine/device/vulkan/diagnostic-tests.cpp", "engine/device/lost-device-tests.cpp"],
+    "tests": ["engine/device/d3d12/recovery-tests.cpp", "engine/device/d3d12/failure-tests.cpp", "engine/device/tests/pictures/state-tests.cpp", "engine/device/vulkan/diagnostic-tests.cpp", "engine/device/lost-device-tests.cpp"],
     "review": "A new queue, a new kind of memory or a change to when an object may be reused.",
     "files": [
       "d3d12/context.cpp", "d3d12/context.hpp", "d3d12/slot.hpp", "d3d12/map-cost.hpp",
@@ -15,7 +15,7 @@
     "name": "Programs and their cache",
     "native": "Pipeline objects, root signatures and driver caches are native. Which variants exist is part of the build recipe.",
     "owner": ["engine/device/passes/scene-programs.hpp", "engine/device/scene-programs.cpp", "engine/device/compile.cmake", "engine/device/stage.cmake"],
-    "tests": ["engine/device/tests/passes/scene-programs-tests.cpp", "engine/device/d3d12/cache-tests.cpp", "engine/device/vulkan/cache-tests.cpp", "engine/device/vulkan/worker-tests.cpp", "engine/device/webgpu/brief-tests.cpp", "engine/device/webgpu/program-queue-tests.cpp"],
+    "tests": ["engine/device/tests/passes/scene-programs-tests.cpp", "engine/device/d3d12/cache-tests.cpp", "engine/device/vulkan/cache-tests.cpp", "engine/device/tests/pictures/worker-tests.cpp", "engine/device/webgpu/brief-tests.cpp", "engine/device/webgpu/program-queue-tests.cpp"],
     "review": "A new way to compile, cache or replace a program while the game runs.",
     "files": [
       "d3d12/pipeline.cpp",
@@ -26,7 +26,7 @@
     "name": "Frame recording",
     "native": "Barriers, encoder scopes, attachments and descriptor lifetimes differ. The camera plan supplies what is drawn.",
     "owner": ["engine/device/transport.cpp", "engine/device/passes/frame-order.hpp", "engine/device/passes/mixed.hpp", "engine/device/passes/view-constants.hpp", "engine/device/passes/view-plan.hpp", "engine/device/passes/view-images.hpp", "engine/device/passes/material.hpp", "engine/device/passes/transparency.hpp", "engine/device/passes/visibility.hpp"],
-    "tests": ["engine/device/tests/passes/frame-order-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/view-plan-tests.cpp", "engine/device/tests/passes/view-images-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/vulkan/pipeline-tests.cpp", "engine/device/vulkan/material-tests.cpp", "engine/device/vulkan/state-tests.cpp"],
+    "tests": ["engine/device/tests/passes/frame-order-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/view-plan-tests.cpp", "engine/device/tests/passes/view-images-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/pictures/pipeline-tests.cpp", "engine/device/tests/pictures/material-tests.cpp", "engine/device/tests/pictures/state-tests.cpp"],
     "review": "A new pass, attachment or copy inside a camera, or a decision that two of these files would both make.",
     "files": [
       "d3d12/transport.cpp", "d3d12/targets.hpp", "d3d12/view-image.hpp", "d3d12/lobes.hpp",
@@ -58,7 +58,7 @@
     "name": "Forward display",
     "native": "Swapchains, surfaces, images, uploads and submission are native. The steps of a frame, target identity, view order and statistics are shared.",
     "owner": ["engine/device/passes/forward.hpp", "engine/device/passes/forward-draw.hpp", "engine/device/passes/forward-device.hpp", "engine/device/forward.cpp"],
-    "tests": ["engine/device/tests/passes/forward-tests.cpp", "engine/device/tests/passes/forward-device-tests.cpp", "engine/device/vulkan/tests.cpp", "engine/device/vulkan/window-tests.cpp"],
+    "tests": ["engine/device/tests/passes/forward-tests.cpp", "engine/device/tests/passes/forward-device-tests.cpp", "engine/device/tests/pictures/forward-tests.cpp", "engine/device/vulkan/window-tests.cpp"],
     "review": "A change to view order, target identity or when a picture counts as shown.",
     "files": [
       "d3d12/device.cpp", "d3d12/display.cpp", "d3d12/display.hpp",
@@ -81,7 +81,7 @@
     "name": "Geometry, terrain and deformation",
     "native": "Upload memory, copy ranges and vertex buffer states are native.",
     "owner": ["engine/device/passes/scene-data.hpp", "engine/device/passes/stream.hpp", "engine/device/passes/baked-light.hpp", "engine/device/passes/deform.hpp", "engine/device/passes/terrain-layers.hpp", "engine/device/passes/pictures.hpp"],
-    "tests": ["engine/device/tests/passes/scene-data-tests.cpp", "engine/device/tests/passes/stream-tests.cpp", "engine/device/tests/passes/baked-light-tests.cpp", "engine/device/tests/passes/terrain-layers-tests.cpp", "engine/device/tests/passes/pictures-tests.cpp", "engine/device/vulkan/streaming-tests.cpp", "engine/device/vulkan/deformation-tests.cpp", "engine/device/vulkan/terrain-tests.cpp"],
+    "tests": ["engine/device/tests/passes/scene-data-tests.cpp", "engine/device/tests/passes/stream-tests.cpp", "engine/device/tests/passes/baked-light-tests.cpp", "engine/device/tests/passes/terrain-layers-tests.cpp", "engine/device/tests/passes/pictures-tests.cpp", "engine/device/tests/pictures/streaming-tests.cpp", "engine/device/tests/pictures/deformation-tests.cpp", "engine/device/tests/pictures/terrain-tests.cpp"],
     "review": "A new upload path or a new consumer of posed vertices.",
     "files": [
       "d3d12/bend.cpp", "d3d12/geometry.cpp", "d3d12/geometry.hpp", "d3d12/terrain-layers.hpp",
@@ -93,7 +93,7 @@
     "name": "Shadow pages",
     "native": "How a layer begins and ends, its copies and their barriers. Vulkan records pages on several threads, sorts the casters by program and ends each layer before the next.",
     "owner": ["engine/device/passes/pages.hpp", "engine/device/passes/page-steps.hpp", "engine/device/passes/lighting.hpp"],
-    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/page-steps-tests.cpp", "engine/device/vulkan/page-tests.cpp"],
+    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/page-steps-tests.cpp", "engine/device/tests/pictures/page-tests.cpp"],
     "review": "A new page format or page order.",
     "files": [
       "vulkan/pages.cpp", "d3d12/page-view.hpp", "webgpu/page-view.hpp"
@@ -103,7 +103,7 @@
     "name": "Bounce light",
     "native": "The hierarchy of hardware rays on Direct3D 12.",
     "owner": ["engine/device/passes/lighting.hpp", "engine/device/passes/light-buffer.hpp", "engine/device/passes/diffuse-light.hpp"],
-    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/light-points-tests.cpp", "engine/device/vulkan/diffuse-tests.cpp", "engine/device/vulkan/light-points-tests.cpp"],
+    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/light-points-tests.cpp", "engine/device/tests/pictures/diffuse-tests.cpp", "engine/device/tests/pictures/light-points-tests.cpp"],
     "review": "A solve that needs one API to behave differently.",
     "files": [
       "d3d12/diffuse.hpp"
@@ -113,7 +113,7 @@
     "name": "Hardware ray tracing",
     "native": "Acceleration structures and ray queries exist on two of the three APIs. Each has a shared fallback.",
     "owner": ["engine/device/passes/rays.hpp", "engine/device/passes/ray-trees.hpp"],
-    "tests": ["engine/device/tests/passes/rays-tests.cpp", "engine/device/tests/passes/ray-trees-tests.cpp", "engine/device/ray-shadows-tests.cpp", "engine/device/vulkan/ray-shadow-tests.cpp", "engine/device/vulkan/ray-transport-tests.cpp"],
+    "tests": ["engine/device/tests/passes/rays-tests.cpp", "engine/device/tests/passes/ray-trees-tests.cpp", "engine/device/ray-shadows-tests.cpp", "engine/device/tests/pictures/ray-shadow-tests.cpp", "engine/device/tests/pictures/ray-transport-tests.cpp"],
     "review": "A browser that offers ray queries, or a new use of the structures.",
     "files": [
       "d3d12/rays.cpp", "d3d12/rays.hpp", "d3d12/ray-shadows.hpp",
@@ -124,7 +124,7 @@
     "name": "Sky and clouds",
     "native": "The pass that lays the clouds over the scene is native, and the waits of what reads the sky.",
     "owner": ["engine/device/passes/sky.hpp", "engine/device/passes/sky-picture.hpp", "engine/device/passes/sky-graph.hpp", "engine/device/passes/open-sky.hpp"],
-    "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/tests/passes/sky-graph-tests.cpp", "engine/device/tests/passes/open-sky-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/vulkan/sky-tests.cpp", "engine/device/vulkan/open-sky-tests.cpp"],
+    "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/tests/passes/sky-graph-tests.cpp", "engine/device/tests/passes/open-sky-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/tests/pictures/sky-tests.cpp", "engine/device/tests/pictures/open-sky-tests.cpp"],
     "review": "A new sky image, a new cloud pass or another consumer of the light estimate.",
     "files": [
       "d3d12/open-sky.hpp",
@@ -136,7 +136,7 @@
     "name": "Reflections",
     "native": "The images and constants of a mirrored camera, and what the scene binds of a trace, are native.",
     "owner": ["engine/device/passes/reflection.hpp", "engine/device/passes/reflection-trace.hpp"],
-    "tests": ["engine/device/tests/passes/temporal-tests.cpp", "engine/device/reflections-tests.cpp", "engine/device/vulkan/reflection-tests.cpp", "engine/device/vulkan/planar-tests.cpp"],
+    "tests": ["engine/device/tests/passes/temporal-tests.cpp", "engine/device/reflections-tests.cpp", "engine/device/tests/pictures/reflection-tests.cpp", "engine/device/tests/pictures/planar-tests.cpp"],
     "review": "Another image of a mirrored camera, or a trace that needs one API to behave differently.",
     "files": [
       "d3d12/reflections.hpp",
@@ -148,7 +148,7 @@
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
     "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/fog.hpp", "engine/device/passes/fog-volume.hpp", "engine/device/passes/weather.hpp", "engine/device/passes/air-volume.hpp", "engine/device/passes/falling.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/resolve.hpp", "engine/device/passes/host-resolve.hpp", "engine/device/passes/display.hpp", "engine/device/passes/focus.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp", "engine/device/passes/scatter.hpp", "engine/device/passes/reflection-trace.hpp", "engine/device/passes/diffuse-light.hpp", "engine/device/passes/hidden-objects.hpp", "engine/device/passes/skinning.hpp", "engine/device/passes/bend.hpp"],
-    "tests": ["engine/device/tests/passes/weather-tests.cpp", "engine/device/tests/passes/falling-tests.cpp", "engine/device/fog-tests.cpp", "engine/device/weather-frame-tests.cpp", "engine/device/vulkan/fog-tests.cpp", "engine/device/vulkan/weather-tests.cpp", "engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/bend-tests.cpp", "engine/device/tests/passes/skinning-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/tests/graph/display.cpp", "engine/device/tests/passes/resolve-tests.cpp", "engine/device/tests/passes/host-resolve-tests.cpp", "engine/device/tests/graph/resolve.cpp", "engine/device/tests/passes/scatter-tests.cpp", "engine/device/tests/graph/scatter.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/vulkan/hidden-tests.cpp"],
+    "tests": ["engine/device/tests/passes/weather-tests.cpp", "engine/device/tests/passes/falling-tests.cpp", "engine/device/fog-tests.cpp", "engine/device/weather-frame-tests.cpp", "engine/device/tests/pictures/fog-tests.cpp", "engine/device/tests/pictures/weather-tests.cpp", "engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/bend-tests.cpp", "engine/device/tests/passes/skinning-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/tests/graph/display.cpp", "engine/device/tests/passes/resolve-tests.cpp", "engine/device/tests/passes/host-resolve-tests.cpp", "engine/device/tests/graph/resolve.cpp", "engine/device/tests/passes/scatter-tests.cpp", "engine/device/tests/graph/scatter.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/tests/pictures/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/tests/pictures/light-points-tests.cpp", "engine/device/tests/pictures/occlusion-tests.cpp", "engine/device/tests/pictures/outline-tests.cpp", "engine/device/tests/pictures/lobe-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/tests/pictures/hidden-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"
@@ -158,7 +158,7 @@
     "name": "Scattering surfaces and marks",
     "native": "The render pass in which Vulkan draws scattering surfaces, and the programs and bindings that draw the shapes of outlines and what keeps rain away.",
     "owner": ["engine/device/passes/scatter.hpp", "engine/device/passes/outline.hpp", "engine/device/outline.hpp"],
-    "tests": ["engine/device/tests/passes/scatter-tests.cpp", "engine/device/vulkan/scatter-tests.cpp", "engine/device/vulkan/outline-tests.cpp", "engine/device/vulkan/lobe-tests.cpp"],
+    "tests": ["engine/device/tests/passes/scatter-tests.cpp", "engine/device/tests/pictures/scatter-tests.cpp", "engine/device/tests/pictures/outline-tests.cpp", "engine/device/tests/pictures/lobe-tests.cpp"],
     "review": "Another image that the scene draws for the skin light, or another way to mark a shape.",
     "files": [
       "vulkan/scatter.cpp", "vulkan/page-marks.cpp"
@@ -168,7 +168,7 @@
     "name": "Exposure, display and overlays",
     "native": "Swapchain formats and HDR colour spaces are native. On Vulkan a camera also has render passes and framebuffers around the display, and Direct3D 12 can build an adaptive resolve that is off.",
     "owner": ["engine/device/passes/output.hpp", "engine/device/passes/picture-steps.hpp", "engine/device/passes/display.hpp", "engine/device/passes/hud.hpp", "engine/device/passes/debug-draw.hpp", "engine/device/hud.hpp", "engine/device/last-pass.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/picture-steps-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/output-tests.cpp", "engine/device/hud-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/debug-tests.cpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/picture-steps-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/output-tests.cpp", "engine/device/hud-tests.cpp", "engine/device/tests/pictures/output-tests.cpp", "engine/device/tests/pictures/debug-tests.cpp"],
     "review": "A new display format, overlay or field in the callback for a host.",
     "files": [
       "d3d12/adaptive-resolve.hpp", "d3d12/overlay.hpp"
@@ -178,7 +178,7 @@
     "name": "Upscaling",
     "native": "Storage formats and binding limits differ. Two vendor libraries run on Windows only and fall back to the shared technique.",
     "owner": ["engine/device/passes/temporal.hpp", "engine/device/passes/reconstruction.hpp", "engine/device/passes/fsr31.hpp", "engine/device/passes/upscale-bridge.hpp", "engine/device/passes/upscale.hpp", "engine/device/passes/upscale-view.hpp", "engine/device/upscaling/plan.hpp", "engine/device/upscaling/policy.cpp"],
-    "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/upscale-view-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/vulkan/upscale-tests.cpp"],
+    "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/upscale-view-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/tests/pictures/upscale-tests.cpp"],
     "review": "A new provider, another input image or a change to what is refused.",
     "files": [
       "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",
@@ -190,7 +190,7 @@
     "name": "Host fields and particles",
     "native": "A host lends buffers of its own API and draws particles from native ones. Each batch sends lists of its own. Order, tickets and dispatch counts are shared.",
     "owner": ["engine/device/passes/field.hpp", "engine/device/passes/field-simulation.hpp", "engine/device/passes/field-order.hpp", "engine/device/field.hpp", "engine/device/passes/particles.hpp"],
-    "tests": ["engine/device/tests/passes/field-tests.cpp", "engine/device/tests/passes/particle-tests.cpp", "engine/device/tests/passes/particle-batch-tests.cpp", "engine/device/vulkan/field-tests.cpp", "engine/device/vulkan/particle-tests.cpp"],
+    "tests": ["engine/device/tests/passes/field-tests.cpp", "engine/device/tests/passes/particle-tests.cpp", "engine/device/tests/passes/particle-batch-tests.cpp", "engine/device/tests/pictures/field-tests.cpp", "engine/device/vulkan/particle-tests.cpp"],
     "review": "A new kernel, another copy back to the host or a change to when a result is published.",
     "files": [
       "d3d12/particles.cpp",

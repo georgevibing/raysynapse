@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Synthetic panorama, baked environment lighting and atmospheric scattering.
 #include "test-scene.hpp"
-#include "../../materials/sky.hpp"
-#include "../../render/atmosphere.hpp"
+#include "../../../materials/sky.hpp"
+#include "../../../render/atmosphere.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>

@@ -11,13 +11,13 @@ In your game’s `CMakeLists.txt`, change `GAME_UPSCALING` from `OFF` to `ON`. R
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-Follow the [native build](../engine/device/README.md#try-vulkan) and [paired example](../engine/device/vulkan/upscale-tests.cpp). Start with single-sample photometric raster. Check `upscaleState(target)` for each feed. Ship the staged FSR notice.
+Follow the [native build](../engine/device/README.md#try-vulkan) and [paired example](../engine/device/tests/pictures/upscale-tests.cpp). Start with single-sample photometric raster. Check `upscaleState(target)` for each feed. Ship the staged FSR notice.
 
 | Vulkan path | What to expect |
 | --- | --- |
 | Built-in FSR 3.1 | Needs independent blending and D32 depth. Wide storage costs more memory. Selection checks hardware limits, the reported local budget and other views. |
-| Reconstructed effects | Test [thin surfaces and scene readers](../engine/device/vulkan/upscale-materials-tests.cpp), [volumes](../engine/device/vulkan/upscale-volumes-tests.cpp), [reflections](../engine/device/vulkan/upscale-planar-tests.cpp), [virtual geometry](../engine/device/vulkan/upscale-clusters-tests.cpp), [ray shadows](../engine/device/vulkan/upscale-ray-tests.cpp) or [sky and weather](../engine/device/vulkan/upscale-air-tests.cpp) separately. Held clouds can still differ from D3D12. |
-| [Fallbacks](progress.md#vulkan-reconstruction-and-simulation) | Small views can use temporal reconstruction. Disabling jitter can select spatial resizing. Full ray tracing, a custom resolve and cameras without a compatible single-sample profile draw at native size, and `detail` says why. Check [sample switches](../engine/device/vulkan/upscale-samples-tests.cpp). |
+| Reconstructed effects | Test [thin surfaces and scene readers](../engine/device/tests/pictures/upscale-materials-tests.cpp), [volumes](../engine/device/tests/pictures/upscale-volumes-tests.cpp), [reflections](../engine/device/tests/pictures/upscale-planar-tests.cpp), [virtual geometry](../engine/device/tests/pictures/upscale-clusters-tests.cpp), [ray shadows](../engine/device/tests/pictures/upscale-ray-tests.cpp) or [sky and weather](../engine/device/tests/pictures/upscale-air-tests.cpp) separately. Held clouds can still differ from D3D12. |
+| [Fallbacks](progress.md#vulkan-reconstruction-and-simulation) | Small views can use temporal reconstruction. Disabling jitter can select spatial resizing. Full ray tracing, a custom resolve and cameras without a compatible single-sample profile draw at native size, and `detail` says why. Check [sample switches](../engine/device/tests/pictures/upscale-samples-tests.cpp). |
 | Refused allocation | The next technique draws. A failed optional raster switch keeps the last submitted picture. Check `heldLastPicture`, `reason`, `detail` and `gpuBytes`. |
 | Vendor runtimes | Both report `backendUnavailable`. |
 

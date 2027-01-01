@@ -9,7 +9,7 @@
 #else
 #include <dlfcn.h>
 #endif
-#include "../../vulkan/test-scene.hpp"
+#include "../pictures/test-scene.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <map>

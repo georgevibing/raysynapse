@@ -2,11 +2,11 @@
 // A graphics card without free memory. The driver's answer is replaced here, so the card itself needs no load. Ordinary
 // memory, which holds what a frame uploads and reads back, stays there. Every optional feature has to ask once, rest,
 // and ask again after the pause or a scene edit, while the game keeps drawing.
-#include "../tests/vulkan/cluster-panel.hpp"
-#include "../clusters.hpp"
-#include "../contact-shadows.hpp"
-#include "../passes/rays.hpp"
-#include "../passes/visibility.hpp"
+#include "cluster-panel.hpp"
+#include "../../clusters.hpp"
+#include "../../contact-shadows.hpp"
+#include "../../passes/rays.hpp"
+#include "../../passes/visibility.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstdio>

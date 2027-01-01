@@ -4,7 +4,7 @@ On Direct3D 12, WebGPU and [native Vulkan](../engine/device/README.md#try-vulkan
 
 ## Turn it on
 
-For Vulkan, follow the [deformation example](../engine/device/vulkan/deformation-tests.cpp). Check `Pipeline::directSkinning()` for direct writes.
+For Vulkan, follow the [deformation example](../engine/device/tests/pictures/deformation-tests.cpp). Check `Pipeline::directSkinning()` for direct writes.
 
 [Stage](stage.md#pose-crowds-on-the-gpu) handles this setup for you. For smaller CPU uploads, see [skinned vertex ranges](skin-ranges.md).
 

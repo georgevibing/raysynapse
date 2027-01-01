@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Runs one image profile of vulkan/*-tests.cpp in a page. A native program saves a picture that waits for the
+// Runs one image profile of tests/pictures in a page. A native program saves a picture that waits for the
 // graphics card. Here the page saves its canvas, then waits for the card and for the browser's callbacks.
 #include "../../pipeline.hpp"
 #include <cerrno>

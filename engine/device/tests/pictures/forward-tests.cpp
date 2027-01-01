@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Compile this same offscreen check against the native reference and Vulkan.
-#include "../../render/renderer.hpp"
+#include "../../../render/renderer.hpp"
 #include "test-scene.hpp"
 #ifdef ENGINE_VULKAN
-#include "cache.hpp"
+#include "../../vulkan/cache.hpp"
 #include <cinttypes>
 #endif
 #include <cstdio>

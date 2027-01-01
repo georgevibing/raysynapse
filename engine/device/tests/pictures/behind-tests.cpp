@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A host surface looks through to two half-walls 60 cm behind it. The
 // camera shader samples both the colour copy and the distance texture.
-#include "../tests/vulkan/reflection-scene.hpp"
+#include "reflection-scene.hpp"
 #include <cstdio>
 #include <string>
 

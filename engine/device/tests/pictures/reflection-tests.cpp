@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A red marker stands over a black metallic floor. Its reflected image
 // at y = -1 m comes from the previous resolved view, including in motion.
-#include "../tests/vulkan/cluster-panel.hpp"
-#include "../tests/vulkan/reflection-scene.hpp"
+#include "cluster-panel.hpp"
+#include "reflection-scene.hpp"
 #include <cstdio>
 #include <string>
 #include <utility>

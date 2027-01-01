@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../pipeline.hpp"
+#include "../../pipeline.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>

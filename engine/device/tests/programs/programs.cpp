@@ -3,7 +3,7 @@
 // missing or damaged, and one that changes during play. check.mjs compares the pictures on every API.
 //   engine-program-tests <copy of the staged shaders> <new folder> [control]
 // The control leaves the files alone, so that nothing is refused and nothing changes.
-#include "../../vulkan/test-scene.hpp"
+#include "../pictures/test-scene.hpp"
 #include <array>
 #include <cstdio>
 #include <fstream>

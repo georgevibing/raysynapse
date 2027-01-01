@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Exercise public Pipeline state changes on a private offscreen device.
 #include "test-scene.hpp"
-#include "../../render/terrain-layers.hpp"
-#include "../../render/terrain.hpp"
+#include "../../../render/terrain-layers.hpp"
+#include "../../../render/terrain.hpp"
 #include <cmath>
 #include <array>
 #include <chrono>

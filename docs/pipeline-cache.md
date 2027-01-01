@@ -18,7 +18,7 @@ Remove the variable to return to normal compilation. D3D12 writes a `.pso` file 
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-Set the same variable before creating a device. On Linux, try the [forward check](../engine/device/vulkan/tests.cpp) twice from a Vulkan build's `device` directory. Choose fresh capture folders.
+Set the same variable before creating a device. On Linux, try the [forward check](../engine/device/tests/pictures/forward-tests.cpp) twice from a Vulkan build's `device` directory. Choose fresh capture folders.
 
 ```sh
 export RAYSYNAPSE_PSO_CACHE="$HOME/.cache/my-game/pipelines"

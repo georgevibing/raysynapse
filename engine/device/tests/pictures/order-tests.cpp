@@ -3,9 +3,9 @@
 // host that reads the picture behind it and a pass of the host at the end. Each case prints the passes and
 // histories of its frames. Add --case NAME to run a single one.
 #include "test-scene.hpp"
-#include "../passes/transparency.hpp"
-#include "../../render/profile.hpp"
-#include "../../render/transparency.hpp"
+#include "../../passes/transparency.hpp"
+#include "../../../render/profile.hpp"
+#include "../../../render/transparency.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -18,7 +18,7 @@
 #include <thread>
 #include <webgpu/webgpu_cpp.h>
 #elif !defined(ENGINE_VULKAN)
-#include "../d3d12/context.hpp"
+#include "../../d3d12/context.hpp"
 #include <fstream>
 #include <iterator>
 #endif

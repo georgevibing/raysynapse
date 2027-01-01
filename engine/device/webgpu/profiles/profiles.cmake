@@ -1,4 +1,4 @@
-# The image profiles of vulkan/*-tests.cpp in one WebGPU page. Every source compiles as it is, with a name
+# The image profiles of tests/pictures in one WebGPU page. Every source compiles as it is, with a name
 # of its own in place of `main`. Its shaders go into one file per profile, so a missing engine_stage call
 # shows here as it does in a game. See tests/webgpu-profile.mjs.
 if(NOT ENGINE_WEB_EXCEPTIONS STREQUAL "-fwasm-exceptions")

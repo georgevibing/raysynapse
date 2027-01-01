@@ -2,8 +2,8 @@
 // Bend and weighted skinning must place the same four vertices at the same
 // coordinates as a CPU reference, leaving a separate static mesh untouched.
 #include "test-scene.hpp"
-#include "../../render/bend.hpp"
-#include "../../render/skinning.hpp"
+#include "../../../render/bend.hpp"
+#include "../../../render/skinning.hpp"
 #include <array>
 #include <cstdio>
 #include <filesystem>

@@ -10,7 +10,7 @@
 #ifndef _WIN32
 #error "This test reads the thread list of Windows"
 #endif
-#include "../tests/workers.hpp"
+#include "../workers.hpp"
 #ifndef ENGINE_VULKAN_WORKERS
 #include <d3d12.h>
 #include <dxgi1_6.h>

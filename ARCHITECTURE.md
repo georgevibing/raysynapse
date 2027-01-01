@@ -15,7 +15,7 @@ A game stands above this table. It owns the window, the loop, the content and th
 | Preparation | [engine/render](engine/render), [engine/world](engine/world) | The scene, cameras, culling and lists of draws. It runs on the processor and needs GLM alone | Itself |
 | Public calls and policy | The files directly in [engine/device](engine/device), and [upscaling](engine/device/upscaling) | [`Device`](engine/device/device.hpp), [`Pipeline`](engine/device/pipeline.hpp), their settings and limits, and what draws where a device cannot run a setting | Preparation and [materials](engine/materials). A `.cpp` file may also use `passes`, `graph` and `rhi`. A header may not |
 | Shared passes | [engine/device/passes](engine/device/passes) | The order of a frame, its steps, and every effect | Preparation, policy, graph and hardware interface |
-| Render graph | [engine/device/graph](engine/device/graph) | Checks the order in which passes use images and buffers | Hardware interface |
+| Render graph | [engine/device/graph](engine/device/graph) | Checks a batch of passes, such as those of a field. An effect orders its own steps | Hardware interface |
 | Hardware interface | [engine/device/rhi](engine/device/rhi) | The words for images, buffers, programs, draws and order. It knows no scene and no setting | Itself |
 | Adapters | [d3d12](engine/device/d3d12), [vulkan](engine/device/vulkan), [webgpu](engine/device/webgpu) | The commands, memory, queue and window of one graphics API | Every layer above, never another adapter |
 
@@ -178,7 +178,7 @@ The scene view knows no image by its name. Its answers are short functions that 
 
 ## Add to a frame
 
-Each list below ends with its tests. Those without a link are in [tests/passes](engine/device/tests/passes), and [A test](#a-test) says how to write and run them. Every task also needs [the setting](#a-setting-with-its-fallback) that turns it on.
+Each list below ends with its tests. Those without a link are in [tests/passes](engine/device/tests/passes), and [A test](#a-test) says how to write and run them. Every task also needs [the setting](#a-setting-with-its-fallback) that turns it on. To change an effect that is there, edit its header in `passes` and its shader. No adapter changes.
 
 ### An effect on the scene
 
@@ -207,7 +207,7 @@ No adapter records a command for the effect. If the interface lacks an operation
 Two to copy: `focus.hpp` changes the picture, and `outline.hpp` lies over it.
 
 1. Write, hold and create the effect as in steps 1 to 5 above. It needs no step in `frame-order.hpp`.
-2. Decide its place in `output.hpp`. `Composition` holds what happens before the exposure is measured and the colours are mapped. An effect there needs the linear picture, so count it in `linear` of `Mapping`. A new member of `Stages` that is not counted throws. What only changes each pixel after the exposure belongs in the program of the display step, [output.slang](engine/device/shaders/output.slang), and counts in `linear` too. A new field of `Finish` also counts in `finishEnabled` in `output.cpp`. `Overlays` holds what lies on top and never changes the next frame.
+2. Decide its place in `output.hpp`. `Composition` holds what happens before the exposure is measured and the colours are mapped. An effect there needs the linear picture, so count it in `linear` of `Mapping`. A new member of `Stages` that is not counted throws. What only changes each pixel after the exposure belongs in the program of the display step, [output.slang](engine/device/shaders/output.slang), and counts in `linear` too. In `output.cpp`, `validateFinish` refuses wrong values of a new field of `Finish`, `finishEnabled` counts it if it sets the colours, and `revealLayer` clears it, or it stains the debug layers. `Overlays` holds what lies on top and never changes the next frame.
 3. Each adapter constructs its `Composition` and its `Overlays` and says there which effects run. Change these calls.
 4. Record it in the same place of `output::picture` in `picture-steps.hpp`. If it needs something new from an adapter, add a field to `Screen`.
 
@@ -260,10 +260,10 @@ Targets beyond the budget are refused before anything is made. When the device r
 A game reserves a feature once in `Quality` and controls it for each draw in `Effects`. Both are in `pipeline.hpp`.
 
 1. Add the field, off by default, with a comment on its unit, cost and needs. That comment becomes the [API page](docs/api/pipeline.md).
-2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. The message names the setting and says what to do. A field of `Effects` that changes from frame to frame restarts the history of the picture, unless `sharesHistory` in `pipeline.hpp` leaves it out.
+2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. A field of `Finish` needs no row. The message names the setting and says what to do. A field of `Effects` that changes from frame to frame restarts the history of the picture, unless `sharesHistory` in `pipeline.hpp` leaves it out.
 3. Choose the technique in shared code, from what the adapter can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws. After a refusal it rests: `MemoryWait`, or `ViewWaits` for each view, in [visibility.hpp](engine/device/passes/visibility.hpp).
 4. Where the device cannot run it, the nearest technique that runs everywhere draws. Report what drew, and why, in [a call](#a-public-call) that the game can read, such as `rayShadows()`.
-5. Write its guide, with a row in the [feature matrix](tools/features.mjs) and one in the [map](docs/map.mjs). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
+5. Write its [guide](AGENTS.md#guides-have-one-shape), with a row in the [feature matrix](tools/features.mjs) and the [map](docs/map.mjs), and the lines that turn it on in [choose](docs/choose.md). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
 
 **Tests.** [raster-options-tests.cpp](engine/device/raster-options-tests.cpp) for the pairs, `effect-plan-tests.cpp` for each ability that is missing, and a picture test with the setting off, on and off again. Force the fallback on a device that could do better, as `ReflectionTechnique::screen` in `Quality` does for reflections.
 
@@ -304,7 +304,7 @@ Work in this order. A `Device` draws after the third step. Pass the [picture tes
 | What it shows | Where it goes | What it needs |
 |---|---|---|
 | The order and content of what is recorded | `<name>-tests.cpp` in `tests/passes`. Name it in two lists of [engine/CMakeLists.txt](engine/CMakeLists.txt): `foreach(family …)`, which makes `engine-<name>-schedule-tests`, and `foreach(test …)` further down, which runs them. A test of a `.cpp` file also needs a line of `target_sources` | A processor |
-| The picture on each API | `<name>-tests.cpp` in [vulkan](engine/device/vulkan), where these tests of all APIs are. Register it with `_engine_compare_pipeline` and the `engine_stage_*` calls of its effects in `CMakeLists.txt`, its name in [vulkan-run.mjs](tests/vulkan-run.mjs) and its check in [vulkan-images.mjs](tests/vulkan-images.mjs) | A graphics card |
+| The picture on each API | `<name>-tests.cpp` in [tests/pictures](engine/device/tests/pictures), one source for all APIs. Register it with `_engine_compare_pipeline` and the `engine_stage_*` calls of its effects in `CMakeLists.txt`, its name in [vulkan-run.mjs](tests/vulkan-run.mjs) and its check in [vulkan-images.mjs](tests/vulkan-images.mjs) | A graphics card |
 | What happens when a call fails | [Find a fault](#find-a-fault) names the tests | Windows |
 | A rule about the source | [tools](tools), as `<name>.test.mjs` | Node |
 
@@ -317,7 +317,7 @@ ctest --test-dir out/core -R engine-frame-steps --output-on-failure
 node --test tools/architecture.test.mjs tools/boundary.test.mjs
 ```
 
-One source of a picture test builds for all three APIs. [Compare the pictures](CONTRIBUTING.md#compare-pictures-between-the-apis) has the commands. At the end run `pnpm lint` and `make check`.
+[Compare the pictures](CONTRIBUTING.md#compare-pictures-between-the-apis) has the commands for a picture test. At the end run `pnpm lint` and `make check`.
 
 ## Find a fault
 
@@ -438,9 +438,9 @@ A command that moves into a loop, a second call of a registered helper, or an ad
 | Rules | Look at |
 |---|---|
 | ARC-02, ARC-03 | The commands that a device received. The [hardware checks](#find-a-fault) show how to print them beside a plan |
-| ARC-04, ARC-05 | A panel of a game that fails, and the frame after it, on [D3D12](examples/kit-check/refusals.cpp), [Vulkan](engine/device/vulkan/output-tests.cpp) and [WebGPU](examples/kit-check/main.cpp) |
+| ARC-04, ARC-05 | A panel of a game that fails, and the frame after it, on [D3D12](examples/kit-check/refusals.cpp), [Vulkan](engine/device/tests/pictures/output-tests.cpp) and [WebGPU](examples/kit-check/main.cpp) |
 
 ## Special paths
 
 - **Fields.** A game can keep records on the graphics card and step them with [programs of its own](engine/device/README.md#program-a-field). Start at [field-simulation.hpp](engine/device/passes/field-simulation.hpp).
-- **The render graph.** [plan.hpp](engine/device/graph/plan.hpp) checks a batch of passes as a whole, such as those of a field. An effect orders its own steps.
+- **The render graph.** Start at [plan.hpp](engine/device/graph/plan.hpp).

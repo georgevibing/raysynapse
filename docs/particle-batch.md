@@ -24,7 +24,7 @@ batch.run(step);
 | Step | [Working example](../engine/device/vulkan/particle-tests.cpp) |
 | --- | --- |
 | Simulate | Submit up to eight fixed steps outside a render pass. Zero steps updates only the order. |
-| Draw | Call `bind` with an idle descriptor set and two storage buffer bindings. Bind your material and set, call `draw` inside the render pass and submit on the same context. See the [vertex shader](../engine/device/vulkan/particle-test.slang). |
+| Draw | Call `bind` with an idle descriptor set and two storage buffer bindings. Bind your material and set, call `draw` inside the render pass and submit on the same context. See the [vertex shader](../engine/device/tests/pictures/particle-test.slang). |
 | Diagnose | Use `readback` for blocking checks. Check compute and storage limits or use [CPU simulation](fx-runtime.md). |
 
 ### WebGPU

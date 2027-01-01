@@ -2,7 +2,7 @@
 // With FSR the scene attachments are larger than their populated viewport.
 // Match fog attenuation, camera-only sun blockers and automatic point lighting.
 #include "test-scene.hpp"
-#include "../../render/primitives.hpp"
+#include "../../../render/primitives.hpp"
 #include <array>
 #include <chrono>
 #include <cstdio>

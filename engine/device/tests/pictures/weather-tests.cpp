@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A roof shelters one half of a matte floor without casting a sun shadow.
 // A fixed precipitation clock lets a cut repeat the same streaks.
-#include "../../materials/environment.hpp"
-#include "../../render/weather-sky.hpp"
+#include "../../../materials/environment.hpp"
+#include "../../../render/weather-sky.hpp"
 #include "test-sky.hpp"
 #include <algorithm>
 #include <cstdio>

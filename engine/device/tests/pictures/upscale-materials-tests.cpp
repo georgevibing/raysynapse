@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A scene copy read by glass and by a moving host shader, a depth-tested
 // foreground strip, then far lamps in front of a wall that moves. All controls must reach the portable FSR 3.1 path.
-#include "../../render/emitter.hpp"
-#include "../../render/primitives.hpp"
+#include "../../../render/emitter.hpp"
+#include "../../../render/primitives.hpp"
 #include "test-scene.hpp"
 
 #include <chrono>

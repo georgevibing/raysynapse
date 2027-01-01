@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // One mesh cut changes at the same error threshold when FSR shrinks the
 // camera. Its vertex colours differ from the ordinary level fallback.
-#include "../tests/vulkan/cluster-panel.hpp"
+#include "cluster-panel.hpp"
 #include <chrono>
 #include <cstdio>
 #include <string>

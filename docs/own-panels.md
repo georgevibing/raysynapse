@@ -18,7 +18,7 @@ Its `draw` gets the size and the format of the picture, the device, the queue, a
 
 Build the host with the Vulkan device target (`ENGINE_VULKAN=ON`, legacy alias `ENGINE_EXPERIMENTAL_VULKAN=ON`). Test `ENGINE_VULKAN` (or legacy `ENGINE_EXPERIMENTAL_VULKAN`) before `_WIN32` when choosing an integration. In `draw`, use the supplied `frame.commands` inside subpass zero of `frame.pass`. The command buffer already targets the finished picture. Leave both open and let the renderer submit. Keep the borrowed handles within the call. Rebuild any incompatible pipeline when `frame.format` changes. For scRGB draw in linear light and scale white by `frame.white`.
 
-See the [small overlay check](../engine/device/vulkan/output-tests.cpp) for a complete example using `vkCmdClearAttachments`. It checks the SDR and HDR frames and verifies a camera feed does not run the overlay. The Dear ImGui example below uses D3D12 and WebGPU.
+See the [small overlay check](../engine/device/tests/pictures/output-tests.cpp) for a complete example using `vkCmdClearAttachments`. It checks the SDR and HDR frames and verifies a camera feed does not run the overlay. The Dear ImGui example below uses D3D12 and WebGPU.
 
 ### Use Dear ImGui
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Same light, camera and motion on both native backends. See tests/vulkan-images.mjs.
 #include "test-scene.hpp"
-#include "../capture-tool.hpp"
-#include "../../render/profile.hpp"
+#include "../../capture-tool.hpp"
+#include "../../../render/profile.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

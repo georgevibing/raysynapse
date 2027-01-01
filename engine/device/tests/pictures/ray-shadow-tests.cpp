@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The same receiver is lit by maps, optional ray shadows and their fallback.
 #include "test-scene.hpp"
-#include "../passes/rays.hpp"
+#include "../../passes/rays.hpp"
 #include <cstdio>
 #include <string>
 #include <utility>

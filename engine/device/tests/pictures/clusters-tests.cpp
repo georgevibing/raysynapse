@@ -2,7 +2,7 @@
 // A blue ordinary quad, a red square at full detail and a green triangle at a
 // coarse cut. A backend that keeps drawing the original mesh fails even when
 // both devices take the same fallback.
-#include "../tests/vulkan/cluster-panel.hpp"
+#include "cluster-panel.hpp"
 #include <array>
 #include <cstdio>
 

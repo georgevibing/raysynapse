@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Refuses, delays or loses one call of the graphics API at a time, then draws on and compares with a run that had no
 // fault. Every case runs a second time without its fault and has to notice that.
-#include "../../vulkan/test-scene.hpp"
+#include "../pictures/test-scene.hpp"
 #include "../workers.hpp"
 #include "calls.hpp"
 #ifdef ENGINE_VULKAN

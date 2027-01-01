@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Same scene as reflection-tests.cpp. A planar mirror shows the current
 // marker on the first frame and on the frame in which it moves.
-#include "../tests/vulkan/reflection-scene.hpp"
+#include "reflection-scene.hpp"
 #include <cstdio>
 #include <string>
 

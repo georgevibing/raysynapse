@@ -2,7 +2,7 @@
 // Compare a generated atmosphere, high cloud drift, low cloud composition
 // and precipitation that reads the FSR display-size depth buffer.
 #include "test-sky.hpp"
-#include "../../render/atmosphere.hpp"
+#include "../../../render/atmosphere.hpp"
 #include <chrono>
 #include <cstdio>
 #include <string>

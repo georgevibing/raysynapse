@@ -2,8 +2,8 @@
 // Two adjacent ground materials share the stock layer program. Only the left
 // one is repainted. At 4x a host-painted card also reads group 2 on the right.
 #include "test-scene.hpp"
-#include "../../render/terrain.hpp"
-#include "../../render/terrain-layers.hpp"
+#include "../../../render/terrain.hpp"
+#include "../../../render/terrain-layers.hpp"
 
 #include <array>
 #include <cstdio>

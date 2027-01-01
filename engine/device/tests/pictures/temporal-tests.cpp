@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The scene can render below display size. The HUD and history stay at output resolution.
-#include "../../render/emitter.hpp"
-#include "../../render/primitives.hpp"
+#include "../../../render/emitter.hpp"
+#include "../../../render/primitives.hpp"
 #include "test-scene.hpp"
 #include <cstdio>
 #include <string>

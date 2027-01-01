@@ -2,7 +2,7 @@
 // Check exposure, output and the host's final drawing pass.
 #include "hdr-tests.hpp"
 #include "test-scene.hpp"
-#include "../../render/profile.hpp"
+#include "../../../render/profile.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>

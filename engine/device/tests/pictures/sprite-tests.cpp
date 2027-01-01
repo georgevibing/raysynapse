@@ -3,11 +3,11 @@
 // Direct3D 12 and Vulkan through each native batch.
 #include "test-scene.hpp"
 #ifdef ENGINE_VULKAN
-#include "capture.hpp"
-#include "graphics.hpp"
-#include "particles.hpp"
+#include "../../vulkan/capture.hpp"
+#include "../../vulkan/graphics.hpp"
+#include "../../vulkan/particles.hpp"
 #else
-#include "../d3d12/particles.hpp"
+#include "../../d3d12/particles.hpp"
 #include <fstream>
 #endif
 #include <array>

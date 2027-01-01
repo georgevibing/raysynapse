@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Functional profiler checks only. No timing threshold or performance claims.
 #include "context.hpp"
-#include "test-scene.hpp"
+#include "../tests/pictures/test-scene.hpp"
 #include "../../render/profile.hpp"
 #include <algorithm>
 #include <cmath>

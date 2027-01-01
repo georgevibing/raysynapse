@@ -2,8 +2,8 @@
 // The 4x4 card projects to x=64..319, y=32..223. Each texel covers 64x48
 // pixels. Padded source rows and overlapping writes exercise Pipeline::paint.
 #include "test-scene.hpp"
-#include "../../render/emitter.hpp"
-#include "../../render/primitives.hpp"
+#include "../../../render/emitter.hpp"
+#include "../../../render/primitives.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>

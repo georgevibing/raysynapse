@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "../../vulkan/test-scene.hpp"
+#include "test-scene.hpp"
 #include <cstring>
 #include <limits>
 

@@ -76,8 +76,7 @@ foreach(private IN ITEMS rhi graph passes tests
                          d3d12/output.hpp webgpu/output.hpp d3d12/adaptive-resolve.hpp d3d12/bloom.hpp webgpu/bloom.hpp
                          d3d12/sky.hpp webgpu/sky.hpp d3d12/pictures.hpp
                          d3d12/reflections.hpp webgpu/reflections.hpp d3d12/targets.hpp d3d12/view-image.hpp webgpu/targets.hpp webgpu/next-window.hpp webgpu/pictures.hpp vulkan/pictures.hpp
-                         vulkan/outline.hpp vulkan/page-marks.hpp vulkan/cloud-layer.hpp d3d12/ray-shadows.hpp vulkan/test-scene.hpp vulkan/test-sky.hpp
-                         vulkan/hdr-tests.hpp
+                         vulkan/outline.hpp vulkan/page-marks.hpp vulkan/cloud-layer.hpp d3d12/ray-shadows.hpp
                          vulkan/light-surfaces.hpp vulkan/reflection.hpp d3d12/diffuse.hpp
                          d3d12/terrain-layers.hpp webgpu/terrain-layers.hpp vulkan/terrain.hpp)
     if(EXISTS "${device}/${private}")

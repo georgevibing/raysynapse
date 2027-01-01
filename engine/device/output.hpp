@@ -124,8 +124,8 @@ inline double evOf(double gain) {
 // - shaders/output.slang
 // - examples/kit-check/record: `fixedBytes` in format.mjs, `Prefix` in observe.hpp and the table in the kit-check README
 // - examples/model-viewer/finish-probe: `frameData` in pyramid/native.cpp and the uniform buffer in pyramid.mjs
-// Room for an option without a larger struct: bits 1 to 31 of frame.w are free. The shader and `revisit` in
-// d3d12/adaptive-resolve.hpp still compare the whole word with zero, so mask bit 0 there first.
+// Room for an option without a larger struct: bits 1 to 31 of frame.w are free. The shader compares the whole word with
+// zero, so mask bit 0 there first. `revisit` in d3d12/adaptive-resolve.hpp does too, and is right: its program draws no option.
 struct alignas(16) OutputFrame {
     glm::vec4 exposure; // x pre-exposure gain, y automatic, z cut, w seconds
     glm::vec4 adapt;    // x brighter, y darker, z compensation, w EV100 to start from without votes
