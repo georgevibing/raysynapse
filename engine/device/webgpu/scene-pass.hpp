@@ -563,7 +563,6 @@ class ScenePass {
     struct TextureSlot {
         std::uint64_t sourceBytes = 0;
         std::uint64_t gpuBytes = 0;
-        render::Format sourceFormat = render::Format::rgba8;
         render::Format gpuFormat = render::Format::rgba8;
         bool compressed = false;
         bool transcoded = false;

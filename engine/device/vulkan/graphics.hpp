@@ -239,11 +239,5 @@ struct DrawBindings {
         if (needSet2(layout, next))
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 2, 1, &next, 0, nullptr);
     }
-
-    void bindVertex1(const Context& context, VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset,
-                     VkDeviceSize stride) {
-        if (needVertex1(buffer, offset, stride))
-            context.bindVertex(cmd, 1, buffer, offset, stride);
-    }
 };
 } // namespace engine::gpu::vk

@@ -28,17 +28,6 @@ inline constexpr std::uint64_t windowBudget = std::uint64_t(256) << 20;
     return std::uint64_t(view.width) * view.height * (samples * (8ull + 8 + 4) + 2 * 8 + 4) +
            (reflections ? detail::reflectionBytes(view.width, view.height) : 0);
 }
-// The room of the budget beside these images. Check the sizes with detail::validateTargets first.
-[[nodiscard]] inline std::uint64_t targetRoom(std::span<const RenderTarget> views, unsigned samples, bool reflections) {
-    auto room = targetBudget;
-    for (const auto& view : views) {
-        const auto bytes = targetBytes(view, samples, reflections);
-        if (bytes > room)
-            throw std::length_error("HDR render targets exceed 768 MiB. Reduce their size, count or samples");
-        room -= bytes;
-    }
-    return room;
-}
 
 // What two buffers take when the device rounds each one up to `unit` bytes.
 [[nodiscard]] constexpr std::uint64_t pairBytes(std::uint64_t each, std::uint64_t unit = 1) {

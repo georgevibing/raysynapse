@@ -149,27 +149,8 @@ void sharing() {
 }
 
 // The images of a target where the driver is not asked, as docs/display.md counts them.
-void targetCost() {
-    using namespace engine::gpu;
-    constexpr RenderTarget hd{1920, 1080};
-    constexpr std::uint64_t pixels = 1920 * 1080;
-    static_assert(targetBytes(hd, 1, false) == 40 * pixels && targetBytes(hd, 4, false) == 100 * pixels);
-    static_assert(targetBytes(hd, 4, true) == 100 * pixels + detail::reflectionBytes(1920, 1080));
-    const auto refused = [](std::span<const RenderTarget> views, unsigned samples, bool reflections) {
-        try {
-            (void)targetRoom(views, samples, reflections);
-        } catch (const std::length_error&) {
-            return true;
-        }
-        return false;
-    };
-    const std::array set{hd, hd, hd, RenderTarget{1280, 720}};
-    check(targetRoom(std::span(set).first(3), 4, false) == targetBudget - 300 * pixels, "Three views have the wrong room");
-    check(!refused(set, 4, false) && refused(set, 4, true) && !refused(set, 1, true), "Reflections did not count");
-    const std::array last{RenderTarget{20132659, 1}}, over{RenderTarget{20132660, 1}};
-    check(targetRoom(last, 1, false) == 8 && refused(over, 1, false), "The limit is not at its last pixel");
-    check(targetRoom({}, 1, false) == targetBudget, "An empty set was charged");
-}
+static_assert(targetBytes({1920, 1080}, 1, false) == 40 * 1920 * 1080 && targetBytes({1920, 1080}, 4, false) == 100 * 1920 * 1080);
+static_assert(targetBytes({1920, 1080}, 4, true) == 100 * 1920 * 1080 + engine::gpu::detail::reflectionBytes(1920, 1080));
 
 // What each effect takes from the view before, on every API.
 void viewHistory() {
@@ -602,7 +583,6 @@ int main() try {
     traces();
     sampling();
     sharing();
-    targetCost();
     viewHistory();
     publication();
     filters();

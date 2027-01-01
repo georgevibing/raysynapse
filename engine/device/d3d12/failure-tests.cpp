@@ -1046,7 +1046,6 @@ void textureSharing() {
         for (const auto& t : scene.textures)
             expectedSourceBytes += t.byteCount();
         require(stats.count == scene.textures.size() && stats.sourceBytes == expectedSourceBytes &&
-                    geometry.sourceFormats().size() == scene.textures.size() &&
                     (uastcBase == SIZE_MAX ? stats.transcodedCount == 0u : stats.transcodedCount == 3u),
                 "per-slot logical metadata and counts are preserved");
 
@@ -1237,7 +1236,7 @@ void textureSharing() {
             require(uGeo.textures[0].Get() == uGeo.textures[1].Get() &&
                         uGeo.textures[0].Get() != uGeo.textures[2].Get() &&
                         uGeo.textures[0]->GetDesc().Format == DXGI_FORMAT_R8G8B8A8_UNORM &&
-                        uStats.transcodedCount == 3u && uGeo.sourceFormats()[0] == render::Format::uastc,
+                        uStats.transcodedCount == 3u,
                     "forceUncompressed UASTC pair shares resolved RGBA8 without losing metadata");
         }
         context.diagnostics();

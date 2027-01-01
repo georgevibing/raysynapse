@@ -1007,7 +1007,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
             const auto& ready = layer == 0 ? firstReady : resolved->texture();
             const bool transcoded = layer == 0 ? firstResolved.transcoded : resolved->transcoded;
             upload(target.texture, ready, layer);
-            textureInfo[id] = {item.byteCount(), ready.bytes.size(), item.format, ready.format,
+            textureInfo[id] = {item.byteCount(), ready.bytes.size(), ready.format,
                                render::isBlockFormat(ready.format), transcoded};
         }
         views[first] = target.view;
@@ -1184,7 +1184,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         if (!item.image.view)
             throw std::runtime_error("WebGPU could not create a scene texture view");
         upload(item.image.texture, ready, 0);
-        item.info = {src.byteCount(), ready.bytes.size(), src.format, ready.format,
+        item.info = {src.byteCount(), ready.bytes.size(), ready.format,
                      render::isBlockFormat(ready.format), resolved.transcoded};
         result.uploaded += ready.bytes.size();
     }

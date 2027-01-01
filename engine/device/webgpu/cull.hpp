@@ -30,7 +30,6 @@ class CullPass {
     [[nodiscard]] bool onGpu() const;
     [[nodiscard]] const char* reason() const; // Why it is the host's work. Empty on the GPU.
     [[nodiscard]] const wgpu::Buffer& argumentBuffer() const;
-    [[nodiscard]] size_t commandCount() const { return selected().commands.size(); }
 
     // Host only. Call before acquiring the canvas. Returns false when this frame
     // must use survivors() and direct draws instead.

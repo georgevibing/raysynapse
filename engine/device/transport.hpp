@@ -138,11 +138,6 @@ inline const char* pageProgram(const Quality& quality) {
            : quality.pageFilter == PageFilter::hard  ? "hard-pages"
            : quality.directionalRefinement ? "pages" : "center-pages";
 }
-// One host surface shader replaces the stock pixel program in the camera, sun map
-// and shadow page passes.
-inline std::string materialProgram(const std::string& name, const char* pass) {
-    return "material-" + name + "-" + pass + "-ps";
-}
 inline constexpr size_t maxShaders = 16;
 // Vertex programs of a host shader staged with VERTEX. Their presence turns materialVertex on.
 inline std::string materialVertexProgram(const std::string& name, const char* pass) {

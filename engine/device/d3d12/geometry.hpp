@@ -135,19 +135,16 @@ struct Geometry {
     struct TextureSlot {
         std::uint64_t sourceBytes = 0;
         std::uint64_t gpuBytes = 0;
-        render::Format sourceFormat = render::Format::rgba8;
         render::Format gpuFormat = render::Format::rgba8;
         bool compressed = false;
         bool transcoded = false;
     };
     render::CompressionSupport compression{.bc = true};
     std::vector<TextureSlot> textureInfo;
-    std::vector<render::Format> sourceFormatList;
     std::vector<UINT> materialOffset;
     std::vector<bool> twoSided;
     bool instanceRuns = false;
 
-    [[nodiscard]] std::span<const render::Format> sourceFormats() const noexcept { return sourceFormatList; }
     [[nodiscard]] auto formats() const noexcept { return textureInfo | std::views::transform(&TextureSlot::gpuFormat); } // As uploaded.
 
     [[nodiscard]] TextureStats textureStats() const noexcept {

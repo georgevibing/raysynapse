@@ -125,7 +125,6 @@ class Upload {
         if (slotOut) {
             slotOut->sourceBytes = inputSource.byteCount();
             slotOut->gpuBytes = pixels.size();
-            slotOut->sourceFormat = inputSource.format;
             slotOut->gpuFormat = source.format;
             slotOut->compressed = block;
             slotOut->transcoded = resolved && resolved->transcoded;
@@ -430,22 +429,20 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     }
     textures.reserve(scene.textures.size());
     textureInfo.resize(scene.textures.size());
-    sourceFormatList.resize(scene.textures.size());
     constexpr std::string_view path = "D3D12 scene upload";
     detail::TexturesAhead ahead(scene.textures, compression, path);
     texture_share::Index shared;
     for (size_t i = 0; i < scene.textures.size(); ++i) {
         auto ready = ahead.take(i);
         const auto& input = scene.textures[i];
-        sourceFormatList[i] = input.format;
         std::optional<texture_share::Key> rememberKey;
         if (scene.textures.size() > 1 && texture_share::eligible(input, i, layout.volumes)) {
             const auto& resolved = ready.texture();
             const auto key = texture_share::fingerprint(input, resolved.format);
             if (const auto match = shared.find(key, input, scene.textures)) {
                 textures.push_back(textures[*match]);
-                textureInfo[i] = {input.byteCount(), resolved.bytes.size(), input.format,
-                                  resolved.format, render::isBlockFormat(resolved.format), ready.transcoded};
+                textureInfo[i] = {input.byteCount(), resolved.bytes.size(), resolved.format,
+                                  render::isBlockFormat(resolved.format), ready.transcoded};
                 continue;
             }
             rememberKey = key;
@@ -533,7 +530,6 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     // Allocate everything that can fail first. Nothing the frames read has changed yet.
     draws.reserve(scene.draws.size());
     twoSided.reserve(scene.materials.size());
-    sourceFormatList.reserve(scene.textures.size());
     context.wait(0); // Throws when the graphics card has stopped. Most edits ask it for nothing new.
     SceneChange result;
     const bool pictures = !change.textures.empty();
@@ -702,9 +698,6 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         textures = std::move(images);
         places = std::move(nextPlaces);
         textureInfo = std::move(nextInfo);
-        sourceFormatList.resize(textureInfo.size());
-        for (size_t i = 0; i < textureInfo.size(); ++i)
-            sourceFormatList[i] = textureInfo[i].sourceFormat;
     }
     if (nextHeap.get()) {
         leaving.push_back({latest, {}, std::move(heap), UINT32_MAX, 0});

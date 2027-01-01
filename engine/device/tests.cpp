@@ -3321,7 +3321,6 @@ void hostShaders() {
     unsupported([](auto& q) { q.jointFiltering = true; });
     unsupported([](auto& q) { q.differentialMotion = true; });
     unsupported([](auto& q) { q.sceneSamples = 4, q.separateCoverage = true; });
-    require(gpu::detail::materialProgram("toon", "scene") == "material-toon-scene-ps", "Host program name");
 
     render::Scene scene;
     scene.materials.resize(3);
