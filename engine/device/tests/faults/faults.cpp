@@ -322,11 +322,14 @@ struct Views {
     explicit Views(const Lab& lab, void* window = nullptr) : game(lab, lasting(), window) {
         const std::array<gpu::RenderTarget, 2> sizes{{{96, 64}, {96, 64}}};
         game.pipeline->setTargets(sizes);
-        gpu::Hud hud;
-        hud.target(0, {8, 8, 96, 64}).target(1, {120, 8, 96, 64});
-        game.pipeline->setHud(hud);
+        game.pipeline->setHud(monitors());
         feed = game.view;
         feed.width = 96, feed.height = 64;
+    }
+    static gpu::Hud monitors() {
+        gpu::Hud hud;
+        hud.target(0, {8, 8, 96, 64}).target(1, {120, 8, 96, 64});
+        return hud;
     }
     void render(unsigned target, unsigned step) {
         game.place(step + target);
@@ -1224,6 +1227,47 @@ void historyRefusal(const Lab& lab) {
     compare(plain, "The picture of the last size");
     say("Two refused histories in %u frames. The view drew the stock resolve meanwhile", pause + 1);
 }
+
+// Two views can overlap once there is memory for a second frame under way. After a refusal they draw one after another and
+// ask again after a rest.
+void overlapRefusal(const Lab& lab) {
+    constexpr unsigned pause = gpu::passes::visibility::MemoryWait::pause, rounds = pause / 2 + 2;
+    const auto run = [&](bool full) {
+        Views views(lab);
+        auto& pipeline = *views.game.pipeline;
+        pipeline.setHud({});
+        // A capture waits for the last view, so that no two overlap here and nothing has asked yet.
+        views.game.draw(0);
+        for (const unsigned target : {0u, 1u}) {
+            (void)views.game.picture();
+            views.render(target, 0);
+        }
+        (void)views.game.picture();
+        unsigned asked = 0, last = 0;
+        const auto draw = [&](unsigned target, unsigned round) {
+            const unsigned view = 2 * round + target;
+            if (full) lab.fill();
+            views.render(target, round % frames);
+            if (!full || !calls::refused()) return;
+            require(!asked || view - last >= pause, "It asked again after " + std::to_string(view - last) + " views");
+            ++asked, last = view;
+        };
+        for (unsigned i = 0; i < rounds; ++i) {
+            if (full) lab.hold(); // So that the second view comes while the first one is under way.
+            std::optional<Opener> opener;
+            if (full) opener.emplace(std::chrono::milliseconds(i == 0 || 2 * i == pause ? 250 : 10));
+            draw(0, i);
+            draw(1, i);
+        }
+        require(!full || asked == 2, "It asked " + std::to_string(asked) + " times");
+        pipeline.setHud(Views::monitors());
+        views.frame(0);
+        return views.game.picture();
+    };
+    const auto wanted = run(false);
+    same(run(true), wanted, "The picture of views that could not overlap");
+    say("Refused twice in %u views, which drew one after another", 2 * rounds);
+}
 #endif
 
 using Window = std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)>;
@@ -1681,6 +1725,7 @@ constexpr Case cases[]{
     {"surface-reacquire", surfaceReacquire},
     {"present-failure", presentFailure},
     {"history-refusal", historyRefusal},
+    {"overlap-refusal", overlapRefusal},
 #else
     {"partial-execution", partialExecution},
     {"descriptor-delay", descriptorDelay},

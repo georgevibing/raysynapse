@@ -158,6 +158,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     bool lit, reversed;
     std::array<Buffer, flights> constants, pendingStage;
     Buffer extraInstances;
+    passes::visibility::MemoryWait overlapWait; // How long views draw one after another after a refusal of the two above.
     InstanceUploads uploads;
     Buffer numbers;
     Image environment, atmosphere, emptyReflection;
@@ -1176,6 +1177,8 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
                                                          const FlightRequest& req) {
     auto& p = *state;
     auto& camera = req.view ? *p.feeds.cameras.at(req.view - 1) : *p.window;
+    // After a refusal the views wait for each other and ask for nothing until they have rested.
+    bool full = p.overlapWait.next() != nullptr;
     bool studioBench = false;
 #ifdef ENGINE_STUDIO_BENCHMARK
     studioBench = p.studio.has_value();
@@ -1186,7 +1189,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
             const uint64_t needStage0 = p.pendingStage[0].size < geometry.pendingBytes
                                             ? geometry.pendingBytes - p.pendingStage[0].size
                                             : 0;
-            if (!needStage0 || p.extraMemoryBytes() + needStage0 <= State::extraMemoryBudget) {
+            if (!needStage0 || (!full && p.extraMemoryBytes() + needStage0 <= State::extraMemoryBudget)) {
                 try {
                     if (p.pendingStage[0].size < geometry.pendingBytes) {
                         p.pendingStage[0] = {};
@@ -1195,6 +1198,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
                     }
                     return {.flight = 0, .stagePending = true, .waitedAll = true, .ownsDeform = req.ownsDeform};
                 } catch (const OutOfMemory&) {
+                    p.overlapWait.refuse();
                 }
             }
         }
@@ -1219,7 +1223,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         !geometry.pending.empty() && p.pendingStage[flight].size < geometry.pendingBytes
             ? geometry.pendingBytes - p.pendingStage[flight].size
             : 0;
-    if (p.extraMemoryBytes() + needInstances + needStage > State::extraMemoryBudget) {
+    if ((full && needInstances + needStage) || p.extraMemoryBytes() + needInstances + needStage > State::extraMemoryBudget) {
         p.context.wait();
         return drainedPlan();
     }
@@ -1255,6 +1259,8 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
             stagePending = geometry.pendingBytes != 0;
         }
     } catch (const OutOfMemory&) {
+        p.overlapWait.refuse();
+        full = true;
         p.context.wait();
         if (grewInstances) {
             p.extraInstances = {};
