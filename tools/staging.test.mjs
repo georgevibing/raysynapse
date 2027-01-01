@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Which programs engine/device/stage.cmake builds for a game. No shader compiler is needed.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
-import { test } from 'node:test';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { core } from '../engine/device/pack-upscaling.mjs';
@@ -14,21 +14,25 @@ import { abilities, gather } from '../packages/raysynapse/cli/shaders.mjs';
 
 const project = fileURLToPath(new URL('staging', import.meta.url));
 const cmake = process.env.CI || spawnSync('cmake', ['--version']).status === 0; // CI skips nothing.
-const lists = (browser, vulkan = false, option = 'ENGINE_VULKAN') => {
+const run = (...args) => new Promise(done => execFile('cmake', args, { encoding: 'utf8', maxBuffer: 2 ** 26 },
+  (error, stdout, stderr) => done({ status: error ? error.code ?? 1 : 0, stdout, stderr: stderr || (error?.message ?? '') })));
+// Each case waits for CMake nearly all the time and has a folder of its own, so they run side by side at the end of this file.
+const cases = [];
+const test = (...one) => cases.push(one);
+const lists = async (browser, vulkan = false, option = 'ENGINE_VULKAN') => {
   const folder = mkdtempSync(join(tmpdir(), 'raysynapse-staging-'));
   try {
-    const run = spawnSync('cmake', ['-S', project, '-B', folder, `-DBROWSER=${browser ? 'ON' : 'OFF'}`,
-      `-D${option}=${vulkan ? 'ON' : 'OFF'}`], { encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
-    return Object.fromEntries([...run.stdout.matchAll(/^-- (none|last|first|twice): (.*)$/gm)].map(([, name, files]) => [name, files.trim().split(' ')]));
+    const made = await run('-S', project, '-B', folder, `-DBROWSER=${browser ? 'ON' : 'OFF'}`, `-D${option}=${vulkan ? 'ON' : 'OFF'}`);
+    assert.equal(made.status, 0, made.stderr);
+    return Object.fromEntries([...made.stdout.matchAll(/^-- (none|last|first|twice): (.*)$/gm)].map(([, name, files]) => [name, files.trim().split(' ')]));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 };
 const cameras = files => files.filter(f => /center-pages-ps/.test(f)).sort();
 
-test('Only a game that stages ray shadows gets cameras that read rays', { skip: !cmake && 'needs CMake' }, () => {
-  const { none, last, first, twice } = lists(false);
+test('Only a game that stages ray shadows gets cameras that read rays', { skip: !cmake && 'needs CMake' }, async () => {
+  const { none, last, first, twice } = await lists(false);
   assert(!none.some(f => f.includes('rays-')), 'a game without rays builds nothing more');
   const base = cameras(none);
   // Grid, baked light, the program for the sun alone and the plain one of a material.
@@ -49,9 +53,9 @@ test('Only a game that stages ray shadows gets cameras that read rays', { skip: 
   assert(last.includes('behind-depth-ps.dxil') && !last.includes('rays-behind-depth-ps.dxil'), 'a program that shades nothing has no second one');
 });
 
-test('Vulkan stages one ray mask reader per centre-page camera in every order', { skip: !cmake && 'needs CMake' }, () => {
+test('Vulkan stages one ray mask reader per centre-page camera in every order', { skip: !cmake && 'needs CMake' }, async () => {
   for (const option of ['ENGINE_VULKAN', 'ENGINE_EXPERIMENTAL_VULKAN']) {
-    const { none, last, first, twice } = lists(false, true, option);
+    const { none, last, first, twice } = await lists(false, true, option);
     assert(!none.some(f => f.includes('rays-')), option);
     const base = cameras(none);
     for (const name of ['physical', 'grid-physical', 'baked-physical', 'material-host', 'grid-material-host',
@@ -65,26 +69,26 @@ test('Vulkan stages one ray mask reader per centre-page camera in every order', 
   }
 });
 
-test('A browser gets no such cameras', { skip: !cmake && 'needs CMake' }, () => {
-  const { none, last } = lists(true);
+test('A browser gets no such cameras', { skip: !cmake && 'needs CMake' }, async () => {
+  const { none, last } = await lists(true);
   assert(none.length > 8);
   assert.deepEqual(last, none);
 });
 
 for (const ext of ['dxil', 'spv', 'wgsl']) {
-  test(`A targeted ${ext} player rebuild retires obsolete material choices`, { skip: !cmake && 'needs CMake' }, () => {
+  test(`A targeted ${ext} player rebuild retires obsolete material choices`, { skip: !cmake && 'needs CMake' }, async () => {
     const folder = mkdtempSync(join(tmpdir(), 'raysynapse-edit-'));
     const staged = ext === 'wgsl' ? join(folder, 'edit-shaders') : join(folder, 'player-Release/shaders');
     const source = join(folder, 'paint.slang'), header = join(folder, 'shared/color.slang');
-    const run = (...args) => {
-      const step = spawnSync('cmake', args, { encoding: 'utf8' });
-      assert.equal(step.status, 0, step.stdout + step.stderr);
+    const step = async (...args) => {
+      const made = await run(...args);
+      assert.equal(made.status, 0, made.stdout + made.stderr);
     };
-    const build = (text, features) => {
+    const build = async (text, features) => {
       writeFileSync(header, text);
-      if (features !== undefined) run('-S', project, '-B', folder, '-DCMAKE_BUILD_TYPE=Release', `-DEDIT_MATERIAL=${ext}`,
+      if (features !== undefined) await step('-S', project, '-B', folder, '-DCMAKE_BUILD_TYPE=Release', `-DEDIT_MATERIAL=${ext}`,
         `-DFEATURES=${features}`, `-DBROWSER=${ext === 'wgsl'}`, `-DENGINE_VULKAN=${ext === 'spv'}`);
-      run('--build', folder, '--target', 'edit', '--config', 'Release');
+      await step('--build', folder, '--target', 'edit', '--config', 'Release');
       const files = readdirSync(staged).filter(name => name.includes('material-paint-')).sort();
       assert.deepEqual(files, readFileSync(join(folder, 'selected.txt'), 'utf8').split(/\r?\n/).sort());
       const has = suffix => files.includes('material-paint-' + suffix);
@@ -100,13 +104,13 @@ for (const ext of ['dxil', 'spv', 'wgsl']) {
       mkdirSync(join(folder, 'shared'));
       writeFileSync(source, '#include "shared/color.slang"\n');
       const vertex = '// raysynapse: lobes\nvoid materialVertex() {}';
-      const moving = build(vertex, 'VERTEX;LOBES');
+      const moving = await build(vertex, 'VERTEX;LOBES');
       // Slang accepts repeated separators. Only the trailing // starts a comment.
       writeFileSync(source, '#include /* local */ "shared//color.slang" // discard; behind(); hostPicture0();\n');
-      build('behind(); hostPicture1();', '');
+      await build('behind(); hostPicture1();', '');
       // Only a nested include changes. The player build must discover it.
-      build('if (x < y /* behind(); */ && z > y) {}\n/* discard;\n hostPicture0(); */');
-      assert.deepEqual(build(vertex, 'VERTEX;LOBES'), moving);
+      await build('if (x < y /* behind(); */ && z > y) {}\n/* discard;\n hostPicture0(); */');
+      assert.deepEqual(await build(vertex, 'VERTEX;LOBES'), moving);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
@@ -114,14 +118,13 @@ for (const ext of ['dxil', 'spv', 'wgsl']) {
 }
 
 // A batch line can fail at 8192 characters even when CreateProcess accepts it.
-test('The build copies very many programs in commands that Windows can run', { skip: !cmake && 'needs CMake' }, () => {
+test('The build copies very many programs in commands that Windows can run', { skip: !cmake && 'needs CMake' }, async () => {
   for (const browser of ['OFF', 'ON']) {
     const folder = mkdtempSync(join(tmpdir(), 'raysynapse-crowd-'));
     try {
-      const run = spawnSync('cmake', ['-S', project, '-B', folder, `-DBROWSER=${browser}`,
-        '-DCOPY_CROWD=ON', '-DCMAKE_BUILD_TYPE=Release'], { encoding: 'utf8' });
-      assert.equal(run.status, 0, run.stderr);
-      const build = spawnSync('cmake', ['--build', folder, '--target', 'crowd', '--config', 'Release'], { encoding: 'utf8' });
+      const made = await run('-S', project, '-B', folder, `-DBROWSER=${browser}`, '-DCOPY_CROWD=ON', '-DCMAKE_BUILD_TYPE=Release');
+      assert.equal(made.status, 0, made.stderr);
+      const build = await run('--build', folder, '--target', 'crowd', '--config', 'Release');
       assert.equal(build.status, 0, build.stdout + build.stderr);
       const staged = browser === 'ON' ? join(folder, 'crowd-shaders') : join(folder, 'crowd-Release', 'shaders');
       for (let n = 1; n <= 700; ++n)
@@ -155,10 +158,10 @@ const inAir = ['fog-inject', 'fog-pages-inject', 'fog-temporal', 'fog-integrate'
   'volume-spark-ps', 'volume-spark-ps4', 'diffuse-seed', 'diffuse-wide', 'diffuse-field', 'diffuse-field-trace', 'diffuse-trace', 'ambient-occlusion-traced',
   'ambient-occlusion-traced4', 'ambient-occlusion-point-rays', 'ambient-occlusion-point-rays4',
   'ambient-occlusion-point-query', 'ambient-occlusion-point-query4'];
-const configure = (folder, ...options) => {
-  const run = spawnSync('cmake', ['-S', join(project, 'cameras'), '-B', folder, ...options], { encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  return Object.fromEntries([...run.stdout.matchAll(/^-- (\w+): (\S+\.(?:dxil|wgsl) .*)$/gm)].map(([, name, files]) => [name, files.trim().split(' ')]));
+const configure = async (folder, ...options) => {
+  const made = await run('-S', join(project, 'cameras'), '-B', folder, ...options);
+  assert.equal(made.status, 0, made.stderr);
+  return Object.fromEntries([...made.stdout.matchAll(/^-- (\w+): (\S+\.(?:dxil|wgsl) .*)$/gm)].map(([, name, files]) => [name, files.trim().split(' ')]));
 };
 
 // The SDK fixture touches the producer's selected files without compiling.
@@ -168,28 +171,27 @@ for (const [backend, ext, options] of [
   ['Vulkan', 'spv', ['-DENGINE_VULKAN=ON']],
   ['WebGPU', 'wgsl', ['-DBROWSER=ON']],
 ]) {
-  test(`${backend} matches weather upscaling after SDK relocation and repair`, { skip: !cmake && 'needs CMake' }, () => {
+  test(`${backend} matches weather upscaling after SDK relocation and repair`, { skip: !cmake && 'needs CMake' }, async () => {
     const folder = mkdtempSync(join(tmpdir(), 'raysynapse-upscale-staging-'));
     const source = join(folder, 'source'), installed = join(folder, 'installed'), sdk = join(folder, 'moved');
     const web = backend === 'WebGPU';
-    const generate = (dir, missing) => {
-      const run = spawnSync('cmake', ['-S', join(project, 'cameras'), '-B', dir, '-DUPSCALE_PROBE=ON', ...options,
-        ...(dir === installed ? [`-DPACKAGE=${sdk}`] : [])], { encoding: 'utf8' });
-      assert.ifError(run.error);
+    const generate = async (dir, missing) => {
+      const made = await run('-S', join(project, 'cameras'), '-B', dir, '-DUPSCALE_PROBE=ON', ...options,
+        ...(dir === installed ? [`-DPACKAGE=${sdk}`] : []));
       if (missing) {
-        assert.notEqual(run.status, 0, 'a missing installed camera must fail during staging');
-        assert.match(run.stderr, /Missing installed UPSCALE_BLEND shader/);
-        assert.ok(run.stderr.includes(missing), run.stderr);
-      } else assert.equal(run.status, 0, run.stderr);
+        assert.notEqual(made.status, 0, 'a missing installed camera must fail during staging');
+        assert.match(made.stderr, /Missing installed UPSCALE_BLEND shader/);
+        assert.ok(made.stderr.includes(missing), made.stderr);
+      } else assert.equal(made.status, 0, made.stderr);
     };
     const files = (dir, list) => readFileSync(join(dir, list), 'utf8').trim().split(/\r?\n/)
       .filter(path => path.endsWith('.' + ext));
     const cameras = dir => files(dir, web ? 'probe-upscaling/programs.txt' : 'selected.txt')
       .filter(path => basename(path).startsWith('upscale-camera-'));
     try {
-      generate(source);
+      await generate(source);
       renameSync(join(source, 'package'), sdk);
-      generate(installed);
+      await generate(installed);
       const input = (web ? '' : 'weather-') + 'physical-center-pages-ps.' + ext;
       const plain = 'upscale-camera-' + input, blend = 'upscale-camera-blend-' + input;
       const expected = cameras(source).map(path => basename(path));
@@ -213,11 +215,11 @@ for (const [backend, ext, options] of [
       const file = join(sdk, 'programs', web ? 'air' : '', blend);
       renameSync(file, file + '.held');
       try {
-        generate(installed, blend);
+        await generate(installed, blend);
       } finally {
         renameSync(file + '.held', file);
       }
-      generate(installed);
+      await generate(installed);
       check();
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -250,11 +252,11 @@ for (const [backend, ext, options] of [
   ['vulkan', 'spv', ['-DENGINE_VULKAN=ON']],
   ['webgpu', 'wgsl', ['-DBROWSER=ON']],
 ]) {
-  test(`${backend} can load every stock program that the build makes, and the build makes every one it names`, { skip: !cmake && 'needs CMake' }, () => {
+  test(`${backend} can load every stock program that the build makes, and the build makes every one it names`, { skip: !cmake && 'needs CMake' }, async () => {
     const folder = mkdtempSync(join(tmpdir(), `raysynapse-programs-${backend}-`));
     try {
-      const run = spawnSync('cmake', ['-S', join(project, 'cameras'), '-B', folder, '-DUPSCALE_PROBE=ON', ...options], { encoding: 'utf8' });
-      assert.equal(run.status, 0, run.stderr);
+      const listed = await run('-S', join(project, 'cameras'), '-B', folder, '-DUPSCALE_PROBE=ON', ...options);
+      assert.equal(listed.status, 0, listed.stderr);
       const made = new Set(readdirSync(join(folder, 'package/programs'), { recursive: true })
         .filter(file => file.endsWith('.' + ext)).map(file => basename(file, '.' + ext)));
       assert(made.size > 400, `${made.size} programs`);
@@ -278,16 +280,16 @@ for (const [backend, ext, options] of [
   });
 }
 
-test('Atmosphere linear output resolves stage only when both output and atmosphere are staged, in any order', { skip: !cmake && 'needs CMake' }, () => {
+test('Atmosphere linear output resolves stage only when both output and atmosphere are staged, in any order', { skip: !cmake && 'needs CMake' }, async () => {
   const physical = ['output-meter', 'output-adapt', 'output-vs', 'output-ps',
     'physical-linear-resolve-ps', 'physical-linear-resolve4-ps', 'physical-temporal-linear-resolve-ps', 'physical-temporal-linear-resolve4-ps'];
   const atmosphere = ['atmosphere-linear-resolve-ps', 'atmosphere-linear-resolve4-ps',
     'atmosphere-temporal-linear-resolve-ps', 'atmosphere-temporal-linear-resolve4-ps'];
-  for (const [label, ext, extra] of [['windows', '.dxil', []], ['browser', '.wgsl', ['-DBROWSER=ON']]]) {
+  const check = async (label, ext, extra) => {
     const folder = mkdtempSync(join(tmpdir(), `raysynapse-output-${label}-`));
     try {
-      const source = configure(join(folder, 'source'), ...extra);
-      const installed = configure(join(folder, 'installed'), ...extra, `-DPACKAGE=${join(folder, 'source', 'package')}`);
+      const source = await configure(join(folder, 'source'), ...extra);
+      const installed = await configure(join(folder, 'installed'), ...extra, `-DPACKAGE=${join(folder, 'source', 'package')}`);
       const wantPhysical = physical.map(name => name + ext);
       const wantAtmosphere = atmosphere.map(name => name + ext);
       for (const [where, lists] of Object.entries({ source, installed })) {
@@ -308,29 +310,29 @@ test('Atmosphere linear output resolves stage only when both output and atmosphe
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
-  }
+  };
+  await Promise.all([check('windows', '.dxil', []), check('browser', '.wgsl', ['-DBROWSER=ON'])]);
 });
 
-test('On Windows the build makes each camera that a pipeline can ask for, and no other', { skip: !cmake && 'needs CMake' }, () => {
+test('On Windows the build makes each camera that a pipeline can ask for, and no other', { skip: !cmake && 'needs CMake' }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'raysynapse-cameras-'));
   try {
-    const source = configure(join(folder, 'source'));
-    const installed = configure(join(folder, 'installed'), `-DPACKAGE=${join(folder, 'source', 'package')}`);
+    const source = await configure(join(folder, 'source'));
+    const installed = await configure(join(folder, 'installed'), `-DPACKAGE=${join(folder, 'source', 'package')}`);
     // The producer records companions. A damaged installed package cannot
     // silently turn a frame with only sun shadows into a missing program.
     const sdk = join(folder, 'source', 'package');
     const bare = join(sdk, 'programs', 'bare-grid-physical-center-pages-ps.dxil');
     renameSync(bare, bare + '.held');
     try {
-      const damaged = spawnSync('cmake', ['-S', join(project, 'cameras'), '-B', join(folder, 'installed'),
-        `-DPACKAGE=${sdk}`], { encoding: 'utf8' });
+      const damaged = await run('-S', join(project, 'cameras'), '-B', join(folder, 'installed'), `-DPACKAGE=${sdk}`);
       assert.notEqual(damaged.status, 0);
       assert.match(damaged.stderr, /Missing installed GRID shader/);
       assert.match(damaged.stderr, /bare-grid-physical-center-pages-ps\.dxil/);
     } finally {
       renameSync(bare + '.held', bare);
     }
-    assert.deepEqual(configure(join(folder, 'installed'), `-DPACKAGE=${sdk}`), installed);
+    assert.deepEqual(await configure(join(folder, 'installed'), `-DPACKAGE=${sdk}`), installed);
     // Programs that light a surface or record one, not those of shadows and depth.
     const shown = files => files.filter(f => /(scene|pages|joint|surface)-ps\.dxil$/.test(f)).sort();
     const camera = /^((?:bare-)?)((?:grid-|baked-|plain-)?)((?:physical|atmosphere|lobes|material|surface)-.*ps)\.dxil$/;
@@ -368,11 +370,11 @@ test('On Windows the build makes each camera that a pipeline can ask for, and no
 });
 
 // A browser downloads one text for each program. A game with a sky or with weather gets the one that knows both, under the same name.
-test('In a browser the build replaces a program by the one that knows the sky, and only for a game that has one', { skip: !cmake && 'needs CMake' }, () => {
+test('In a browser the build replaces a program by the one that knows the sky, and only for a game that has one', { skip: !cmake && 'needs CMake' }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'raysynapse-browser-'));
   try {
-    const source = configure(join(folder, 'source'), '-DBROWSER=ON');
-    const installed = configure(join(folder, 'installed'), '-DBROWSER=ON', `-DPACKAGE=${join(folder, 'source', 'package')}`);
+    const source = await configure(join(folder, 'source'), '-DBROWSER=ON');
+    const installed = await configure(join(folder, 'installed'), '-DBROWSER=ON', `-DPACKAGE=${join(folder, 'source', 'package')}`);
     for (const [where, lists] of Object.entries({ source, installed })) {
       // Files are copied in this order into one folder, so the last one of a name stays.
       const kept = files => Object.fromEntries(files.map(file => [file.replace('air/', ''), file]));
@@ -398,12 +400,12 @@ test('In a browser the build replaces a program by the one that knows the sky, a
 
 // The npm package has its programs in groups, and a page loads those that src/shaders.ts names for its settings. One that is
 // built and not named is a missing program in some game.
-test('TypeScript names every group of programs that the npm package builds', { skip: !cmake && 'needs CMake' }, () => {
+test('TypeScript names every group of programs that the npm package builds', { skip: !cmake && 'needs CMake' }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'raysynapse-npm-'));
   try {
-    const run = spawnSync('cmake', ['-S', join(project, 'cameras'), '-B', folder, '-DBROWSER=ON', '-DNPM=ON'], { encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
-    const built = [.../^-- npm: (.*)$/m.exec(run.stdout)[1].split(' '), ...Object.keys(ofBase)].sort(); // The packer cuts the last ones out of base.
+    const made = await run('-S', join(project, 'cameras'), '-B', folder, '-DBROWSER=ON', '-DNPM=ON');
+    assert.equal(made.status, 0, made.stderr);
+    const built = [.../^-- npm: (.*)$/m.exec(made.stdout)[1].split(' '), ...Object.keys(ofBase)].sort(); // The packer cuts the last ones out of base.
     const named = [...readFileSync(new URL('../packages/raysynapse/src/shaders.ts', import.meta.url), 'utf8').matchAll(/'\.\/shaders\/([\w-]+)\.json'/g)].map(([, name]) => name).sort();
     assert(built.includes('air-grid-base') && built.length > 40, `it lists ${built.length} groups`);
     assert.deepEqual(named, built);
@@ -422,13 +424,13 @@ test('The check of the installed package asks for every stock effect', () => {
   assert.deepEqual(effects.filter(name => !own.includes(name) && !new RegExp(`^[ \\t]*engine_stage_${name}\\(`, 'm').test(asked)), []);
 });
 
-test('The check of the installed package finds a wrong program in a browser, plain or for the weather', { skip: !cmake && 'needs CMake' }, () => {
+test('The check of the installed package finds a wrong program in a browser, plain or for the weather', { skip: !cmake && 'needs CMake' }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'raysynapse-installed-')).replaceAll('\\', '/');
   const consumer = fileURLToPath(new URL('../engine/device/tests/installed', import.meta.url));
   const list = file => readFileSync(join(folder, file), 'utf8').split(/\r?\n/).filter(Boolean);
   try {
     // A package whose programs hold their own path, and the staging calls of the consumer. Nothing is compiled.
-    configure(join(folder, 'source'), '-DBROWSER=ON');
+    await configure(join(folder, 'source'), '-DBROWSER=ON');
     const sdk = folder + '/sdk/engine/device', stock = sdk + '/programs', staged = folder + '/staged';
     mkdirSync(folder + '/sdk/engine', { recursive: true });
     renameSync(join(folder, 'source', 'package'), sdk);
@@ -437,8 +439,8 @@ test('The check of the installed package finds a wrong program in a browser, pla
     for (const name of inside) writeFileSync(join(stock, name), name);
     writeFileSync(folder + '/sdk/RaySynapseConfig.cmake', `set(RaySynapse_DATA_DIR "${folder}/sdk")\nset(EMSCRIPTEN 1)\nunset(WIN32)
 add_library(RaySynapse::device INTERFACE IMPORTED)\ninclude("${sdk}/stock.cmake")\n`);
-    const set = spawnSync('cmake', ['-S', consumer, '-B', join(folder, 'consumer'), `-DRaySynapse_DIR=${folder}/sdk`,
-      `-DSLANGC=${process.execPath}`, `-DENGINE_NODE=${process.execPath}`], { encoding: 'utf8' });
+    const set = await run('-S', consumer, '-B', join(folder, 'consumer'), `-DRaySynapse_DIR=${folder}/sdk`,
+      `-DSLANGC=${process.execPath}`, `-DENGINE_NODE=${process.execPath}`);
     assert.equal(set.status, 0, set.stderr);
     // As the build copies them: the plain programs first, then the variants under the same names.
     const variants = list('consumer/variants.txt'), script = readFileSync(join(consumer, 'check.cmake'), 'utf8');
@@ -453,23 +455,28 @@ add_library(RaySynapse::device INTERFACE IMPORTED)\ninclude("${sdk}/stock.cmake"
     const cameras = /set\(cameras ([^)]*)\)/.exec(script)[1].split(/\s+/).map(name => name + '.wgsl');
     const packed = [...inside.filter(name => /^(fsr31|upscale)-/.test(name)), ...cameras];
     writeFileSync(join(folder, 'shaders.json'), JSON.stringify(Object.fromEntries(packed.map(name => [name, '']))));
-    const check = (chosen = 'consumer/variants.txt') => {
-      const run = spawnSync('cmake', [`-Dstock=${stock}`, `-Dstaged=${staged}`, `-Dvariants=${folder}/${chosen}`,
-        `-Dupscaling=${folder}/shaders.json`, '-Dformat=wgsl', '-P', join(consumer, 'check.cmake')], { encoding: 'utf8' });
-      return run.status === 0 ? 'passed' : run.stderr.replace(/\s+/g, ' ');
+    const check = async (chosen = 'consumer/variants.txt') => {
+      const made = await run(`-Dstock=${stock}`, `-Dstaged=${staged}`, `-Dvariants=${folder}/${chosen}`,
+        `-Dupscaling=${folder}/shaders.json`, '-Dformat=wgsl', '-P', join(consumer, 'check.cmake'));
+      return made.status === 0 ? 'passed' : made.stderr.replace(/\s+/g, ' ');
     };
-    assert.equal(check(), 'passed');
+    assert.equal(await check(), 'passed');
     const kept = plain.find(name => !taken.includes(name));
     for (const [name, wrong, source] of [[kept, 'another byte', kept], [taken[0], 'another byte', 'air/' + taken[0]], [taken[0], taken[0], 'air/' + taken[0]]]) {
       const right = readFileSync(join(staged, name));
       writeFileSync(join(staged, name), wrong);
-      assert(check().includes(`Staged program differs from package: ${stock}/${source}`), `${name}: ${check()}`);
+      const said = await check();
+      assert(said.includes(`Staged program differs from package: ${stock}/${source}`), `${name}: ${said}`);
       writeFileSync(join(staged, name), right);
     }
     writeFileSync(join(folder, 'fewer.txt'), variants.filter(path => basename(path) !== taken[0]).join('\n'));
-    assert(check('fewer.txt').includes('The staging chose no variant for sky and weather: ' + taken[0]));
-    assert.equal(check(), 'passed');
+    assert((await check('fewer.txt')).includes('The staging chose no variant for sky and weather: ' + taken[0]));
+    assert.equal(await check(), 'passed');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+describe('The files that a build stages', { concurrency: Math.min(8, availableParallelism()) }, () => {
+  for (const one of cases) it(...one);
 });
