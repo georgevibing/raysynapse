@@ -428,7 +428,7 @@ Last it refuses larger [shadow pages](../../docs/sun-shadows.md). The small ones
 
 Then it refuses the window its [finer history](../../docs/lighting-motion.md). With the larger pair refused the smaller one has to come, and with both refused the stock resolve draws for 300 frames before the page asks again. The state has to name what draws in each frame. Each frame has to look like that of the run with enough memory.
 
-At the end a [render target](../../docs/display.md#show-a-live-view-in-the-hud) shows the same bodies in a corner of the window. A larger picture for it is refused, first with its finer history and then without. The earlier picture has to go on, and the corner is black where there was none. A smaller target has to come at once, and the refused one after 300 views. Look at the files that start with `target-`.
+At the end a [render target](../../docs/display.md#show-a-live-view-in-the-hud) shows the same bodies in a corner of the window. A larger picture for it is refused, first with its finer history and then without. The earlier picture has to go on, and the corner is black where there was none. A smaller target has to come at once, and the refused one after 300 views. When only the finer history is refused the target has to come without it. Look at the files that start with `target-`.
 
 ```sh
 node examples/kit-check/check.mjs --refused out/kit-check-web/player out/kit-check-web/bodies-player out/refused

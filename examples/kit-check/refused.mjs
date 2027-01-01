@@ -280,7 +280,7 @@ async function pages(open, browser, out, failures) {
   page = await visit();
   await histories(page, out, failures);
   await page.close();
-  page = await visit({ createTexture: ['HDR display target'] });
+  page = await visit({ createTexture: ['HDR display target'], createBuffer: ['Temporal history'] });
   await targets(page, out, failures);
   await page.close();
 }
@@ -334,18 +334,21 @@ async function histories(page, out, failures) {
 
 // A camera beside the window's, in a corner of its HUD. The browser refuses a larger picture for it, with its finer history
 // and then without. The earlier one goes on, and without an earlier one the corner is black. A smaller one is granted at
-// once, and the same one after a rest. The steps: [size, requests to refuse, frames].
+// once, and the same one after a rest. When only the finer history is refused the target comes without it. A target asks
+// for a picture and the two buffers of its history, and after a refusal for a picture alone. `refuse` has the first and the
+// last of these requests to refuse.
 async function targets(page, out, failures) {
   const SMALL = [480, 270], LARGE = [960, 540], SMALLER = [320, 180], NONE = [0, 0], REST = PAUSE + 30;
   const MEMORY = `The graphics card has ${REASON} for these render targets`, STAY = `${MEMORY}. The earlier ones stay`, BLACK = `${MEMORY}. They stay black`;
-  const pixels = ([w, h]) => w * h * (20 + 16 + 4 + 5 * 16); // Images at one sample, and the finer history.
+  const pixels = ([w, h], history = 5 * 16) => w * h * (20 + 16 + 4 + history); // Images at one sample, and the finer history.
   const steps = [
-    { name: 'the first one', size: SMALL, refuse: 0, frames: 30, bytes: pixels(SMALL), asks: 1 },
-    { name: 'a larger one refused', size: LARGE, refuse: 2, frames: 30, reason: STAY, asks: 2, lives: true },
-    { name: 'then a smaller one', size: SMALLER, refuse: 0, frames: 30, bytes: pixels(SMALLER), asks: 1 },
-    { name: 'none', size: NONE, refuse: 0, frames: 5, asks: 0 },
-    { name: 'a large one without an earlier one refused', size: LARGE, refuse: 2, frames: 30, reason: BLACK, asks: 2, black: true },
-    { name: 'the same one after a rest', size: null, refuse: 0, frames: REST, bytes: pixels(LARGE), asks: 1 },
+    { name: 'the first one', size: SMALL, frames: 30, bytes: pixels(SMALL), asks: 3 },
+    { name: 'a larger one refused', size: LARGE, refuse: [1, 4], frames: 30, reason: STAY, asks: 4 },
+    { name: 'then a smaller one', size: SMALLER, frames: 30, bytes: pixels(SMALLER), asks: 3 },
+    { name: 'only the finer history refused', size: SMALL, refuse: [2, 3], frames: 30, bytes: pixels(SMALL, 0), asks: 4 },
+    { name: 'none', size: NONE, frames: 5, asks: 0 },
+    { name: 'a large one without an earlier one refused', size: LARGE, refuse: [1, 4], frames: 30, reason: BLACK, asks: 4, black: true },
+    { name: 'the same one after a rest', size: null, frames: REST, bytes: pixels(LARGE), asks: 3 },
   ];
   await page.evaluate(async () => {
     window.said = [], window.say = window.errors.push;
@@ -356,8 +359,8 @@ async function targets(page, out, failures) {
     await window.programs();
   });
   for (const step of steps) {
-    const run = await page.evaluate(async ({ size, refuse, frames }) => {
-      window.asks = [], window.frames = [], window.said.length = 0, window.plan = { from: refuse ? 1 : 0, to: refuse };
+    const run = await page.evaluate(async ({ size, refuse: [from, to] = [0, 0], frames }) => {
+      window.asks = [], window.frames = [], window.said.length = 0, window.plan = { from, to };
       let threw = '', late = 0;
       try {
         if (size) window.costTarget(...size);
