@@ -1796,8 +1796,9 @@ function temporal(load, recovery, nativeSurface) {
         if (Math.abs(plain.data[i] - ordinary.data[i]) > 4) ++changed;
       }
       if (changed < 20) throw new Error(`${plain.path} lost the native samples on the return to 67%`);
-      for (const name of ['resize', 'resize-hold', 'resumed']) {
+      for (const [name, again] of [['resize', 'failed'], ['resize-hold', 'failed-hold'], ['resumed', 'failed-resumed']]) {
         const image = get(name, 307, 209);
+        compare(image, get(again, 307, 209), 0);
         const i = 4 * (96 * image.width + 189);
         if (image.data[i] < 120 || image.data[i] < 1.5 * image.data[i + 1])
           throw new Error(`${image.path} missing resized blocker at (189,96)`);

@@ -473,7 +473,11 @@ void Pipeline::countView(glm::uvec2 size, FrameStats::Totals& stats, render::Pro
 // A skipped surface and an exception both abandon the prepared packet.
 // The previous picture, including its public diagnostics, remains current.
 void Pipeline::discardView(const ViewRequest& view, FrameStats::Totals* stats) {
-    if (auto* up = view.history.upscale.get())
+    // The renderer starts again below, so the next view reads no image of an earlier one, whatever those hold by now.
+    auto& history = view.history;
+    history.finer = history.steady = history.accumulated = false;
+    history.age = 0;
+    if (auto* up = history.upscale.get())
         upscaling::abandoned(*up);
     auto& output = view.active.output();
     output.field = {};
@@ -534,8 +538,6 @@ bool Pipeline::submitView(const ViewRequest& view, const ViewPlan& plan, Environ
                 countView(view.size, *stats, profiler);
             output.field = {};
         } else {
-            history.finer = history.steady = history.accumulated = false;
-            history.age = 0;
             if (passes::lighting::replacesGrid(output))
                 lastDiffuse.clear();
             if (view.field.copy.tag)

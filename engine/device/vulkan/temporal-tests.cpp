@@ -151,6 +151,21 @@ void check(gpu::Pipeline& pipeline, render::Scene& scene, const gpu::Config& con
     draw(0, "resize");
     draw(1, "resize-hold");
     draw(2, "resumed");
+
+    // A frame that fails takes the history with it. The next one starts as after a cut, with native samples.
+    scene.materials[0].wireframe = true;
+    bool failed = false;
+    try {
+        pipeline.draw(view, light, effects);
+    } catch (const std::invalid_argument&) {
+        failed = true;
+    }
+    scene.materials[0].wireframe = false;
+    if (!failed)
+        throw std::runtime_error(profile + " drew a wire");
+    draw(0, "failed");
+    draw(1, "failed-hold");
+    draw(2, "failed-resumed");
 }
 
 void run(const gpu::Config& config, const fs::path& output) {
