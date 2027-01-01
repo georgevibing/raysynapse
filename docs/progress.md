@@ -46,7 +46,7 @@
 - **Strips for thin parts.** A scene with widths but without a draw that can use them gets no buffer and no programs for them on Direct3D 12 and in a browser, as on Vulkan.
 - **Compilers.** The tests of the core pass with the GCC 15.2 of conda-forge. Clang in the place of the Microsoft compiler accepts the Direct3D 12 sources, apart from five graph tests where it stops inside the library of Microsoft.
 
-**Pictures.** [to come: the image profiles of all three APIs against the state before]
+**Pictures.** All 47 image profiles drew on Windows with an RTX 4090: Direct3D 12, Vulkan and WebGPU in Chromium. 4,057 of the pictures existed before the effects were shared. 3,913 of them have equal pixels. The other 144 already differed before this section, and the sections on the [shared effects](#write-each-effect-once) and on [what their pictures showed](#repair-what-the-pictures-of-the-shared-effects-showed) say why. None is new. Another 282 pictures have no earlier version, 96 of them from cases that came with this section. Between the three APIs the largest difference is 2 of 255. The validation layer of Vulkan ran with 16 profiles and that of Direct3D 12 with 14, without an error. Direct3D 12 remarks once that a clear colour differs from the hint of its image.
 
 **Speed.** One RTX 4090, driver 616.92, Windows: the state before against the one after, medians in milliseconds a frame. Each native line is ten processes in turn.
 
