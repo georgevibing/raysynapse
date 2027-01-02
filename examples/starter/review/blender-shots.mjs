@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { decodeLevel, importLevel, levelReport } from '../../../engine/animation/level.mjs';
+import { decodeLevel, importLevel, levelReport } from '../../../raysynapse/animation/level.mjs';
 
 const input = process.argv[2];
 if (!input || process.argv.length > 3) {

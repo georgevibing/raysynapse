@@ -7,8 +7,8 @@
 #include "places.hpp"
 #include "raster.hpp"
 
-#include <engine/stage/stage.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/stage/stage.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +18,7 @@
 #include <emscripten/emscripten.h>
 #endif
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 namespace {
@@ -71,7 +71,7 @@ class Fires final : public host::Game {
     double seconds = 0;
     bool lit = true, windy = false, live = true, scripted = false;
     unsigned tick = 0;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     std::vector<double> times;
 #endif
 
@@ -93,7 +93,7 @@ class Fires final : public host::Game {
         q.lobes = has("glass");
         if (has("four"))
             q.sceneSamples = 4;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         q.benchmark = true;
 #endif
         if (has("off"))
@@ -313,7 +313,7 @@ class Fires final : public host::Game {
         } else {
             pipeline->draw(input, light, effects, stage.policy());
         }
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         if (scripted) {
             pipeline->benchmarkWait();
             if (tick >= 60)

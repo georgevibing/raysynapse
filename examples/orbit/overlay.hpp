@@ -6,8 +6,8 @@
 #include "reef.hpp"
 #include "rules.hpp"
 
-#include <engine/render/scene.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/render/scene.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <algorithm>
 #include <array>
@@ -37,7 +37,7 @@ class Overlay {
     using vec2 = glm::vec2;
     using vec3 = glm::vec3;
     using vec4 = glm::vec4;
-    using Align = engine::text::Align;
+    using Align = raysynapse::text::Align;
 
   public:
     Overlay(const std::filesystem::path& font, unsigned icons) : icons_(icons) {
@@ -49,7 +49,7 @@ class Overlay {
     }
 
     // Shapes for the panels and marks: disc, lantern, heart and arrow in one row.
-    static engine::render::Texture iconSheet() {
+    static raysynapse::render::Texture iconSheet() {
         constexpr unsigned size = 64;
         const auto cover = [](float d) { return std::clamp(.5f - d * float(size) * .5f, 0.f, 1.f); }; // d in half cells
         const auto capsule = [](vec2 p, vec2 a, vec2 b, float r) {
@@ -60,7 +60,7 @@ class Overlay {
             const auto q = glm::abs(p) - half + r;
             return glm::length(glm::max(q, vec2(0))) + std::min(std::max(q.x, q.y), 0.f) - r;
         };
-        engine::render::Texture t{"HUD marks", size * 4, size, 1, engine::render::Format::srgb8, {}};
+        raysynapse::render::Texture t{"HUD marks", size * 4, size, 1, raysynapse::render::Format::srgb8, {}};
         t.bytes.assign(std::size_t(size) * size * 16, 255);
         for (unsigned y = 0; y < size; ++y)
             for (unsigned x = 0; x < size * 4; ++x) {
@@ -90,14 +90,14 @@ class Overlay {
     struct View {
         float width, height, clock, banner;
         bool flying;
-        const engine::render::Perspective& camera;
+        const raysynapse::render::Perspective& camera;
         const std::array<Popup, popupLimit>& popups;
         float title; // 1 on the title screen, 0 in play
         float ended; // Rises to 1 after the last frame of a run
         bool touch;  // Name taps instead of keys
     };
 
-    const engine::gpu::Hud& draw(const Rules& r, const View& v) {
+    const raysynapse::gpu::Hud& draw(const Rules& r, const View& v) {
         hud_.clear();
         fonts_.beginFrame();
         w = v.width;
@@ -190,9 +190,9 @@ class Overlay {
     }
 
   private:
-    engine::text::Fonts fonts_;
-    engine::text::Fonts::Id face_ = 0;
-    engine::gpu::Hud hud_;
+    raysynapse::text::Fonts fonts_;
+    raysynapse::text::Fonts::Id face_ = 0;
+    raysynapse::gpu::Hud hud_;
     unsigned icons_;
     float w = 1, h = 1, s = 1, pad = 0;
     static constexpr vec3 ink{.015f, .13f, .17f};
@@ -203,10 +203,10 @@ class Overlay {
     void write(std::string_view text, float x, float y, float size, vec3 tint, float alpha = 1, Align align = Align::left) {
         if (alpha <= .01f)
             return;
-        const engine::text::Style style{.size = std::max(4.f, std::round(size * s)), .align = align};
+        const raysynapse::text::Style style{.size = std::max(4.f, std::round(size * s)), .align = align};
         const float drop = std::max(1.f, std::round(style.size * .05f));
-        engine::text::draw(hud_, fonts_, face_, text, {x, y + drop}, style, vec4(ink, .55f * alpha));
-        engine::text::draw(hud_, fonts_, face_, text, {x, y}, style, vec4(tint, alpha));
+        raysynapse::text::draw(hud_, fonts_, face_, text, {x, y + drop}, style, vec4(ink, .55f * alpha));
+        raysynapse::text::draw(hud_, fonts_, face_, text, {x, y}, style, vec4(tint, alpha));
     }
     void icon(int cell, float x, float y, float size, vec3 tint, float alpha) {
         if (alpha > .01f)

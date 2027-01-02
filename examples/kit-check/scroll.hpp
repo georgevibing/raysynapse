@@ -8,11 +8,11 @@
 // 128^2 map. On Windows a separate setup check verifies missing page-ps.dxil throws cleanly.
 #include "baked.hpp"
 
-#include <engine/assets/pages.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/sun-tiles.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pages.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/sun-tiles.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -22,7 +22,7 @@
 #endif
 
 namespace scrollcheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 struct Check {

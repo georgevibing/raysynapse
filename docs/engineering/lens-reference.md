@@ -36,7 +36,7 @@ Set f-number and angle to zero for a pinhole at the same focus and a frozen inst
 ```cpp
 #include "lens-reference.hpp"
 
-auto reference(const engine::render::Perspective& camera, double time) {
+auto reference(const raysynapse::render::Perspective& camera, double time) {
     model_viewer::LensReferenceConfig cfg;
     cfg.baseCamera = camera;
     cfg.optics = {.focalMm = 50, .sensorHeightMm = 24, .exposureEV = 0};
@@ -50,7 +50,7 @@ auto reference(const engine::render::Perspective& camera, double time) {
 }
 ```
 
-1. For a moving camera, pass `generateLensReferenceSequence(cfg, cameraAt)` where `cameraAt(double seconds)` returns a fresh `engine::render::Perspective`. Only pose and clipping distances are used. The output dimensions determine aspect for square pixels. Optics and focus determine vertical field of view.
+1. For a moving camera, pass `generateLensReferenceSequence(cfg, cameraAt)` where `cameraAt(double seconds)` returns a fresh `raysynapse::render::Perspective`. Only pose and clipping distances are used. The output dimensions determine aspect for square pixels. Optics and focus determine vertical field of view.
 2. Create `model_viewer::LinearHdrAccumulator hdr(cfg.width, cfg.height)` for the output frame. For every sample, evaluate the scene at `sample.timestampSeconds`. Use `sample.eye`, `sample.view` and `sample.projection` consistently for culling and drawing. The symmetric viewer projection alone loses the lens shift. Disable extra jitter, temporal history and tone mapping.
 3. Call `hdr.accumulate(linearRgb, sample.weight)` with a full scene-linear image for each sample. Resolve once with `hdr.resolve()`. Apply the sequence’s manual `linearExposureGain` and display transform once after averaging. Aperture and shutter duration change blur only. EV compensation follows the viewer’s ±10 stop clamp.
 4. Repeat with more samples and measure convergence on the same pixels. Compare against a pinhole by setting `fNumber = 0`, `shutter.shutterAngleDeg = 0`, `subpixelJitter = false` and `sampleCount = 1`. This retains focus breathing. Match that field of view in the comparison player.

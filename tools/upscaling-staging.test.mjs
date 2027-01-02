@@ -8,7 +8,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const root=resolve(import.meta.dirname,'..');
-const notice=readFileSync(join(root,'engine/device/upscaling/NOTICE.txt'),'utf8');
+const notice=readFileSync(join(root,'raysynapse/device/upscaling/NOTICE.txt'),'utf8');
 const stems=['clear','prepare-inputs','luma-tile','luma-global','shading-pyramid','shading-change','prepare-reactivity','luma-instability','accumulate'];
 const files=Object.fromEntries([...stems.flatMap(name=>['narrow','wide'].map(tier=>`fsr31-${name}-${tier}.wgsl`)),
   'upscale-bridge-vs.wgsl','upscale-finish-ps.wgsl','upscale-finish-linear-ps.wgsl','upscale-compose.wgsl',
@@ -24,18 +24,18 @@ test('optional shader group preserves every program and complete MIT notice',()=
     const list=Object.keys(files).map(name=>join(folder,name));
     for(const [name,text] of Object.entries(files))writeFileSync(join(folder,name),text);
     writeFileSync(join(folder,'list.txt'),list.join('\n')+'\n');
-    const run=spawnSync(process.execPath,[join(root,'engine/device/pack-upscaling.mjs'),join(folder,'list.txt'),join(root,'engine/device/upscaling/NOTICE.txt'),join(folder,'shaders.json')],{encoding:'utf8',timeout:20000});
+    const run=spawnSync(process.execPath,[join(root,'raysynapse/device/pack-upscaling.mjs'),join(folder,'list.txt'),join(root,'raysynapse/device/upscaling/NOTICE.txt'),join(folder,'shaders.json')],{encoding:'utf8',timeout:20000});
     assert.equal(run.status,0,run.stderr);
     assert.deepEqual(JSON.parse(readFileSync(join(folder,'shaders.json'),'utf8')),{format:1,notice,files});
     for (const name of [Object.keys(files)[0], 'upscale-snapshot.wgsl', 'upscale-composite.wgsl', 'upscale-reactive.wgsl', 'upscale-reflection-mask.wgsl', 'upscale-reflection-snapshot.wgsl', 'upscale-cloud-picture.wgsl', 'upscale-cloud-mask.wgsl']) {
       writeFileSync(join(folder,'list.txt'),list.filter(file=>file!==join(folder,name)).join('\n')+'\n');
-      const missing=spawnSync(process.execPath,[join(root,'engine/device/pack-upscaling.mjs'),join(folder,'list.txt'),join(root,'engine/device/upscaling/NOTICE.txt'),join(folder,'shaders.json')],{encoding:'utf8',timeout:20000});
+      const missing=spawnSync(process.execPath,[join(root,'raysynapse/device/pack-upscaling.mjs'),join(folder,'list.txt'),join(root,'raysynapse/device/upscaling/NOTICE.txt'),join(folder,'shaders.json')],{encoding:'utf8',timeout:20000});
       assert.notEqual(missing.status,0,`incomplete group missing ${name} must fail`);
     }
   }finally{rmSync(folder,{recursive:true,force:true});}
 });
 
-const source=readFileSync(join(root,'engine/device/webgpu/upscale-load.cpp'),'utf8');
+const source=readFileSync(join(root,'raysynapse/device/webgpu/upscale-load.cpp'),'utf8');
 function loader(reply) {
   const body=source.match(/EM_JS\(int, raysynapse_upscale_group, \(const char\* path\), \{([\s\S]*?)\n\}\);/)?.[1];
   assert.ok(body,'loader entry point');

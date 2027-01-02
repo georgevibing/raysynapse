@@ -41,7 +41,7 @@ Changing motion replays 120 fixed steps. Colour and scale update immediately. Th
 
 **WebGPU** supports moving triangles and burst chains. The lab passes the four surface triangles at both ends of each moving tick. It reserves slots per family, up to 64 including the primary particle. Rate approximates births per second when all primary slots are vacant. Occupied slots reduce it. The preview draws with the device's sorted indices and omits ribbons. An oversized family or unavailable adapter returns you to CPU mode. Preview backends use different random sequences, lifetime distributions and source sampling.
 
-For an animated object, replace the lab surface with your mesh positions in world metres. Keep triangle and vertex order fixed. The lab uses a pair of poses per tick on both backends. If a turning tip misses particles, try the [CPU midpoint example](../../engine/render/README.md#sample-a-moving-collision-mesh) or [a shorter GPU step](../../engine/device/README.md#bounce-particles-on-a-moving-mesh).
+For an animated object, replace the lab surface with your mesh positions in world metres. Keep triangle and vertex order fixed. The lab uses a pair of poses per tick on both backends. If a turning tip misses particles, try the [CPU midpoint example](../../raysynapse/render/README.md#sample-a-moving-collision-mesh) or [a shorter GPU step](../../raysynapse/device/README.md#bounce-particles-on-a-moving-mesh).
 
 ## Check a live appearance edit
 

@@ -46,7 +46,7 @@ inline void tierReplay(Game& game, unsigned frame, unsigned width, unsigned heig
     game.update(input, 1.f / 60);
     game.draw(width, height);
     double gpu = 0;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     gpu = p.benchmarkSample().gpuMs;
 #endif
     const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();

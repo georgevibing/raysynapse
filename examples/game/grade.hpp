@@ -2,7 +2,7 @@
 // Night Shift owns the starting look. The Pipeline owns the colour transform.
 #pragma once
 
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
 #include <cmath>
 #ifndef __EMSCRIPTEN__
@@ -25,7 +25,7 @@ struct Grade {
     // EV is relative to the authored photometric exposure. The remaining
     // controls replace the corresponding finish fields, preserving lens and bloom.
     [[nodiscard]] float exposure() const { return ev == 0 ? 1.12f : 1.12f * std::exp2(ev); }
-    void apply(engine::gpu::Finish& finish) const {
+    void apply(raysynapse::gpu::Finish& finish) const {
         finish.temperature = temperature;
         finish.contrast = contrast;
         finish.saturation = saturation;

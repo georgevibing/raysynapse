@@ -7,13 +7,13 @@ Rotate the sun, blend the sky and let light bounce off the scenery. Light bounce
 
 ```cpp
 #include "host/state.hpp"
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <algorithm>
 #include <cmath>
 
 // cycle is [0, 1): 0 = dawn, 0.25 = noon, 0.5 = dusk, 0.75 = midnight.
-inline void applyDayNight(float cycle, engine::gpu::Lighting& light, engine::gpu::Effects& effects,
-                          engine::gpu::DiffuseLight bounce = engine::gpu::DiffuseLight::off) {
+inline void applyDayNight(float cycle, raysynapse::gpu::Lighting& light, raysynapse::gpu::Effects& effects,
+                          raysynapse::gpu::DiffuseLight bounce = raysynapse::gpu::DiffuseLight::off) {
     const float angle = cycle * glm::two_pi<float>();
     const float sunY = std::sin(angle);
     const float day = glm::smoothstep(-0.1f, 0.35f, sunY);
@@ -27,12 +27,12 @@ inline void applyDayNight(float cycle, engine::gpu::Lighting& light, engine::gpu
     effects.environmentScale = glm::mix(0.15f, 0.65f, day);
     effects.continuousLighting = true; // Avoid resetting temporal history every frame as the sun moves.
     effects.diffuseLight = bounce;
-    effects.indirect = bounce == engine::gpu::DiffuseLight::off ? 0.f : 1.f;
+    effects.indirect = bounce == raysynapse::gpu::DiffuseLight::off ? 0.f : 1.f;
 }
 
-inline void writeDaylight(host::StateWriter& out, const engine::gpu::Pipeline& pipeline) {
-    out.flag("probes", pipeline.diffuseLight() == engine::gpu::DiffuseTechnique::probes);
-    out.flag("surface", pipeline.diffuseLight() == engine::gpu::DiffuseTechnique::surface);
+inline void writeDaylight(host::StateWriter& out, const raysynapse::gpu::Pipeline& pipeline) {
+    out.flag("probes", pipeline.diffuseLight() == raysynapse::gpu::DiffuseTechnique::probes);
+    out.flag("surface", pipeline.diffuseLight() == raysynapse::gpu::DiffuseTechnique::surface);
     out.flag("diffuseLimited", pipeline.diffuseLimited());
 }
 ```

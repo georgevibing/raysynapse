@@ -1,9 +1,9 @@
-// The values of a script as the bytes of engine/save/fields.hpp, and back. C++ writes the same format, which
-// engine/save/fields.cpp describes, so either side reads what the other one saved.
+// The values of a script as the bytes of raysynapse/save/fields.hpp, and back. C++ writes the same format, which
+// raysynapse/save/fields.cpp describes, so either side reads what the other one saved.
 import { fail } from './errors.js';
 
 const enum Tag { nothing, no, yes, integer, natural, f32, f64, text, numbers, list, object }
-// In the order of Number in engine/save/value.hpp.
+// In the order of Number in raysynapse/save/value.hpp.
 const rows = [Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, BigUint64Array, BigInt64Array, Float32Array, Float64Array] as const;
 const deepest = 200;
 

@@ -16,7 +16,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { buildCameraScene, resolvePackModuleUrl, writeCameraPack } from './model.mjs';
 
-import { TOOL_REVISION } from '../../engine/assets/pack.mjs';
+import { TOOL_REVISION } from '../../raysynapse/assets/pack.mjs';
 
 const modelScript = resolve(import.meta.dirname, 'model.mjs');
 
@@ -24,8 +24,8 @@ function resolveTestRepoRoot() {
   const envRoot = process.env.RAYSYNAPSE_ROOT?.trim();
   const root = envRoot ? resolve(envRoot) : resolve(import.meta.dirname, '../..');
   assert(
-    existsSync(join(root, 'engine', 'assets', 'pack.mjs')),
-    `Cannot locate engine/assets/pack.mjs under ${root}`,
+    existsSync(join(root, 'raysynapse', 'assets', 'pack.mjs')),
+    `Cannot locate raysynapse/assets/pack.mjs under ${root}`,
   );
   return root;
 }
@@ -447,7 +447,7 @@ test('CLI generates deterministic SCENE001 pack from any cwd and rejects bad arg
   assert.match(bad.stderr, /Usage:/);
 });
 
-test('standalone copy locates engine/assets/pack.mjs via RAYSYNAPSE_ROOT', async (t) => {
+test('standalone copy locates raysynapse/assets/pack.mjs via RAYSYNAPSE_ROOT', async (t) => {
   const dir = sandbox(t);
   const repoRoot = resolveTestRepoRoot();
   const scene = buildCameraScene();
@@ -456,14 +456,14 @@ test('standalone copy locates engine/assets/pack.mjs via RAYSYNAPSE_ROOT', async
   // Check URL resolution both with relative default and explicit RAYSYNAPSE_ROOT.
   assert.equal(
     resolvePackModuleUrl(''),
-    new URL('../../engine/assets/pack.mjs', import.meta.url).href,
+    new URL('../../raysynapse/assets/pack.mjs', import.meta.url).href,
   );
   assert.equal(
     resolvePackModuleUrl(repoRoot),
-    pathToFileURL(resolve(repoRoot, 'engine/assets/pack.mjs')).href,
+    pathToFileURL(resolve(repoRoot, 'raysynapse/assets/pack.mjs')).href,
   );
 
-  // Copy model.mjs alone into an isolated directory without ../../engine/assets/pack.mjs.
+  // Copy model.mjs alone into an isolated directory without ../../raysynapse/assets/pack.mjs.
   const standaloneDir = join(dir, 'standalone');
   mkdirSync(standaloneDir, { recursive: true });
   const copiedScript = join(standaloneDir, 'model.mjs');

@@ -7,12 +7,12 @@ Make planes, boxes, spheres, cylinders, cones, capsules, tori and polyhedra in c
 Start with a teal cylinder and give its two ends a polished metal finish. The side and caps share one transform. Their material assignments can change independently.
 
 ```cpp
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <array>
 
-engine::render::Scene drum() {
-    using namespace engine::render;
+raysynapse::render::Scene drum() {
+    using namespace raysynapse::render;
     MeshBuilder builder;
     auto shell = builder.material({.name="shell", .base={.04f,.28f,.35f,1}, .roughness=.3f});
     auto ends = builder.material({.name="ends", .roughness=.25f, .metallic=1});
@@ -26,7 +26,7 @@ engine::render::Scene drum() {
 }
 ```
 
-Link [engine::render](../engine/README.md#use-it-in-another-cmake-project). This function builds one node with three indexed draws. Pass the scene to [your renderer](../engine/render/README.md#first-frame) and aim the camera slightly down to see the top.
+Link [RaySynapse::render](../raysynapse/README.md#use-it-in-another-cmake-project). This function builds one node with three indexed draws. Pass the scene to [your renderer](../raysynapse/render/README.md#first-frame) and aim the camera slightly down to see the top.
 
 - **One finish.** Replace the section counts and placement with `builder.mesh(cylinder(.5f, .5f, .75f, 32), shell);`.
 - **Copies.** Register the geometry once and reuse the shape handle with different local transforms before calling `finish()`.
@@ -35,7 +35,7 @@ Link [engine::render](../engine/README.md#use-it-in-another-cmake-project). This
 
 ### Choose a shape
 
-Each [factory](../engine/render/primitives.hpp) returns an owning [Geometry](../engine/render/geometry.hpp) with local 32-bit triangle indices. Dimensions are in scene units, subdivisions are integer counts and angles are in radians. Here `turn` means 2π.
+Each [factory](../raysynapse/render/primitives.hpp) returns an owning [Geometry](../raysynapse/render/geometry.hpp) with local 32-bit triangle indices. Dimensions are in scene units, subdivisions are integer counts and angles are in radians. Here `turn` means 2π.
 
 | Call | How to use it |
 | --- | --- |
@@ -67,17 +67,17 @@ More subdivisions mean more vertex and index storage. Smooth cells share indices
 - **Angles.** Keep sweeps within one turn, polar angles in [0, π] and angular steps at least 10⁻⁶ radians.
 - **Thin shapes.** The tube radius must be smaller than the torus radius and at least `1e-6 × sides × radius`. A ring needs `outer − inner ≥ 1e-6 × rings × outer`. Very thin shapes can hit floating-point precision limits earlier.
 - **Counts.** Each subdivision parameter allows up to 4,096 steps. A zero-length capsule uses `2 × capRings` sphere rings. A polyhedron uses `detail + 1` steps per edge. Each result can contain up to 1,048,576 vertices and 2,097,152 triangles.
-- **Fixed placement.** Polyhedron vertices are normalized before subdivision. For arbitrary distances from the origin or your own UVs, use [triangles or raw vertex data](../engine/render/mesh.hpp).
+- **Fixed placement.** Polyhedron vertices are normalized before subdivision. For arbitrary distances from the origin or your own UVs, use [triangles or raw vertex data](../raysynapse/render/mesh.hpp).
 
 ## When it fails
 
 - **A factory throws `std::invalid_argument`.** A dimension, count or angle is invalid, nonfinite or collapses a face. Retry with fewer subdivisions or a larger gap between radii.
 - **A crisp edge shades as a streak.** Welding by position alone does this. Keep the duplicate vertices along seams, corners and cap boundaries.
-- **Check the factories.** Run the [topology and material tests](../engine/render/primitives-tests.cpp) from the project root:
+- **Check the factories.** Run the [topology and material tests](../raysynapse/render/primitives-tests.cpp) from the project root:
 
 ```sh
 make core
-ctest --test-dir out/core -C Release -R engine-primitives-tests -V
+ctest --test-dir out/core -C Release -R raysynapse-primitives-tests -V
 ```
 
 [Compiled example](../examples/orbit/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#built-in-shapes)

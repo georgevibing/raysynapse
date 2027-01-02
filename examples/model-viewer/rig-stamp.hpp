@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <engine/render/decal-binding.hpp>
+#include <raysynapse/render/decal-binding.hpp>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
@@ -11,22 +11,22 @@ namespace model_viewer {
 
 // Project one solid ink swatch onto a selected surface in the rig's local rest pose.
 struct RigStamp {
-    engine::render::fx::DecalBox box;
+    raysynapse::render::fx::DecalBox box;
     float lift{};
     glm::vec3 color{};
     float roughness{};
 };
 
 class BoundStamp {
-    using Scene = engine::render::Scene;
-    using Vertex = engine::render::Vertex;
-    engine::render::fx::DecalBinding binding;
+    using Scene = raysynapse::render::Scene;
+    using Vertex = raysynapse::render::Vertex;
+    raysynapse::render::fx::DecalBinding binding;
     std::size_t first{};
 
   public:
     BoundStamp(Scene& scene, const RigStamp& stamp, std::uint32_t node, std::span<const Vertex> rest,
                std::span<const std::uint32_t> indices, std::uint32_t base) {
-        namespace fx = engine::render::fx;
+        namespace fx = raysynapse::render::fx;
         if (indices.size() / 3 > fx::DecalBudget{}.maxInputTriangles)
             throw std::invalid_argument("rig-stamp exceeds the projection triangle budget");
         std::vector<std::uint32_t> local;

@@ -6,10 +6,10 @@
 // has to draw, and ten frames later the picture has to be the same byte for byte as without the refusal.
 //   kit-check-refusals <new folder> [--debug] [--debug-shaders] [--software] [--only <scene>] [--tell]
 // --tell reports what every frame says and holds nothing against it.
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/lightning.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/lightning.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -31,12 +31,12 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include "upscaling/window-capture.hpp"
-#ifdef ENGINE_UPSCALE_TESTING
+#ifdef RAYSYNAPSE_UPSCALE_TESTING
 #include "vendor-refusals.hpp"
 #endif
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
@@ -531,7 +531,7 @@ int main(int argc, char** argv) try {
     const fs::path out(args[0]), root = fs::absolute(argv[0]).parent_path();
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
-#ifdef ENGINE_UPSCALE_TESTING
+#ifdef RAYSYNAPSE_UPSCALE_TESTING
     if (only.starts_with("vendor-"))
         return vendorRefusals(root, out, only, debug, shaders, softwareCard);
 #endif

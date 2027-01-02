@@ -3,7 +3,7 @@
 // example, packed into a 16 x 16 cell atlas indexed by ASCII code.
 #pragma once
 
-#include <engine/render/scene.hpp>
+#include <raysynapse/render/scene.hpp>
 
 #include <array>
 #include <cstddef>
@@ -129,9 +129,9 @@ inline constexpr std::array glyphs{
 }
 
 // Straight alpha. RGB stays white so the HUD colour argument tints the text.
-[[nodiscard]] inline engine::render::Texture atlas() {
-    engine::render::Texture t{"Night Shift HUD font",        atlasWidth, atlasHeight, 1,
-                              engine::render::Format::rgba8, {}};
+[[nodiscard]] inline raysynapse::render::Texture atlas() {
+    raysynapse::render::Texture t{"Night Shift HUD font",        atlasWidth, atlasHeight, 1,
+                              raysynapse::render::Format::rgba8, {}};
     t.bytes.assign(std::size_t{atlasWidth} * atlasHeight * 4, 0);
     for (std::size_t i = 0; i < t.bytes.size(); i += 4)
         t.bytes[i] = t.bytes[i + 1] = t.bytes[i + 2] = 255;

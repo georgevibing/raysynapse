@@ -34,9 +34,9 @@ const NOISE = { 'still-on': 2, 'crowd-on': 4, 'near-on': 0, 'more-on': 4 };
 const REASON = 'too little free memory';
 // A walk can end in one of the few frames in which the browser owes an answer: after a refusal the lists are only as long as
 // needed, so every further object takes a new request. The shot that goes on from there has to cull again.
-const WAITS = 'The browser has not allocated the memory for occlusion culling yet'; // engine/device/webgpu/transport.cpp
+const WAITS = 'The browser has not allocated the memory for occlusion culling yet'; // raysynapse/device/webgpu/transport.cpp
 const NEXT = { 'plain-walk': 'plain-further', 'clusters-walk': 'clusters-further', 'drag-further': 'drag-turn' };
-const PAUSE = 300; // MemoryWait::pause in engine/device/passes/visibility.hpp
+const PAUSE = 300; // MemoryWait::pause in raysynapse/device/passes/visibility.hpp
 const ANSWER = 8; // Frames that a browser may take to say no. What it asks for within them belongs to one attempt.
 const BUFFERS = { createBuffer: ['Virtual geometry', 'Depth bounds', 'Occlusion culling', 'Occlusion culling list', 'Readback'] };
 // The cells of a fire, what it counts, its layer and the scene behind its heat.
@@ -44,7 +44,7 @@ const FIRE = {
   createBuffer: ['Flame sums', 'Flame light', 'Sparks'],
   createTexture: ['Gas flow', 'Gas', 'Gas pressure', 'Light on smoke', 'Solids in gas', 'Depth of the smoke layer', 'Smoke layer', 'Bend of the smoke layer', 'Scene behind the heat'],
 };
-const NO_CELLS = 'The browser has no graphics memory left for more cells'; // engine/device/webgpu/transport.cpp
+const NO_CELLS = 'The browser has no graphics memory left for more cells'; // raysynapse/device/webgpu/transport.cpp
 const LONG = {
   clusters: { still: ['still', ...Array(10).fill('still-on')], edit: ['crowd'], edited: 10 },
   culling: { still: ['plain-walk', ...Array(60).fill('plain-further')] },

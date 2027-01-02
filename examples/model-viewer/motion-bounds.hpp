@@ -1,17 +1,17 @@
 #pragma once
 
 #include "clip-player.hpp"
-#include <engine/animation/motion-bounds.hpp>
+#include <raysynapse/animation/motion-bounds.hpp>
 
 namespace model_viewer {
 [[nodiscard]] inline ModelBounds motionBounds(const ClipPlayer& player,
-                                              const engine::render::Scene& scene) {
+                                              const raysynapse::render::Scene& scene) {
     const auto* actor = player.actor();
     if (!actor || !player.active() || actor->node >= scene.nodes.size())
         throw std::invalid_argument("Expected an attached actor");
     auto result = player.restBounds();
     if (!player.clipCount()) return result;
-    const auto local = engine::animation::clipBounds(actor->rig);
+    const auto local = raysynapse::animation::clipBounds(actor->rig);
     if (!local) throw std::invalid_argument("Invalid animation bounds");
     const auto& world = scene.nodes[actor->node].world;
     for (int c = 0; c < 8; ++c) {

@@ -1,6 +1,6 @@
 # Simulate particles in C++
 
-Spawn particles from emitters on the CPU with [fx::World](../engine/render/fx-runtime.hpp), steer them with wind and controls, and replay a fixed sequence. You draw them with your own shapes and materials. Add bounces and bursts with [Contacts and events](fx-events.md). For particles on the GPU, use [Managed particles](particle-batch.md).
+Spawn particles from emitters on the CPU with [fx::World](../raysynapse/render/fx-runtime.hpp), steer them with wind and controls, and replay a fixed sequence. You draw them with your own shapes and materials. Add bounces and bursts with [Contacts and events](fx-events.md). For particles on the GPU, use [Managed particles](particle-batch.md).
 
 ## Use it
 
@@ -11,10 +11,10 @@ The API needs C++23 and GLM. Try it in the [interactive editor](../examples/part
 Save this as `main.cpp`. One emitter alternates between two sources. Each particle lives for one second. Drag lets the wind carry both streams to the right.
 
 ```cpp
-#include <engine/render/fx-runtime.hpp>
+#include <raysynapse/render/fx-runtime.hpp>
 #include <iostream>
 
-namespace fx = engine::render::fx;
+namespace fx = raysynapse::render::fx;
 
 int main() {
     fx::World world;
@@ -42,14 +42,14 @@ int main() {
 }
 ```
 
-Already linking `engine::render`? Build and run your program. For a standalone test, copy the [engine directory](../engine/README.md) beside `main.cpp` as `engine/` and add this `CMakeLists.txt` next to it.
+Already linking `RaySynapse::render`? Build and run your program. For a standalone test, copy the [raysynapse directory](../raysynapse/README.md) beside `main.cpp` as `raysynapse/` and add this `CMakeLists.txt` next to it.
 
 ```cmake
 cmake_minimum_required(VERSION 3.28)
 project(ParticleDemo LANGUAGES CXX)
-add_subdirectory(engine)
+add_subdirectory(raysynapse)
 add_executable(particles main.cpp)
-target_link_libraries(particles PRIVATE engine::render)
+target_link_libraries(particles PRIVATE RaySynapse::render)
 ```
 
 Build with CMake 3.28+ and Ninja. The first configure downloads GLM.
@@ -123,7 +123,7 @@ CPU particles and a skinned model can share one dynamic upload, as in the [model
 
 - **A call throws `std::invalid_argument`.** Invalid controls, stale handles and exhausted emitter slots throw, and the message names the input, for example `fx.particlesPerSecond must be in [0,65536]` or `fx.limits.emitters exhausted, kill an emitter or increase the limit`. Correct it or release a slot.
 - **Bursts go missing.** An invalid burst batch fails as a whole. Valid bursts fill free slots in order. Check cumulative `emitted` and `dropped` alongside `live`. Dropped particles still consume IDs and advance source selection.
-- **Inspect an emitter.** After a [core build](build.md#run-the-portable-no-gpu-check), run the [CPU test](../engine/render/fx-runtime-tests.cpp) with `./out/core/engine/engine-fx-runtime-tests --inspect 60`. Expect wind [1.4, 0, 0] m/s. At tick 72 the wind reverses and at 96 spawning stops. It accepts integer ticks 0 to 3,600. Invalid usage exits 2.
+- **Inspect an emitter.** After a [core build](build.md#run-the-portable-no-gpu-check), run the [CPU test](../raysynapse/render/fx-runtime-tests.cpp) with `./out/core/raysynapse/raysynapse-fx-runtime-tests --inspect 60`. Expect wind [1.4, 0, 0] m/s. At tick 72 the wind reverses and at 96 spawning stops. It accepts integer ticks 0 to 3,600. Invalid usage exits 2.
 - **Code from runtime version 1.** Replace the old fire preset with an `fx::Emitter` and explicit sources, and set the particle parameters and rate yourself. Replace the old wind and fuel setters with `setWind` and `setEnabled`. Rename the effect capacity to `limits.emitters`. Derive any colour or brightness curve from age and lifetime.
 - **Turn it off.** `world.setEnabled(h, false)` stops births, `fx::Stop::Drain` lets particles finish and `fx::Stop::Kill` removes them at once.
 

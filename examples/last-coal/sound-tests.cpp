@@ -1,6 +1,6 @@
 #include "playback.hpp"
 #include <chrono>
-#include <engine/sound/backend.hpp>
+#include <raysynapse/sound/backend.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -17,7 +17,7 @@ void playback(coal::Shot& shot) {
     using namespace coal::sound;
     using Mode = Playback::Mode;
     using Status = Playback::Status;
-    const auto speakers = engine::sound::offline();
+    const auto speakers = raysynapse::sound::offline();
     Playback sounds(COAL_AUDIO, {.output = speakers});
     require(sounds.update(shot.frame, 1 / 60.f, false) == Status::off && sounds.json() == "{}", "nothing before M");
     // Mixes and returns the mean square of each channel.
@@ -58,7 +58,7 @@ void playback(coal::Shot& shot) {
     play(30);
     require(play(30) == glm::dvec2(0) && sounds.playing() == Mode::off, "off");
 
-    Playback missing(COAL_AUDIO "/nowhere", {.output = engine::sound::offline()});
+    Playback missing(COAL_AUDIO "/nowhere", {.output = raysynapse::sound::offline()});
     missing.cycle();
     auto status = Status::loading;
     for (int i = 0; i < 1000 && status == Status::loading; ++i) {

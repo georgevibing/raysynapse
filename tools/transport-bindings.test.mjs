@@ -10,7 +10,7 @@ import { dxil, spirv, wgsl } from './staging/bindings.mjs';
 import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const source = join(root, 'engine/device/shaders');
+const source = join(root, 'raysynapse/device/shaders');
 const read = file => readFileSync(join(source, file), 'utf8');
 
 test('ARC-06 compiled WebGPU depth fragments preserve their bindings and biased sampling', t => {
@@ -19,10 +19,10 @@ test('ARC-06 compiled WebGPU depth fragments preserve their bindings and biased 
   const out = join(root, 'out');
   mkdirSync(out, { recursive: true });
   const dir = mkdtempSync(join(out, 'depth-bindings-')), binary = join(dir, windows ? 'depth.exe' : 'depth');
-  writeFileSync(join(dir, 'depth.cpp'), `#include "engine/device/webgpu/depth-shaders.hpp"
+  writeFileSync(join(dir, 'depth.cpp'), `#include "raysynapse/device/webgpu/depth-shaders.hpp"
 #include <iostream>
 int main() {
-    using namespace engine::webgpu::depthShaders;
+    using namespace raysynapse::webgpu::depthShaders;
     std::cout << opaque << '\\0' << cutouts<false>.data() << '\\0' << cutouts<true>.data();
 }
 `);
@@ -96,7 +96,7 @@ for (const [backend, extension, inspect] of [
       } else assert.equal(result.status, 0, log);
     };
     const configure = enabled => cmake(['-S', 'tools/staging/transport', '-B', dir, '-G', 'Ninja',
-      '-DRaySynapse_DEVICE_BACKEND=' + backend, '-DENGINE_NODE=' + process.execPath,
+      '-DRaySynapse_DEVICE_BACKEND=' + backend, '-DRAYSYNAPSE_NODE=' + process.execPath,
       '-DRAYSYNAPSE_EXPERIMENTAL_PANEL_GI=' + (enabled ? 'ON' : 'OFF'),
       '-DSLANGC=' + resolve(slangc)]);
     const build = failure => cmake(['--build', dir, '--target', 'compare', '--parallel', '1'], failure);

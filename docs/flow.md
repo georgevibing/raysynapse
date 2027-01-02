@@ -1,14 +1,14 @@
 # Move a field through a grid
 
-Carry four values of your choosing through a 3D grid on the GPU, for example two dye concentrations. You supply the velocities and decide how to draw the result. The [flow solver](../engine/device/flow.hpp) is experimental.
+Carry four values of your choosing through a 3D grid on the GPU, for example two dye concentrations. You supply the velocities and decide how to draw the result. The [flow solver](../raysynapse/device/flow.hpp) is experimental.
 
 ## Use it
 
 ### Plan a step
 
 ```cpp
-#include <engine/device/flow.hpp>
-namespace flow = engine::device::flow;
+#include <raysynapse/device/flow.hpp>
+namespace flow = raysynapse::device::flow;
 
 int main() {
     flow::Params params{
@@ -24,7 +24,7 @@ int main() {
 }
 ```
 
-This calculates storage and dispatches on the CPU. To run it, use the [CMake setup for a standalone host](fx-runtime.md). The default [Slang kernels](../engine/device/shaders/flow.slang) transport a passive field.
+This calculates storage and dispatches on the CPU. To run it, use the [CMake setup for a standalone host](fx-runtime.md). The default [Slang kernels](../raysynapse/device/shaders/flow.slang) transport a passive field.
 
 | Setting | Meaning | Range |
 |---|---|---|

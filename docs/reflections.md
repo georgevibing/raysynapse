@@ -4,7 +4,7 @@ A moving lamp can leave the screen and stay in a polished floor. Supply the floo
 
 ## Turn it on
 
-**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
+**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `raysynapse_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
 This first setup uses the screen alone. The robot’s dark visor picks up its orange body. With Paving at `.3f`, rebuild with `./dev check --all --json`, select High and look for the two lamps on the paving. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
@@ -13,31 +13,31 @@ This first setup uses the screen alone. The robot’s dark visor picks up its or
 Stage these programs for your game target in CMake.
 
 ```cmake
-engine_stage_pipeline(my_game)
-engine_stage_photometric(my_game)
-engine_stage_reflections(my_game)
+raysynapse_stage_pipeline(my_game)
+raysynapse_stage_photometric(my_game)
+raysynapse_stage_reflections(my_game)
 ```
 
 Reserve the effect when you create the pipeline. Choose its strength each frame.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.screenReflections = true;
-const engine::gpu::ReflectionPlane floor[]{
+const raysynapse::gpu::ReflectionPlane floor[]{
     {.center = {0, 0, 0}, .halfExtent = {14, 14}, .maxRoughness = .35f}
 };
 q.reflectionPlanes = floor;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.reflections = 1;
 fx.screenReflections.maxRoughness = .5f;
-fx.screenReflections.quality = engine::gpu::ReflectionQuality::high;
+fx.screenReflections.quality = raysynapse::gpu::ReflectionQuality::high;
 pipeline.draw(view, light, fx);
 auto active = pipeline.reflectionState();
-auto name = engine::gpu::reflectionName(active.technique);
+auto name = raysynapse::gpu::reflectionName(active.technique);
 ```
 
 The pipeline copies the rectangles during construction. Each centre and pair of positive half extents is in metres. The front normal defaults to +Y and the first axis to +X. Supply perpendicular unit vectors in `normal` and `tangent` for a wall. The other axis is their cross product. Both the rectangle and the view must allow the material's roughness.
@@ -60,7 +60,7 @@ Set the last five fields on `fx.screenReflections`.
 The renderer draws what can reflect once more. It leaves out a plain material rougher than `maxRoughness` by itself. It cannot know what a roughness map or [your shader](shaders.md) returns, so say it in the draw policy:
 
 ```cpp
-void configure(unsigned id, const engine::render::Material& m, engine::render::DrawStyle& style) const {
+void configure(unsigned id, const raysynapse::render::Material& m, raysynapse::render::DrawStyle& style) const {
     if (m.name.starts_with("Ground"))
         style.reflects = false; // Default true. Keeps the light of the sky and the room.
 }
@@ -70,9 +70,9 @@ Such a draw still hides what is behind it and shows in the reflections of others
 
 ### Ambient occlusion
 
-To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects the fallback. Hits retain their own shading.
+To add [contact shade](ambient-occlusion.md), stage `raysynapse_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `raysynapse_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects the fallback. Hits retain their own shading.
 
-For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_indirect_light(my_game)`, reserve `q.indirectSurfaces` and supply the panels. If you use the diffuse grid, stage that grid last.
+For [indirect light](indirect-light.md) from nearby panels, stage `raysynapse_stage_indirect_light(my_game)`, reserve `q.indirectSurfaces` and supply the panels. If you use the diffuse grid, stage that grid last.
 
 ### Check it
 
@@ -113,7 +113,7 @@ Each window or render target reserves about 26.5 MiB at 1920 × 1080. Changing s
 
 ### Read the result
 
-After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. A mirrored view reports `planar` and a zero-based `plane` index. Without a mirror, `plane` is `UINT32_MAX`. The shared tier reports `screen` even for room or sky fallback. Force it with `q.reflectionTechnique = engine::gpu::ReflectionTechnique::screen;`. Disabled views report `off`. Rejected requests preserve the previous state.
+After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. A mirrored view reports `planar` and a zero-based `plane` index. Without a mirror, `plane` is `UINT32_MAX`. The shared tier reports `screen` even for room or sky fallback. Force it with `q.reflectionTechnique = raysynapse::gpu::ReflectionTechnique::screen;`. Disabled views report `off`. Rejected requests preserve the previous state.
 
 ### One frame late
 

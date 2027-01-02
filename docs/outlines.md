@@ -4,17 +4,17 @@ Draw a line around a character, a tool or a door, so the player finds it at once
 
 ## Turn it on
 
-**Outlines are off by default** because each outlined object is drawn once more. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.outlineSamples = 4;`. After the line that starts with `fx.finish =` in `frame`, add `fx.outlines[0] = {.hiddenLine = {1, .5f, .1f, 1}, .hiddenFill = {1, .5f, .1f, .35f}};`. Add `engine_stage_outlines(game)` to CMakeLists.txt. In `main.cpp`, at the end of the constructor and of `reload`, add `(void)world->stage.outline(world->models.front().object, 1);`. Walk behind something: the player's shape shows through it. Call `outline` with 0 to stop.
+**Outlines are off by default** because each outlined object is drawn once more. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.outlineSamples = 4;`. After the line that starts with `fx.finish =` in `frame`, add `fx.outlines[0] = {.hiddenLine = {1, .5f, .1f, 1}, .hiddenFill = {1, .5f, .1f, .35f}};`. Add `raysynapse_stage_outlines(game)` to CMakeLists.txt. In `main.cpp`, at the end of the constructor and of `reload`, add `(void)world->stage.outline(world->models.front().object, 1);`. Walk behind something: the player's shape shows through it. Call `outline` with 0 to stop.
 
 ### In your own loop
 
-Reserve the feature when you create the pipeline and stage its programs with `engine_stage_outlines(my_game)`.
+Reserve the feature when you create the pipeline and stage its programs with `raysynapse_stage_outlines(my_game)`.
 
 ```cpp
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.outlineSamples = 4; // Smooth edges. 1 is cheaper and keeps whole pixels.
 
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.outlines[0] = {.hiddenLine = {1, .5f, .1f, 1}, .hiddenFill = {1, .5f, .1f, .35f}}; // The player, behind things.
 fx.outlines[1] = {.line = {1, 1, 1, 1}, .width = 3};                                 // What can be picked up.
 ```
@@ -62,7 +62,7 @@ The images are as large as that rectangle too: 22 bytes a pixel with four sample
 ## When it fails
 
 - **`Effects::outlines` names `Quality::outlineSamples`.** Set it to 1 or 4 when you create the pipeline.
-- **A shader file starting with `outline-` is missing.** Add `engine_stage_outlines` to CMakeLists.txt and build again.
+- **A shader file starting with `outline-` is missing.** Add `raysynapse_stage_outlines` to CMakeLists.txt and build again.
 - **`Effects::outlines[0].width is 300. Use 0.5 to 254 pixels`** and messages like it name the entry and the field. Every entry is checked, also when no object uses it.
 - **`DrawStyle::outline` or `Stage::outline` is refused.** Numbers go from 1 to 7, and 0 is none.
 - **Nothing shows.** Every strength is 0, the object has another number, or `outlineState().draws` is 0 because it is out of view. An object in full sight shows only `line` and `fill`. In a browser outlines also wait until their programs are compiled, and `outlineState().draws` is 0 until then. `Pipeline::compiling()` counts the programs that are still on their way.

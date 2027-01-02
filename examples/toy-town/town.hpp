@@ -2,9 +2,9 @@
 #pragma once
 // What stands in Toy Town: its measures, its houses and its people. All of it is made from numbers here, so there is no
 // file to load but the font.
-#include <engine/materials/sky.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/materials/sky.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 
 namespace town {
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 // Deterministic pseudo-random numbers on every platform.
 struct Chance {
@@ -116,8 +116,8 @@ inline render::Geometry gable(vec3 size) {
     return g;
 }
 // A clear morning for a toy: bright all around, warmer near the sun.
-inline engine::materials::Panorama morning(vec3 sun) {
-    engine::materials::Panorama p{.width = 256, .height = 128, .pixels = {}};
+inline raysynapse::materials::Panorama morning(vec3 sun) {
+    raysynapse::materials::Panorama p{.width = 256, .height = 128, .pixels = {}};
     for (unsigned y = 0; y < p.height; ++y)
         for (unsigned x = 0; x < p.width; ++x) {
             const float around = (float(x) + .5f) / float(p.width) * glm::two_pi<float>() - glm::pi<float>(), down = (float(y) + .5f) / float(p.height) * glm::pi<float>();

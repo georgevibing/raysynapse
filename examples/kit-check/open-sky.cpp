@@ -3,18 +3,18 @@
 // settings, such as `noon | sun=50 visibility=20 frames=12`, and open-sky.mjs holds those that it measures.
 //   kit-check-open-sky <new folder> <file of shots> [--debug] [--software]
 // It also builds with an engine that has no open sky yet. `node open-sky.mjs --off` compares the two.
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#if __has_include(<engine/render/open-sky.hpp>)
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#if __has_include(<raysynapse/render/open-sky.hpp>)
 #define KIT_CHECK_OPEN_SKY 1
-#include <engine/render/lightning.hpp>
+#include <raysynapse/render/lightning.hpp>
 #endif
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include "land.hpp"
 #ifdef KIT_CHECK_OPEN_SKY
-#include <engine/render/weather-sky.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/weather-sky.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include "../starter/template/skies.hpp"
 #endif
 #include <algorithm>
@@ -37,7 +37,7 @@ void watchFaults(); // In faults.cpp.
 #endif
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 
 // A pass of the game that throws over its frame, for `lost=24`.

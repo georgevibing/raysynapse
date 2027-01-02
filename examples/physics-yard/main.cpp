@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Physics Yard: everything in engine::physics in one place. A crash test dummy walks up stairs, rides a lift, swims,
+// Physics Yard: everything in RaySynapse::physics in one place. A crash test dummy walks up stairs, rides a lift, swims,
 // drives a car through a wall, falls over and gets up again, and time runs back while Q is held. yard.hpp has the
 // models and measures, dummy.mjs makes the dummy, and the window, keyboard and web page are the starter's (host/).
 #include "host/game.hpp"
@@ -8,26 +8,26 @@
 #include "raster.hpp"
 #include "yard.hpp"
 
-#include <engine/animation/graph.hpp>
-#include <engine/device/debug.hpp>
-#include <engine/physics/breakable.hpp>
-#include <engine/physics/character.hpp>
-#include <engine/physics/ragdoll.hpp>
-#include <engine/physics/stage.hpp>
-#include <engine/physics/vehicle.hpp>
-#include <engine/physics/water.hpp>
-#include <engine/render/camera-director.hpp>
-#include <engine/stage/inspect.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/animation/graph.hpp>
+#include <raysynapse/device/debug.hpp>
+#include <raysynapse/physics/breakable.hpp>
+#include <raysynapse/physics/character.hpp>
+#include <raysynapse/physics/ragdoll.hpp>
+#include <raysynapse/physics/stage.hpp>
+#include <raysynapse/physics/vehicle.hpp>
+#include <raysynapse/physics/water.hpp>
+#include <raysynapse/render/camera-director.hpp>
+#include <raysynapse/stage/inspect.hpp>
+#include <raysynapse/text/hud.hpp>
 
-#include <engine/device/console-commands.hpp>
-#include <engine/input/console-keys.hpp>
-#include <engine/input/time-keys.hpp>
-#include <engine/render/profile-panel.hpp>
+#include <raysynapse/device/console-commands.hpp>
+#include <raysynapse/input/console-keys.hpp>
+#include <raysynapse/input/time-keys.hpp>
+#include <raysynapse/render/profile-panel.hpp>
 #include <deque>
 #include <optional>
 
-using namespace engine;
+using namespace raysynapse;
 using namespace yard;
 
 namespace {

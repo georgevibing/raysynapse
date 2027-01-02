@@ -4,7 +4,7 @@ Put the iris of an eye behind a clear cornea, from one texture on one mesh. The 
 
 ## Turn it on
 
-**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
+**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `raysynapse_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
 
 ### Set up an eye
 
@@ -39,9 +39,9 @@ The iris only stays in place when the renderer knows how the cornea bulges. One 
 stage.fitCornea(model, "eye"); // After lobes.iris and irisCentre are set.
 ```
 
-Call it once while the level loads. Both eyes may share the material. The mesh needs a dome over the iris, with or without a bulge, and no hole for the pupil. Without a Stage, `render::corneaShape` in `engine/render/cornea.hpp` returns the same three numbers from vertices and indices.
+Call it once while the level loads. Both eyes may share the material. The mesh needs a dome over the iris, with or without a bulge, and no hole for the pupil. Without a Stage, `render::corneaShape` in `raysynapse/render/cornea.hpp` returns the same three numbers from vertices and indices.
 
-In a [material library](../engine/materials/README.md#surface-contract) set the same fields. The [eye recipe](recipes/eyes.md) sets up a loaded model and moves its pupils.
+In a [material library](../raysynapse/materials/README.md#surface-contract) set the same fields. The [eye recipe](recipes/eyes.md) sets up a loaded model and moves its pupils.
 
 ## Cost
 

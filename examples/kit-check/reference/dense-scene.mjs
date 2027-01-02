@@ -226,7 +226,7 @@ const waiting = Object.entries(shapes), compile = async ([name, { patches }]) =>
   if (existsSync(join(folder, `${name}.pack`))) return;
   writeFileSync(file, glb(made, name));
   const start = performance.now();
-  const run = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(new URL('../../../engine/animation/model.mjs', import.meta.url)), file, join(folder, `${name}.pack`), ...(stream ? ['--stream'] : []), ...(size === 'painted' ? ['--textures', 'compressed'] : [])]);
+  const run = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(new URL('../../../raysynapse/animation/model.mjs', import.meta.url)), file, join(folder, `${name}.pack`), ...(stream ? ['--stream'] : []), ...(size === 'painted' ? ['--textures', 'compressed'] : [])]);
   let said = '';
   for (const from of [run.stdout, run.stderr]) from.on('data', (text) => { said += text; });
   if (await new Promise((done) => run.on('close', done))) throw Error(`The model compiler refused ${name}:\n${said}`);

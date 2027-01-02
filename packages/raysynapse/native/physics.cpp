@@ -3,7 +3,7 @@
 // TypeScript writes the options of a call into the structs that given() holds. See physics.gen.hpp. Bodies and joints
 // cross as one double and places as ten floats. What happened and what a question found comes back as a row of doubles.
 
-#include <engine/render/debug-draw.hpp>
+#include <raysynapse/render/debug-draw.hpp>
 
 #include "physics.gen.hpp"
 #include "desk.hpp"
@@ -20,7 +20,7 @@
 
 namespace {
 using namespace emscripten;
-using namespace engine::physics;
+using namespace raysynapse::physics;
 using package::given, package::keep, package::Address, package::Text, package::view, package::bytes, package::array, package::Placed;
 
 package::Row row;
@@ -70,7 +70,7 @@ Form hullOf(Address points, unsigned count, int material) {
     for (const auto& point : all)
         low = glm::min(low, point), high = glm::max(high, point);
     const auto size = high - low;
-    if (std::min({size.x, size.y, size.z}) < .02f) // As flat as a sheet of paper. See engine/physics/scene.hpp.
+    if (std::min({size.x, size.y, size.z}) < .02f) // As flat as a sheet of paper. See raysynapse/physics/scene.hpp.
         return Form(box(glm::max(size, glm::vec3(.01f)), made(material)).moved({.at = .5f * (low + high)}));
     return Form(hull(all, made(material)));
 }
@@ -478,7 +478,7 @@ class Bones {
 
   public:
     Bones(Address at, unsigned size) : all(read(at, size)) {}
-    const engine::animation::Rig& rig() const { return all.rig; }
+    const raysynapse::animation::Rig& rig() const { return all.rig; }
     unsigned bones() const { return unsigned(all.rig.bones.size()); }
     unsigned morphs() const { return unsigned(all.rig.morphs.size()); }
     unsigned parts() const { // Into the list that the next ragdoll takes.
@@ -509,7 +509,7 @@ class Doll {
     bool play(int clip, bool loop, float fade) { return ragdoll.animation().play(clip, loop, fade); }
     bool seek(double seconds) { return ragdoll.animation().seek(seconds); }
     bool pose(Address locals, unsigned size, Address weights, unsigned count) {
-        using engine::animation::Transform;
+        using raysynapse::animation::Transform;
         static_assert(sizeof(Transform) == 40);
         if (size != bones.bones() * 10 || (count && count != bones.morphs()))
             return false;

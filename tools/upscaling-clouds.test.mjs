@@ -9,8 +9,8 @@ import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const read = file => readFileSync(join(root, file), 'utf8');
-const cloudShader = 'engine/device/shaders/upscaling/upscale-clouds.slang';
-const skyShader = 'engine/device/shaders/sky.slang';
+const cloudShader = 'raysynapse/device/shaders/upscaling/upscale-clouds.slang';
+const skyShader = 'raysynapse/device/shaders/sky.slang';
 const folder = join(root, 'out/upscaling-clouds-contracts');
 const skip = lacks('Slang'), cpuSkip = skip || lacks('C++');
 
@@ -26,7 +26,7 @@ function compile(source, name, entry, stage, target = 'wgsl', flags = []) {
   const file = join(folder, `${name}.${target}`);
   const targetFlags = target === 'hlsl' ? ['-profile', 'sm_6_5'] : ['-DWEB=1'];
   run(slangc, [source, '-stage', stage, '-entry', entry, '-target', target, '-matrix-layout-column-major', '-O2',
-    ...targetFlags, ...flags, '-I', 'engine', '-o', file]);
+    ...targetFlags, ...flags, '-I', 'raysynapse', '-o', file]);
   return readFileSync(file, 'utf8');
 }
 function wgslBindings(code) {
@@ -69,7 +69,7 @@ test('high-cloud shaders compile cleanly to WGSL and HLSL with exact host layout
   assert.deepEqual(hlslRegisters(maskHlsl), ['b0', 'b1', 's0', 't0', 't1', 't2']);
 
   // The numbers of the shared table are those above.
-  const host = read('engine/device/passes/upscale.hpp');
+  const host = read('raysynapse/device/passes/upscale.hpp');
   assert.match(host, /return \{of, \{\.number = 5 \+ place, \.access = sample, \.place = place\}\};/);
   assert.match(host, /earlier\{sky, drift, cloud\(Resource::air, 0\), cloud\(Resource::fibres, 1\), cloud\(Resource::cells, 2\),\s*cloud\(Resource::wide, 3\), cloud\(Resource::optics, 4\), stores\(Resource::before, 10\)\}/);
   assert.match(host, /clouds\{sky, drift, cloud\(Resource::high, 0\), cloud\(Resource::before, 1\),\s*Read\{Resource::motion, \{\.number = 7,/);
@@ -106,8 +106,8 @@ function cpuCloudProbe(mutation = null) {
   if (mutation) {
     include = join(folder, `${stem}-src.slang`);
     let source = read(cloudShader)
-      .replaceAll('#include "../open-sky.slang"', `#include "${join(root, 'engine/device/shaders/open-sky.slang').replaceAll('\\', '/')}"`)
-      .replaceAll('#include "../open-sky-high.slang"', `#include "${join(root, 'engine/device/shaders/open-sky-high.slang').replaceAll('\\', '/')}"`);
+      .replaceAll('#include "../open-sky.slang"', `#include "${join(root, 'raysynapse/device/shaders/open-sky.slang').replaceAll('\\', '/')}"`)
+      .replaceAll('#include "../open-sky-high.slang"', `#include "${join(root, 'raysynapse/device/shaders/open-sky-high.slang').replaceAll('\\', '/')}"`);
     if (mutation === 'no-depth') {
       assert.match(source, /if\(sceneMotion\.Load\(int3\(int2\(position\.xy\),0\)\)\.w<59400\.\) return 0\.;/);
       source = source.replace(/if\(sceneMotion\.Load\(int3\(int2\(position\.xy\),0\)\)\.w<59400\.\) return 0\.;/, '');

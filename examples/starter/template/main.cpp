@@ -9,13 +9,13 @@
 #include "raster.hpp"
 #include "views.hpp"
 
-#include <engine/input/input.hpp>
-#include <engine/sound/sound.hpp>
+#include <raysynapse/input/input.hpp>
+#include <raysynapse/sound/sound.hpp>
 
 #include <algorithm>
 #include <cmath>
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4;
 
 class MyGame final : public host::Game {

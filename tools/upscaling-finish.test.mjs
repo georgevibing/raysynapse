@@ -5,14 +5,14 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
+import { plainLoops, withoutIndents } from '../raysynapse/device/plain-loops.mjs';
 import { checkLoops } from './upscaling-wgsl.mjs';
 import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const source = join(root, 'engine/device/shaders/upscaling/upscale-finish.slang');
+const source = join(root, 'raysynapse/device/shaders/upscaling/upscale-finish.slang');
 const finish = readFileSync(source, 'utf8');
-const stock = readFileSync(join(root, 'engine/device/shaders/resolve.slang'), 'utf8');
+const stock = readFileSync(join(root, 'raysynapse/device/shaders/resolve.slang'), 'utf8');
 const folder = join(root, 'out/upscaling-finish-contracts');
 const clean = code => code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, '');
 
@@ -132,7 +132,7 @@ test('compiled temporal masks keep signed depth and sky decisions at every tap w
   timeout: 90000,
 }, () => {
   mkdirSync(folder, { recursive: true });
-  const code = readFileSync(join(root, 'engine/device/shaders/temporal.slang'), 'utf8');
+  const code = readFileSync(join(root, 'raysynapse/device/shaders/temporal.slang'), 'utf8');
   const tile = code.slice(code.indexOf('float3 supersample(')).match(/#if !defined\(WEB\)[\s\S]*?(?=\s+DETAIL_LOOP for)/)?.[0];
   assert.match(tile, /#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE/);
   const mask = name => `uint ${name}(Reconstruction r,uint2 priorDetail[25]) {
@@ -285,10 +285,10 @@ int main() {
   run(binary, []);
 });
 
-const sharedTransport = readFileSync(join(root, 'engine/device/transport.cpp'), 'utf8');
-const webTransport = readFileSync(join(root, 'engine/device/webgpu/transport.cpp'), 'utf8');
-const webBridge = readFileSync(join(root, 'engine/device/webgpu/upscale-part.cpp'), 'utf8');
-const viewPart = readFileSync(join(root, 'engine/device/passes/upscale-view.hpp'), 'utf8');
+const sharedTransport = readFileSync(join(root, 'raysynapse/device/transport.cpp'), 'utf8');
+const webTransport = readFileSync(join(root, 'raysynapse/device/webgpu/transport.cpp'), 'utf8');
+const webBridge = readFileSync(join(root, 'raysynapse/device/webgpu/upscale-part.cpp'), 'utf8');
+const viewPart = readFileSync(join(root, 'raysynapse/device/passes/upscale-view.hpp'), 'utf8');
 
 function webFinishOrder(shared, web, bridge, view = viewPart) {
   const input = shared.slice(shared.indexOf('upscaling::PlanInput Pipeline::upscaleInput('), shared.indexOf('void Pipeline::selectViews('));

@@ -1,39 +1,39 @@
 # Show a loading state
 
-Stream scene packs off the render thread with `engine::assets::Stream` (link `engine::assets-stream` in `CMakeLists.txt`) and wait for WebGPU `Pipeline::compiling()` to reach zero. Call `if (loader.busy(...)) return;` at the top of `draw()` before `world->stage.sync(*pipeline)` (returning `true` on the spawn frame also keeps placement after `sync()` safe until the next frame's `sync()`).
+Stream scene packs off the render thread with `raysynapse::assets::Stream` (link `RaySynapse::assets-stream` in `CMakeLists.txt`) and wait for WebGPU `Pipeline::compiling()` to reach zero. Call `if (loader.busy(...)) return;` at the top of `draw()` before `world->stage.sync(*pipeline)` (returning `true` on the spawn frame also keeps placement after `sync()` safe until the next frame's `sync()`).
 
 ```cpp
 #include "host/world.hpp"
-#include <engine/assets/stream.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/assets/stream.hpp>
+#include <raysynapse/text/hud.hpp>
 #include <string>
 
 struct LevelLoader {
-    engine::assets::Stream<engine::render::Scene> stream;
+    raysynapse::assets::Stream<raysynapse::render::Scene> stream;
 
     void start(const std::filesystem::path& packPath) {
-        (void)stream.submit(engine::assets::Source::file(packPath), engine::assets::sceneDecoder());
+        (void)stream.submit(raysynapse::assets::Source::file(packPath), raysynapse::assets::sceneDecoder());
     }
 
     // Returns true while loading, compiling shaders, or on the frame a pack spawns (so Stage::sync runs next frame).
-    bool busy(engine::gpu::Pipeline& pipeline, engine::stage::Stage& stage, engine::gpu::Hud& hud,
-              engine::text::Fonts& fonts, engine::text::Fonts::Id font, std::string& lastError) {
+    bool busy(raysynapse::gpu::Pipeline& pipeline, raysynapse::stage::Stage& stage, raysynapse::gpu::Hud& hud,
+              raysynapse::text::Fonts& fonts, raysynapse::text::Fonts::Id font, std::string& lastError) {
         const auto status = stream.poll();
         bool spawned = false;
-        if (status == engine::assets::LoadStatus::ready) {
+        if (status == raysynapse::assets::LoadStatus::ready) {
             if (auto scene = stream.take()) {
                 (void)stage.spawn(stage.load(std::move(*scene), "zone"));
                 spawned = true;
             }
-        } else if (status == engine::assets::LoadStatus::failed) {
+        } else if (status == raysynapse::assets::LoadStatus::failed) {
             lastError = stream.error();
             (void)stream.take();
         }
         const unsigned pending = pipeline.compiling();
-        if (!spawned && status != engine::assets::LoadStatus::loading && pending == 0) return false;
+        if (!spawned && status != raysynapse::assets::LoadStatus::loading && pending == 0) return false;
         hud.clear();
         const std::string msg = pending ? "Compiling shaders (" + std::to_string(pending) + ")..." : "Loading level...";
-        engine::text::draw(hud, fonts, font, msg, {32.f, 32.f}, {.size = 24.f});
+        raysynapse::text::draw(hud, fonts, font, msg, {32.f, 32.f}, {.size = 24.f});
         pipeline.present(hud); // Black: the window's clear hint on Windows.
         return true;
     }

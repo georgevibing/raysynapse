@@ -18,10 +18,10 @@ For a still, run `out/viewer/player/model-viewer.exe --quality cinematic --captu
 
 In a [new game](../../examples/starter/README.md), set `switchQuality = true` in [raster.hpp](../../examples/starter/template/raster.hpp). Rebuild with `./dev` or `./dev --web`. Move the character, press **2** to try a custom shader and press **Enter** twice. Compare the moving outline and the contact shadow. The lower setting has visibly coarser shadows. The game keeps its animation, text and camera.
 
-These are two raster settings at one window size. The viewer presets above also affect other settings. To use the [same API](../../engine/device/README.md#prepare-a-second-raster-profile) in another application, supply your own scene and device configuration.
+These are two raster settings at one window size. The viewer presets above also affect other settings. To use the [same API](../../raysynapse/device/README.md#prepare-a-second-raster-profile) in another application, supply your own scene and device configuration.
 
 ```cpp
-using namespace engine;
+using namespace raysynapse;
 constexpr gpu::RasterProfile low{1, 512}, high{4, 2048};
 gpu::Quality options{.shadowResolution = low.shadowResolution, .photometric = true};
 options.sceneSamples = low.sceneSamples;

@@ -5,8 +5,8 @@
 #include "sea.hpp"
 #include "spray.hpp"
 
-#include <engine/assets/pack.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <fstream>

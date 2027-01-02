@@ -8,11 +8,11 @@ The [interactive lab](../examples/particle-lab/README.md) shows a WebGPU draw an
 
 ### Try a point source
 
-Compile the six entries `particleStep`, `particleKeys`, `particleHistogram`, `particlePrefix`, `particleScatter` and `particleIndirect` from the [Slang kernels](../engine/device/shaders/particles.slang). With the [host interface](../engine/device/particles.hpp), create a frame and allocate the three buffers using the returned byte counts. Bind a small valid velocity buffer at binding 1 even when flow is disabled.
+Compile the six entries `particleStep`, `particleKeys`, `particleHistogram`, `particlePrefix`, `particleScatter` and `particleIndirect` from the [Slang kernels](../raysynapse/device/shaders/particles.slang). With the [host interface](../raysynapse/device/particles.hpp), create a frame and allocate the three buffers using the returned byte counts. Bind a small valid velocity buffer at binding 1 even when flow is disabled.
 
 ```cpp
-#include <engine/device/particles.hpp>
-namespace particles = engine::device::particles;
+#include <raysynapse/device/particles.hpp>
+namespace particles = raysynapse::device::particles;
 
 particles::Layout configureSpray(particles::Frame& frame) {
     particles::configure(frame, 1024, 800, particles::wind | particles::floorContact);
@@ -69,7 +69,7 @@ The uniform block is 320 bytes of consecutive float4 values before API alignment
 
 ### Add mesh contact and child emission
 
-Compile [particleInteract](../engine/device/shaders/particle-interactions.slang) as a separate compute entry. Dispatch it in place of `particleStep` only while interactions are active. The sorting and draw schedule stays the same. Pack the triangles and child rules with [InteractionPlan::make](../engine/device/particle-interactions.hpp).
+Compile [particleInteract](../raysynapse/device/shaders/particle-interactions.slang) as a separate compute entry. Dispatch it in place of `particleStep` only while interactions are active. The sorting and draw schedule stays the same. Pack the triangles and child rules with [InteractionPlan::make](../raysynapse/device/particle-interactions.hpp).
 
 | WebGPU group 0 | D3D12 space 0 | Additional input |
 | --- | --- | --- |
@@ -96,13 +96,13 @@ A negative fraction means no impact (−1) or an unresolved sweep (−2). Ignore
 
 ### Lifetime curves
 
-The [Slang sampler](../engine/device/shaders/particle-curve.slang) takes a `ParticleCurve`, a normalized age and a base radius. It returns a radius and linear RGBA. Call it in a draw or a custom compute shader. The built-in simulation keeps the original radius for contact. The helper adds no global bindings or dispatches.
+The [Slang sampler](../raysynapse/device/shaders/particle-curve.slang) takes a `ParticleCurve`, a normalized age and a base radius. It returns a radius and linear RGBA. Call it in a draw or a custom compute shader. The built-in simulation keeps the original radius for contact. The helper adds no global bindings or dispatches.
 
 Pack each curve with the [C++ or JavaScript packer](particle-batch.md#change-size-and-colour-over-life). In a larger uniform block use a 16-byte aligned member. Keep contents valid until the last draw using them completes.
 
 ### Supply your own simulation
 
-Define `PARTICLE_CUSTOM` before including `"engine/device/shaders/particles.slang"` in your Slang file. Implement three functions in that file and compile the six entries from there.
+Define `PARTICLE_CUSTOM` before including `"raysynapse/device/shaders/particles.slang"` in your Slang file. Implement three functions in that file and compile the six entries from there.
 
 - `float spawnProbability(float dt)` returns a probability in [0, 1] for each idle slot.
 - `Particle emitParticle(uint slot, uint seed)` initializes position, age zero, velocity, lifetime, prior position, size and style. You can sample your own mesh or volume here.

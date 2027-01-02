@@ -26,15 +26,15 @@ if (player.pressed(Do::jump)) jump();          // Once a press.
 An older game or your own host links the module, and calls both lines once a frame:
 
 ```cmake
-set(ENGINE_BUILD_INPUT ON)          # Before adding the engine
-target_link_libraries(my_player PRIVATE engine::input)
+set(RAYSYNAPSE_BUILD_INPUT ON)          # Before adding the engine
+target_link_libraries(my_player PRIVATE RaySynapse::input)
 ```
 
 ```cpp
-#include <engine/input/input.hpp>
+#include <raysynapse/input/input.hpp>
 
-engine::input::Devices devices({.window = handle, .canvas = "#view"}); // The HWND, or the canvas of the page.
-engine::input::Actions player(devices, actions());
+raysynapse::input::Devices devices({.window = handle, .canvas = "#view"}); // The HWND, or the canvas of the page.
+raysynapse::input::Actions player(devices, actions());
 
 devices.poll();
 player.update();

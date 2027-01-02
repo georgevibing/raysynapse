@@ -1,6 +1,6 @@
 # Studio camera settings
 
-Studio mode gives the [model viewer](../examples/model-viewer/viewer.hpp) camera a lens you set in millimetres, exposure in EV and a colour finish. Still and smoothly orbiting views gain clean edges from temporal anti-aliasing. It runs on the stock `engine::gpu::Pipeline`.
+Studio mode gives the [model viewer](../examples/model-viewer/viewer.hpp) camera a lens you set in millimetres, exposure in EV and a colour finish. Still and smoothly orbiting views gain clean edges from temporal anti-aliasing. It runs on the stock `raysynapse::gpu::Pipeline`.
 
 ## Use it
 
@@ -58,7 +58,7 @@ A **move** eases from the previous key with smoothstep. A **cut** holds the prev
 
 ### Jitter compensation
 
-The staged viewer turns on the experimental `engine::gpu::Effects::recenter`, off by default, when Studio uses temporal sampling. It resamples the current colour at output pixel centres. It needs jittered photometric raster colour without atmosphere or measurement modes. Reset history when you switch it. Bloom samples the original grid, so check its energy separately.
+The staged viewer turns on the experimental `raysynapse::gpu::Effects::recenter`, off by default, when Studio uses temporal sampling. It resamples the current colour at output pixel centres. It needs jittered photometric raster colour without atmosphere or measurement modes. Reset history when you switch it. Bloom samples the original grid, so check its energy separately.
 
 ## Cost
 
@@ -68,7 +68,7 @@ Depth and lens filters add work for each active pixel. The first three [presets]
 
 - **What resets history.** `setStudio`, `setOptics`, `setShadows`, `setQuality`, scene loads, viewport resizes, flight toggles, camera cuts, moving lights and `resetHistory()`. In a `Pipeline`, so does any change to `Effects` except `finish`, `exposure`, `fog` and the sun map's footprint (`center`, `extent`). `setFinish` keeps it. Thin wires still flash in a pan: see [keep thin detail in motion](lighting-motion.md#keep-thin-detail-in-motion).
 - **Moving lights.** A change of light azimuth resets history to avoid smeared shadows and highlights (`continuousLighting = false`). Accumulation resumes once the light stops.
-- **Fast camera moves reset history.** The `engine::render::Renderer` inside `Pipeline` resets on a large jump in eye position, direction or field of view, and on any clip-plane change. Its eye threshold is in world units, so a large model can reset during a fast orbit. Zoom and distant free flight change the clip planes. The thresholds are in [how it works](engineering/how-it-works.md#camera-settings).
+- **Fast camera moves reset history.** The `raysynapse::render::Renderer` inside `Pipeline` resets on a large jump in eye position, direction or field of view, and on any clip-plane change. Its eye threshold is in world units, so a large model can reset during a fast orbit. Zoom and distant free flight change the clip planes. The thresholds are in [how it works](engineering/how-it-works.md#camera-settings).
 - **Single-frame fallback.** A rig that cannot keep vertex alpha with packed motion falls back to single-frame rendering.
 - **Borrowed packet.** `Renderer::prepare` returns a reference to its own `FramePacket`, which the next `prepare` on the same instance overwrites. Copy the fields you need first. Separate `Renderer` and `Viewer` instances share no history.
 - **Takes.** The example samples one time per draw. It has no roll, camera recording, lens blur or integrated shutter. The [lens control](engineering/lens-reference.md) is separate.

@@ -58,7 +58,7 @@ static void checkQuality() {
     const double most = host::mostPixels(std::nullopt); // As in a browser.
     check(host::renderSize(5120, 2880, 1, most) == std::pair{5120u, 2880u}, "A 5K window must keep its pixels");
     const auto [width, height] = host::renderSize(6016, 3384, 1, most);
-    check(width > 5000 && double(width) * height * 54 <= double(engine::gpu::detail::targetBudget), "The images of a 6K window must fit the memory");
+    check(width > 5000 && double(width) * height * 54 <= double(raysynapse::gpu::detail::targetBudget), "The images of a 6K window must fit the memory");
     check(host::renderSize(6016, 3384, 1, host::mostPixels(4ull << 30)) == std::pair{6016u, 3384u}, "With free memory a 6K window keeps its pixels");
 
     host::Pace fast(0, 120);
@@ -232,10 +232,10 @@ int main(int argc, char** argv) try {
     const auto wetting = [&] { return w.stage.materials(model)[0].wetting; };
     write(scene, hero + "material\t0 1 1 1 1 0 0 0 0 0\trobot.pack\t" + w.stage.materials(model)[0].name + "\t3\n");
     w.reload(content, false);
-    check(wetting() == engine::render::Wetting::foliage, "Wetting edit missed");
+    check(wetting() == raysynapse::render::Wetting::foliage, "Wetting edit missed");
     write(scene, hero);
     w.reload(content, false);
-    check(wetting() == engine::render::Wetting::automatic, "The wetting of the file did not come back");
+    check(wetting() == raysynapse::render::Wetting::automatic, "The wetting of the file did not come back");
     check(w.models[0].clipOf("wave") == 1, "Original action was not restored");
     retained();
     w.stage.budget(normal);

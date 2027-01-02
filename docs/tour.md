@@ -72,7 +72,7 @@ Working from source? [Check several Blender exports](engineering/import-report.m
 
 Open [Heliopause](https://raysynapse.com/?world=heliopause) and click the diamond under the timeline. The gate freezes just after it opened. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
 
-The [flights](../examples/worlds/README.md) use Stage and Pipeline, the same path as a new game, and add their own surface shaders. The viewer uses the mesh and material pipeline in [engine::device](../engine/device/README.md).
+The [flights](../examples/worlds/README.md) use Stage and Pipeline, the same path as a new game, and add their own surface shaders. The viewer uses the mesh and material pipeline in [RaySynapse::device](../raysynapse/device/README.md).
 
 ## Build your first frame
 
@@ -93,11 +93,11 @@ Expect `Opaque draws: 1`. The [example](../examples/first-frame/main.cpp) create
 Keep RaySynapse next to your CMake project. After declaring your executable, link just the render core.
 
 ```cmake
-add_subdirectory("../raysynapse/engine" renderer)
-target_link_libraries(my_player PRIVATE engine::render)
+add_subdirectory("../raysynapse/raysynapse" renderer)
+target_link_libraries(my_player PRIVATE RaySynapse::render)
 ```
 
-Replace `my_player` with your target name. Follow [Render a scene](../engine/render/README.md) to submit draws, or add [device and asset modules](../engine/README.md#use-it-in-another-cmake-project).
+Replace `my_player` with your target name. Follow [Render a scene](../raysynapse/render/README.md) to submit draws, or add [device and asset modules](../raysynapse/README.md#use-it-in-another-cmake-project).
 
 ## What the alpha covers
 

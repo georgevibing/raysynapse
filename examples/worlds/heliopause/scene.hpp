@@ -5,9 +5,9 @@
 #include "gate.hpp"
 #include "land.hpp"
 
-#include <engine/render/lights.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/lights.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <array>
 #include <optional>

@@ -25,7 +25,7 @@ export function normalizeFinish(finish = {}) {
   assertNum(saturation, 'saturation', 0, 2); assertNum(bloom, 'bloom', 0, 1);
   return { filmic, temperature, contrast, saturation, bloom };
 }
-// Double-precision formulas matching engine/device/shaders/display.slang
+// Double-precision formulas matching raysynapse/device/shaders/display.slang
 export const shoulderGain = (p) => (p + 0.15) / (p * p + 0.7 * p + 0.25);
 export const highlightFade = (p) => { const x = Math.max(0, (p - 1) / (p + 5)); return 0.5 * x * x * (3 - 2 * x); };
 export const contrastLuma = (y, k) => (k === 1 || y <= 0 || y >= 1 ? y : y <= 0.18 ? 0.18 * (y / 0.18) ** k : 1 - 0.82 * ((1 - y) / 0.82) ** k);

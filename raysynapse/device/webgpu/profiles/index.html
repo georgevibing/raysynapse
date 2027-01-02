@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Image profiles of the native backends</title>
+<style>body{margin:0}canvas{display:block}</style>
+<canvas id="view" width="384" height="256" aria-label="The picture of the running profile"></canvas>
+<script type="module">
+// ?profile=<name> draws one profile of raysynapse/device/vulkan and keeps its images. ?option=<argument> passes
+// one more argument.
+const query = new URLSearchParams(location.search), profile = query.get('profile') ?? '';
+const canvas = document.querySelector('#view'), copy = document.createElement('canvas');
+const flat = copy.getContext('2d', {willReadFrequently: true});
+const lines = window.lines = [], errors = window.errors = [];
+let device, shown = null, kept = null;
+
+// The browser discards the canvas image between tasks, so it is copied before the profile waits. The copy is
+// taken from the rendered texture, including alpha, as in a native capture.
+const next = GPUCanvasContext.prototype.getCurrentTexture;
+GPUCanvasContext.prototype.getCurrentTexture = function () { return shown = next.call(this); };
+const configure = GPUCanvasContext.prototype.configure, unconfigure = GPUCanvasContext.prototype.unconfigure;
+const forget = () => { kept?.buffer.destroy(); shown = kept = null; };
+GPUCanvasContext.prototype.configure = function (settings) {
+  forget();
+  return configure.call(this, {...settings, usage: (settings.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC});
+};
+GPUCanvasContext.prototype.unconfigure = function () { forget(); return unconfigure.call(this); };
+const label = 'page picture'; // Distinguishes these commands from those of the renderer.
+const keep = () => {
+  if (!shown) return;
+  kept?.buffer.destroy();
+  const {width, height, format} = shown, row = Math.ceil(width * (format === 'rgba16float' ? 8 : 4) / 256) * 256;
+  const buffer = device.createBuffer({label, size: row * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+  const commands = device.createCommandEncoder({label});
+  commands.copyTextureToBuffer({texture: shown}, {buffer, bytesPerRow: row}, [width, height]);
+  device.queue.submit([commands.finish({label})]);
+  [copy.width, copy.height] = [width, height];
+  flat.drawImage(canvas, 0, 0);
+  kept = {buffer, width, height, format, row};
+  shown = null;
+};
+// Eight bits per channel. `raw` holds the unclamped values of an HDR canvas.
+const read = async () => {
+  if (kept.pixels) return kept;
+  const {buffer, width, height, format, row} = kept, wide = format === 'rgba16float';
+  await buffer.mapAsync(GPUMapMode.READ);
+  const data = buffer.getMappedRange(), pixels = kept.pixels = new Uint8Array(4 * width * height);
+  if (wide) kept.raw = new Float32Array(4 * width * height);
+  for (let y = 0; y < height; ++y) {
+    const line = new (wide ? Float16Array : Uint8Array)(data, y * row, 4 * width);
+    if (wide) { // The canvas holds sRGB codes, where 1 is paper white. The eight-bit image is clamped there.
+      kept.raw.set(line, 4 * width * y);
+      for (let i = 0; i < line.length; ++i) pixels[4 * width * y + i] = Math.round(255 * Math.min(Math.max(line[i], 0), 1));
+      continue;
+    }
+    pixels.set(line, 4 * width * y);
+    if (format === 'bgra8unorm') for (let i = 4 * width * y; i < 4 * width * (y + 1); i += 4) [pixels[i], pixels[i + 2]] = [pixels[i + 2], pixels[i]];
+  }
+  buffer.unmap();
+  if (!wide) { // The displayed canvas must have the same colours.
+    const seen = flat.getImageData(0, 0, width, height).data;
+    const wrong = pixels.findIndex((value, i) => i % 4 < 3 && value !== seen[i]);
+    if (wrong >= 0) errors.push(`The canvas shows ${seen[wrong]} for ${pixels[wrong]} at value ${wrong} of ${width}x${height}`);
+  }
+  return kept;
+};
+const table = Uint32Array.from({length: 256}, (_, n) => { for (let i = 0; i < 8; ++i) n = n & 1 ? 0xedb88320 ^ n >>> 1 : n >>> 1; return n; });
+async function png({width, height, pixels}) {
+  const lines = new Uint8Array((4 * width + 1) * height);
+  for (let y = 0; y < height; ++y) lines.set(pixels.subarray(4 * width * y, 4 * width * (y + 1)), (4 * width + 1) * y + 1);
+  const packed = await new Response(new Blob([lines]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
+  const chunk = (name, data) => {
+    const out = new Uint8Array(12 + data.length), view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    out.set(new TextEncoder().encode(name), 4);
+    out.set(data, 8);
+    view.setUint32(8 + data.length, ~out.subarray(4, 8 + data.length).reduce((sum, byte) => table[(sum ^ byte) & 255] ^ sum >>> 8, -1));
+    return out;
+  };
+  const head = new Uint8Array(13), view = new DataView(head.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  head.set([8, 6], 8);
+  return new Blob([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk('IHDR', head), chunk('IDAT', packed), chunk('IEND', new Uint8Array())]).bytes();
+}
+// Linear scRGB as in a native HDR surface, where 1 is 80 cd/m². The bottom row comes first.
+const pfm = ({width, height, raw}, paperWhite) => {
+  const head = new TextEncoder().encode(`PF\n${width} ${height}\n-1\n`), out = new Uint8Array(head.length + 12 * width * height);
+  const view = new DataView(out.buffer), linear = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  out.set(head);
+  for (let y = 0, at = head.length; y < height; ++y)
+    for (let x = 0; x < width; ++x)
+      for (let c = 0; c < 3; ++c, at += 4) {
+        const v = raw[4 * (width * (height - 1 - y) + x) + c];
+        view.setFloat32(at, Math.sign(v) * linear(Math.abs(v)) * paperWhite / 80, true);
+      }
+  return out;
+};
+canvas.save = async (name, paperWhite) => {
+  keep();
+  if (!kept) return null;
+  const picture = await read();
+  return picture.raw && name.endsWith('.pfm') ? pfm(picture, paperWhite) : png(picture);
+};
+canvas.settle = async () => {
+  keep();
+  await device.queue.onSubmittedWorkDone();
+  await new Promise(done => setTimeout(done));
+};
+// Waits for time only. GPU work may still be running, as after a native sleep.
+canvas.rest = async milliseconds => {
+  keep();
+  await new Promise(done => setTimeout(done, milliseconds));
+};
+
+window.ready = (async () => {
+  if (!/^[a-z0-9-]+$/.test(profile)) throw Error('Name a profile in the address, for example ?profile=compare');
+  const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
+  if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+  // The features a new game's page requests, and the one for GPU culling.
+  const requiredFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'timestamp-query', 'texture-formats-tier1',
+    'indirect-first-instance']
+    .filter(feature => adapter.features.has(feature));
+  const requiredLimits = Object.fromEntries(['maxBufferSize', 'maxStorageBufferBindingSize'].map(name => [name, Math.min(adapter.limits[name], 2 ** 30)]));
+  device = await adapter.requestDevice({requiredFeatures, requiredLimits});
+  device.addEventListener('uncapturederror', event => errors.push(event.error.message));
+  device.lost.then(lost => (lost.reason === 'destroyed' ? lines : errors).push('Device lost. ' + lost.message)); // A profile may destroy its
+                                                                                                                 // device.
+  const response = await fetch(`${profile}/shaders.json`);
+  if (!response.ok) throw Error(`No programs for the profile ${profile}`);
+  const shaders = await response.json();
+  const {default: create} = await import('./profiles.js');
+  const program = await create({canvas, preinitializedWebGPUDevice: device,
+    locateFile: name => name.startsWith('upscaling/') ? `${profile}/${name}` : name,
+    print: line => lines.push(line), printErr: line => lines.push(line)});
+  program.FS.mkdir('/shaders');
+  for (const [name, text] of Object.entries(shaders)) program.FS.writeFile('/shaders/' + name, text);
+  const {vendor, architecture, description, isFallbackAdapter} = adapter.info;
+  return {program, adapter: {vendor, architecture, description, isFallbackAdapter}};
+})();
+// Resolves with the exit code, everything the program printed and its files.
+window.run = async () => {
+  const {program} = await window.ready;
+  const code = await program.ccall('raysynapse_web_profile', 'number', ['string', 'string'], [profile, query.get('option') ?? ''], {async: true});
+  await canvas.settle();
+  const files = {}, folder = '/output';
+  for (const name of program.FS.analyzePath(folder).exists ? program.FS.readdir(folder) : []) {
+    if (!program.FS.isFile(program.FS.stat(`${folder}/${name}`).mode)) continue;
+    const data = program.FS.readFile(`${folder}/${name}`);
+    let text = '';
+    for (let i = 0; i < data.length; i += 32768) text += String.fromCharCode(...data.subarray(i, i + 32768));
+    files[name] = btoa(text);
+  }
+  return {code, lines, errors, files};
+};
+window.ready.catch(error => errors.push(error.message));
+</script>
+</html>

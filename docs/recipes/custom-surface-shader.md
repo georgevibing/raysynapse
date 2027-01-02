@@ -23,7 +23,7 @@ Register in `main.cpp`:
 #include "host/world.hpp"
 
 // Add "pulse" to Quality::shaders (index 0 here), then point a model's materials at it.
-inline void enablePulseShader(engine::gpu::Quality& quality, host::World& world,
+inline void enablePulseShader(raysynapse::gpu::Quality& quality, host::World& world,
                               const host::Model& model, float timeSeconds, float strength = 1.5f) {
     quality.shaders = {"pulse"};
     for (auto& mat : world.materials(model)) {

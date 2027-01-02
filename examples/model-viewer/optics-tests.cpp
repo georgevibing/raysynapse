@@ -1,6 +1,6 @@
 #include "optics.hpp"
 #include "scene_view.hpp"
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cmath>
 #include <iostream>
@@ -20,8 +20,8 @@ void requireNear(float actual, float expected, float eps, const char* message) {
         throw std::runtime_error(message);
 }
 
-engine::render::Scene makeBoxScene(glm::vec3 offset, glm::vec3 scale, bool addTransparent = false) {
-    engine::render::Scene scene;
+raysynapse::render::Scene makeBoxScene(glm::vec3 offset, glm::vec3 scale, bool addTransparent = false) {
+    raysynapse::render::Scene scene;
     scene.nodes.push_back({.name = "Root", .parent = -1, .local = glm::translate(glm::mat4(1.0f), offset)});
     scene.nodes.push_back(
         {.name = "Mesh", .parent = 0, .local = glm::scale(glm::mat4(1.0f), scale)});
@@ -251,7 +251,7 @@ void testOpticalAutoFrameAndDrawCounts() {
     // Across physical focal lengths and aspect ratios, auto-frame keeps all 8 corners in NDC.
     constexpr float focals[] = {14.0f, 24.0f, 35.0f, 50.0f, 85.0f, 200.0f, 400.0f};
     constexpr float aspects[] = {16.0f / 9.0f, 1.0f, 9.0f / 16.0f};
-    engine::render::Renderer<> renderer(scene);
+    raysynapse::render::Renderer<> renderer(scene);
 
     for (float aspect : aspects) {
         float prevDist = 0.0f;
@@ -283,7 +283,7 @@ void testOpticalAutoFrameAndDrawCounts() {
                 .camera = cam,
                 .width = 640u,
                 .height = static_cast<unsigned>(std::llround(640.0f / aspect)),
-                .sampling = engine::render::Sampling::temporal,
+                .sampling = raysynapse::render::Sampling::temporal,
                 .jitter = true,
                 .cut = true,
             });
@@ -305,7 +305,7 @@ void testOpticalAutoFrameAndDrawCounts() {
         .camera = safeFromLow,
         .width = 640u,
         .height = 640u,
-        .sampling = engine::render::Sampling::single,
+        .sampling = raysynapse::render::Sampling::single,
         .jitter = false,
     });
     require(!safePkt.opaque.empty(), "Degraded perspective must remain valid for Renderer");
@@ -395,14 +395,14 @@ void testTemporalCutsAndRendererJitter() {
     const auto bounds = computeModelBounds(scene);
     CameraController ctrl;
     const auto cam = ctrl.currentNativePerspective(bounds, 16.0f / 9.0f, base.fovY);
-    engine::render::Renderer<> renderer(scene);
+    raysynapse::render::Renderer<> renderer(scene);
 
     // Disabled (studio off): single-sample, no jitter, sample stays 0.
     const auto& singlePkt = renderer.prepare({
         .camera = cam,
         .width = 640u,
         .height = 360u,
-        .sampling = engine::render::Sampling::single,
+        .sampling = raysynapse::render::Sampling::single,
         .jitter = false,
         .cut = false,
     });
@@ -416,14 +416,14 @@ void testTemporalCutsAndRendererJitter() {
                                 .camera = cam,
                                 .width = 640u,
                                 .height = 360u,
-                                .sampling = engine::render::Sampling::temporal,
+                                .sampling = raysynapse::render::Sampling::temporal,
                                 .jitter = true,
                                 .cut = true,
                                 .period = kStudioJitterPeriod,
                             })
                             .view;
     require(t1View.reset && t1View.sample == 1u, "First studio temporal frame must reset to sample 1");
-    const glm::vec2 h1 = engine::render::haltonJitter(1u);
+    const glm::vec2 h1 = raysynapse::render::haltonJitter(1u);
     requireNear(t1View.jitter.x, -h1.x / 640.0f, 1e-6f, "Sample 1 Halton jitter X mismatch");
     requireNear(t1View.jitter.y, h1.y / 360.0f, 1e-6f, "Sample 1 Halton jitter Y mismatch");
     requireNear(t1View.jitter.z, 0.0f, 1e-6f, "Reset frame jitter delta X must be 0");
@@ -434,7 +434,7 @@ void testTemporalCutsAndRendererJitter() {
                                 .camera = cam,
                                 .width = 640u,
                                 .height = 360u,
-                                .sampling = engine::render::Sampling::temporal,
+                                .sampling = raysynapse::render::Sampling::temporal,
                                 .jitter = true,
                                 .cut = false,
                                 .period = kStudioJitterPeriod,
@@ -443,7 +443,7 @@ void testTemporalCutsAndRendererJitter() {
     require(!t2View.reset && t2View.sample == 2u, "Second steady studio frame must accumulate to sample 2");
     require(t2View.jitter.x != t1View.jitter.x || t2View.jitter.y != t1View.jitter.y,
             "Consecutive studio temporal frames must advance Halton jitter");
-    const glm::vec2 h2 = engine::render::haltonJitter(2u);
+    const glm::vec2 h2 = raysynapse::render::haltonJitter(2u);
     requireNear(t2View.jitter.x, -h2.x / 640.0f, 1e-6f, "Sample 2 Halton jitter X mismatch");
     requireNear(t2View.jitter.y, h2.y / 360.0f, 1e-6f, "Sample 2 Halton jitter Y mismatch");
     requireNear(t2View.jitter.z, t2View.jitter.x - t1View.jitter.x, 1e-6f,
@@ -456,7 +456,7 @@ void testTemporalCutsAndRendererJitter() {
                                 .camera = cam,
                                 .width = 640u,
                                 .height = 360u,
-                                .sampling = engine::render::Sampling::temporal,
+                                .sampling = raysynapse::render::Sampling::temporal,
                                 .jitter = true,
                                 .cut = true,
                                 .period = kStudioJitterPeriod,
@@ -468,7 +468,7 @@ void testTemporalCutsAndRendererJitter() {
 
     // Smooth fixed-zoom orbit keeps clip planes bitwise stable so Renderer accumulates without spurious resets.
     {
-        engine::render::Renderer<> orbitRenderer(scene);
+        raysynapse::render::Renderer<> orbitRenderer(scene);
         TemporalCutDetector orbitDetector;
         CameraController orbitCtrl;
         float firstNear = 0.0f;
@@ -500,7 +500,7 @@ void testTemporalCutsAndRendererJitter() {
                                       .camera = orbitCam,
                                       .width = 640u,
                                       .height = 360u,
-                                      .sampling = engine::render::Sampling::temporal,
+                                      .sampling = raysynapse::render::Sampling::temporal,
                                       .jitter = true,
                                       .cut = cut,
                                       .period = kStudioJitterPeriod,
@@ -514,13 +514,13 @@ void testTemporalCutsAndRendererJitter() {
 
     // Multi-instance isolation: two Renderers sharing an immutable Scene maintain independent temporal state.
     {
-        engine::render::Renderer<> rendererA(scene);
-        engine::render::Renderer<> rendererB(scene);
-        const engine::render::ViewInput step{
+        raysynapse::render::Renderer<> rendererA(scene);
+        raysynapse::render::Renderer<> rendererB(scene);
+        const raysynapse::render::ViewInput step{
             .camera = cam,
             .width = 640u,
             .height = 360u,
-            .sampling = engine::render::Sampling::temporal,
+            .sampling = raysynapse::render::Sampling::temporal,
             .jitter = true,
             .cut = false,
             .period = kStudioJitterPeriod,

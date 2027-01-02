@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '../../..');
-const read = file => readFileSync(resolve(root, 'engine/device', file), 'utf8');
+const read = file => readFileSync(resolve(root, 'raysynapse/device', file), 'utf8');
 const clean = source => source.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 function body(source, signature) {
   const start = source.indexOf(signature);

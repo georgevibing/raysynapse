@@ -4,7 +4,7 @@ Look through the grille at a night ticket office. Follow the clock hand across t
 
 ## Open the hall
 
-Use a source checkout with the [viewer prerequisites](../model-viewer/README.md), Blender (tested with 5.1) and the [asset dependencies](../../engine/assets/README.md). Run `pnpm install --frozen-lockfile` once. Set `BLENDER` to the executable if it isn't on PATH or in the standard Windows installation folder.
+Use a source checkout with the [viewer prerequisites](../model-viewer/README.md), Blender (tested with 5.1) and the [asset dependencies](../../raysynapse/assets/README.md). Run `pnpm install --frozen-lockfile` once. Set `BLENDER` to the executable if it isn't on PATH or in the standard Windows installation folder.
 
 - From a Windows x64 developer prompt run `make night-line`.
 - With the Emscripten environment active run `make night-line-web`. Open [the stage](http://127.0.0.1:8080/?stage). The bare URL loads the built-in camera. Add `&still` to pause at time zero.
@@ -59,7 +59,7 @@ Build the hall first. The optional [Blender script](counter.py) creates three ac
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 --python examples/night-line/counter.py -- out/counter
-node engine/animation/compile.mjs out/counter/counter.glb out/counter/counter.rig
+node raysynapse/animation/compile.mjs out/counter/counter.glb out/counter/counter.rig
 out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/counter.stage --rig out/counter/counter.rig --studio --shot-frame 1
 ```
 
@@ -77,7 +77,7 @@ The optional counter take uses a seventh shadowed light under the trim. To see t
 
 Edit a copy of [night-line.stage](night-line.stage). The file uses metres in the pack's Y-up frame. Record one `view yaw pitch zoom azimuth` in radians with a zoom factor. Set directional RGB with `key`. Each `point` lists position, RGB candela, range and emitter radius. Use `shadow` for up to seven points with paged shadows. Each reserves six faces at five 256 px pages per face. `spin` takes a node name without spaces and a signed rate in degrees per second about its local Z axis. `fx` takes the projected plate centre followed by the emitter centre. Remove the line for unrelated geometry. These options belong to the example.
 
-For your own asset, use metre scale, apply transforms, supply normals and use one UV set per primitive. Export a binary glTF. Try the static GLB in the browser first and inspect the [import report](../../docs/engineering/import-report.md). For the staged player compile the GLB with `node engine/assets/compile.mjs input.glb out/custom.pack`. Pass the pack and a matching stage to the same executable. For web, serve the pair as `demo.pack` and `demo.stage` in a separate viewer build. A failed stage load can be bypassed by removing the query string.
+For your own asset, use metre scale, apply transforms, supply normals and use one UV set per primitive. Export a binary glTF. Try the static GLB in the browser first and inspect the [import report](../../docs/engineering/import-report.md). For the staged player compile the GLB with `node raysynapse/assets/compile.mjs input.glb out/custom.pack`. Pass the pack and a matching stage to the same executable. For web, serve the pair as `demo.pack` and `demo.stage` in a separate viewer build. A failed stage load can be bypassed by removing the query string.
 
 ### Inspect the pendant and plate
 
@@ -97,7 +97,7 @@ Use the same [Playwright and Chromium setup](../../docs/engineering/viewer-revie
 $example = "examples/night-line"
 node "$example/ticket-ink.mjs" out/ticket/face.png
 blender -t 2 -b --factory-startup --python-exit-code 1 --python "$example/ticket.py" -- out/ticket/arc
-node engine/animation/compile.mjs out/ticket/arc/ticket.glb out/ticket/arc/ticket.rig
+node raysynapse/animation/compile.mjs out/ticket/arc/ticket.glb out/ticket/arc/ticket.rig
 out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage "$example/ticket.stage" --rig out/ticket/arc/ticket.rig --studio --shot-frame 38
 ```
 
@@ -113,7 +113,7 @@ The five-joint stress version deliberately stretches and ripples. Keep it as a r
 
 ```powershell
 blender -t 2 -b --factory-startup --python-exit-code 1 --python "$example/ticket.py" -- out/ticket/stress --stress
-node engine/animation/compile.mjs out/ticket/stress/ticket.glb out/ticket/stress/ticket.rig
+node raysynapse/animation/compile.mjs out/ticket/stress/ticket.glb out/ticket/stress/ticket.rig
 cmake -S "$example/review" -B out/ticket-review -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/ticket-review --target ticket-check
 out/ticket-review/ticket-check.exe out/ticket/stress/ticket.rig out/ticket/stress/eval.txt 22

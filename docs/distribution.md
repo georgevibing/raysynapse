@@ -2,6 +2,8 @@
 
 Use the C++ SDK in the [current release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) to add rendering to an application. The [native CMake path](#direct-cmake-and-fetchcontent) uses CMake 3.28 or newer, a C++23 toolchain and GLM. It works without Node.js or Python. The default package prepares frames on the CPU. Enable **device** for a visible result. The [game starter](../examples/starter/README.md) uses Node.js 24 and Git.
 
+This page is for the published version: the next release has [new names](releases.md#change-engine-to-raysynapse-in-your-game) for the headers, options and CMake functions, and the main branch has them already.
+
 ## Start with vcpkg
 
 These two lines install the default package into your vcpkg checkout, for every project that uses it. They fetch the files of the release first, because RaySynapse is not in the central registry yet.
@@ -17,7 +19,7 @@ vcpkg install raysynapse --overlay-ports=raysynapse/ports
 
 Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started) with Git. The project maintains its own [Git registry](https://learn.microsoft.com/en-us/vcpkg/consume/git-registries). Only the name `raysynapse` comes from it. Pin the registry and commit both JSON files with your project.
 
-1. Copy the [first frame](../examples/first-frame/main.cpp) into an empty directory as `main.cpp`.
+1. Copy the [first frame](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/examples/first-frame/main.cpp) into an empty directory as `main.cpp`.
 2. Save this as `vcpkg.json`.
 
 ```json
@@ -64,7 +66,7 @@ CMake runs the install. Expect `Opaque draws: 1` in the terminal. With a POSIX s
 
 ## Draw on hardware
 
-Copy [the entire first draw project](../examples/installed/README.md) and add both JSON files. In `vcpkg.json` replace the dependencies list with `[{"name":"raysynapse","features":["device"]}]`. Configure and build as above. On Windows run `ctest --test-dir build -C Release -V`. Look for a 960 × 540 triangle in `build/frame.png`. Keep the staged shaders with the executable.
+Copy [the entire first draw project](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/examples/installed/README.md) and add both JSON files. In `vcpkg.json` replace the dependencies list with `[{"name":"raysynapse","features":["device"]}]`. Configure and build as above. On Windows run `ctest --test-dir build -C Release -V`. Look for a 960 × 540 triangle in `build/frame.png`. Keep the staged shaders with the executable.
 
 ```cmake
 find_package(RaySynapse CONFIG REQUIRED COMPONENTS device)
@@ -76,7 +78,7 @@ For **native Vulkan**, use the [direct CMake build](#direct-cmake-and-fetchconte
 
 The device port installs Slang on the build host and compiles the stock programs for the target. Staging copies the requested profiles or preloads them into WebAssembly. A project with [custom materials](shaders.md) also needs `slangc` available when building the application.
 
-Use a separate SDK and build tree for [Emscripten WebGPU](../examples/installed/README.md#browser-webgpu). The browser checks the adapter before fetching the application. Windows D3D12 libraries cannot be linked into a web build. To use the full [starter with an installed SDK](../examples/starter/README.md#link-an-installed-c-sdk), enable `device`, `stage` and `text`. Keep the matching checkout for the model importer, publisher and other authoring tools.
+Use a separate SDK and build tree for [Emscripten WebGPU](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/examples/installed/README.md#browser-webgpu). The browser checks the adapter before fetching the application. Windows D3D12 libraries cannot be linked into a web build. To use the full [starter with an installed SDK](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/examples/starter/README.md#link-an-installed-c-sdk), enable `device`, `stage` and `text`. Keep the matching checkout for the model importer, publisher and other authoring tools.
 
 For browser builds in an activated Emscripten 7.0.5 environment, run these commands in the first draw directory. The community triplet needs the host SDK on PATH.
 
@@ -91,7 +93,7 @@ Open [localhost](http://127.0.0.1:8080/) and check for the same triangle and a h
 
 ## Choose components
 
-The [module table](../engine/README.md#choose-modules) describes the APIs. Installed CMake targets use `RaySynapse::` and source targets use `engine::`. The C++ headers and namespaces stay the same.
+The [module table](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/engine/README.md#choose-modules) describes the APIs. Installed CMake targets have the prefix `RaySynapse::`. The C++ headers and namespaces are those of a source build.
 
 | vcpkg feature | Installed CMake targets, omitting the prefix |
 | --- | --- |
@@ -130,7 +132,7 @@ Now add `raysynapse/0.1.0-alpha.14` to your application's requirements and use C
 
 ## Direct CMake and FetchContent
 
-Download the C++ SDK archive ending in `-sdk.tar.gz` and verify it against the [release checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14). The archive contains the library, two small examples and a Conan recipe. With GLM installed, run these commands from the extracted directory. Add any [module switches](../engine/README.md#choose-modules) to the first command.
+Download the C++ SDK archive ending in `-sdk.tar.gz` and verify it against the [release checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14). The archive contains the library, two small examples and a Conan recipe. With GLM installed, run these commands from the extracted directory. Add any [module switches](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/engine/README.md#choose-modules) to the first command.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF -DRAYSYNAPSE_INSTALL=ON
@@ -138,9 +140,9 @@ cmake --build build --config Release
 cmake --install build --config Release --prefix ./sdk
 ```
 
-For **Windows Direct3D 12**, put `slangc` on PATH and add `-DENGINE_BUILD_DEVICE=ON` to the first command. To build a [Vulkan SDK](../examples/installed/README.md#vulkan-on-linux-or-windows) on Windows or Linux, install the Vulkan development headers and loader, put `slangc` on PATH and use `-DENGINE_VULKAN=ON`. Use a separate build directory and install prefix for each backend. The [desktop and Android hosts](../examples/vulkan/README.md) are in the full source download.
+For **Windows Direct3D 12**, put `slangc` on PATH and add `-DENGINE_BUILD_DEVICE=ON` to the first command. To build a [Vulkan SDK](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/examples/installed/README.md#vulkan-on-linux-or-windows) on Windows or Linux, install the Vulkan development headers and loader, put `slangc` on PATH and use `-DENGINE_VULKAN=ON`. Use a separate build directory and install prefix for each backend. The [desktop and Android hosts](../examples/vulkan/README.md) are in the full source download.
 
-Move the entire `sdk` directory to its final location. Add its absolute path to the consumer's `CMAKE_PREFIX_PATH` and use the same `find_package` call. With a device build, copy [first draw](../examples/installed/README.md) to a fresh directory and follow the steps for your backend. Expect an adapter name and a 960 × 540 triangle in `frame.png`. The stock forward shaders are precompiled. Building your own surface shaders or terrain layers still needs Slang.
+Move the entire `sdk` directory to its final location. Add its absolute path to the consumer's `CMAKE_PREFIX_PATH` and use the same `find_package` call. With a device build, copy [first draw](https://github.com/georgevibing/raysynapse/blob/v0.1.0-alpha.14/examples/installed/README.md) to a fresh directory and follow the steps for your backend. Expect an adapter name and a 960 × 540 triangle in `frame.png`. The stock forward shaders are precompiled. Building your own surface shaders or terrain layers still needs Slang.
 
 With FetchContent, use the public Git tag `v0.1.0-alpha.14`, set `SOURCE_SUBDIR engine` and link the existing `engine::render` target. Source builds retain their pinned dependency downloads.
 

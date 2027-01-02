@@ -2,7 +2,7 @@
 // every renderer.
 //   node coat-scene.mjs <new folder>
 // Writes scene.json, scene.txt (the same numbers for kit-check --coat-scene), studio.f32 (512 x 256
-// linear RGB, latitude and longitude as engine::materials::bakeEnvironment reads it),
+// linear RGB, latitude and longitude as raysynapse::materials::bakeEnvironment reads it),
 // studio-unreal.hdr (turned the way Unreal reads one) and flakes.png with flakes.rgba, a 256 x 256
 // normal map with green up the panel.
 import { mkdirSync, writeFileSync } from 'node:fs';

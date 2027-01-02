@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '..');
-const directory = join(root, 'engine/device/d3d12/upscale');
+const directory = join(root, 'raysynapse/device/d3d12/upscale');
 const output = join(root, 'out/upscaling-vendors');
 
 test('recording vendors exercise production lifecycle and refusal policy without a card', { timeout: 180000 }, () => {
@@ -31,7 +31,7 @@ test('recording vendors exercise production lifecycle and refusal policy without
 
 const interfaces = [
   {
-    name: 'streamline.cmake', helper: 'streamline_header', variable: 'ENGINE_STREAMLINE_INTERFACE_DIR', root: 'SL_ROOT',
+    name: 'streamline.cmake', helper: 'streamline_header', variable: 'RAYSYNAPSE_STREAMLINE_INTERFACE_DIR', root: 'SL_ROOT',
     definitions: 'set(SL_VERSION "v2.14.16")',
     url: 'https://raw.githubusercontent.com/NVIDIA-RTX/Streamline/${SL_VERSION}/${path}',
     pins: [
@@ -50,7 +50,7 @@ const interfaces = [
     ],
   },
   {
-    name: 'amd.cmake', helper: 'fsr_signed_header', variable: 'ENGINE_FSR_SIGNED_INTERFACE_DIR', root: 'AMD_ROOT',
+    name: 'amd.cmake', helper: 'fsr_signed_header', variable: 'RAYSYNAPSE_FSR_SIGNED_INTERFACE_DIR', root: 'AMD_ROOT',
     definitions: 'set(AMD_COMMIT "7539ae8b6568ad29ed78a753404351daf3b5cca7")',
     url: 'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/${AMD_COMMIT}/Kits/FidelityFX/${path}',
     pins: [
@@ -146,7 +146,7 @@ test('AMD notice extraction preserves the header notice verbatim', () => {
     assert.equal(readFileSync(join(temporary, 'licenses/amd-fidelityfx-interface.txt'), 'utf8'), notice + '\n');
     const targets = readFileSync(join(directory, 'CMakeLists.txt'), 'utf8');
     assert.match(targets, /TARGET_FILE_DIR:\$\{target\}>\/licenses/);
-    for (const target of ['engine-upscale-tests', 'engine-upscale-vendor-tests', 'engine-upscale-proof'])
-      assert.ok(targets.includes(`engine_stage_upscale_notices(${target})`));
+    for (const target of ['raysynapse-upscale-tests', 'raysynapse-upscale-vendor-tests', 'raysynapse-upscale-proof'])
+      assert.ok(targets.includes(`raysynapse_stage_upscale_notices(${target})`));
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 });

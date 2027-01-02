@@ -1,14 +1,14 @@
 #pragma once
 // CPU contracts shared by the native recorded-input host and its portable test.
 #include "recorded.hpp"
-#include "../../../engine/device/upscaling/fsr31.hpp"
+#include "../../../raysynapse/device/upscaling/fsr31.hpp"
 #include <cmath>
 #include <stdexcept>
 #include <string>
 
 namespace native_replay {
 using upscale_reference::RecordedFrame;
-namespace sr = engine::gpu::upscaling;
+namespace sr = raysynapse::gpu::upscaling;
 inline void require(bool value, const std::string& message) {
     if (!value) throw std::runtime_error("Native replay: " + message);
 }

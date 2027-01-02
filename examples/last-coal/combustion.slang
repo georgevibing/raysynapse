@@ -23,7 +23,7 @@ float pressureRetention(FlowParams p) {
 }
 float speedLimit(FlowParams p) { return 4.; }
 
-#include "engine/device/shaders/flow.slang"
+#include "raysynapse/device/shaders/flow.slang"
 
 // Signed distance with flat ends. The radius is constant on one segment.
 float cylinder(float3 p, float4 a, float4 b) {

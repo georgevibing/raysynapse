@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../../../engine/device/webgpu/effects.hpp"
+#include "../../../raysynapse/device/webgpu/effects.hpp"
 
 namespace hardware {
 // A browser for offscreen.cpp. Only a pass of the scene makes programs that draw, so this is one, with a scene of one empty draw.
-struct Card : private engine::webgpu::ScenePass {
-    using Gpu = engine::webgpu::EffectContext;
+struct Card : private raysynapse::webgpu::ScenePass {
+    using Gpu = raysynapse::webgpu::EffectContext;
     Card() : ScenePass(nothing(), "#surface", 16),
              gpu(ScenePass::gpu, [this](const char* file) { return shader("/shaders", file); },
-                 [this](const engine::webgpu::Program& program, bool later) { return pipeline(program, later, nullptr, later); }) {
+                 [this](const raysynapse::webgpu::Program& program, bool later) { return pipeline(program, later, nullptr, later); }) {
         wgpu::AdapterInfo info;
         if (ScenePass::gpu.GetAdapterInfo(&info) != wgpu::Status::Success)
             throw std::runtime_error("WebGPU adapter information unavailable");
@@ -19,7 +19,7 @@ struct Card : private engine::webgpu::ScenePass {
             label = "WebGPU (adapter details withheld)";
     }
     [[nodiscard]] std::string_view name() const { return label; }
-    [[nodiscard]] engine::gpu::rhi::Limits limits() const {
+    [[nodiscard]] raysynapse::gpu::rhi::Limits limits() const {
         return {ScenePass::limits.maxStorageBufferBindingSize, ScenePass::limits.maxTextureDimension2D, 1, true};
     }
     void begin() {
@@ -35,8 +35,8 @@ struct Card : private engine::webgpu::ScenePass {
     [[nodiscard]] static bool over() { return true; } // The bytes come when they can.
     static void drain() {} // A browser keeps what its queue still reads.
 
-    static const engine::render::Scene& nothing() {
-        static const engine::render::Scene scene{.draws = std::vector<engine::render::Draw>(1)};
+    static const raysynapse::render::Scene& nothing() {
+        static const raysynapse::render::Scene scene{.draws = std::vector<raysynapse::render::Draw>(1)};
         return scene;
     }
     std::string label;

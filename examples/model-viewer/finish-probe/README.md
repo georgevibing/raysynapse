@@ -1,6 +1,6 @@
 # WebGPU colour and bloom probe
 
-Run a 21 × 16 diagnostic on an RTX 4090 to measure the [display curve](../../../engine/device/shaders/display.slang) and the [resolve shader's local glow](../../../engine/device/shaders/resolve.slang). Use the [oracle](../../../docs/engineering/finish-oracle.md) to compare the results with the intended supersampled response. This example does not change the renderer or install controls in the viewer.
+Run a 21 × 16 diagnostic on an RTX 4090 to measure the [display curve](../../../raysynapse/device/shaders/display.slang) and the [resolve shader's local glow](../../../raysynapse/device/shaders/resolve.slang). Use the [oracle](../../../docs/engineering/finish-oracle.md) to compare the results with the intended supersampled response. This example does not change the renderer or install controls in the viewer.
 
 ## Run it
 

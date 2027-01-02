@@ -9,11 +9,11 @@
 #include "ram.hpp"
 #include "raster.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/terrain.hpp>
-#include <engine/stage/terrain.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/terrain.hpp>
+#include <raysynapse/stage/terrain.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@
 #include <emscripten/emscripten.h>
 #endif
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 namespace {

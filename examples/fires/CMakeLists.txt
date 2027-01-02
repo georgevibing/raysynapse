@@ -2,17 +2,17 @@ cmake_minimum_required(VERSION 3.28)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(Fires LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_TEXT ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_SAVE ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_TEXT ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 option(FIRES_COST "Print the GPU time of scripted runs on Windows" OFF)
 if(FIRES_COST AND NOT EMSCRIPTEN)
-    target_compile_definitions(engine-device PUBLIC ENGINE_STUDIO_BENCHMARK=1)
+    target_compile_definitions(raysynapse-device PUBLIC RAYSYNAPSE_STUDIO_BENCHMARK=1)
 endif()
 
 # The window, the keyboard and the web page are the starter's. main.cpp and places.hpp are this example.
@@ -25,20 +25,20 @@ add_executable(fires main.cpp)
 target_compile_features(fires PRIVATE cxx_std_23)
 target_compile_definitions(fires PRIVATE GAME_TITLE="${GAME_TITLE}")
 target_include_directories(fires PRIVATE "${starter}")
-target_link_libraries(fires PRIVATE engine::device engine::stage engine::text engine::input engine::save)
+target_link_libraries(fires PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::input RaySynapse::save)
 set_target_properties(fires PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
-engine_stage_pipeline(fires)
-engine_stage_photometric(fires)
-engine_stage_output(fires)
-engine_stage_hud(fires)
-engine_stage_bloom(fires)
-engine_stage_focus(fires) # raster.hpp asks for it.
-engine_stage_contact_shadows(fires) # raster.hpp asks for them at Medium and High.
-engine_stage_ray_shadows(fires) # raster.hpp asks for them at High, on Windows cards that can trace.
-engine_stage_fog(fires)         # FIRES=fog.
-engine_stage_reflections(fires) # The wet ground of the yard.
-engine_stage_lobes(fires)       # FIRES=glass.
-engine_stage_volumes(fires)     # Quality::volumes: the fires and their smoke.
+raysynapse_stage_pipeline(fires)
+raysynapse_stage_photometric(fires)
+raysynapse_stage_output(fires)
+raysynapse_stage_hud(fires)
+raysynapse_stage_bloom(fires)
+raysynapse_stage_focus(fires) # raster.hpp asks for it.
+raysynapse_stage_contact_shadows(fires) # raster.hpp asks for them at Medium and High.
+raysynapse_stage_ray_shadows(fires) # raster.hpp asks for them at High, on Windows cards that can trace.
+raysynapse_stage_fog(fires)         # FIRES=fog.
+raysynapse_stage_reflections(fires) # The wet ground of the yard.
+raysynapse_stage_lobes(fires)       # FIRES=glass.
+raysynapse_stage_volumes(fires)     # Quality::volumes: the fires and their smoke.
 
 add_custom_command(OUTPUT "${font}"
     COMMAND "${CMAKE_COMMAND}" -E copy "${starter}/fonts/NotoSans.ttf" "${font}"

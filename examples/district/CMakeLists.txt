@@ -6,13 +6,13 @@ set(DISTRICT_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compres
 if(NOT DISTRICT_TEXTURES STREQUAL "fast" AND NOT DISTRICT_TEXTURES STREQUAL "compressed")
     message(FATAL_ERROR "Unknown DISTRICT_TEXTURES=\"${DISTRICT_TEXTURES}\". Use fast or compressed.")
 endif()
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_TEXT ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_SAVE ON)
-set(_district_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_TEXT ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
+set(_district_basis_cache "${RAYSYNAPSE_BASIS_CACHE_DIR}")
 if(NOT _district_basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
     set(_district_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
 endif()
@@ -24,21 +24,21 @@ if(DISTRICT_TEXTURES STREQUAL "compressed" OR (_district_basis_cache AND EXISTS 
 else()
     set(_district_want_transcoder OFF)
 endif()
-if(NOT DEFINED ENGINE_BASIS_TRANSCODER)
+if(NOT DEFINED RAYSYNAPSE_BASIS_TRANSCODER)
     set(_DISTRICT_TRANSCODER_AUTO ON CACHE INTERNAL "")
-    set(ENGINE_BASIS_TRANSCODER ${_district_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+    set(RAYSYNAPSE_BASIS_TRANSCODER ${_district_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
 elseif(_DISTRICT_TRANSCODER_AUTO AND (NOT DISTRICT_TEXTURES STREQUAL "${_DISTRICT_LAST_TEXTURES}" OR NOT _district_basis_cache STREQUAL "${_DISTRICT_LAST_BASIS_CACHE}"))
-    set(ENGINE_BASIS_TRANSCODER ${_district_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+    set(RAYSYNAPSE_BASIS_TRANSCODER ${_district_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
 elseif(NOT DEFINED _DISTRICT_TRANSCODER_AUTO)
     set(_DISTRICT_TRANSCODER_AUTO OFF CACHE INTERNAL "")
 endif()
 set(_DISTRICT_LAST_TEXTURES "${DISTRICT_TEXTURES}" CACHE INTERNAL "")
 set(_DISTRICT_LAST_BASIS_CACHE "${_district_basis_cache}" CACHE INTERNAL "")
-if(DISTRICT_TEXTURES STREQUAL "compressed" AND NOT ENGINE_BASIS_TRANSCODER)
-    message(FATAL_ERROR "DISTRICT_TEXTURES=compressed requires ENGINE_BASIS_TRANSCODER=ON. Reconfigure with -DENGINE_BASIS_TRANSCODER=ON or use -DDISTRICT_TEXTURES=fast.")
+if(DISTRICT_TEXTURES STREQUAL "compressed" AND NOT RAYSYNAPSE_BASIS_TRANSCODER)
+    message(FATAL_ERROR "DISTRICT_TEXTURES=compressed requires RAYSYNAPSE_BASIS_TRANSCODER=ON. Reconfigure with -DRAYSYNAPSE_BASIS_TRANSCODER=ON or use -DDISTRICT_TEXTURES=fast.")
 endif()
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 # The window, the keyboard and the web page are the starter's. Only main.cpp is this level.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
@@ -51,17 +51,17 @@ add_executable(district main.cpp)
 target_compile_features(district PRIVATE cxx_std_23)
 target_compile_definitions(district PRIVATE GAME_TITLE="${GAME_TITLE}" DISTRICT_BLOCKS=${DISTRICT_BLOCKS})
 target_include_directories(district PRIVATE "${starter}")
-target_link_libraries(district PRIVATE engine::device engine::stage engine::text engine::assets-stream engine::input engine::save)
+target_link_libraries(district PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::assets-stream RaySynapse::input RaySynapse::save)
 set_target_properties(district PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
-engine_stage_pipeline(district)
-engine_stage_photometric(district)
-engine_stage_output(district) # Quality::outputPass: automatic exposure.
-engine_stage_fog(district) # DISTRICT=fog: volumetric fog.
-engine_stage_reflections(district) # DISTRICT=wet: screen-space reflections.
-engine_stage_indirect_light(district) # DISTRICT=bounce, combinable with wet.
-engine_stage_bloom(district) # Quality::bloomPyramid.
-engine_stage_hud(district)
-engine_stage_skinning(district)
+raysynapse_stage_pipeline(district)
+raysynapse_stage_photometric(district)
+raysynapse_stage_output(district) # Quality::outputPass: automatic exposure.
+raysynapse_stage_fog(district) # DISTRICT=fog: volumetric fog.
+raysynapse_stage_reflections(district) # DISTRICT=wet: screen-space reflections.
+raysynapse_stage_indirect_light(district) # DISTRICT=bounce, combinable with wet.
+raysynapse_stage_bloom(district) # Quality::bloomPyramid.
+raysynapse_stage_hud(district)
+raysynapse_stage_skinning(district)
 # DISTRICT=traced adds eight cameras, 1.2 MB of shaders. The page leaves them out to keep its download small.
 if(EMSCRIPTEN)
     option(DISTRICT_TRACED "Stage traced contact shadows for DISTRICT=traced" OFF)
@@ -69,10 +69,10 @@ else()
     option(DISTRICT_TRACED "Stage traced contact shadows for DISTRICT=traced" ON)
 endif()
 if(DISTRICT_TRACED)
-    engine_stage_ambient_occlusion(district)
+    raysynapse_stage_ambient_occlusion(district)
     target_compile_definitions(district PRIVATE DISTRICT_TRACED)
 endif()
-engine_stage_diffuse_grid(district) # DISTRICT=probes. Last: it covers every camera above.
+raysynapse_stage_diffuse_grid(district) # DISTRICT=probes. Last: it covers every camera above.
 
 # Content is made by the build: city blocks, and the starter's robot with texture coordinates.
 find_program(DISTRICT_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
@@ -85,12 +85,12 @@ foreach(index RANGE ${last})
 endforeach()
 add_custom_command(OUTPUT ${blocks}
     COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/blocks.mjs" "${content}/blocks" ${DISTRICT_BLOCKS} --textures "${DISTRICT_TEXTURES}"
-    DEPENDS blocks.mjs "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+    DEPENDS blocks.mjs "${RAYSYNAPSE_ROOT}/raysynapse/assets/pack.mjs"
     COMMENT "Making the city blocks" VERBATIM)
 add_custom_command(OUTPUT "${content}/robot.rig"
     COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/dress.mjs" "${starter}/models/robot.glb" "${made}/robot.glb"
-    COMMAND "${DISTRICT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${made}/robot.glb" "${content}/robot" --textures "${DISTRICT_TEXTURES}"
-    DEPENDS dress.mjs "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
+    COMMAND "${DISTRICT_NODE}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${made}/robot.glb" "${content}/robot" --textures "${DISTRICT_TEXTURES}"
+    DEPENDS dress.mjs "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs"
     COMMENT "Importing the robot" VERBATIM)
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"
     COMMAND "${CMAKE_COMMAND}" -E copy "${starter}/fonts/NotoSans.ttf" "${content}/fonts/NotoSans.ttf"

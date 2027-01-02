@@ -1,7 +1,7 @@
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <iostream>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 int main() {
     render::Scene scene;

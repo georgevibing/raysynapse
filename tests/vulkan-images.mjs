@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Check captures from the engine/device/vulkan test executables in a fresh directory.
+// Check captures from the raysynapse/device/vulkan test executables in a fresh directory.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
@@ -103,7 +103,7 @@ function forward(folder, load) {
     checkPixel(maps, 302, 100, [0, 188, 0, 255], 'replacement over the hole');
     compare(maps, load('maps-rejected'), 0);
     compare(first, load('maps-restored'), 0);
-  } else console.log(`${folder} skipped material maps (build with ENGINE_MATERIAL_MAPS=ON to check them)`);
+  } else console.log(`${folder} skipped material maps (build with RAYSYNAPSE_MATERIAL_MAPS=ON to check them)`);
 }
 
 function streaming(load) {
@@ -2729,7 +2729,7 @@ try {
   if (actual && reference) {
     const expected = check(reference);
     if (expected.size !== actual.size || [...actual.keys()].some(name => !expected.has(name)))
-      throw new Error('Match the captured tests and ENGINE_MATERIAL_MAPS in the two builds');
+      throw new Error('Match the captured tests and RAYSYNAPSE_MATERIAL_MAPS in the two builds');
     compareHdr(actual, expected, browser);
     let worst = 0;
     const shared = [...actual].filter(([, image]) => !image.alone);

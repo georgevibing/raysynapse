@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Light under the surface of skin (MaterialLobes::scatter) on hardware. Flat panels whose light has
 // an exact answer: even, or with one sharp step that a normal map draws, so that no shadow map takes
-// part in it. scatterBeyond in engine/render/lobes.hpp is the glow of such a step.
+// part in it. scatterBeyond in raysynapse/render/lobes.hpp is the glow of such a step.
 //   scatter, scatter-4x, scatter-pages, scatter-cascades   one sun, a constant ambient
 //   scatter-lamp      the sun as a lamp far away, which takes the path of local lights
 //   scatter-spot      the sun as a spotlight with a shadow page, at the precise position of narrow cones
@@ -25,7 +25,7 @@
 #pragma once
 #include "lobes.hpp"
 
-#include <engine/render/lights.hpp>
+#include <raysynapse/render/lights.hpp>
 
 namespace lobecheck {
 enum ScatterFlag : unsigned {

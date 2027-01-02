@@ -109,7 +109,7 @@ test('assembling never removes a folder it did not write', (t) => {
   const before = readdirSync(checkoutRoot).sort();
   for (const output of [checkoutRoot, join(checkoutRoot, '..'), join(checkoutRoot, 'packages/create-raysynapse/..', '..'), resolve(checkoutRoot, '/')])
     refused(output, /holds this checkout and is never replaced/);
-  for (const output of ['packages/create-raysynapse', 'packages', 'examples/starter/template', 'engine', 'never-created', 'out'])
+  for (const output of ['packages/create-raysynapse', 'packages', 'examples/starter/template', 'raysynapse', 'never-created', 'out'])
     refused(join(checkoutRoot, output), /part of the source of this checkout[^]*below out/);
   const link = join(work, 'link');
   symlinkSync(checkoutRoot, link, 'junction');

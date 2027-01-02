@@ -8,18 +8,18 @@ Pick the counter that matches the way you draw. The HDR Pipeline reports the ind
 
 ### Inspect one camera in Pipeline
 
-Press **G** in [Night Shift](night-shift.md#pause-and-inspect-a-frame). To show the same numbers in your own game, pass a fresh `engine::gpu::FrameStats::Totals` to each draw. Include [pipeline.hpp](../engine/device/pipeline.hpp) and link the device library.
+Press **G** in [Night Shift](night-shift.md#pause-and-inspect-a-frame). To show the same numbers in your own game, pass a fresh `raysynapse::gpu::FrameStats::Totals` to each draw. Include [pipeline.hpp](../raysynapse/device/pipeline.hpp) and link the device library.
 
 ```cpp
-engine::gpu::FrameStats::Totals camera{};
-pipeline.renderTo(target, view, lights, effects, engine::render::ScenePolicy{}, &camera);
+raysynapse::gpu::FrameStats::Totals camera{};
+pipeline.renderTo(target, view, lights, effects, raysynapse::render::ScenePolicy{}, &camera);
 if (camera.views == 1) {
     const auto draws = camera.opaque.calls + camera.transparent.calls;
     // Display draws and camera.pixels in your HUD.
 }
 ```
 
-For the window use `pipeline.draw(view, lights, effects, engine::render::ScenePolicy{}, nullptr, &camera)`. Omit the final pointer to stop counting. See [both paths in Game::draw](../examples/game/game.hpp). Each call overwrites the destination. Read it only when `views == 1`, and clear snapshots for inactive cameras yourself. Material splits and repeated transparency draws count, and a placement drawn twice counts twice.
+For the window use `pipeline.draw(view, lights, effects, raysynapse::render::ScenePolicy{}, nullptr, &camera)`. Omit the final pointer to stop counting. See [both paths in Game::draw](../examples/game/game.hpp). Each call overwrites the destination. Read it only when `views == 1`, and clear snapshots for inactive cameras yourself. Material splits and repeated transparency draws count, and a placement drawn twice counts twice.
 
 ### Read target storage
 
@@ -34,7 +34,7 @@ Missing indices return zero, and so does a browser until it has the images of th
 
 ### Predict a direct packet
 
-`engine::gpu::FrameStats` is a header-only counter for the forward path, where a `render::Renderer<>` prepares a packet and `gpu::Device::render` or `gpu::Device::renderTo` draws it. Include [frame-stats.hpp](../engine/device/frame-stats.hpp) and link `engine::render`.
+`raysynapse::gpu::FrameStats` is a header-only counter for the forward path, where a `render::Renderer<>` prepares a packet and `gpu::Device::render` or `gpu::Device::renderTo` draws it. Include [frame-stats.hpp](../raysynapse/device/frame-stats.hpp) and link `RaySynapse::render`.
 
 | Counter | Meaning |
 |---|---|
@@ -48,13 +48,13 @@ Prepare each packet at the size of the surface it draws to: the device size for 
 This program builds one indexed triangle with [MeshBuilder](meshes.md), spreads three placements of it across the view and counts 60 frames.
 
 ```cpp
-#include <engine/device/frame-stats.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/frame-stats.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <iostream>
 
 int main() {
-    using namespace engine;
+    using namespace raysynapse;
     render::MeshBuilder b;
     const glm::vec3 corners[] = {{-.3f, -.3f, 0}, {.3f, -.3f, 0}, {0, .3f, 0}};
     const std::uint32_t face[] = {0, 1, 2};
@@ -119,12 +119,12 @@ if (++frames == 120) {
 
 ### Cap the frame rate and scale the view
 
-[pacing.hpp](../engine/device/pacing.hpp) holds two opt-in CPU helpers that work without `FrameStats`. `FramePacer` tells your loop when to draw. `scaledTarget` sizes a [render target](display.md) below or above window resolution while the HUD stays at native pixels. Neither reads a clock, sleeps or touches the GPU.
+[pacing.hpp](../raysynapse/device/pacing.hpp) holds two opt-in CPU helpers that work without `FrameStats`. `FramePacer` tells your loop when to draw. `scaledTarget` sizes a [render target](display.md) below or above window resolution while the HUD stays at native pixels. Neither reads a clock, sleeps or touches the GPU.
 
 This Windows loop body caps drawing at 50 frames per second. `pumpMessages`, `advance` and `draw` are your own functions.
 
 ```cpp
-#include <engine/device/pacing.hpp>
+#include <raysynapse/device/pacing.hpp>
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -133,12 +133,12 @@ double seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-engine::gpu::FramePacer pacer(50); // 0 is uncapped.
+raysynapse::gpu::FramePacer pacer(50); // 0 is uncapped.
 
 while (pumpMessages()) {
     advance(seconds()); // Your fixed-timestep simulation, independent of drawing.
     const auto step = pacer.step(seconds());
-    if (step.status == engine::gpu::FramePacer::Status::wait) {
+    if (step.status == raysynapse::gpu::FramePacer::Status::wait) {
         // Short waits keep input responsive. The deadline is absolute, so oversleeping never accumulates.
         const double left = std::clamp(step.deadline - seconds(), 0., .005);
         std::this_thread::sleep_for(std::chrono::duration<double>(left));
@@ -154,9 +154,9 @@ In a browser, never sleep. Call `step` from `requestAnimationFrame` with its tim
 #include <emscripten/html5.h>
 
 emscripten_request_animation_frame_loop([](double milliseconds, void* user) -> EM_BOOL {
-    auto& pacer = *static_cast<engine::gpu::FramePacer*>(user); // Must outlive the loop.
+    auto& pacer = *static_cast<raysynapse::gpu::FramePacer*>(user); // Must outlive the loop.
     advance(milliseconds * .001);
-    if (pacer.step(milliseconds * .001).status != engine::gpu::FramePacer::Status::wait)
+    if (pacer.step(milliseconds * .001).status != raysynapse::gpu::FramePacer::Status::wait)
         draw();
     return EM_TRUE;
 }, &pacer);
@@ -168,7 +168,7 @@ Call `scaledTarget` at startup and when the window or scale changes.
 
 ```cpp
 // On resize. width and height are the window's native pixels.
-if (const auto view = engine::gpu::scaledTarget(width, height, .75f)) {
+if (const auto view = raysynapse::gpu::scaledTarget(width, height, .75f)) {
     device.resize(width, height);
     device.setTargets({&*view, 1});
     input.width = view->width; // ViewInput for target 0. Set the camera aspect to match.
@@ -186,7 +186,7 @@ The default side limit is 8192, which every WebGPU device supports. Pass 16384 a
 
 ### Turn on timing and layer inspection
 
-**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. To count overdraw use `q.layerInspection = true;` and `fx.finish.layer = engine::gpu::PictureLayer::overdraw;` in a raster host with [one profile](choose.md#one-profile-without-material-hooks). [See the layers of a picture](picture-layers.md) has the others.
+**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `RAYSYNAPSE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. To count overdraw use `q.layerInspection = true;` and `fx.finish.layer = raysynapse::gpu::PictureLayer::overdraw;` in a raster host with [one profile](choose.md#one-profile-without-material-hooks). [See the layers of a picture](picture-layers.md) has the others.
 
 ## Cost
 

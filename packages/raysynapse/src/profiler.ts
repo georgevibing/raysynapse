@@ -1,4 +1,4 @@
-// Where the time of a frame goes: engine/render/profile.hpp under the same names. See docs/profiler.md.
+// Where the time of a frame goes: raysynapse/render/profile.hpp under the same names. See docs/profiler.md.
 import { fail } from './errors.js';
 import type { Native } from './native.js';
 

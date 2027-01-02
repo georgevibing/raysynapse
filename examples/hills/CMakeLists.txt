@@ -2,14 +2,14 @@ cmake_minimum_required(VERSION 3.28)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(Hills LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_TEXT ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_SAVE ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_TEXT ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 # The window, the keyboard and the web page are the starter's. main.cpp, ground.hpp and ram.hpp are this game.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
@@ -21,27 +21,27 @@ add_executable(hills main.cpp)
 target_compile_features(hills PRIVATE cxx_std_23)
 target_compile_definitions(hills PRIVATE GAME_TITLE="${GAME_TITLE}")
 target_include_directories(hills PRIVATE "${starter}")
-target_link_libraries(hills PRIVATE engine::device engine::stage engine::text engine::input engine::save)
+target_link_libraries(hills PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::input RaySynapse::save)
 set_target_properties(hills PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
-engine_stage_pipeline(hills)
-engine_stage_photometric(hills)
-engine_stage_output(hills)
-engine_stage_hud(hills)
-engine_stage_skinning(hills)
-engine_stage_bloom(hills) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
-engine_stage_focus(hills) # raster.hpp asks for it.
-engine_stage_contact_shadows(hills) # raster.hpp asks for them at Medium and High.
-engine_stage_ray_shadows(hills) # raster.hpp asks for them at High, on Windows cards that can trace.
-engine_stage_terrain_layers(hills) # Textured ground layers (Pipeline::setTerrainLayers).
-engine_stage_lobes(hills) # HILLS=glass: the glass pane. HILLS=ram: wool, eyes, horn and paint.
-engine_stage_scatter(hills) # HILLS=ram: light that spreads under skin at Medium and High.
+raysynapse_stage_pipeline(hills)
+raysynapse_stage_photometric(hills)
+raysynapse_stage_output(hills)
+raysynapse_stage_hud(hills)
+raysynapse_stage_skinning(hills)
+raysynapse_stage_bloom(hills) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
+raysynapse_stage_focus(hills) # raster.hpp asks for it.
+raysynapse_stage_contact_shadows(hills) # raster.hpp asks for them at Medium and High.
+raysynapse_stage_ray_shadows(hills) # raster.hpp asks for them at High, on Windows cards that can trace.
+raysynapse_stage_terrain_layers(hills) # Textured ground layers (Pipeline::setTerrainLayers).
+raysynapse_stage_lobes(hills) # HILLS=glass: the glass pane. HILLS=ram: wool, eyes, horn and paint.
+raysynapse_stage_scatter(hills) # HILLS=ram: light that spreads under skin at Medium and High.
 
 # The starter's robot, imported by the build.
 find_program(HILLS_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(files "${content}/robot.rig" "${content}/fonts/NotoSans.ttf")
 add_custom_command(OUTPUT "${content}/robot.rig"
-    COMMAND "${HILLS_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${starter}/models/robot.glb" "${content}/robot"
-    DEPENDS "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
+    COMMAND "${HILLS_NODE}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${starter}/models/robot.glb" "${content}/robot"
+    DEPENDS "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs"
     COMMENT "Importing the robot" VERBATIM)
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"
     COMMAND "${CMAKE_COMMAND}" -E copy "${starter}/fonts/NotoSans.ttf" "${content}/fonts/NotoSans.ttf"

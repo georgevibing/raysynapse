@@ -1,6 +1,6 @@
 # Check scene edits and the stage on a GPU
 
-A test host for [scene edits](../../engine/device/README.md#edit-a-scene-under-its-pipeline) and the [stage](../../docs/stage.md). By default, over ten steps it loads models never seen before, spawns and moves copies, removes some and unloads older models, so the scene on the device has to grow again and again. Then it reads frames back and compares them.
+A test host for [scene edits](../../raysynapse/device/README.md#edit-a-scene-under-its-pipeline) and the [stage](../../docs/stage.md). By default, over ten steps it loads models never seen before, spawns and moves copies, removes some and unloads older models, so the scene on the device has to grow again and again. Then it reads frames back and compares them.
 
 ```sh
 cmake -S examples/stage-check -B out/stage-check -G Ninja -DCMAKE_BUILD_TYPE=Release

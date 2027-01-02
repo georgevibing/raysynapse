@@ -1,4 +1,4 @@
-#include <engine/save/save.hpp>
+#include <raysynapse/save/save.hpp>
 
 #include <cstdio>
 #include <vector>
@@ -7,13 +7,13 @@ struct Player {
     glm::vec3 at{0};
     std::vector<int> bag;
 };
-void fields(engine::save::Fields& f, Player& p) {
+void fields(raysynapse::save::Fields& f, Player& p) {
     f("at", p.at);
     f("bag", p.bag);
 }
 
 int main() {
-    using namespace engine::save;
+    using namespace raysynapse::save;
     Store saves({.game = "Consumer", .memory = true});
     Parts parts;
     parts.put("player", Player{{1, 2, 3}, {4, 5}});

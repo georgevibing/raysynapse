@@ -1,6 +1,6 @@
 # Keep native pipelines between runs
 
-Direct3D 12 and [native Vulkan](../engine/device/README.md#try-vulkan) can save pipeline data between runs. This can reduce startup work. WebGPU ignores the setting. Use a private, writable directory for each application. Only load data created locally by the driver.
+Direct3D 12 and [native Vulkan](../raysynapse/device/README.md#try-vulkan) can save pipeline data between runs. This can reduce startup work. WebGPU ignores the setting. Use a private, writable directory for each application. Only load data created locally by the driver.
 
 ## Turn it on
 
@@ -18,20 +18,20 @@ Remove the variable to return to normal compilation. D3D12 writes a `.pso` file 
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-Set the same variable before creating a device. On Linux, try the [forward check](../engine/device/tests/pictures/forward-tests.cpp) twice from a Vulkan build's `device` directory. Choose fresh capture folders.
+Set the same variable before creating a device. On Linux, try the [forward check](../raysynapse/device/tests/pictures/forward-tests.cpp) twice from a Vulkan build's `device` directory. Choose fresh capture folders.
 
 ```sh
 export RAYSYNAPSE_PSO_CACHE="$HOME/.cache/my-game/pipelines"
-./engine-vulkan-compare shaders cold
-./engine-vulkan-compare shaders warm
+./raysynapse-vulkan-compare shaders cold
+./raysynapse-vulkan-compare shaders warm
 unset RAYSYNAPSE_PSO_CACHE
 ```
 
-Build the `engine-vulkan-compare` target first. On Windows use the PowerShell setting above and run `.\engine-vulkan-compare.exe shaders cold`, then repeat with `warm`. On Android choose an absolute path under the app's cache directory.
+Build the `raysynapse-vulkan-compare` target first. On Windows use the PowerShell setting above and run `.\raysynapse-vulkan-compare.exe shaders cold`, then repeat with `warm`. On Android choose an absolute path under the app's cache directory.
 
 One logical device uses one driver cache for graphics and compute. Startup reads the file and teardown saves changed data after the device becomes idle. Separate devices or processes using the same GPU and driver can replace each other's data. The last successful write wins. A new driver, GPU or incompatible build starts fresh. Header-only caches and blobs larger than 16 MiB stay in memory.
 
-Include [`engine/device/vulkan/cache.hpp`](../engine/device/vulkan/cache.hpp) and call `engine::gpu::vk::cache::stats()` after the renderer is destroyed. The forward check prints these process totals when enabled.
+Include [`raysynapse/device/vulkan/cache.hpp`](../raysynapse/device/vulkan/cache.hpp) and call `raysynapse::gpu::vk::cache::stats()` after the renderer is destroyed. The forward check prints these process totals when enabled.
 
 - `created` counts device caches and `pipelines` counts requests using them. `loaded` counts successful creations with validated initial data. The driver can still ignore it. Measure startup separately.
 - `stores` counts new or changed files. `skipped` counts empty or oversized results and `evicted` counts old files removed.
@@ -43,8 +43,8 @@ Set the variable before you create a `Device` or `Pipeline`, then read the count
 
 ```cpp
 #include <windows.h>
-#include <engine/device/d3d12/cache.hpp>
-#include <engine/device/device.hpp>
+#include <raysynapse/device/d3d12/cache.hpp>
+#include <raysynapse/device/device.hpp>
 #include <filesystem>
 #include <iostream>
 
@@ -54,13 +54,13 @@ void enablePipelineCache(const std::filesystem::path& directory) {
 }
 
 void reportPipelineCache() {
-    const auto s = engine::gpu::d3d12::cache::stats();
+    const auto s = raysynapse::gpu::d3d12::cache::stats();
     std::cout << s.hits << " hits, " << s.misses << " misses, " << s.rejected << " rejected, "
               << s.failures << " failures\n";
 }
 ```
 
-Define `NOMINMAX` for the target, link `engine::device` and call `reportPipelineCache()` after constructing your renderer. `cache.hpp` itself needs only the standard library.
+Define `NOMINMAX` for the target, link `RaySynapse::device` and call `reportPipelineCache()` after constructing your renderer. `cache.hpp` itself needs only the standard library.
 
 | Counter | Meaning |
 |---|---|
@@ -76,7 +76,7 @@ The counters cover the whole process and are safe to read from any thread. They 
 
 ### Cache a custom pass
 
-Every graphics pipeline built through `build()` in the [pipeline helpers](../engine/device/d3d12/pipeline.hpp) uses the cache. That includes the forward `Device`, the HUD and the light, scene, shadow page and resolve passes of `Pipeline`. A custom D3D12 pass can call the compute overload.
+Every graphics pipeline built through `build()` in the [pipeline helpers](../raysynapse/device/d3d12/pipeline.hpp) uses the cache. That includes the forward `Device`, the HUD and the light, scene, shadow page and resolve passes of `Pipeline`. A custom D3D12 pass can call the compute overload.
 
 ```cpp
 D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};

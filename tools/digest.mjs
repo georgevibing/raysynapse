@@ -1,5 +1,5 @@
 // Header-driven API digest generator for RaySynapse.
-// Reads public C++23 headers under engine/ and examples/starter/template/ and writes
+// Reads public C++23 headers under raysynapse/ and examples/starter/template/ and writes
 // concise Markdown reference files under docs/api/ plus an index.
 // Zero third-party dependencies.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,214 +38,214 @@ export const MODULES = Object.freeze([
   {
     id: 'stage',
     title: 'Stage',
-    target: 'engine::stage',
-    include: '#include <engine/stage/stage.hpp>',
+    target: 'RaySynapse::stage',
+    include: '#include <raysynapse/stage/stage.hpp>',
     summary: 'Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage.',
-    headers: ['engine/stage/stage.hpp', 'engine/stage/level.hpp'],
+    headers: ['raysynapse/stage/stage.hpp', 'raysynapse/stage/level.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'pipeline',
     title: 'Pipeline, Exposure and HDR Output',
-    target: 'engine::device',
-    include: '#include <engine/device/pipeline.hpp>',
+    target: 'RaySynapse::device',
+    include: '#include <raysynapse/device/pipeline.hpp>',
     summary: 'Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets.',
-    headers: ['engine/device/pipeline.hpp', 'engine/device/resolve.hpp', 'engine/device/field.hpp', 'engine/device/output.hpp', 'engine/device/ray-shadows.hpp'],
+    headers: ['raysynapse/device/pipeline.hpp', 'raysynapse/device/resolve.hpp', 'raysynapse/device/field.hpp', 'raysynapse/device/output.hpp', 'raysynapse/device/ray-shadows.hpp'],
     skipSymbols: new Set(['lightView', 'InferredFlag']), // InferredFlag reads and writes like a bool.
   },
   {
     id: 'diffuse-light',
     title: 'Diffuse Light and Contact Shadows',
-    target: 'engine::device',
-    include: '#include <engine/device/pipeline.hpp>',
+    target: 'RaySynapse::device',
+    include: '#include <raysynapse/device/pipeline.hpp>',
     summary: 'Scene lighting, probe traversal, ambient occlusion and light points for Pipeline.',
-    headers: ['engine/device/light-points.hpp', 'engine/device/ambient-occlusion.hpp'],
+    headers: ['raysynapse/device/light-points.hpp', 'raysynapse/device/ambient-occlusion.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'upscaling',
     title: 'Upscaling Settings and State',
-    target: 'engine::device',
-    include: '#include <engine/device/upscaling.hpp>',
+    target: 'RaySynapse::device',
+    include: '#include <raysynapse/device/upscaling.hpp>',
     summary: 'Optional per-view mode, technique, support, fallback reasons and owned completed-picture state.',
-    headers: ['engine/device/upscaling.hpp'],
+    headers: ['raysynapse/device/upscaling.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'volumes',
     title: 'Live Fire and Smoke',
-    target: 'engine::device',
-    include: '#include <engine/device/pipeline.hpp>',
+    target: 'RaySynapse::device',
+    include: '#include <raysynapse/device/pipeline.hpp>',
     summary: 'Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState.',
-    headers: ['engine/device/volume.hpp'],
+    headers: ['raysynapse/device/volume.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'device',
     title: 'Forward Device, HUD and Frame Stats',
-    target: 'engine::device',
-    include: '#include <engine/device/device.hpp>',
+    target: 'RaySynapse::device',
+    include: '#include <raysynapse/device/device.hpp>',
     summary: 'Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, HostPicture, RenderTarget and FrameStats.',
     headers: [
-      'engine/device/device.hpp',
-      'engine/device/hud.hpp',
-      'engine/device/pictures.hpp',
-      'engine/device/frame-stats.hpp',
+      'raysynapse/device/device.hpp',
+      'raysynapse/device/hud.hpp',
+      'raysynapse/device/pictures.hpp',
+      'raysynapse/device/frame-stats.hpp',
     ],
     skipSymbols: new Set(['Uniforms', 'makeUniforms', 'validateLighting', 'HudQuad']),
-    note: 'Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/device/device.hpp` and `engine/device/hud.hpp`.',
+    note: 'Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `raysynapse/device/device.hpp` and `raysynapse/device/hud.hpp`.',
   },
   {
     id: 'render',
     title: 'Render Core, Camera, Materials and Textures',
-    target: 'engine::render',
-    include: '#include <engine/render/camera.hpp> // + scene.hpp, material.hpp, frame.hpp, texture-format.hpp, mesh.hpp, append.hpp, skinning.hpp, thickness.hpp, cornea.hpp',
+    target: 'RaySynapse::render',
+    include: '#include <raysynapse/render/camera.hpp> // + scene.hpp, material.hpp, frame.hpp, texture-format.hpp, mesh.hpp, append.hpp, skinning.hpp, thickness.hpp, cornea.hpp',
     summary: 'Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast.',
     headers: [
-      'engine/render/camera.hpp',
-      'engine/render/material.hpp',
-      'engine/render/frame.hpp',
-      'engine/render/scene.hpp',
-      'engine/render/texture-format.hpp',
-      'engine/render/mesh.hpp',
-      'engine/render/append.hpp',
-      'engine/render/skinning.hpp',
-      'engine/render/thickness.hpp',
-      'engine/render/cornea.hpp',
+      'raysynapse/render/camera.hpp',
+      'raysynapse/render/material.hpp',
+      'raysynapse/render/frame.hpp',
+      'raysynapse/render/scene.hpp',
+      'raysynapse/render/texture-format.hpp',
+      'raysynapse/render/mesh.hpp',
+      'raysynapse/render/append.hpp',
+      'raysynapse/render/skinning.hpp',
+      'raysynapse/render/thickness.hpp',
+      'raysynapse/render/cornea.hpp',
     ],
     skipSymbols: new Set(['Instance', 'CutPolicy', 'FrameView', 'ShadowView', 'FramePacket', 'checkPoser', 'Deformation']),
-    note: 'Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `engine/render/README.md`.',
+    note: 'Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `raysynapse/render/README.md`.',
   },
   {
     id: 'cameras',
     title: 'Game Cameras',
-    target: 'engine::render',
-    include: '#include <engine/render/camera-director.hpp> // + camera-rig.hpp, camera-shots.hpp',
+    target: 'RaySynapse::render',
+    include: '#include <raysynapse/render/camera-director.hpp> // + camera-rig.hpp, camera-shots.hpp',
     summary: 'Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts, shakes and keeps out of walls, and film shots.',
-    headers: ['engine/render/camera-rig.hpp', 'engine/render/camera-director.hpp', 'engine/render/camera-shots.hpp'],
+    headers: ['raysynapse/render/camera-rig.hpp', 'raysynapse/render/camera-director.hpp', 'raysynapse/render/camera-shots.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'lights',
     title: 'Local Lights, Shadow Pages and Environment',
-    target: 'engine::render + engine::materials',
-    include: '#include <engine/render/lights.hpp> // + shadow-pages.hpp, materials/environment.hpp',
+    target: 'RaySynapse::render + RaySynapse::materials',
+    include: '#include <raysynapse/render/lights.hpp> // + shadow-pages.hpp, materials/environment.hpp',
     summary: 'Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment.',
     headers: [
-      'engine/render/lights.hpp',
-      'engine/render/shadow-pages.hpp',
-      'engine/materials/environment.hpp',
+      'raysynapse/render/lights.hpp',
+      'raysynapse/render/shadow-pages.hpp',
+      'raysynapse/materials/environment.hpp',
     ],
     skipSymbols: new Set(['State', 'Update', 'validate', 'GUARD', 'Set']),
-    note: 'Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engine/render/shadow-pages.hpp` and `engine/render/lights.hpp`.',
+    note: 'Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `raysynapse/render/shadow-pages.hpp` and `raysynapse/render/lights.hpp`.',
   },
   {
     id: 'animation',
     title: 'Animation, Graph and Attachments',
-    target: 'engine::animation',
-    include: '#include <engine/animation/graph.hpp> // + animation.hpp, attachments.hpp',
+    target: 'RaySynapse::animation',
+    include: '#include <raysynapse/animation/graph.hpp> // + animation.hpp, attachments.hpp',
     summary: 'Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment().',
     headers: [
-      'engine/animation/animation.hpp',
-      'engine/animation/graph.hpp',
-      'engine/animation/attachments.hpp',
+      'raysynapse/animation/animation.hpp',
+      'raysynapse/animation/graph.hpp',
+      'raysynapse/animation/attachments.hpp',
     ],
     skipSymbols: new Set(['Binding', 'Influence', 'Delta', 'Morph', 'Channel', 'Interpolation', 'Track', 'Clip', 'sampleTrack']),
-    note: 'Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) remain in `engine/animation/animation.hpp`.',
+    note: 'Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) remain in `raysynapse/animation/animation.hpp`.',
   },
   {
     id: 'text',
     title: 'Unicode HUD Text',
-    target: 'engine::text',
-    include: '#include <engine/text/hud.hpp>',
-    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions.',
-    headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp', 'engine/text/shaping.hpp'],
+    target: 'RaySynapse::text',
+    include: '#include <raysynapse/text/hud.hpp>',
+    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. RaySynapse::shaping adds joined letters and both directions.',
+    headers: ['raysynapse/text/fonts.hpp', 'raysynapse/text/hud.hpp', 'raysynapse/text/shaping.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'input',
     title: 'Input',
-    target: 'engine::input',
-    include: '#include <engine/input/input.hpp>',
+    target: 'RaySynapse::input',
+    include: '#include <raysynapse/input/input.hpp>',
     summary: 'Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them.',
-    headers: ['engine/input/input.hpp', 'engine/input/controls.hpp', 'engine/input/keys.hpp', 'engine/input/shape.hpp'],
+    headers: ['raysynapse/input/input.hpp', 'raysynapse/input/controls.hpp', 'raysynapse/input/keys.hpp', 'raysynapse/input/shape.hpp'],
     skipSymbols: new Set(['keys', 'KeyInfo', 'info', 'keyFromScan', 'keyFromCode', 'shape', 'Shape', 'presses', 'shapeAxis', 'pressedAt']),
-    note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
+    note: 'The table of keys with their codes is in `raysynapse/input/keys.hpp`.',
   },
   {
     id: 'save',
     title: 'Save games and settings',
-    target: 'engine::save',
-    include: '#include <engine/save/save.hpp>',
+    target: 'RaySynapse::save',
+    include: '#include <raysynapse/save/save.hpp>',
     summary: 'Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type.',
-    headers: ['engine/save/store.hpp', 'engine/save/settings.hpp', 'engine/save/fields.hpp', 'engine/save/value.hpp'],
+    headers: ['raysynapse/save/store.hpp', 'raysynapse/save/settings.hpp', 'raysynapse/save/fields.hpp', 'raysynapse/save/value.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'navigation',
     title: 'Find the way',
-    target: 'engine::navigation',
-    include: '#include <engine/navigation/crowd.hpp>',
+    target: 'RaySynapse::navigation',
+    include: '#include <raysynapse/navigation/crowd.hpp>',
     summary: 'The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. Air and water, and many who fly or swim.',
-    headers: ['engine/navigation/navigation.hpp', 'engine/navigation/crowd.hpp', 'engine/navigation/volume.hpp', 'engine/navigation/flock.hpp', 'engine/navigation/scene.hpp', 'engine/navigation/level.hpp', 'engine/navigation/bodies.hpp'],
+    headers: ['raysynapse/navigation/navigation.hpp', 'raysynapse/navigation/crowd.hpp', 'raysynapse/navigation/volume.hpp', 'raysynapse/navigation/flock.hpp', 'raysynapse/navigation/scene.hpp', 'raysynapse/navigation/level.hpp', 'raysynapse/navigation/bodies.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'characters',
     title: 'Characters, vehicles, water and what breaks',
-    target: 'engine::physics',
-    include: '#include <engine/physics/character.hpp>',
+    target: 'RaySynapse::physics',
+    include: '#include <raysynapse/physics/character.hpp>',
     summary: 'Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, walls that fall to pieces and water that carries. Part of the physics module.',
-    headers: ['engine/physics/character.hpp', 'engine/physics/ragdoll.hpp', 'engine/physics/vehicle.hpp', 'engine/physics/breakable.hpp', 'engine/physics/water.hpp'],
+    headers: ['raysynapse/physics/character.hpp', 'raysynapse/physics/ragdoll.hpp', 'raysynapse/physics/vehicle.hpp', 'raysynapse/physics/breakable.hpp', 'raysynapse/physics/water.hpp'],
     skipSymbols: new Set(),
-    note: 'Ragdolls also need `engine::animation`.',
+    note: 'Ragdolls also need `RaySynapse::animation`.',
   },
   {
     id: 'physics',
     title: 'Physics',
-    target: 'engine::physics',
-    include: '#include <engine/physics/physics.hpp>',
+    target: 'RaySynapse::physics',
+    include: '#include <raysynapse/physics/physics.hpp>',
     summary: 'Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid.',
-    headers: ['engine/physics/physics.hpp', 'engine/physics/shapes.hpp', 'engine/physics/scene.hpp', 'engine/physics/stage.hpp'],
+    headers: ['raysynapse/physics/physics.hpp', 'raysynapse/physics/shapes.hpp', 'raysynapse/physics/scene.hpp', 'raysynapse/physics/stage.hpp'],
     skipSymbols: new Set(),
     note: 'Without a stage, `physics.hpp` alone needs only GLM.',
   },
   {
     id: 'sound',
     title: 'Sound',
-    target: 'engine::sound',
-    include: '#include <engine/sound/sound.hpp>',
+    target: 'RaySynapse::sound',
+    include: '#include <raysynapse/sound/sound.hpp>',
     summary: 'Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems.',
-    headers: ['engine/sound/sound.hpp', 'engine/sound/backend.hpp'],
+    headers: ['raysynapse/sound/sound.hpp', 'raysynapse/sound/backend.hpp'],
     skipSymbols: new Set(['statusName', 'readFile']),
-    note: 'The mixing core and its commands are in `engine/sound/core.hpp`.',
+    note: 'The mixing core and its commands are in `raysynapse/sound/core.hpp`.',
   },
   {
     id: 'assets',
     title: 'Asset Packs and Background Streaming',
-    target: 'engine::assets + engine::assets-stream',
-    include: '#include <engine/assets/stream.hpp>',
+    target: 'RaySynapse::assets + RaySynapse::assets-stream',
+    include: '#include <raysynapse/assets/stream.hpp>',
     summary: 'Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`.',
-    headers: ['engine/assets/pack.hpp', 'engine/assets/stream.hpp', 'engine/assets/pages.hpp'],
+    headers: ['raysynapse/assets/pack.hpp', 'raysynapse/assets/stream.hpp', 'raysynapse/assets/pages.hpp'],
     skipSymbols: new Set(['require', 'Reader']),
-    note: 'Low-level binary `Reader` stays in `engine/assets/pack.hpp`.',
+    note: 'Low-level binary `Reader` stays in `raysynapse/assets/pack.hpp`.',
   },
   {
     id: 'gameplay',
     title: 'Pooled Actors and BVH Picking',
-    target: 'engine::render',
-    include: '#include <engine/render/gameplay.hpp>',
+    target: 'RaySynapse::render',
+    include: '#include <raysynapse/render/gameplay.hpp>',
     summary: 'Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops.',
-    headers: ['engine/render/gameplay.hpp'],
+    headers: ['raysynapse/render/gameplay.hpp'],
     skipSymbols: new Set(),
   },
   {
     id: 'debug',
     title: 'Debugging Tools',
-    target: 'engine::render',
-    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, memory.hpp, time-control.hpp, debug-draw.hpp, ../stage/inspect.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp',
+    target: 'RaySynapse::render',
+    include: '#include <raysynapse/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, memory.hpp, time-control.hpp, debug-draw.hpp, ../stage/inspect.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp',
     summary: 'A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card.',
-    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/memory.hpp', 'engine/device/console-commands.hpp', 'engine/device/capture-tool.hpp', 'engine/device/last-pass.hpp', 'engine/render/time-control.hpp', 'engine/render/debug-history.hpp', 'engine/input/time-keys.hpp', 'engine/stage/inspect.hpp', 'engine/render/debug-draw.hpp', 'engine/render/light-shapes.hpp', 'engine/sound/debug-shapes.hpp', 'engine/device/picture-layers.hpp', 'engine/device/lost-device.hpp'],
+    headers: ['raysynapse/render/profile.hpp', 'raysynapse/render/profile-panel.hpp', 'raysynapse/render/console.hpp', 'raysynapse/render/console-panel.hpp', 'raysynapse/render/memory.hpp', 'raysynapse/device/console-commands.hpp', 'raysynapse/device/capture-tool.hpp', 'raysynapse/device/last-pass.hpp', 'raysynapse/render/time-control.hpp', 'raysynapse/render/debug-history.hpp', 'raysynapse/input/time-keys.hpp', 'raysynapse/stage/inspect.hpp', 'raysynapse/render/debug-draw.hpp', 'raysynapse/render/light-shapes.hpp', 'raysynapse/sound/debug-shapes.hpp', 'raysynapse/device/picture-layers.hpp', 'raysynapse/device/lost-device.hpp'],
     skipSymbols: new Set(),
   },
 ]);
@@ -315,8 +315,8 @@ function summarizeComment(lines) {
   return kept.join(' ');
 }
 
-// Preprocess raw header source: drop ENGINE_STUDIO_BENCHMARK blocks and mark #ifndef __EMSCRIPTEN__ lines.
-// ENGINE_WEB_PROFILES is a test build, so what it adds to a browser is no part of the API there.
+// Preprocess raw header source: drop RAYSYNAPSE_STUDIO_BENCHMARK blocks and mark #ifndef __EMSCRIPTEN__ lines.
+// RAYSYNAPSE_WEB_PROFILES is a test build, so what it adds to a browser is no part of the API there.
 function preprocessHeader(raw) {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const out = [];
@@ -325,8 +325,8 @@ function preprocessHeader(raw) {
     const trimmed = line.trim();
     if (/^#\s*if/.test(trimmed)) {
       const parentSkip = stack.some((s) => s.skip);
-      const isBench = /ENGINE_STUDIO_BENCHMARK/.test(trimmed);
-      const isWinOnly = /^#\s*(?:ifndef\s+__EMSCRIPTEN__\b|if\s+!defined\(__EMSCRIPTEN__\)\s*\|\|\s*defined\(ENGINE_WEB_PROFILES\))/.test(trimmed);
+      const isBench = /RAYSYNAPSE_STUDIO_BENCHMARK/.test(trimmed);
+      const isWinOnly = /^#\s*(?:ifndef\s+__EMSCRIPTEN__\b|if\s+!defined\(__EMSCRIPTEN__\)\s*\|\|\s*defined\(RAYSYNAPSE_WEB_PROFILES\))/.test(trimmed);
       stack.push({ skip: parentSkip || isBench, winOnly: isWinOnly });
       out.push({ text: '', winOnly: false });
       continue;
@@ -1070,7 +1070,7 @@ export function renderDigest(rootDir) {
   indexLines.push(`## Quick Lookup`);
   indexLines.push(`- In a generated game: run \`./dev docs\`, \`./dev docs <module>\`, or \`./dev docs <symbol>\` (add \`--json\` for structured output).`);
   indexLines.push(`- Working copy-paste patterns: [recipes](../recipes/index.md).`);
-  indexLines.push(`- Lower-level pass encoding, LOD, weather and particle systems: see \`engine/README.md\`.`);
+  indexLines.push(`- Lower-level pass encoding, LOD, weather and particle systems: see \`raysynapse/README.md\`.`);
   files.set('index.md', indexLines.join('\n') + '\n');
 
   return { files, modules };
@@ -1137,23 +1137,23 @@ export function collectSymbols(modules) {
 }
 
 export function verifyDocSymbols(markdownText, symbols) {
-  // Check every qualified engine::... or host::... symbol reference in prose or C++ code blocks
+  // Check every qualified raysynapse::... or host::... symbol reference in prose or C++ code blocks
   // against the extracted digest symbols. Covers namespaces represented in the digest.
   const COVERED_NS = new Set(['stage', 'gpu', 'animation', 'text', 'assets']);
   const SKIP_TAIL = new Set(['detail', 'std', 'glm']);
   const missing = [];
   const seen = new Set();
 
-  // Match engine::ns::Sym or engine::ns::Type::member or host::Sym / host::Type::member
-  const rx = /\b(?:engine::(stage|gpu|animation|text|assets)::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)|host::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*))/g;
+  // Match raysynapse::ns::Sym or raysynapse::ns::Type::member or host::Sym / host::Type::member
+  const rx = /\b(?:raysynapse::(stage|gpu|animation|text|assets)::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)|host::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*))/g;
   for (const m of markdownText.matchAll(rx)) {
     const isHost = !m[1];
-    const ns = isHost ? 'host' : `engine::${m[1]}`;
+    const ns = isHost ? 'host' : `raysynapse::${m[1]}`;
     const rest = isHost ? m[3] : m[2];
     if (!isHost && !COVERED_NS.has(m[1])) continue;
     const parts = rest.split('::');
     if (SKIP_TAIL.has(parts[0])) continue;
-    // Ignore nested namespaces like engine::animation::graph alone (check the symbol inside it)
+    // Ignore nested namespaces like raysynapse::animation::graph alone (check the symbol inside it)
     if (rest === 'graph' || rest === 'lights' || rest === 'shadows' || rest === 'game') continue;
     const full = `${ns}::${rest}`;
     if (seen.has(full)) continue;

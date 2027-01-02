@@ -4,7 +4,7 @@ A lit red wall can tint a white floor even off screen. Light bounces from your m
 
 ## Turn it on
 
-**Bounce light is on at Medium and High.** `bounceLight` in `raster.hpp` turns on probes, which light a whole level. Low leaves it off. Set it to `false` and remove `engine_stage_diffuse_grid` from `CMakeLists.txt` to save graphics memory and part of the download. In the game, look at a shaded wall beside sunlit ground. In your own loop set `q.diffuseGrid = true;` for the Pipeline and `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::probes;` for each draw. Set `fx.indirect = 0;` to compare.
+**Bounce light is on at Medium and High.** `bounceLight` in `raster.hpp` turns on probes, which light a whole level. Low leaves it off. Set it to `false` and remove `raysynapse_stage_diffuse_grid` from `CMakeLists.txt` to save graphics memory and part of the download. In the game, look at a shaded wall beside sunlit ground. In your own loop set `q.diffuseGrid = true;` for the Pipeline and `fx.indirect = 1; fx.diffuseLight = raysynapse::gpu::DiffuseLight::probes;` for each draw. Set `fx.indirect = 0;` to compare.
 
 ### Light a small scene
 
@@ -18,19 +18,19 @@ Run the [light room](../examples/light-room/README.md#run), turn bloom off with 
 
 ### In your own loop
 
-Link `engine::device`. Stage the pipeline and photometric programs, then optional materials, pages and effects. Stage the grid last to build camera variants.
+Link `RaySynapse::device`. Stage the pipeline and photometric programs, then optional materials, pages and effects. Stage the grid last to build camera variants.
 
 ```cmake
-engine_stage_pipeline(game)
-engine_stage_photometric(game)
+raysynapse_stage_pipeline(game)
+raysynapse_stage_photometric(game)
 # Stage any optional camera and material programs here.
-engine_stage_diffuse_grid(game)
+raysynapse_stage_diffuse_grid(game)
 ```
 
-Create one [Pipeline](../engine/device/README.md#lighting-and-quality) with the reservation. The [day and night recipe](recipes/day-and-night.md) shows it in the starter.
+Create one [Pipeline](../raysynapse/device/README.md#lighting-and-quality) with the reservation. The [day and night recipe](recipes/day-and-night.md) shows it in the starter.
 
 ```cpp
-namespace gpu = engine::gpu;
+namespace gpu = raysynapse::gpu;
 gpu::Quality q{.photometric = true};
 q.diffuseGrid = true;
 gpu::Pipeline pipeline(scene, config, q);
@@ -61,13 +61,13 @@ Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed co
 
 ### Light a level with probes
 
-Restage [`diffuse-snapshot` and `diffuse-field` together](progress.md#reuse-geometry-when-a-probe-step-rounds-away). Set `fx.diffuseLight = engine::gpu::DiffuseLight::probes;` and `fx.indirect = 1;`. In [District](../examples/district/README.md) set `DISTRICT=probes` for warm light across the street.
+Restage [`diffuse-snapshot` and `diffuse-field` together](progress.md#reuse-geometry-when-a-probe-step-rounds-away). Set `fx.diffuseLight = raysynapse::gpu::DiffuseLight::probes;` and `fx.indirect = 1;`. In [District](../examples/district/README.md) set `DISTRICT=probes` for warm light across the street.
 
 In the [light room](../examples/light-room/README.md) press **6** twice for probes and **Space** to slide the block. Watch the wall. A covered probe can move outside the box and retrace its rays. Press **6** again for [traced contact](ambient-occlusion.md#contact-shadows-for-probes).
 
 [Check sky leaks](../examples/sponza-gi/README.md#look-under-the-arcade) beneath [small skylights](progress.md#check-the-support-for-a-small-skylight). [Disagreement limits spill](progress.md#blend-sky-under-small-openings). [Brightness steps](progress.md#keep-the-ceiling-shadow-steady) remain. [Test sky history](../examples/sponza-gi/README.md#check-the-sky-above-the-arch). Views share unbaked probes for `Lighting::ambient` and environment light. Updates pause after 400 idle frames. [Long jumps](progress.md#keep-light-in-its-own-room) can dim until probes refill.
 
-**Light points** share probes across nearby pixels. Everything else keeps full resolution. `pipeline.lightPoints()` reports the path, in a browser once its program has compiled. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
+**Light points** share probes across nearby pixels. Everything else keeps full resolution. `pipeline.lightPoints()` reports the path, in a browser once its program has compiled. Set `fx.lightPoints = raysynapse::gpu::LightPoints::everyPixel;` to compare.
 
 ### Try hardware tracing for probes
 
@@ -83,7 +83,7 @@ const bool accelerated = pipeline.diffuseLight() == gpu::DiffuseTechnique::hardw
 
 | Active technique | What ran |
 |---|---|
-| `hardwareProbes` | Experimental Windows DXR 1.1. [Check the limits](../engine/device/README.md#hardware-traversal-for-probes) and [time your scene](progress.md#trace-the-probe-field-with-dxr). |
+| `hardwareProbes` | Experimental Windows DXR 1.1. [Check the limits](../raysynapse/device/README.md#hardware-traversal-for-probes) and [time your scene](progress.md#trace-the-probe-field-with-dxr). |
 | `probes` | Software on WebGPU, incompatible geometry and unsupported devices. Set `fx.probeTracing = gpu::ProbeTracing::software;` to restore the default. |
 
 [Compare indexed levels in Sponza](../examples/sponza-gi/README.md#compare-hardware-and-software). Recheck the technique when geometry changes.
@@ -98,13 +98,13 @@ Leave out what is small and many, such as bolts and cables. Set `style.bounces =
 
 ### Follow a moving receiver
 
-Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. [67% and 50%](lighting-motion.md) work too.
+Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = raysynapse::render::Sampling::temporal;`. Keep `fx.indirect = 1`. [67% and 50%](lighting-motion.md) work too.
 
 ### Keep a supplied panel list
 
 Older games may use `Pipeline::setIndirectSurfaces` for a few rectangles. They replace the sun gather with one diffuse bounce. Only they can reflect, emit or block this light, and the game must keep the list up to date.
 
-**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces`, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Follow [the scene setup](#in-your-own-loop).
+**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces`, `Quality::indirectSurfaces` and `raysynapse_stage_indirect_light`. Follow [the scene setup](#in-your-own-loop).
 
 Light from a supplied list can [jump at a contact](progress.md#bound-indirect-light-work) while the camera turns.
 
@@ -114,17 +114,17 @@ Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dus
 
 ### Supply the surfaces
 
-Stage `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_indirect_light(game)`. For a glossy street also stage `engine_stage_reflections(game)`, reserve `Quality::screenReflections` and set `Effects::reflections` to 1. Add `engine_stage_ambient_occlusion(game)` and [ambient occlusion](ambient-occlusion.md) for contact shade.
+Stage `raysynapse_stage_pipeline(game)`, `raysynapse_stage_photometric(game)` and `raysynapse_stage_indirect_light(game)`. For a glossy street also stage `raysynapse_stage_reflections(game)`, reserve `Quality::screenReflections` and set `Effects::reflections` to 1. Add `raysynapse_stage_ambient_occlusion(game)` and [ambient occlusion](ambient-occlusion.md) for contact shade.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <array>
 
-void drawRoom(engine::render::Scene& scene, const engine::gpu::Config& config,
-              engine::render::ViewInput view, const engine::gpu::Lighting& light,
-              const engine::gpu::IndirectSurface& wall,
-              const engine::gpu::IndirectSurface& divider) {
-    namespace gpu = engine::gpu;
+void drawRoom(raysynapse::render::Scene& scene, const raysynapse::gpu::Config& config,
+              raysynapse::render::ViewInput view, const raysynapse::gpu::Lighting& light,
+              const raysynapse::gpu::IndirectSurface& wall,
+              const raysynapse::gpu::IndirectSurface& divider) {
+    namespace gpu = raysynapse::gpu;
     gpu::Quality quality{.photometric = true};
     quality.indirectSurfaces = true;
     gpu::Pipeline pipeline(scene, config, quality);
@@ -167,7 +167,7 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 
 **Probes alone miss small contact.** A ball or a table leg casts no soft shadow. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them, and [body shade](body-shade.md) for characters. A change of light, or the first clouds, take up to half a second to settle. Probes see `Quality::diffuseDraws` draws, and no animated character.
 
-**Per-pixel reads** cost more for blends, mirrors, some cut-outs, layer inspection, `Effects::jointFiltering` and native builds without shadow pages. Light points [limit backlighting](progress.md#light-both-sides-of-a-sheet) and [check blockers](progress.md#check-a-skylight-from-the-surface) as [sunlight returns](progress.md#renew-a-reflection-after-sunrise). Restage both [depth variants](../engine/device/README.md#lighting-and-quality).
+**Per-pixel reads** cost more for blends, mirrors, some cut-outs, layer inspection, `Effects::jointFiltering` and native builds without shadow pages. Light points [limit backlighting](progress.md#light-both-sides-of-a-sheet) and [check blockers](progress.md#check-a-skylight-from-the-surface) as [sunlight returns](progress.md#renew-a-reflection-after-sunrise). Restage both [depth variants](../raysynapse/device/README.md#lighting-and-quality).
 
 Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake.
 
@@ -175,7 +175,7 @@ Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels
 
 Without `Quality::diffuseGrid`, a dim lamp on a white wall loses some of its bounce under dark clouds.
 
-A metal needs [reflections](reflections.md) instead. Moving contact shadows can flash. The grid can miss thin blockers. Secondary hits use factors or [whole-map averages](../engine/device/README.md#texture-colour-at-indirect-hits) with `quality.diffuseTextureMips = true`. Neither captures cut-outs or local variation. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
+A metal needs [reflections](reflections.md) instead. Moving contact shadows can flash. The grid can miss thin blockers. Secondary hits use factors or [whole-map averages](../raysynapse/device/README.md#texture-colour-at-indirect-hits) with `quality.diffuseTextureMips = true`. Neither captures cut-outs or local variation. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
 
 ## When it fails
 

@@ -4,7 +4,7 @@ Describe rain, snow, dust and fire as particles, evaluate them at an absolute ti
 
 ## Use it
 
-**Experimental** · [API](../engine/render/weather.hpp) · [Tests](../engine/render/weather-tests.cpp) · [Runnable example](../examples/weather/main.cpp)
+**Experimental** · [API](../raysynapse/render/weather.hpp) · [Tests](../raysynapse/render/weather-tests.cpp) · [Runnable example](../examples/weather/main.cpp)
 
 | Effect | Use | Typical setup |
 |---|---|---|
@@ -41,9 +41,9 @@ Expect `rain`, `snow`, `dust`, `fog`, `fire`, `storm` and `clear` as 1280 × 720
 Give the effects an identity node and an unlit blended material. Attach after the scene is complete and before you construct a `Renderer` or `Device`.
 
 ```cpp
-#include <engine/render/weather.hpp>
+#include <raysynapse/render/weather.hpp>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 namespace weather = render::weather;
 
 struct Sky {
@@ -113,7 +113,7 @@ Use game time for `seconds` and stop advancing it to pause. `evaluate` appends, 
 With the forward `Device`, use its [per-pixel fog](forward.md). It fogs every surface and sprite by its distance. With a photometric `Pipeline`, use [volumetric fog](fog.md): the sun, its shadows and local lights light it, so it shows light shafts.
 
 ```cpp
-engine::gpu::Lighting lighting;
+raysynapse::gpu::Lighting lighting;
 lighting.fogColor = {.28f, .32f, .38f};
 lighting.fogDensity = .06f;
 device.render(frame, lighting);
@@ -134,7 +134,7 @@ To keep your own scene policy, use `weather::Policy<MyPolicy&>(scene, mine, &fog
 
 ### Draw a planetary sky
 
-**A planetary sky is off** because an eye outside its shell or a wrong sea level places the horizon incorrectly. There is no tier entry in `raster.hpp`. Supply a baked Atlas and set `q.atmosphere = &atlas;` in `prepared` and `fx.seaLevel = 0; fx.atmosphereSteps = 24;` in `frame` for a world with sea level at zero metres. Use the same fields in a perspective loop. Stage `engine_stage_atmosphere(game)`. Use the [single profile instructions](choose.md#one-profile-without-material-hooks) and plain materials. Omit fog and reflections. Rain and snow need separate scene data.
+**A planetary sky is off** because an eye outside its shell or a wrong sea level places the horizon incorrectly. There is no tier entry in `raster.hpp`. Supply a baked Atlas and set `q.atmosphere = &atlas;` in `prepared` and `fx.seaLevel = 0; fx.atmosphereSteps = 24;` in `frame` for a world with sea level at zero metres. Use the same fields in a perspective loop. Stage `raysynapse_stage_atmosphere(game)`. Use the [single profile instructions](choose.md#one-profile-without-material-hooks) and plain materials. Omit fog and reflections. Rain and snow need separate scene data.
 
 ## Cost
 
@@ -143,7 +143,7 @@ To keep your own scene policy, use `weather::Policy<MyPolicy&>(scene, mine, &fog
 
 ```sh
 make core
-ctest --test-dir out/core -C Release -R engine-weather-tests --output-on-failure --no-tests=error
+ctest --test-dir out/core -C Release -R raysynapse-weather-tests --output-on-failure --no-tests=error
 ```
 
 ## Limits

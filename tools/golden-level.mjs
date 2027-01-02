@@ -8,8 +8,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { writeLevel } from '../engine/animation/level.mjs';
-import { shotSection } from '../engine/animation/shots.mjs';
+import { writeLevel } from '../raysynapse/animation/level.mjs';
+import { shotSection } from '../raysynapse/animation/shots.mjs';
 
 const GOLDEN = resolve(import.meta.dirname, '../tests/fixtures/golden');
 const at = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];

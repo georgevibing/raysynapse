@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../../../engine/device/graph/plan.hpp"
-#include "../../../engine/device/rhi/graphics.hpp"
+#include "../../../raysynapse/device/graph/plan.hpp"
+#include "../../../raysynapse/device/rhi/graphics.hpp"
 #include <memory>
 #include <string>
 
 // One native device with just enough commands for these checks. It holds no decision of its own: the shared
 // recording and the graph say what to do and in which state, and an implementation per API lowers it.
 namespace hardware {
-using namespace engine::gpu;
+using namespace raysynapse::gpu;
 using graph::Access;
 using graph::Load;
 using graph::Stage;

@@ -1,0 +1,70 @@
+# Optional FSR programs. Defining the group compiles nothing: a host must stage it.
+target_sources(raysynapse-device PRIVATE upscaling/plan.cpp upscaling/policy.cpp)
+if(EMSCRIPTEN)
+    # Separate archive objects keep the implementation out of an unprepared game.
+    target_sources(raysynapse-device PRIVATE webgpu/upscale-part.cpp webgpu/upscale-load.cpp)
+elseif(RAYSYNAPSE_VULKAN)
+    target_sources(raysynapse-device PRIVATE vulkan/upscale-part.cpp)
+else()
+    # Native programs use the same staged Slang sources, compiled to DXIL.
+    # Optional graph/camera objects are created only for a present upscale option.
+    target_sources(raysynapse-device PRIVATE d3d12/upscale-part.cpp d3d12/upscale-camera.cpp d3d12/upscale/vendor-part.cpp)
+endif()
+set(upscalingSource "${CMAKE_CURRENT_SOURCE_DIR}/shaders/upscaling")
+set(upscalingFolder "${CMAKE_CURRENT_BINARY_DIR}/upscaling-shaders")
+set(upscalingPrograms)
+# Direct3D 12 always stores the narrow formats. The others choose from the adapter.
+set(upscalingTiers narrow)
+if(EMSCRIPTEN OR RAYSYNAPSE_VULKAN)
+    list(APPEND upscalingTiers wide)
+endif()
+foreach(pass IN ITEMS clear prepare-inputs luma-tile luma-global shading-pyramid shading-change prepare-reactivity luma-instability accumulate)
+    foreach(tier IN LISTS upscalingTiers)
+        set(flags)
+        if(tier STREQUAL "wide")
+            set(flags -DFSR31_WIDE=1)
+        endif()
+        raysynapse_shader(program "${upscalingFolder}" "fsr31-${pass}-${tier}" "${upscalingSource}/fsr31-${pass}.slang" main compute ${flags})
+        list(APPEND upscalingPrograms "${program}")
+    endforeach()
+endforeach()
+foreach(recipe IN ITEMS "upscale-bridge-vs|upscale-finish|vsBridge|vertex" "upscale-finish-ps|upscale-finish|psDisplay|fragment"
+                        "upscale-finish-linear-ps|upscale-finish|psLinear|fragment" "upscale-compose|upscale-inputs|main|compute"
+                        "upscale-snapshot|upscale-masks|snapshot|compute" "upscale-composite|upscale-masks|composite|fragment"
+                        "upscale-reactive|upscale-masks|reactive|fragment"
+                        "upscale-reflection-mask|upscale-reflections|reflectionMask|fragment"
+                        "upscale-reflection-snapshot|upscale-reflections|reflectionSnapshot|fragment"
+                        "upscale-cloud-picture|upscale-clouds|previousClouds|compute" "upscale-cloud-mask|upscale-clouds|cloudMask|fragment")
+    string(REPLACE "|" ";" recipe "${recipe}")
+    list(GET recipe 0 name)
+    list(GET recipe 1 source)
+    list(GET recipe 2 entry)
+    list(GET recipe 3 stage)
+    if(RAYSYNAPSE_VULKAN AND name STREQUAL "upscale-reactive")
+        continue() # Vulkan clears this mask inside the scene pass.
+    endif()
+    set(flags)
+    if(name STREQUAL "upscale-snapshot")
+        set(flags -DUPSCALE_SNAPSHOT=1)
+    elseif(name STREQUAL "upscale-cloud-picture")
+        set(flags -DCLOUD_PICTURE=1)
+    endif()
+    raysynapse_shader(program "${upscalingFolder}" "${name}" "${upscalingSource}/${source}.slang" "${entry}" "${stage}" ${flags})
+    list(APPEND upscalingPrograms "${program}")
+endforeach()
+if(NOT EMSCRIPTEN AND NOT RAYSYNAPSE_VULKAN)
+    foreach(entry IN ITEMS masks exposure)
+        raysynapse_shader(program "${upscalingFolder}" "upscale-vendor-${entry}" "${upscalingSource}/upscale-vendor.slang" "${entry}" compute)
+        list(APPEND upscalingPrograms "${program}")
+    endforeach()
+    raysynapse_shader(program "${upscalingFolder}" "upscale-vendor-depth" "${upscalingSource}/upscale-vendor.slang" physicalDepth fragment)
+    list(APPEND upscalingPrograms "${program}")
+endif()
+add_custom_target(raysynapse-upscaling-shaders DEPENDS ${upscalingPrograms})
+set_property(TARGET raysynapse-upscaling-shaders PROPERTY FILES "${upscalingPrograms}")
+set_property(TARGET raysynapse-upscaling-shaders PROPERTY RAYSYNAPSE_NOTICE "${CMAKE_CURRENT_SOURCE_DIR}/upscaling/NOTICE.txt")
+# Optional atmosphere sky for FSR. Staged only when a target stages both atmosphere and upscaling.
+raysynapse_shader(upscaleAtmoVS "${upscalingFolder}" upscale-camera-atmosphere-sky-vs "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.slang" vsSky vertex -DUPSCALE_ATMOSPHERE=1)
+raysynapse_shader(upscaleAtmoPS "${upscalingFolder}" upscale-camera-atmosphere-sky-ps "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.slang" psSky fragment -DUPSCALE_ATMOSPHERE=1)
+add_custom_target(raysynapse-upscaling-atmosphere-shaders DEPENDS "${upscaleAtmoVS}" "${upscaleAtmoPS}")
+set_property(TARGET raysynapse-upscaling-atmosphere-shaders PROPERTY FILES "${upscaleAtmoVS};${upscaleAtmoPS}")

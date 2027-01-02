@@ -25,7 +25,7 @@ The rangefinder is generated locally from its model script.
 - **Source:** [model.mjs](model.mjs)
 - **Verification test:** [model.test.mjs](model.test.mjs)
 - **Generated output:** `example.pack` (written into the CMake build output directory at build time; not committed as a binary)
-- **Dependencies:** Node.js built-in modules (`node:path`, `node:url`) and stock [engine/assets/pack.mjs](../../engine/assets/pack.mjs) (`writePack`), resolved via the relative checkout path by default or `RAYSYNAPSE_ROOT` when copied outside the repository root.
+- **Dependencies:** Node.js built-in modules (`node:path`, `node:url`) and stock [raysynapse/assets/pack.mjs](../../raysynapse/assets/pack.mjs) (`writePack`), resolved via the relative checkout path by default or `RAYSYNAPSE_ROOT` when copied outside the repository root.
 
 ## Design brief summary
 
@@ -45,7 +45,7 @@ An original, standalone machined retro 35mm SLR / rangefinder camera hero for 36
 - `BrushedNormal` and `BrushedORM` (linear RGBA8, format `0`): periodic horizontal machined brushed metal (`seeds 613, 719, 821`).
 - `TurnedNormal` and `TurnedORM` (linear RGBA8, format `0`): concentric radial lathe-turned dial cap micro-grooves.
 
-All vertex normals, orthonormal tangent frames, Float32 draw bounds, positive-determinant affine transforms, colour-space bindings and CCW outward triangle windings conform to `engine::assets::loadScene(..., {.validateSurface = true})`.
+All vertex normals, orthonormal tangent frames, Float32 draw bounds, positive-determinant affine transforms, colour-space bindings and CCW outward triangle windings conform to `raysynapse::assets::loadScene(..., {.validateSurface = true})`.
 
 ## Regenerate and verify
 
@@ -56,7 +56,7 @@ node examples/model-viewer/model.mjs out/example.pack
 node --test examples/model-viewer/model.test.mjs
 ```
 
-When `examples/model-viewer` is copied outside the repository root (such as a standalone build configured with `-DRAYSYNAPSE_ROOT=...`), set `RAYSYNAPSE_ROOT` to the RaySynapse root directory so `model.mjs` can locate `engine/assets/pack.mjs`:
+When `examples/model-viewer` is copied outside the repository root (such as a standalone build configured with `-DRAYSYNAPSE_ROOT=...`), set `RAYSYNAPSE_ROOT` to the RaySynapse root directory so `model.mjs` can locate `raysynapse/assets/pack.mjs`:
 
 ```sh
 RAYSYNAPSE_ROOT=/path/to/raysynapse node model.mjs out/example.pack

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
+import { plainLoops, withoutIndents } from '../raysynapse/device/plain-loops.mjs';
 import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -22,9 +22,9 @@ function compile(name, flags) {
   if (flags.includes('MATERIAL'))
     writeFileSync(join(folder, 'host-material.slang'), `#include "${join(root, 'examples/kit-check/kept-seen.slang').replaceAll('\\', '/')}"\n`);
   const file = join(folder, `${name}.wgsl`);
-  const args = ['engine/device/shaders/transport.slang', '-stage', 'fragment', '-entry', 'psScene',
+  const args = ['raysynapse/device/shaders/transport.slang', '-stage', 'fragment', '-entry', 'psScene',
     '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', '-DPHOTOMETRIC=1',
-    ...flags.map(flag => `-D${flag}=1`), '-I', 'engine', '-I', folder, '-o', file];
+    ...flags.map(flag => `-D${flag}=1`), '-I', 'raysynapse', '-I', folder, '-o', file];
   const result = spawnSync(slangc, args, { cwd: root, encoding: 'utf8', timeout: 50000, maxBuffer: 8 * 1024 * 1024 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, `${name}: ${result.stdout}${result.stderr}`);
@@ -35,19 +35,19 @@ function compile(name, flags) {
 }
 
 test('only optional blended camera pipelines add max-combined masks and retain opaque motion', () => {
-  const source = read('engine/device/webgpu/scene-pass.cpp');
+  const source = read('raysynapse/device/webgpu/scene-pass.cpp');
   const block = source.match(/if \(recipe\.over\) \{([\s\S]*?)\n    \}/)?.[1];
   assert.ok(block, 'the mask attachment is conditional on the blended pipeline');
   assert.match(block, /biasedRecipe\.targets\[1\] = \{\.format = HDR, \.writes = ColorWriteMask::None\};/);
   assert.match(block, /biasedRecipe\.targets\.push_back\(\{TextureFormat::RG8Unorm, mixes::most\}\);/);
-  assert.match(read('engine/device/webgpu/scene-pass.hpp'), /constexpr wgpu::BlendState most\{\{Op::Max, By::One, By::One\}/);
+  assert.match(read('raysynapse/device/webgpu/scene-pass.hpp'), /constexpr wgpu::BlendState most\{\{Op::Max, By::One, By::One\}/);
   assert.match(source, /colors\[i\] = \{\.format = target\.format, \.blend = target\.mix \? &\*target\.mix : nullptr, \.writeMask = target\.writes\};/);
   assert.match(source, /held\.modules\[recipe\.over \? 1 : 0\]/, 'opaque and blend modules never share an output layout');
   assert.match(source, /pipeline\(biasedRecipe, false\)/);
-  const staging = read('engine/device/compile.cmake');
+  const staging = read('raysynapse/device/compile.cmake');
   assert.match(staging, /entry STREQUAL "psScene" AND NOT "-DSCATTER=1" IN_LIST ARGN/);
-  assert.match(staging, /_engine_camera_profile\(UPSCALE_BLEND upscale-camera-blend- -DUPSCALE_CAMERA=1 -DUPSCALE_BLEND=1\)/);
-  assert.match(read('engine/device/stage.cmake'), /_engine_camera_variants\(UPSCALE_BLEND \$\{blendGroup\} \$\{blended\}\)/);
+  assert.match(staging, /_raysynapse_camera_profile\(UPSCALE_BLEND upscale-camera-blend- -DUPSCALE_CAMERA=1 -DUPSCALE_BLEND=1\)/);
+  assert.match(read('raysynapse/device/stage.cmake'), /_raysynapse_camera_variants\(UPSCALE_BLEND \$\{blendGroup\} \$\{blended\}\)/);
 });
 
 test('a browser program that compiles later owns its parts', () => {
@@ -57,14 +57,14 @@ test('a browser program that compiles later owns its parts', () => {
     assert.ok(parts.length > 20 && parts.some(line => line.includes('fragment')), parts.join(' '));
     for (const line of parts) assert.doesNotMatch(line, /[&*]|span|string_view/, 'Program borrows a part');
   };
-  const source = read('engine/device/webgpu/scene-pass.hpp');
+  const source = read('raysynapse/device/webgpu/scene-pass.hpp');
   check(source);
   assert.throws(() => check(source.replace('wgpu::PipelineLayout layout;', 'const wgpu::PipelineLayout& layout;')), /borrows/);
   assert.throws(() => check(source.replace('std::string vs = "vsMain"', 'const char* vs = "vsMain"')), /borrows/);
 });
 
 test('main upscaling preserves receiver motion without changing traced glass or virtual-camera history', () => {
-  const source = read('engine/device/shaders/transport-output.slang');
+  const source = read('raysynapse/device/shaders/transport-output.slang');
   const trace = source.indexOf('if(traceGlass) {');
   const guard = source.indexOf('if(frame.spare[0].y<=0. || frame.occlusion.y==-2.) {');
   const reflected = source.indexOf('if(currentReflection) {', guard);

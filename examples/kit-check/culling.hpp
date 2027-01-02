@@ -5,13 +5,13 @@
 // turn, after a cut, after a jump that nobody announces, when a wall vanishes and when objects leap from behind it.
 #include "baked.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <fstream>
 
 namespace cullcheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 struct Look {

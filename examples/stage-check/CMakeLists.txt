@@ -1,20 +1,20 @@
 cmake_minimum_required(VERSION 3.28)
 project(StageCheck LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 set(folder "${CMAKE_CURRENT_BINARY_DIR}/player")
 add_executable(stage-check main.cpp)
 set_target_properties(stage-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
-target_link_libraries(stage-check PRIVATE engine::device engine::stage)
-engine_stage_forward(stage-check)
-engine_stage_pipeline(stage-check)
-engine_stage_photometric(stage-check)
-engine_stage_skinning(stage-check)
+target_link_libraries(stage-check PRIVATE RaySynapse::device RaySynapse::stage)
+raysynapse_stage_forward(stage-check)
+raysynapse_stage_pipeline(stage-check)
+raysynapse_stage_photometric(stage-check)
+raysynapse_stage_skinning(stage-check)
 if(MSVC)
     target_compile_options(stage-check PRIVATE /W4 /utf-8)
 endif()
@@ -23,9 +23,9 @@ endif()
 find_program(STAGE_CHECK_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(rig "${CMAKE_CURRENT_BINARY_DIR}/ribbon.rig")
 add_custom_command(OUTPUT "${rig}"
-    COMMAND "${STAGE_CHECK_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/ribbon.mjs" "${rig}"
-    DEPENDS "${RAYSYNAPSE_ROOT}/engine/animation/ribbon.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+    COMMAND "${STAGE_CHECK_NODE}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/ribbon.mjs" "${rig}"
+    DEPENDS "${RAYSYNAPSE_ROOT}/raysynapse/animation/ribbon.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/animation/pack.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/assets/pack.mjs"
     COMMENT "Packing the animated fixture"
     VERBATIM)
 add_custom_target(stage-check-rig DEPENDS "${rig}")
@@ -46,11 +46,11 @@ if(STAGE_CHECK_GAME)
     target_compile_definitions(stage-check PRIVATE STAGE_CHECK_GAME=1)
     set(courier "${CMAKE_CURRENT_BINARY_DIR}/courier.rig")
     set(robot "${RAYSYNAPSE_ROOT}/examples/starter/template/models/robot.glb")
-    set(compiler "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs")
+    set(compiler "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs")
     add_custom_command(OUTPUT "${courier}"
         COMMAND "${STAGE_CHECK_NODE}" "${compiler}" "${robot}" "${courier}"
-        DEPENDS "${robot}" "${compiler}" "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs"
-                "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+        DEPENDS "${robot}" "${compiler}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/pack.mjs"
+                "${RAYSYNAPSE_ROOT}/raysynapse/animation/gltf.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/pack.mjs"
         COMMENT "Packing Signal Crossing's courier"
         VERBATIM)
     add_custom_target(stage-check-courier DEPENDS "${courier}")

@@ -6,25 +6,25 @@ Draw boxes, axes and camera volumes over a running game, and fix blended meshes 
 
 | Header | Use | Needs |
 |---|---|---|
-| [`render/debug.hpp`](../engine/render/debug.hpp) | Collect 3D lines and convert them to pixel rectangles | GLM |
-| [`device/debug.hpp`](../engine/device/debug.hpp) | Put those rectangles in a `gpu::Hud` | GLM |
-| [`render/transparency.hpp`](../engine/render/transparency.hpp) | Split blended meshes and order their triangles | GLM |
+| [`render/debug.hpp`](../raysynapse/render/debug.hpp) | Collect 3D lines and convert them to pixel rectangles | GLM |
+| [`device/debug.hpp`](../raysynapse/device/debug.hpp) | Put those rectangles in a `gpu::Hud` | GLM |
+| [`render/transparency.hpp`](../raysynapse/render/transparency.hpp) | Split blended meshes and order their triangles | GLM |
 
 ### Run both on the CPU
 
-Link `engine::render` as shown in [the build guide](build.md#integrate-with-cmake). This program orders the walls of a U-shaped glass block for one camera and outlines it, with no device.
+Link `RaySynapse::render` as shown in [the build guide](build.md#integrate-with-cmake). This program orders the walls of a U-shaped glass block for one camera and outlines it, with no device.
 
 ```cpp
-#include <engine/device/debug.hpp>
-#include <engine/render/paths.hpp>
-#include <engine/render/renderer.hpp>
-#include <engine/render/transparency.hpp>
+#include <raysynapse/device/debug.hpp>
+#include <raysynapse/render/paths.hpp>
+#include <raysynapse/render/renderer.hpp>
+#include <raysynapse/render/transparency.hpp>
 
 #include <iostream>
 #include <vector>
 
 int main() {
-    using namespace engine::render;
+    using namespace raysynapse::render;
     const glm::vec2 outline[] = {{0, 0}, {3, 0}, {3, 3}, {2, 3}, {2, 1}, {1, 1}, {1, 3}, {0, 3}};
     auto block = extrude(outline, 1);
     const auto sections = splitSections(block); // One triangle per draw.
@@ -46,8 +46,8 @@ int main() {
 
     DebugLines lines;
     lines.box({0, 0, 0}, {3, 3, 1}, glm::mat4(1), {1, .8f, .2f, 1}).axes(glm::mat4(1));
-    engine::gpu::Hud hud;
-    const auto drawn = engine::gpu::drawDebug(hud, lines, view.camera, {0, 0, 1280, 720});
+    raysynapse::gpu::Hud hud;
+    const auto drawn = raysynapse::gpu::drawDebug(hud, lines, view.camera, {0, 0, 1280, 720});
 
     std::cout << "Sorted " << sorted.triangles << " triangles, "
               << (sorted.result == TriangleOrderResult::exact ? "exact" : "check the statistics") << '\n'
@@ -69,13 +69,13 @@ device.renderTo(player, renderer.output(), light);
 hud.clear();
 hud.target(player, {0, 0, 960, 1080});
 if (showDebug)
-    engine::gpu::drawDebug(hud, lines, view.camera, {0, 0, 960, 1080});
+    raysynapse::gpu::drawDebug(hud, lines, view.camera, {0, 0, 960, 1080});
 device.present(hud);
 ```
 
 Use the same rectangle for `hud.target` and `drawDebug`, so lines stay inside their view.
 
-With the HDR [Pipeline](display.md), call `pipeline.setTriangleOrder(engine::render::TriangleOrderLimits{})` once before drawing. Both `draw` and `renderTo` then order each view after culling. Pass the Hud to `present(hud)` when targets fill the window. For a window with its own `draw`, use the whole window rectangle and call `setHud` before drawing.
+With the HDR [Pipeline](display.md), call `pipeline.setTriangleOrder(raysynapse::render::TriangleOrderLimits{})` once before drawing. Both `draw` and `renderTo` then order each view after culling. Pass the Hud to `present(hud)` when targets fill the window. For a window with its own `draw`, use the whole window rectangle and call `setHud` before drawing.
 
 ### Draw debug lines
 
@@ -124,9 +124,9 @@ The original draw ID remains valid and holds the first group. New draws follow a
 The tests need no GPU.
 
 ```sh
-cmake -S engine -B out/draw-tools -DCMAKE_BUILD_TYPE=Release
-cmake --build out/draw-tools --config Release --target engine-draw-tools-tests
-ctest --test-dir out/draw-tools -C Release -R engine-draw-tools-tests --output-on-failure
+cmake -S raysynapse -B out/draw-tools -DCMAKE_BUILD_TYPE=Release
+cmake --build out/draw-tools --config Release --target raysynapse-draw-tools-tests
+ctest --test-dir out/draw-tools -C Release -R raysynapse-draw-tools-tests --output-on-failure
 ```
 
 ## Cost

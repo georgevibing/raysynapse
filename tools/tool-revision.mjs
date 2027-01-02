@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Single-source generator and consistency check for the compiled asset tool revision string
-// shared across C++ (engine/assets/tool-revision.hpp), Node (engine/assets/tool-revision.mjs)
+// shared across C++ (raysynapse/assets/tool-revision.hpp), Node (raysynapse/assets/tool-revision.mjs)
 // and the browser viewer packer (examples/model-viewer/web/tool-revision.mjs).
 //
 //   node tools/tool-revision.mjs --write   Regenerate all three files from package.json version
@@ -12,8 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const REVISION_TARGETS = Object.freeze({
-  cpp: resolve(ROOT, 'engine/assets/tool-revision.hpp'),
-  node: resolve(ROOT, 'engine/assets/tool-revision.mjs'),
+  cpp: resolve(ROOT, 'raysynapse/assets/tool-revision.hpp'),
+  node: resolve(ROOT, 'raysynapse/assets/tool-revision.mjs'),
   browser: resolve(ROOT, 'examples/model-viewer/web/tool-revision.mjs'),
 });
 
@@ -35,9 +35,9 @@ export function renderCppHeader(revision) {
     '#pragma once',
     '#include <string_view>',
     '',
-    'namespace engine::assets {',
+    'namespace raysynapse::assets {',
     `inline constexpr std::string_view kToolRevision = "${revision}";`,
-    '} // namespace engine::assets',
+    '} // namespace raysynapse::assets',
     '',
   ].join('\n');
 }
@@ -63,8 +63,8 @@ export function parseJsRevision(text) {
 
 export function checkToolRevision(root = ROOT) {
   const version = readPackageVersion(root);
-  const cpp = parseCppRevision(readFileSync(resolve(root, 'engine/assets/tool-revision.hpp'), 'utf8'));
-  const node = parseJsRevision(readFileSync(resolve(root, 'engine/assets/tool-revision.mjs'), 'utf8'));
+  const cpp = parseCppRevision(readFileSync(resolve(root, 'raysynapse/assets/tool-revision.hpp'), 'utf8'));
+  const node = parseJsRevision(readFileSync(resolve(root, 'raysynapse/assets/tool-revision.mjs'), 'utf8'));
   const browser = parseJsRevision(readFileSync(resolve(root, 'examples/model-viewer/web/tool-revision.mjs'), 'utf8'));
   if (!cpp || !node || !browser)
     throw new Error(`Missing TOOL_REVISION in generated files (cpp=${cpp}, node=${node}, browser=${browser})`);
@@ -88,8 +88,8 @@ export function checkToolRevision(root = ROOT) {
 
 export function writeToolRevision(root = ROOT, options = {}) {
   const revision = computeToolRevision(root, options);
-  writeFileSync(resolve(root, 'engine/assets/tool-revision.hpp'), renderCppHeader(revision), 'utf8');
-  writeFileSync(resolve(root, 'engine/assets/tool-revision.mjs'), renderJsModule(revision), 'utf8');
+  writeFileSync(resolve(root, 'raysynapse/assets/tool-revision.hpp'), renderCppHeader(revision), 'utf8');
+  writeFileSync(resolve(root, 'raysynapse/assets/tool-revision.mjs'), renderJsModule(revision), 'utf8');
   writeFileSync(resolve(root, 'examples/model-viewer/web/tool-revision.mjs'), renderJsModule(revision), 'utf8');
   return revision;
 }

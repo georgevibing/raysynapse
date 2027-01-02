@@ -104,7 +104,7 @@ On an RTX 4090 at 1280 by 720, with 127 robots of about 6,400 vertices each and 
 - **Add what is large over several frames.** A block a frame, six robots a frame. All 26 blocks in one frame sent 40 MiB and took 50 ms on Windows.
 - **Reserve room for scenery before a crowd.** Without `stage.reserve` a block that arrived beside 114 robots took 56 ms on Windows, because the stage first moved every robot's vertices to make room.
 - **Memory.** Twenty laps on Windows held the same 331.75 MiB and the program's own memory did not climb.
-- **The start in a browser.** The browser compiles the renderer's programs when they are created. It used to do that one after another while the page stood still, for 0.65 s here. The renderer now asks for them [in the background](../../engine/device/webgpu/README.md#browser-startup-and-lifetime) and the page waits under its cover. The cover lifts 0.4 s after the renderer starts and the page never stands still for more than 56 ms.
+- **The start in a browser.** The browser compiles the renderer's programs when they are created. It used to do that one after another while the page stood still, for 0.65 s here. The renderer now asks for them [in the background](../../raysynapse/device/webgpu/README.md#browser-startup-and-lifetime) and the page waits under its cover. The cover lifts 0.4 s after the renderer starts and the page never stands still for more than 56 ms.
 
 ## Limits
 

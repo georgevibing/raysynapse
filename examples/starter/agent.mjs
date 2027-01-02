@@ -16,7 +16,7 @@ import {
   studioEnvironment,
   which,
 } from '../../tools/toolchain.mjs';
-import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
+import { defaultBasisCacheDir } from '../../raysynapse/assets/basis.mjs';
 import { findBrowser, hasLinuxHardwareGpu, killProcessTree, registerCleanup, runWebScript, runWebSmoke } from './browser.mjs';
 import { judge, lightOf } from '../../packages/raysynapse/cli/judge.mjs';
 import { comparePngFiles, decodePng } from './compare.mjs';
@@ -79,14 +79,14 @@ export function resolveBasisDir(env = process.env) {
 }
 
 export function basisFetchFix(rendererRoot) {
-  const script = rendererRoot ? resolve(rendererRoot, 'engine/assets/basis.mjs') : 'engine/assets/basis.mjs';
+  const script = rendererRoot ? resolve(rendererRoot, 'raysynapse/assets/basis.mjs') : 'raysynapse/assets/basis.mjs';
   return `Run: node "${script}" --fetch (or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder).`;
 }
 
 export function absoluteBasisMessage(message, rendererRoot) {
   if (!rendererRoot) return message;
-  const script = resolve(rendererRoot, 'engine/assets/basis.mjs');
-  return String(message).replace(/node\s+engine\/assets\/basis\.mjs/g, `node "${script}"`);
+  const script = resolve(rendererRoot, 'raysynapse/assets/basis.mjs');
+  return String(message).replace(/node\s+raysynapse\/assets\/basis\.mjs/g, `node "${script}"`);
 }
 
 // ---------- Project lock ----------
@@ -287,7 +287,7 @@ export async function runDoctor(project, context, { env = process.env } = {}) {
   const nodeOk = nodeMajor >= 24;
   const gitPath = which('git', env);
 
-  const rendererOk = Boolean(context.root && existsSync(join(context.root, 'engine/CMakeLists.txt')));
+  const rendererOk = Boolean(context.root && existsSync(join(context.root, 'raysynapse/CMakeLists.txt')));
   const rendererDesc = context.pinned
     ? `${resolve(context.root)} (pinned ${String(context.revision ?? '').slice(0, 12)})`
     : `${resolve(context.root)} (local via raysynapse.local.json)`;
@@ -605,7 +605,7 @@ export async function buildPlayer(project, context, target, {
   }
 
   // Always decide Basis transcoder + cache explicitly so a stale CMakeCache can never
-  // pair compressed packs with ENGINE_BASIS_TRANSCODER=OFF.
+  // pair compressed packs with RAYSYNAPSE_BASIS_TRANSCODER=OFF.
   const basisDir = resolveBasisDir(env);
   const hasBasisCpp = existsSync(join(basisDir, 'transcoder/basisu_transcoder.cpp'));
   if (textures === 'compressed' && !hasBasisCpp) {
@@ -652,8 +652,8 @@ export async function buildPlayer(project, context, target, {
     `-DSLANGC=${tools.slangc}`,
     `-DNODE_EXECUTABLE=${process.execPath}`,
     `-DGAME_TEXTURES=${textures}`,
-    `-DENGINE_BASIS_TRANSCODER=${enableTranscoder ? 'ON' : 'OFF'}`,
-    `-DENGINE_BASIS_CACHE_DIR=${hasBasisCpp ? basisDir.replaceAll('\\', '/') : ''}`,
+    `-DRAYSYNAPSE_BASIS_TRANSCODER=${enableTranscoder ? 'ON' : 'OFF'}`,
+    `-DRAYSYNAPSE_BASIS_CACHE_DIR=${hasBasisCpp ? basisDir.replaceAll('\\', '/') : ''}`,
     ...(tools.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tools.toolchain}`] : []),
   ];
 

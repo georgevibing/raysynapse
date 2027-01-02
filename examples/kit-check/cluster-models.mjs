@@ -6,7 +6,7 @@
 // slab, 4 by 3 m and 20 cm thick with 64,000 triangles, and a knobbly ball of 16,000.
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { importModel } from '../../engine/animation/model.mjs';
+import { importModel } from '../../raysynapse/animation/model.mjs';
 import { glb, paint } from './reference/mesh.mjs';
 
 const folder = resolve(process.argv[2]), apart = resolve(process.argv[3]), turn = 2 * Math.PI;

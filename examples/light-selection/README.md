@@ -1,6 +1,6 @@
 # Select lights for one pixel
 
-Which of 64 point lights could reach a surface four metres in front of the camera? This CPU example reads the masks built by [`lights::Set`](../../engine/render/lights.hpp) and checks the original source IDs in order.
+Which of 64 point lights could reach a surface four metres in front of the camera? This CPU example reads the masks built by [`lights::Set`](../../raysynapse/render/lights.hpp) and checks the original source IDs in order.
 
 From the repository root, use CMake 3.28 or newer, Ninja and a C++23 compiler. On Windows, use a Visual Studio developer shell. CMake fetches GLM on first use.
 

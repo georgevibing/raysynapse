@@ -1,29 +1,29 @@
 # Change upscaling from a menu
 
-In a photometric game, stage `engine_stage_output(game)` and `engine_stage_upscaling(game)` after the camera and material programs. Use `prepareUpscaling(q)` before constructing the Pipeline, then call `chooseUpscaling` between frames on its render thread. Keep view dimensions at output size and use temporal sampling. See [upscaling](../upscaling.md).
+In a photometric game, stage `raysynapse_stage_output(game)` and `raysynapse_stage_upscaling(game)` after the camera and material programs. Use `prepareUpscaling(q)` before constructing the Pipeline, then call `chooseUpscaling` between frames on its render thread. Keep view dimensions at output size and use temporal sampling. See [upscaling](../upscaling.md).
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <stdexcept>
 
-inline void prepareUpscaling(engine::gpu::Quality& q) {
+inline void prepareUpscaling(raysynapse::gpu::Quality& q) {
     q.outputPass = true;
-    q.upscale = engine::gpu::Upscale{}; // Prepared, initially Off.
+    q.upscale = raysynapse::gpu::Upscale{}; // Prepared, initially Off.
 }
 
-inline engine::gpu::UpscaleState chooseUpscaling(engine::gpu::Pipeline& pipeline,
+inline raysynapse::gpu::UpscaleState chooseUpscaling(raysynapse::gpu::Pipeline& pipeline,
                                                 bool enabled) {
-    using namespace engine::gpu;
+    using namespace raysynapse::gpu;
     pipeline.setUpscale({.mode = enabled ? UpscaleMode::quality : UpscaleMode::off,
                          .technique = UpscaleTechnique::fsr});
     return pipeline.upscaleState();
 }
 
-inline void rejectBadUpscaling(engine::gpu::Pipeline& pipeline) {
-    try { pipeline.setUpscale({.mode = static_cast<engine::gpu::UpscaleMode>(99)}); }
+inline void rejectBadUpscaling(raysynapse::gpu::Pipeline& pipeline) {
+    try { pipeline.setUpscale({.mode = static_cast<raysynapse::gpu::UpscaleMode>(99)}); }
     catch (const std::invalid_argument&) {
         // The last valid request remains. A following draw can still use it.
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality});
     }
 }
 ```

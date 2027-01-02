@@ -16,7 +16,7 @@ RaySynapse is in alpha. Reports about [published releases](https://github.com/ge
 
 ## Trust boundaries
 
-- Use trusted inputs for the [pack](engine/assets/README.md) and [rig](engine/animation/README.md) readers. Treat offline compilation and validation as part of your asset pipeline.
+- Use trusted inputs for the [pack](raysynapse/assets/README.md) and [rig](raysynapse/animation/README.md) readers. Treat offline compilation and validation as part of your asset pipeline.
 - The [browser viewer](examples/model-viewer/README.md#local-glb-import-and-limits) processes self-contained `.glb` files up to 32 MiB locally without uploading them. Keep private models out of issue attachments.
 - Keep the [development server](examples/model-viewer/serve.mjs) on loopback (`127.0.0.1`) and serve only the viewer directory.
-- The [texture compiler](engine/assets/textures.mjs) runs `basis_transcoder.js` from the directory you supply. Choose a trusted installation. For [optional Streamline reconstruction](engine/device/d3d12/upscale/README.md), use trusted local binaries and keep signature checks enabled.
+- The [texture compiler](raysynapse/assets/textures.mjs) runs `basis_transcoder.js` from the directory you supply. Choose a trusted installation. For [optional Streamline reconstruction](raysynapse/device/d3d12/upscale/README.md), use trusted local binaries and keep signature checks enabled.

@@ -1,4 +1,4 @@
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #ifdef FIELD_TIDAL
 #include "basin.hpp"
 #elif defined(FIELD_EXCHANGE)
@@ -27,7 +27,7 @@
 
 // Fixed-tick capture driver. The exchange example also runs a CPU control.
 namespace {
-using namespace engine;
+using namespace raysynapse;
 constexpr unsigned width = 640, height = 360;
 #if defined(FIELD_EXCHANGE)
 constexpr unsigned records = stream::records;
@@ -119,11 +119,11 @@ gpu::Quality profile(unsigned frames, unsigned samples, std::string_view mode, b
 #ifdef GRAPH_DRIVER
     quality.field.graph = true;
 #endif
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
     quality.benchmark = timing;
 #else
     if (timing)
-        throw std::invalid_argument("Enable ENGINE_STUDIO_BENCHMARK on the native build for timing");
+        throw std::invalid_argument("Enable RAYSYNAPSE_STUDIO_BENCHMARK on the native build for timing");
 #endif
     return quality;
 }
@@ -271,7 +271,7 @@ EMSCRIPTEN_KEEPALIVE const char* message() {
 }
 #else
 namespace {
-#ifdef ENGINE_VULKAN
+#ifdef RAYSYNAPSE_VULKAN
 constexpr auto api = "Vulkan";
 #else
 constexpr auto api = "D3D12";
@@ -297,7 +297,7 @@ std::filesystem::path shaders() {
     return std::filesystem::path(path.data()).parent_path() / "shaders";
 }
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 void summary(std::string_view name, std::vector<double> samples) {
     std::ranges::sort(samples);
     std::cout << name << " ms mean "
@@ -359,7 +359,7 @@ int main(int argc, char** argv) try {
         }
         return 0;
     }
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     if (timing) {
         using Clock = std::chrono::steady_clock;
         const unsigned warmup = std::min(30u, frames / 2);

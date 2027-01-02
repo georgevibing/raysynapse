@@ -1,10 +1,10 @@
-#include <engine/navigation/crowd.hpp>
-#include <engine/navigation/scene.hpp>
+#include <raysynapse/navigation/crowd.hpp>
+#include <raysynapse/navigation/scene.hpp>
 
 #include <cstdio>
 
 int main() {
-    using namespace engine::navigation;
+    using namespace raysynapse::navigation;
     const std::vector<glm::vec3> points{{0, 0, 0}, {20, 0, 0}, {0, 0, 20}, {20, 0, 20}};
     const std::vector<std::uint32_t> indices{0, 2, 3, 0, 3, 1};
     Map map;

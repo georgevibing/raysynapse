@@ -8,8 +8,8 @@ export const PROBE_SLANG = resolve(import.meta.dirname, 'probe.slang');
 export const FIELD_SLANG = resolve(import.meta.dirname, 'field.slang');
 export const DEFAULT_WGSL_OUT = resolve(REPO_ROOT, 'out/finish-probe/probe.wgsl');
 export const SHARED_SHADER_PATHS = Object.freeze([
-  'engine/device/shaders/display.slang',
-  'engine/device/shaders/resolve.slang',
+  'raysynapse/device/shaders/display.slang',
+  'raysynapse/device/shaders/resolve.slang',
 ]);
 
 export function sha256Hex(data) {

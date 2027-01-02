@@ -3,9 +3,9 @@
 Drop crates into a lake with waves, and let the player swim through it. See [things that float](../floating.md).
 
 ```cpp
-#include <engine/physics/character.hpp>
-#include <engine/physics/stage.hpp>
-#include <engine/physics/water.hpp>
+#include <raysynapse/physics/character.hpp>
+#include <raysynapse/physics/stage.hpp>
+#include <raysynapse/physics/water.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -16,15 +16,15 @@ inline float ripples(glm::vec2 at, double seconds) {
 }
 
 struct Lake {
-    engine::physics::World& world;
-    engine::physics::Props props;
-    engine::physics::Water water;
-    engine::physics::Character hero;
+    raysynapse::physics::World& world;
+    raysynapse::physics::Props props;
+    raysynapse::physics::Water water;
+    raysynapse::physics::Character hero;
 
-    Lake(engine::physics::World& world, engine::stage::Stage& stage, glm::vec3 shore)
+    Lake(raysynapse::physics::World& world, raysynapse::stage::Stage& stage, glm::vec3 shore)
         : world(world), props(world, stage), water(world, {.minimum = {-40, -6, -40}, .maximum = {40, 0, 40}, .waves = ripples}), hero(world, {.at = shore}) {}
 
-    void drop(engine::stage::Object crate) { props.add(crate, {.mass = 300}); }
+    void drop(raysynapse::stage::Object crate) { props.add(crate, {.mass = 300}); }
 
     // Once a frame, before stage.update(). `way` is where the player wants to go, up to one metre long.
     template <class Splash> void update(float seconds, glm::vec3 way, Splash&& splash) {

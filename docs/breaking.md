@@ -24,8 +24,8 @@ In Blender, cut a copy of the model into pieces that fit together, with the Cell
 `material` and `layer` work as for [every node](physics.md#make-a-level-solid). Then the level does the rest:
 
 ```cpp
-#include <engine/physics/stage.hpp>
-using namespace engine::physics;
+#include <raysynapse/physics/stage.hpp>
+using namespace raysynapse::physics;
 
 Breakables things(world);
 Shards pictures(things, stage);

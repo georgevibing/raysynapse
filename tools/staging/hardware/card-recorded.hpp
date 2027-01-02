@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../../../engine/device/tests/passes/recorded.hpp"
+#include "../../../raysynapse/device/tests/passes/recorded.hpp"
 #include <optional>
 
 namespace hardware {
 // A stand-in for offscreen.cpp that keeps what a frame records and is over when a test says so.
 struct Card {
-    using Gpu = engine::gpu::test::Recorded;
+    using Gpu = raysynapse::gpu::test::Recorded;
     Card() { last = this; }
     ~Card() { last = nullptr; }
     [[nodiscard]] static std::string_view name() { return "Stand-in"; }
-    [[nodiscard]] static engine::gpu::rhi::Limits limits() { return {1u << 20, 4096, 1, true}; }
+    [[nodiscard]] static raysynapse::gpu::rhi::Limits limits() { return {1u << 20, 4096, 1, true}; }
     void begin() {
         if (std::exchange(open, true))
             gpu.abandon();

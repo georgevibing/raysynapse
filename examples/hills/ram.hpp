@@ -6,9 +6,9 @@
 #pragma once
 #include "ground.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 #include <vector>
 
 namespace ram {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 constexpr float pi = std::numbers::pi_v<float>;
 const vec3 neck{0, .86f, .34f}; // Where the head turns.

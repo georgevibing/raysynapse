@@ -6,7 +6,7 @@ Crossfade between named clips on an animated stage object and advance all skelet
 #include "host/world.hpp"
 
 // Switch clips by action name with a smooth crossfade, then advance all animated copies.
-inline engine::stage::UpdateReport updateClipBlend(host::World& world, const host::Model& character,
+inline raysynapse::stage::UpdateReport updateClipBlend(host::World& world, const host::Model& character,
                                                    bool moving, float seconds) {
     // world.play() only starts a crossfade when the target clip changes.
     world.play(character, moving ? "walk" : "idle", 0.25f);

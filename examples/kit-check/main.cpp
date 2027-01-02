@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // GPU check for host surface shaders and HUD text. Draws fixed frames that check.mjs
 // compares. A dissolved object must leave the same image as a hidden one.
-#include <engine/device/pipeline.hpp>
-#include <engine/render/atmosphere.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/atmosphere.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/text/hud.hpp>
 #include "occlusion.hpp"
 #include "bloom.hpp"
 
@@ -55,7 +55,7 @@
 #include <vector>
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
-#include <engine/render/profile.hpp>
+#include <raysynapse/render/profile.hpp>
 #include <webgpu/webgpu.h>
 #endif
 #include "lobe-coat.hpp"
@@ -74,13 +74,13 @@
 #include "lobe-skin.hpp"
 #include "lobe-terrain.hpp"
 #include "lobes.hpp"
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 #include "dense-light-cost.hpp"
 #endif
 #include "lamps.hpp" // Last. Its timer brings in windows.h, which turns `small` and `near` into macros.
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 // In draw order. Names become file names.
@@ -241,7 +241,7 @@ struct Check {
 
 // Automatic exposure and HDR output. Emissive cards on black give exact scene
 // luminance: L cd/m2 for an emissive of L. check.mjs --exposure compares the
-// readings and captures with the CPU references in engine/device/output-tests.cpp.
+// readings and captures with the CPU references in raysynapse/device/output-tests.cpp.
 namespace exposure {
 enum Kind { card, spot, stepped, temporalAuto, temporalManual, toggle, toggleFresh, bloomAuto, bloomManual, targetAuto,
             targetSwap, hdr, variant, refused };
@@ -2099,7 +2099,7 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
             std::cout << "temporal " << check.pipeline->adapter() << '\n';
         auto record = check.json(step);
 #ifdef KIT_CHECK_FSR2
-        if (temporalcheck::scaleFor(step.mode) != engine::gpu::TemporalScale::off)
+        if (temporalcheck::scaleFor(step.mode) != raysynapse::gpu::TemporalScale::off)
             record.insert(record.size() - 1, ",\"reference\":\"AMD FSR 2.2.1 DX12\"");
 #endif
         json << (s ? "," : "") << "\n" << record;
@@ -2148,7 +2148,7 @@ int main(int argc, char** argv) try {
         editcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     if (argc == 2 && std::string_view(argv[1]) == "--cost") {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;

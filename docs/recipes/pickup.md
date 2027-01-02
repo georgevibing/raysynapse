@@ -12,7 +12,7 @@ Spawn tinted copies in `MyGame`'s constructor, remove each within 1 m, draw a co
 #include <vector>
 
 struct Pickups {
-    struct Item { engine::stage::Object handle; glm::vec3 at; };
+    struct Item { raysynapse::stage::Object handle; glm::vec3 at; };
     std::vector<Item> items;
     int score = 0, total = 0;
     // Call in MyGame's constructor (safe before first sync). Spots e.g. {{0,0,-2},{2,0,-2},{2,0,0}}.

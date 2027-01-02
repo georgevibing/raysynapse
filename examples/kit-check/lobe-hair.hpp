@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Hair (MaterialLobes::hair) on hardware against engine/render/hair.hpp, pixel by pixel. Six balls, where
+// Hair (MaterialLobes::hair) on hardware against raysynapse/render/hair.hpp, pixel by pixel. Six balls, where
 // the way through the ball says how much hair the light crosses, and a card with nothing round it:
 //   plain     strands along the texture's v
 //   turned    a node that is turned, and hairRotation
@@ -28,7 +28,7 @@
 #pragma once
 #include "lobe-eye.hpp"
 
-#include <engine/render/hair.hpp>
+#include <raysynapse/render/hair.hpp>
 
 namespace lobecheck {
 enum HairFlag : unsigned {

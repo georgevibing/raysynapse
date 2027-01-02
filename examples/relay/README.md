@@ -9,7 +9,7 @@ Use the [Windows or WebGPU build tools](../model-viewer/README.md), Blender 5.1 
 - **Windows D3D12** · Run `make relay` in an x64 developer prompt. After the contact and animation test passes, run `out/relay/player/relay.exe`.
 - **Chromium WebGPU** · With Emscripten active, run `make relay-web` and `make relay-serve`. Open [Relay on loopback](http://127.0.0.1:8080/). Use `?clean` to hide the controls or Ctrl+C to stop the server. Use hardware acceleration. If WebGPU is unavailable, try the Windows build.
 
-The [Blender script](instrument.py) generates two editable files, their GLBs and six maps for each key. The build [compiles](../../engine/animation/compile.mjs) each GLB into a rig under `out/relay-models`. Keep that folder. Repeat builds reuse the rigs. If a stale or partial export blocks the build, use a fresh folder such as `make relay BUILD=out/second` and replace `out/` with `out/second/` in these instructions.
+The [Blender script](instrument.py) generates two editable files, their GLBs and six maps for each key. The build [compiles](../../raysynapse/animation/compile.mjs) each GLB into a rig under `out/relay-models`. Keep that folder. Repeat builds reuse the rigs. If a stale or partial export blocks the build, use a fresh folder such as `make relay BUILD=out/second` and replace `out/` with `out/second/` in these instructions.
 
 | Input | Result |
 |---|---|
@@ -20,7 +20,7 @@ The [Blender script](instrument.py) generates two editable files, their GLBs and
 | R | Restore the camera and restart Call |
 | 1 or 2 | Switch between Low (one sample, 1024 shadow map) and High (4× MSAA, 2048 shadow map). Both use the same physical raster shaders and no temporal history. |
 | B | Switch off the light at the contacts to isolate its contribution |
-| C | Compare [pose reuse](../../engine/animation/README.md#skip-a-held-pose) with unconditional skinning. The uncached mode should look identical. |
+| C | Compare [pose reuse](../../raysynapse/animation/README.md#skip-a-held-pose) with unconditional skinning. The uncached mode should look identical. |
 | Tab or U | Switch instrument or reread the active file. Successful loads start Call and keep camera and quality. |
 | Shift+U | Reread the active rig and keep the current action, playback position and any ordinary blend. Pause, pose reuse, camera, contact light and quality stay as set. |
 
@@ -28,7 +28,7 @@ The [Blender script](instrument.py) generates two editable files, their GLBs and
 
 1. Open `out/relay-models/relay.blend`. Change the Fired enamel base colour. Keep the **Armature bar**, **Moving tip** and **Fixed tip** nodes. Keep Call and Reply in separate NLA tracks. In both actions the sockets start apart and meet at frame 12 at 60 fps.
 2. Export a copy as `out/changed.glb` with animation, NLA tracks and applied modifiers. Convert the lettering and leads to meshes on the export copy. The [export function](instrument.py) shows how the supplied files are generated.
-3. Run `node engine/animation/compile.mjs out/changed.glb out/changed.rig`. On success, copy the file over `relay.rig` in the running player's folder and press **Shift+U**. Keep the old file until the new one loads. Edits to the player copy last until the next build.
+3. Run `node raysynapse/animation/compile.mjs out/changed.glb out/changed.rig`. On success, copy the file over `relay.rig` in the running player's folder and press **Shift+U**. Keep the old file until the new one loads. Edits to the player copy last until the next build.
 
 To compare a single pose, press **Space** for Reply, wait for the blend to finish and press **P**. Reload with **Shift+U**. The status should still show **Reply paused**. Relay matches Call and Reply by name even if the export changes their order. A longer action resumes at the same fraction of its duration. During a blend both actions keep their relative positions and the transition keeps its elapsed time. The browser continues playing while it fetches the replacement and uses the pose at installation.
 

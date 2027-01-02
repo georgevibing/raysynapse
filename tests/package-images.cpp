@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-using engine::stage::Map;
+using raysynapse::stage::Map;
 using Texel = std::array<int, 4>;
 
 int main() {
@@ -28,7 +28,7 @@ int main() {
         return package::picture("test", width, height, reinterpret_cast<std::uintptr_t>(bytes.data()), map);
     };
     // Compares one texel of a level. Each channel may differ by one step of 8 bits.
-    const auto same = [&](const engine::render::Texture& image, unsigned level, unsigned x, unsigned y, const Texel& wanted, const std::string& what) {
+    const auto same = [&](const raysynapse::render::Texture& image, unsigned level, unsigned x, unsigned y, const Texel& wanted, const std::string& what) {
         std::size_t at = 0;
         unsigned width = image.width, height = image.height;
         for (unsigned i = 0; i < level; ++i) {

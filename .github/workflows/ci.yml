@@ -40,7 +40,7 @@ jobs:
       - name: Configure, build and test C++23 CPU core
         shell: bash
         run: |
-          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B out/core -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_SHAPING=ON -DRAYSYNAPSE_BUILD_SOUND=ON -DRAYSYNAPSE_BUILD_INPUT=ON -DRAYSYNAPSE_BUILD_SAVE=ON -DRAYSYNAPSE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build out/core --config Release --parallel 4
           ctest --test-dir out/core -C Release --parallel 4 --output-on-failure --no-tests=error
 
@@ -65,7 +65,7 @@ jobs:
       # Fetches the GLM sources for the SDK test. The job above builds and tests the core.
       - name: Configure the C++23 CPU core
         shell: bash
-        run: cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B out/core -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_SHAPING=ON -DRAYSYNAPSE_BUILD_SOUND=ON -DRAYSYNAPSE_BUILD_INPUT=ON -DRAYSYNAPSE_BUILD_SAVE=ON -DRAYSYNAPSE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Compile both native upscaler adapters and run their CPU tests
         if: runner.os == 'Windows'
@@ -80,22 +80,22 @@ jobs:
           cmake_minimum_required(VERSION 3.28)
           project(UpscaleVendorChecks LANGUAGES CXX)
           include(CTest)
-          add_subdirectory("../../engine" engine)
-          add_subdirectory("../../engine/device/d3d12/upscale" adapters)
+          add_subdirectory("../../raysynapse" raysynapse)
+          add_subdirectory("../../raysynapse/device/d3d12/upscale" adapters)
           add_subdirectory("../../examples/kit-check/upscaling" replay)
           '@ | Set-Content out/upscale-ci-source/CMakeLists.txt
-          cmake -S out/upscale-ci-source -B out/upscale-ci -DBUILD_TESTING=ON -DENGINE_BUILD_DEVICE=OFF -DENGINE_ENABLE_STREAMLINE=ON -DENGINE_ENABLE_FSR_SIGNED=ON -DENGINE_BUILD_UPSCALE_PROOF=OFF -DKIT_CHECK_UPSCALING_ADAPTERS=ON -DKIT_CHECK_UPSCALING_REFERENCE=OFF
+          cmake -S out/upscale-ci-source -B out/upscale-ci -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_DEVICE=OFF -DRAYSYNAPSE_ENABLE_STREAMLINE=ON -DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON -DRAYSYNAPSE_BUILD_UPSCALE_PROOF=OFF -DKIT_CHECK_UPSCALING_ADAPTERS=ON -DKIT_CHECK_UPSCALING_REFERENCE=OFF
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build out/upscale-ci --config Release --parallel 2 --target engine-upscale upscaling-adapters engine-upscale-tests engine-upscale-vendor-tests engine-upscale-selection-tests engine-upscale-runtime-tests
+          cmake --build out/upscale-ci --config Release --parallel 2 --target raysynapse-upscale upscaling-adapters raysynapse-upscale-tests raysynapse-upscale-vendor-tests raysynapse-upscale-selection-tests raysynapse-upscale-runtime-tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ctest --test-dir out/upscale-ci -C Release -R '^engine-upscale-(tests|vendor-tests|selection-tests|runtime-tests)$' --parallel 2 --timeout 20 --output-on-failure --no-tests=error
+          ctest --test-dir out/upscale-ci -C Release -R '^raysynapse-upscale-(tests|vendor-tests|selection-tests|runtime-tests)$' --parallel 2 --timeout 20 --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # vcpkg also builds the debug configuration on Windows. MSVC reports more warnings there, and warnings are errors.
       - name: Build the game modules for debugging
         if: runner.os == 'Windows'
         run: |
-          cmake -S . -B out/debug -DBUILD_TESTING=OFF -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON
+          cmake -S . -B out/debug -DBUILD_TESTING=OFF -DRAYSYNAPSE_BUILD_SHAPING=ON -DRAYSYNAPSE_BUILD_SOUND=ON -DRAYSYNAPSE_BUILD_INPUT=ON -DRAYSYNAPSE_BUILD_SAVE=ON -DRAYSYNAPSE_BUILD_NAVIGATION=ON -DRAYSYNAPSE_BUILD_PHYSICS=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build out/debug --config Debug --parallel 4
 
@@ -106,9 +106,9 @@ jobs:
       - name: Test loading, spawning, golden fixtures and fuzz stability on the CPU
         shell: bash
         run: |
-          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/stage --config Release --parallel 4 --target engine-stage-tests engine-living-tests engine-graph-tests engine-rig-tests engine-skinning-tests golden-assets-tests package-images-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
-          ctest --test-dir out/stage -C Release -R "engine-stage-tests|engine-living-tests|engine-graph-tests|engine-rig-tests|engine-skinning-tests|golden-assets-tests|package-images-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
+          cmake -S . -B out/stage -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_ASSETS=ON -DRAYSYNAPSE_BUILD_ANIMATION=ON -DRAYSYNAPSE_BUILD_MATERIALS=ON -DRAYSYNAPSE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/stage --config Release --parallel 4 --target raysynapse-stage-tests raysynapse-living-tests raysynapse-graph-tests raysynapse-rig-tests raysynapse-skinning-tests golden-assets-tests package-images-tests raysynapse-pack-stability-tests raysynapse-stability-tests raysynapse-environment-tests raysynapse-material-tests
+          ctest --test-dir out/stage -C Release -R "raysynapse-stage-tests|raysynapse-living-tests|raysynapse-graph-tests|raysynapse-rig-tests|raysynapse-skinning-tests|golden-assets-tests|package-images-tests|golden-v2-tests|tool-revision-tests|raysynapse-pack-stability-tests|raysynapse-stability-tests|raysynapse-environment-tests|raysynapse-material-tests|raysynapse-material-io-tests" --output-on-failure --no-tests=error
 
       - name: Build and run first-frame example
         shell: bash
@@ -154,9 +154,9 @@ jobs:
       - name: Build and test bodies, characters, vehicles, saves and what breaks
         shell: bash
         run: |
-          cmake -S . -B out/physics -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics --config Release --parallel 4 --target engine-physics-tests engine-physics-vehicle-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-physics-ragdoll-tests engine-physics-stage-tests engine-navigation-bridge-tests
-          ctest --test-dir out/physics -C Release -R "engine-physics|engine-navigation-bridge" --output-on-failure --no-tests=error
+          cmake -S . -B out/physics -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_PHYSICS=ON -DRAYSYNAPSE_BUILD_NAVIGATION=ON -DRAYSYNAPSE_BUILD_ASSETS=ON -DRAYSYNAPSE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/physics --config Release --parallel 4 --target raysynapse-physics-tests raysynapse-physics-vehicle-tests raysynapse-physics-save-tests raysynapse-physics-break-tests raysynapse-physics-water-tests raysynapse-physics-draw-tests raysynapse-physics-ragdoll-tests raysynapse-physics-stage-tests raysynapse-navigation-bridge-tests
+          ctest --test-dir out/physics -C Release -R "raysynapse-physics|raysynapse-navigation-bridge" --output-on-failure --no-tests=error
 
   node-tests:
     name: Model viewer and release metadata
@@ -189,7 +189,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
           path: out/accepted
           sparse-checkout: |
-            engine/device/pipeline.hpp
+            raysynapse/device/pipeline.hpp
             tools/architecture-exceptions.json
             tools/architecture-groups.json
             tools/architecture-native.json
@@ -227,11 +227,11 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
 
       # The starter tests in lint pack compressed textures, and CI refuses to skip Basis tests.
       - name: Fetch the pinned Basis Universal tools
-        run: node engine/assets/basis.mjs --fetch
+        run: node raysynapse/assets/basis.mjs --fetch
 
       - name: Check JavaScript syntax, local links, release version, tag, the starter and its package
         run: node tools/lint.mjs
@@ -250,9 +250,9 @@ jobs:
       - name: Test offline glTF conversion and import support matrix
         run: |
           node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs
-          node --test engine/assets/triangle-order.test.mjs
-          node engine/assets/gltf-tests.mjs out/offline
-          node engine/animation/gltf-tests.mjs out/offline-rig
+          node --test raysynapse/assets/triangle-order.test.mjs
+          node raysynapse/assets/gltf-tests.mjs out/offline
+          node raysynapse/animation/gltf-tests.mjs out/offline-rig
           node --test tools/import-matrix.test.mjs
 
       - name: Run model viewer Node tests
@@ -320,12 +320,12 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
 
       - name: Fetch the pinned Basis Universal files for the new game
         shell: bash
         run: |
-          node engine/assets/basis.mjs --fetch
+          node raysynapse/assets/basis.mjs --fetch
           node -p '`RAYSYNAPSE_BASIS_DIR=${process.cwd().replaceAll("\\", "/")}/out/tools/basis-1.50.0.2`' >> "$GITHUB_ENV"
 
       # The source archive is what a release distributes. It has no git folder.
@@ -398,7 +398,7 @@ jobs:
             for (const game of ["physics-yard", "toy-town", "first-words"])
               for (const step of [["-S", `examples/${game}`, "-B", `out/${game}`, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", `out/${game}`]])
                 if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
-            for (const step of [["-S", "engine", "-B", "out/failures", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", "-DENGINE_BUILD_DEVICE=ON"], ["--build", "out/failures", "--target", "engine-graphics-failure-tests"]])
+            for (const step of [["-S", "raysynapse", "-B", "out/failures", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", "-DRAYSYNAPSE_BUILD_DEVICE=ON"], ["--build", "out/failures", "--target", "raysynapse-graphics-failure-tests"]])
               if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
           test -s out/physics-yard/player/content/dummy.rig
@@ -415,7 +415,7 @@ jobs:
         if: matrix.player == 'windows'
         shell: bash
         run: |
-          "$(find out/failures -name engine-graphics-failure-tests.exe | head -n 1)"
+          "$(find out/failures -name raysynapse-graphics-failure-tests.exe | head -n 1)"
           node tools/draw-windows.mjs out/drawn out/physics-yard/player/physics-yard.exe:low:debug 'out/physics-yard/player/physics-yard.exe:low:debug:shapes on; layer triangles; memory 5' out/physics-yard/player/physics-yard.exe:high out/toy-town/player/toy-town.exe:high out/first-words/player/first-words.exe:low:debug out/first-words/player/first-words.exe:high
 
       - name: Keep the pictures of Windows
@@ -479,14 +479,14 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
 
       # Surface shaders that read the scene behind the surface or keep glass, cloth and clear coat. Then the
       # fallbacks of a renderer with both native upscaler adapters, on the software GPU (WARP).
       - name: Compare surface shaders and upscaler fallbacks with Direct3D 12
         shell: bash
         run: |
-          node engine/assets/basis.mjs --fetch
+          node raysynapse/assets/basis.mjs --fetch
           export RAYSYNAPSE_BASIS_DIR="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/tools/basis-1.50.0.2"
           pnpm install --frozen-lockfile --ignore-scripts
           node --input-type=module -e '
@@ -495,7 +495,7 @@ jobs:
             await fetchSlang(process.env);
             const env = await activate(process.env);
             for (const step of [
-              ["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_ENABLE_STREAMLINE=ON", "-DENGINE_ENABLE_FSR_SIGNED=ON", "-DENGINE_UPSCALE_TESTING=ON"],
+              ["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DRAYSYNAPSE_ENABLE_STREAMLINE=ON", "-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON", "-DRAYSYNAPSE_UPSCALE_TESTING=ON"],
               ["--build", "out/kit-check", "--target", "kit-check-host-shaders", "kit-check-upscale-fallbacks", "kit-check-dlss-pc"],
             ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
@@ -554,12 +554,12 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
 
       - name: Build the kit check of sky and weather
         shell: bash
         run: |
-          node engine/assets/basis.mjs --fetch
+          node raysynapse/assets/basis.mjs --fetch
           export RAYSYNAPSE_BASIS_DIR="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/tools/basis-1.50.0.2"
           pnpm install --frozen-lockfile --ignore-scripts
           node --input-type=module -e '
@@ -639,9 +639,9 @@ jobs:
             await fetchSlang(process.env);
             const env = await activate(process.env), sdk = process.cwd().replaceAll("\\", "/") + "/out/vulkan-sdk";
             for (const step of [
-              ["-S", "engine", "-B", "out/vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DENGINE_MATERIAL_MAPS=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
-              ["--build", "out/vulkan", "--target", "device/all", "engine-hardware-tests"],
-              ["-S", "tools/staging/hardware", "-B", "out/hardware-vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_VULKAN=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
+              ["-S", "raysynapse", "-B", "out/vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DRAYSYNAPSE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DRAYSYNAPSE_MATERIAL_MAPS=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
+              ["--build", "out/vulkan", "--target", "device/all", "raysynapse-hardware-tests"],
+              ["-S", "tools/staging/hardware", "-B", "out/hardware-vulkan", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DRAYSYNAPSE_VULKAN=ON", `-DCMAKE_PREFIX_PATH=${sdk}`],
               ["--build", "out/hardware-vulkan"],
               ["-S", "tools/staging/hardware", "-B", "out/hardware-d3d12", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"],
               ["--build", "out/hardware-d3d12"],
@@ -734,10 +734,10 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
 
       - name: Fetch the pinned Basis Universal tools
-        run: node engine/assets/basis.mjs --fetch
+        run: node raysynapse/assets/basis.mjs --fetch
 
       - name: Compare the types, the options, the presets and the model importer with the engine
         run: node --test "packages/raysynapse/*.test.mjs"
@@ -755,9 +755,9 @@ jobs:
           emcmake cmake -S examples/fields/web-copy -B out/web-copy -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build out/web-copy --target web-copy
           ctest --test-dir out/web-copy --output-on-failure --no-tests=error
-          emcmake cmake -S engine -B out/web-markers -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DENGINE_BUILD_DEVICE=ON
-          cmake --build out/web-markers --target engine-webgpu-marker-probe
-          ctest --test-dir out/web-markers -R engine-webgpu-marker-probe --output-on-failure --no-tests=error
+          emcmake cmake -S raysynapse -B out/web-markers -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_DEVICE=ON
+          cmake --build out/web-markers --target raysynapse-webgpu-marker-probe
+          ctest --test-dir out/web-markers -R raysynapse-webgpu-marker-probe --output-on-failure --no-tests=error
 
       - name: Build the package
         shell: bash
@@ -856,6 +856,8 @@ jobs:
           cp -r ports "$RUNNER_TEMP/ports"
           sed -i -E "s/^(    SHA512 )[a-f0-9]{128}$/\\1$sha/" "$RUNNER_TEMP/ports/raysynapse/portfile.cmake"
           grep -q "^    SHA512 $sha$" "$RUNNER_TEMP/ports/raysynapse/portfile.cmake"
+          # The published port can have earlier names. See nextNames in packaging/names.mjs.
+          sed -i -E 's/\bENGINE_/RAYSYNAPSE_/g; s/\bengine(_|\/)/raysynapse\1/g' "$RUNNER_TEMP"/ports/raysynapse/{portfile.cmake,usage}
 
       - name: Install the port with vcpkg
         shell: bash
@@ -915,9 +917,9 @@ jobs:
         shell: bash
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B out/sound-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_SOUND=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/sound-web --target engine-sound-tests engine-sound-page
-          ctest --test-dir out/sound-web -R engine-sound-tests -V --no-tests=error
+          emcmake cmake -S . -B out/sound-web -G Ninja -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_SOUND=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/sound-web --target raysynapse-sound-tests raysynapse-sound-page
+          ctest --test-dir out/sound-web -R raysynapse-sound-tests -V --no-tests=error
 
       - name: Install Chromium
         shell: bash
@@ -929,8 +931,8 @@ jobs:
       - name: Click, listen and look for gaps
         shell: bash
         run: |
-          page="$(dirname "$(find out/sound-web -name engine-sound-page.html)")"
-          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_SOUND_PAGE="$page" node --test engine/sound/web/page.test.mjs
+          page="$(dirname "$(find out/sound-web -name raysynapse-sound-page.html)")"
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_SOUND_PAGE="$page" node --test raysynapse/sound/web/page.test.mjs
 
   input-browser:
     name: Input in a browser
@@ -962,9 +964,9 @@ jobs:
         shell: bash
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B out/input-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/input-web --target engine-input-tests engine-input-page
-          ctest --test-dir out/input-web -R engine-input-tests -V --no-tests=error
+          emcmake cmake -S . -B out/input-web -G Ninja -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/input-web --target raysynapse-input-tests raysynapse-input-page
+          ctest --test-dir out/input-web -R raysynapse-input-tests -V --no-tests=error
 
       - name: Install Chromium
         shell: bash
@@ -976,8 +978,8 @@ jobs:
       - name: Press keys, move sticks and touch
         shell: bash
         run: |
-          page="$(dirname "$(find out/input-web -name engine-input-page.html)")"
-          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_INPUT_PAGE="$page" node --test engine/input/web/page.test.mjs
+          page="$(dirname "$(find out/input-web -name raysynapse-input-page.html)")"
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_INPUT_PAGE="$page" node --test raysynapse/input/web/page.test.mjs
 
   save-web:
     name: Saves and settings in browsers
@@ -1009,9 +1011,9 @@ jobs:
         shell: bash
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B out/save-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_SAVE=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/save-web --target engine-save-tests engine-save-page
-          ctest --test-dir out/save-web -R engine-save-tests -V --no-tests=error
+          emcmake cmake -S . -B out/save-web -G Ninja -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_SAVE=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/save-web --target raysynapse-save-tests raysynapse-save-page
+          ctest --test-dir out/save-web -R raysynapse-save-tests -V --no-tests=error
 
       - name: Install Chromium, Firefox and WebKit
         shell: bash
@@ -1023,8 +1025,8 @@ jobs:
       - name: Save, reload, use two tabs and damage the storage
         shell: bash
         run: |
-          page="$(dirname "$(find out/save-web -name engine-save-page.html)")"
-          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_SAVE_BROWSERS=chromium,firefox,webkit ENGINE_SAVE_PAGE="$page" node --test engine/save/web/page.test.mjs
+          page="$(dirname "$(find out/save-web -name raysynapse-save-page.html)")"
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_SAVE_BROWSERS=chromium,firefox,webkit RAYSYNAPSE_SAVE_PAGE="$page" node --test raysynapse/save/web/page.test.mjs
 
   physics-web:
     name: Physics and navigation in WebAssembly
@@ -1056,9 +1058,9 @@ jobs:
         shell: bash
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B out/physics-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-navigation-tests engine-navigation-crowd-tests engine-navigation-volume-tests
-          ctest --test-dir out/physics-web -R "engine-physics|engine-navigation" -V --no-tests=error
+          emcmake cmake -S . -B out/physics-web -G Ninja -DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_PHYSICS=ON -DRAYSYNAPSE_BUILD_NAVIGATION=ON -DRAYSYNAPSE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/physics-web --target raysynapse-physics-tests raysynapse-physics-vehicle-tests raysynapse-physics-ragdoll-tests raysynapse-physics-save-tests raysynapse-physics-break-tests raysynapse-physics-water-tests raysynapse-physics-draw-tests raysynapse-navigation-tests raysynapse-navigation-crowd-tests raysynapse-navigation-volume-tests
+          ctest --test-dir out/physics-web -R "raysynapse-physics|raysynapse-navigation" -V --no-tests=error
 
   # Parked: software WebGPU in Chromium on Linux (SwiftShader) loses the graphics device after 3 to 7 frames, see
   # docs/roadmap.md#parked-issues. Runs only on workflow_dispatch, so that pushes and pull requests neither fail nor report

@@ -35,7 +35,7 @@ import {
 } from './capture.mjs';
 
 test('resolve functions come verbatim from the selected engine, not a local equation', () => {
-  const shader = readFileSync(resolve(REPO_ROOT, 'engine/device/shaders/resolve.slang'), 'utf8').replaceAll('\r\n', '\n');
+  const shader = readFileSync(resolve(REPO_ROOT, 'raysynapse/device/shaders/resolve.slang'), 'utf8').replaceAll('\r\n', '\n');
   const generated = extractResolve(shader);
   for (const fn of ['sceneUnits', 'readScene', 'bloomPixel', 'coveredBloom', 'opticalBloom']) {
     const start = shader.indexOf(' ' + fn + '(');
@@ -47,7 +47,7 @@ test('resolve functions come verbatim from the selected engine, not a local equa
   assert.throws(() => extractResolve(shader.replace('float3 opticalBloom(', 'float3 changed(')), /anchor/);
   assert.throws(() => extractResolve(shader+shader), /anchor/);
   const probe = readFileSync(PROBE_SLANG, 'utf8');
-  assert.match(probe, /#include "engine\/device\/shaders\/display.slang"/);
+  assert.match(probe, /#include "raysynapse\/device\/shaders\/display.slang"/);
   assert.match(probe, /#include "resolve-probe.generated.slang"/);
   assert.doesNotMatch(probe, /float3 (?:opticalBloom|bloomPixel|toFinishedDisplay)\(/);
 });
@@ -225,7 +225,7 @@ test('exports are labelled unverified and checkout hashes require both shared sh
     return readFileSync(resolve(REPO_ROOT,ref.slice(5)),'utf8').replace(/\r?\n/g,'\r\n');
   };
   assert.deepEqual(resolveRevision(undefined, REPO_ROOT, git),{revision:sha, revisionSource:'verified-head-shaders'});
-  assert.deepEqual(reads,['HEAD:engine/device/shaders/display.slang','HEAD:engine/device/shaders/resolve.slang']);
+  assert.deepEqual(reads,['HEAD:raysynapse/device/shaders/display.slang','HEAD:raysynapse/device/shaders/resolve.slang']);
   assert.throws(() => resolveRevision('b'.repeat(40), REPO_ROOT, git), /does not match HEAD/);
   assert.throws(() => resolveRevision(sha, REPO_ROOT, (command,ref) =>
     ref.endsWith('resolve.slang') ? 'changed' : git(command,ref)), /differs from HEAD/);

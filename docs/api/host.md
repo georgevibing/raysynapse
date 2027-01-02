@@ -9,53 +9,53 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical key positions on a US keyboard. input.hpp maps most of them to gamepad buttons too.
 - `enum class host::Preset : unsigned { low, medium, high }` — Quality preset.
 - `inline Preset host::preset = Preset::high` — The quality in use.
-- `using host::Scale = engine::gpu::TemporalScale` — Size of the scene in the picture, from the table in resolution.hpp. Automatic quality changes it between frames. Create the renderer with this Quality::temporalScale, as raster.hpp does, so that text keeps every pixel.
+- `using host::Scale = raysynapse::gpu::TemporalScale` — Size of the scene in the picture, from the table in resolution.hpp. Automatic quality changes it between frames. Create the renderer with this Quality::temporalScale, as raster.hpp does, so that text keeps every pixel.
 - `inline Scale host::sceneScale = Scale::native`
-- `inline void host::resizeScene(engine::gpu::Pipeline& pipeline)` — Draws the scene at sceneScale from the next frame on.
+- `inline void host::resizeScene(raysynapse::gpu::Pipeline& pipeline)` — Draws the scene at sceneScale from the next frame on.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `inline bool host::quiet = false` — True in automated runs, which are silent.
-- `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
-- `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
+- `inline raysynapse::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
+- `inline const raysynapse::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
 - `enum class host::Saved { values, models, shaders, sounds }` — Kind of change that ./dev detected while the game runs.
-- `engine::save::Settings& host::settings()` — Player settings that persist between runs: controls, volume, language.
-- `engine::save::Store::Options host::saveOptions()` — Options for the saved games: engine::save::Store saves{host::saveOptions()};
-- `engine::save::Picture host::picture(unsigned width = 320, unsigned height = 180)` — Small copy of what the player sees, cropped to this size, for a list of saves.
+- `raysynapse::save::Settings& host::settings()` — Player settings that persist between runs: controls, volume, language.
+- `raysynapse::save::Store::Options host::saveOptions()` — Options for the saved games: raysynapse::save::Store saves{host::saveOptions()};
+- `raysynapse::save::Picture host::picture(unsigned width = 320, unsigned height = 180)` — Small copy of what the player sees, cropped to this size, for a list of saves.
 - `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after drawing a picture. Repeats that picture with a zero time step until the history is complete, for at most 16 frames.
-- `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
+- `std::unique_ptr<Game> host::createGame(const raysynapse::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
-- `inline std::shared_ptr<engine::render::clusters::Source> host::openPages(std::filesystem::path file, const PackStamp& stamp)` — Opens the streamed detail that GAME_STREAM_MODELS in CMakeLists.txt stores beside a model or level. Null when it has none.
-- `inline engine::materials::Environment host::makeSky()` — Synthetic environment: a soft sky over a grey floor, for ambient light and reflections.
-- `inline engine::render::Scene host::makeGround()` — Checkerboard tiles that make movement visible.
-- `template <class MakeQuality> void host::restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer is recreated for the same stage. A window supports one renderer at a time, so the old one is destroyed first.
+- `inline std::shared_ptr<raysynapse::render::clusters::Source> host::openPages(std::filesystem::path file, const PackStamp& stamp)` — Opens the streamed detail that GAME_STREAM_MODELS in CMakeLists.txt stores beside a model or level. Null when it has none.
+- `inline raysynapse::materials::Environment host::makeSky()` — Synthetic environment: a soft sky over a grey floor, for ambient light and reflections.
+- `inline raysynapse::render::Scene host::makeGround()` — Checkerboard tiles that make movement visible.
+- `template <class MakeQuality> void host::restartRenderer(std::unique_ptr<raysynapse::gpu::Pipeline>& pipeline, World& world, const raysynapse::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer is recreated for the same stage. A window supports one renderer at a time, so the old one is destroyed first.
 - `inline const char* host::presetName(Preset value) noexcept`
 - `inline constexpr bool raster::switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
-- `inline constexpr engine::gpu::RasterProfile raster::performance{1, 512}`
-- `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
+- `inline constexpr raysynapse::gpu::RasterProfile raster::performance{1, 512}`
+- `inline constexpr raysynapse::gpu::RasterProfile raster::fine{4, 2048}`
 - `inline constexpr bool raster::bounceLight = true` — Bounce light, and less sky light in covered places, at Medium and High.
 - `inline bool raster::bounces()`
-- `using raster::History = engine::gpu::TemporalHistory`
+- `using raster::History = raysynapse::gpu::TemporalHistory`
 - `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128, 0, 0, 0, false, {}, History::output}, {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, History::output, true, 320}, {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, History::automatic, true, 320, true}}` — Low, medium and high. The last values are contact shadows, the metres that sun shadows reach, and shadows from rays.
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunPoolMiB()`
 - `inline unsigned raster::sunMap()` — Resolution of the single sun map for levels without cascades.
-- `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
-- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is one of them. switchQuality draws them as plain surfaces. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
-- `inline bool raster::wantsScatter(const engine::render::Scene& scene)` — True when a material in the scene has subsurface scattering, such as skin.
-- `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)` — Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
-- `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed or scattering material. Removing them later keeps the scene copy until the next restart.
-- `inline bool raster::wantsReflections(const engine::render::Scene& scene)` — True when a level asks for reflections and the scene has a surface glossy enough to show them. A roughness map can hold glossy texels under any factor, so a mapped material counts. switchQuality prepares four samples beside one, which reflections cannot share.
-- `inline bool raster::needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — Like needsLobes, for a material that a save made glossy.
-- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false, bool scatter = false)` — Prepare the programs of every level once. select() then keeps only the chosen level's images, history and shadow pages in memory.
-- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
-- `inline void raster::select(engine::gpu::Pipeline& pipeline)`
-- `inline engine::gpu::Effects raster::effects()`
+- `inline raysynapse::gpu::Quality raster::quality(const raysynapse::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
+- `inline bool raster::wantsLobes(const raysynapse::render::Scene& scene)` — Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is one of them. switchQuality draws them as plain surfaces. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
+- `inline bool raster::wantsScatter(const raysynapse::render::Scene& scene)` — True when a material in the scene has subsurface scattering, such as skin.
+- `inline raysynapse::gpu::Quality raster::quality(const raysynapse::materials::Environment& sky, const raysynapse::render::Scene& scene)` — Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
+- `inline bool raster::needsLobes(const raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed or scattering material. Removing them later keeps the scene copy until the next restart.
+- `inline bool raster::wantsReflections(const raysynapse::render::Scene& scene)` — True when a level asks for reflections and the scene has a surface glossy enough to show them. A roughness map can hold glossy texels under any factor, so a mapped material counts. switchQuality prepares four samples beside one, which reflections cannot share.
+- `inline bool raster::needsReflections(const raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::Scene& scene)` — Like needsLobes, for a material that a save made glossy.
+- `inline raysynapse::gpu::Quality raster::prepared(const raysynapse::materials::Environment& sky, bool lobes = false, bool reflections = false, bool scatter = false)` — Prepare the programs of every level once. select() then keeps only the chosen level's images, history and shadow pages in memory.
+- `inline raysynapse::gpu::Quality raster::prepared(const raysynapse::materials::Environment& sky, const raysynapse::render::Scene& scene)`
+- `inline void raster::select(raysynapse::gpu::Pipeline& pipeline)`
+- `inline raysynapse::gpu::Effects raster::effects()`
 - `inline constexpr float raster::localBloom = 2.5f` — Bloom of every frame. The pyramid spreads part of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid). The local filter needs 2.5 times the strength for a similar glow.
-- `inline void raster::bloom(engine::gpu::Effects& effects, bool motionFilter)`
-- `inline engine::gpu::Lighting raster::lighting(const host::World& world)`
-- `inline engine::gpu::Effects raster::frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output, engine::gpu::Pipeline& pipeline)`
-- `inline void raster::shadows(engine::gpu::Pipeline& pipeline)` — Compatibility helper for games that still fit their own pages.
-- `inline void raster::toggle(engine::gpu::Pipeline& pipeline)`
+- `inline void raster::bloom(raysynapse::gpu::Effects& effects, bool motionFilter)`
+- `inline raysynapse::gpu::Lighting raster::lighting(const host::World& world)`
+- `inline raysynapse::gpu::Effects raster::frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output, raysynapse::gpu::Pipeline& pipeline)`
+- `inline void raster::shadows(raysynapse::gpu::Pipeline& pipeline)` — Compatibility helper for games that still fit their own pages.
+- `inline void raster::toggle(raysynapse::gpu::Pipeline& pipeline)`
 
 ### `host::Input`
 - `std::uint32_t held = 0` — One bit for each Key.
@@ -70,22 +70,22 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 
 ### `host::Observed` — Lightweight per-frame capture guard owned by Game.
 - `bool active = false`; `bool hasCamera = false`
-- `engine::render::Perspective camera{}`
-- `engine::gpu::Lighting lighting{}`
-- `engine::gpu::FrameStats::Totals stats{}`
+- `raysynapse::render::Perspective camera{}`
+- `raysynapse::gpu::Lighting lighting{}`
+- `raysynapse::gpu::FrameStats::Totals stats{}`
 - `std::uint32_t localLights = 0`
 - `unsigned cascades = 0`
 - `bool autoExposure = false`
 - `bool ambientOcclusion = false` — Effects::ambientOcclusion of the last drawn frame.
 - `bool screenReflections = false`; `bool fog = false`
-- `engine::gpu::FrameStats::Totals* statsPtr() noexcept` — Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
-- `void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light, unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept` — Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
-- `template <class Policy> void draw(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view, const engine::gpu::Lighting& light, const engine::gpu::Effects& effects, const Policy& policy, unsigned sunCascades = 0)` — Draw to the window and record camera, frame stats and active local light count when capturing.
+- `raysynapse::gpu::FrameStats::Totals* statsPtr() noexcept` — Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
+- `void record(const raysynapse::render::Perspective& cam, const raysynapse::gpu::Lighting& light, unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept` — Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
+- `template <class Policy> void draw(raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::ViewInput& view, const raysynapse::gpu::Lighting& light, const raysynapse::gpu::Effects& effects, const Policy& policy, unsigned sunCascades = 0)` — Draw to the window and record camera, frame stats and active local light count when capturing.
 
 ### `host::Game`
 - `virtual void update(const Input& input, float seconds) = 0`
 - `virtual void draw(unsigned width, unsigned height) = 0`
-- `virtual engine::gpu::Pipeline& renderer() = 0`
+- `virtual raysynapse::gpu::Pipeline& renderer() = 0`
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
 - `virtual void choose()` — The active host::preset changed, and host::sceneScale with it. A game that does not override this changes only the size of the scene.
 - `virtual bool escape()` — Escape or the start button of a gamepad was pressed.
@@ -101,8 +101,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 ### `host::Model`
 - `std::string name`
 - `PackStamp stamp`
-- `engine::stage::Model model` — The file. world.stage.spawn(model.model) adds another copy at any time. One model of game.json and the copy of it the game shows.
-- `engine::stage::Object object` — The copy game.json placed. Move, tint, hide or remove it through world.stage.
+- `raysynapse::stage::Model model` — The file. world.stage.spawn(model.model) adds another copy at any time. One model of game.json and the copy of it the game shows.
+- `raysynapse::stage::Object object` — The copy game.json placed. Move, tint, hide or remove it through world.stage.
 - `float size = 1.6f` — Size of the longest side in metres.
 - `float scale = 1` — Metres in the world for each unit in the file.
 - `glm::vec3 at{0}` — Position of scenery from game.json. Unused for the player.
@@ -111,7 +111,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `glm::mat4 fit{1}` — From the file's units to metres, standing on the origin.
 - `bool animated = false`
 - `std::vector<std::pair<std::string, int>> actions` — Actions that game.json gives the player, each with its clip index, validated by the build.
-- `std::vector<engine::render::Material> authored` — Materials as the file has them.
+- `std::vector<raysynapse::render::Material> authored` — Materials as the file has them.
 - `int clipOf(std::string_view action) const`
 
 ### `host::Words` — A line of text from game.json.
@@ -122,62 +122,62 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `bool shown(bool narrow) const`
 
 ### `host::World` — The content of the scene.
-- `engine::stage::Stage stage`
+- `raysynapse::stage::Stage stage`
 - `std::vector<Model> models` — The player first, then the scenery.
 - `glm::vec3 sky{.3f, .45f, .7f}` — From game.json. ./dev updates them while the game runs.
 - `glm::vec3 sunToward{.5f, 1, .45f}`; `glm::vec3 sunLight{3.4f, 3.1f, 2.7f}`
 - `std::vector<Words> text`
-- `std::unique_ptr<engine::stage::Level> level` — The level game.json names, built from levels/ (docs/levels.md). Null without one.
+- `std::unique_ptr<raysynapse::stage::Level> level` — The level game.json names, built from levels/ (docs/levels.md). Null without one.
 - `std::string levelName`
-- `engine::stage::Object ground` — The tiles. Hidden while a level is shown.
+- `raysynapse::stage::Object ground` — The tiles. Hidden while a level is shown.
 - `std::size_t view = 0` — 0 follows the player. n shows the level's camera n. C cycles.
 - `explicit World(const std::filesystem::path& content)` — The build imports the models in models/ and levels/*.glb and describes the scene in content/models/scene.txt.
 - `void start(glm::vec3& position, float& heading) const` — Where the level starts the player: its node with the custom property spawn = "player".
-- `void light(engine::gpu::Pipeline& pipeline) const` — Sends the point and spot lights of the level.
+- `void light(raysynapse::gpu::Pipeline& pipeline) const` — Sends the point and spot lights of the level.
 - `void nextView()` — C cycles from the player's camera through the cameras of the level and back.
-- `void update(const Input& input, engine::gpu::Pipeline& pipeline)` — Call once per frame and after a reload or a new renderer.
+- `void update(const Input& input, raysynapse::gpu::Pipeline& pipeline)` — Call once per frame and after a reload or a new renderer.
 - `void look(const Input& input)`
-- `auto sync(engine::gpu::Pipeline& pipeline)` — Sends what was loaded, spawned or removed since the last call, then the level's lamps.
-- `std::optional<engine::render::Perspective> levelView(float aspect) const`
+- `auto sync(raysynapse::gpu::Pipeline& pipeline)` — Sends what was loaded, spawned or removed since the last call, then the level's lamps.
+- `std::optional<raysynapse::render::Perspective> levelView(float aspect) const`
 - `static glm::mat4 placed(const Model& model, glm::vec3 position, float heading)` — Where a copy of the model stands at a position, turned around the vertical.
 - `void place(const Model& model, glm::vec3 position, float heading)`
 - `void play(const Model& model, std::string_view action, float fadeSeconds = .2f)` — Blends into the clip of an action and loops it. Call it every frame with the current action; only a change has an effect.
 - `void loop(const Model& model)` — Scenery loops the first clip of its file.
-- `engine::stage::UpdateReport animate(float seconds)` — Move every animated model forward.
-- `std::span<engine::render::Material> materials(const Model& model)` — Shared by every copy of the model.
+- `raysynapse::stage::UpdateReport animate(float seconds)` — Move every animated model forward.
+- `std::span<raysynapse::render::Material> materials(const Model& model)` — Shared by every copy of the model.
 - `void reload(const std::filesystem::path& content, bool files)` — Applies a saved model or game.json. New models are loaded beside the old ones first, so an unusable file throws before anything changes.
 
 ### `host::FreeFlight` — Free flight.
 - `bool active() const`
-- `bool update(const Input& input, float seconds, const engine::render::Perspective& from)`
-- `engine::render::Perspective camera(float aspect) const`
+- `bool update(const Input& input, float seconds, const raysynapse::render::Perspective& from)`
+- `raysynapse::render::Perspective camera(float aspect) const`
 
 ### `host::OutputSwitch`
 - `bool hdr = true`
 - `bool automatic = true` — Keys 5 and 6: HDR output where the display has it, and automatic exposure.
 - `float seconds = 0`
 - `float note = 0` — note: remaining seconds of the status message.
-- `const engine::gpu::Pipeline* configured = nullptr` — The renderer with the current request.
+- `const raysynapse::gpu::Pipeline* configured = nullptr` — The renderer with the current request.
 - `void update(const Input& input, float elapsed)`
-- `engine::gpu::Exposure exposure(bool allowed, float compensation) const`
-- `void apply(engine::gpu::Pipeline& pipeline)` — Repeats the request on a renderer that was recreated after a shader save.
-- `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Status message, shown briefly after key 5 or 6.
+- `raysynapse::gpu::Exposure exposure(bool allowed, float compensation) const`
+- `void apply(raysynapse::gpu::Pipeline& pipeline)` — Repeats the request on a renderer that was recreated after a shader save.
+- `std::string status(const raysynapse::gpu::Pipeline& pipeline, bool allowed) const` — Status message, shown briefly after key 5 or 6.
 
 ### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
-- `engine::text::Fonts fonts` — Add fonts for more scripts and text::shaper() here.
-- `engine::text::Fonts::Id font`
+- `raysynapse::text::Fonts fonts` — Add fonts for more scripts and text::shaper() here.
+- `raysynapse::text::Fonts::Id font`
 - `static constexpr float safeTop = 195.f` — Virtual 720p band for text up to 32 px.
 - `static constexpr float safeBottom = 460.f`
 - `static constexpr float safeMaxSize = 32.f`
 - `static constexpr float errorY = safeBottom + safeMaxSize + 8.f` — Animation error line (500).
 - `static constexpr float problemY = errorY + 60.f` — ./dev reload problem line (560).
 - `explicit Overlay(const std::filesystem::path& content)`
-- `void prompts(const engine::input::Actions& of)` — The actions whose names game.json text can use in braces.
+- `void prompts(const raysynapse::input::Actions& of)` — The actions whose names game.json text can use in braces.
 - `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
-- `void rect(glm::vec4 box, glm::vec4 colour, engine::gpu::HudStyle style = {})` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
-- `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1), engine::gpu::HudStyle style = {})` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
-- `void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
-- `const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Clear the owned Hud, build the full starter overlay plus queued extras, and return it for Pipeline::setHud.
+- `void rect(glm::vec4 box, glm::vec4 colour, raysynapse::gpu::HudStyle style = {})` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
+- `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1), raysynapse::gpu::HudStyle style = {})` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
+- `void append(raysynapse::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const raysynapse::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
+- `const raysynapse::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const raysynapse::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Clear the owned Hud, build the full starter overlay plus queued extras, and return it for Pipeline::setHud.
 
 ### `host::StateWriter` — Passed to Game::state(StateWriter&) so a game can expose its own fields (score, health, ...).
 - `void number(std::string_view name, double value)`
@@ -185,7 +185,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void flag(std::string_view name, bool value)`
 - `void text(std::string_view name, std::string_view value)`
 - `void vec3(std::string_view name, glm::vec3 value)`
-- `void json(std::string_view name, std::string_view value)` — A part that writes its own JSON, for example engine::sound::Mixer::json().
+- `void json(std::string_view name, std::string_view value)` — A part that writes its own JSON, for example raysynapse::sound::Mixer::json().
 - `std::string finish() const`
 
 ### `raster::Level` — Renderer settings of each host::Preset: low, medium, high.
@@ -198,8 +198,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
 - `bool reflections = false` — Reflections on glossy surfaces. See docs/reflections.md for limits.
-- `engine::gpu::AmbientOcclusion occlusion{}` — Ambient occlusion of sky and bounce light. Off by default to limit the frame time on small machines.
-- `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic` — What the temporal resolve keeps of earlier frames. It takes 16 bytes a pixel per view for output, and 80 for automatic where that fits.
+- `raysynapse::gpu::AmbientOcclusion occlusion{}` — Ambient occlusion of sky and bounce light. Off by default to limit the frame time on small machines.
+- `raysynapse::gpu::TemporalHistory history = raysynapse::gpu::TemporalHistory::automatic` — What the temporal resolve keeps of earlier frames. It takes 16 bytes a pixel per view for output, and 80 for automatic where that fits.
 - `bool contactShadows = false` — Screen-space contact shadows of the sun, for detail below the resolution of the shadow map.
 - `float sunReach = 0` — Static objects cast sun shadows up to this distance from the camera, in metres. Zero ends them at `sunDistance`.
 - `bool rayShadows = false` — Ray-traced shadows from the exact geometry.
@@ -208,10 +208,10 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `host::OutputSwitch output`
 - `bool motionFilter = false`
 - `host::Preset active = host::preset`
-- `void choose(engine::gpu::Pipeline& pipeline, std::string& problem)`
-- `void update(const host::Input& input, float seconds, engine::gpu::Pipeline& pipeline)`
-- `void reload(std::unique_ptr<engine::gpu::Pipeline>& pipeline, host::World& world, const engine::gpu::Config& config, const engine::materials::Environment& sky)`
-- `std::string status(const engine::gpu::Pipeline& pipeline) const`
+- `void choose(raysynapse::gpu::Pipeline& pipeline, std::string& problem)`
+- `void update(const host::Input& input, float seconds, raysynapse::gpu::Pipeline& pipeline)`
+- `void reload(std::unique_ptr<raysynapse::gpu::Pipeline>& pipeline, host::World& world, const raysynapse::gpu::Config& config, const raysynapse::materials::Environment& sky)`
+- `std::string status(const raysynapse::gpu::Pipeline& pipeline) const`
 
 ### `Moves`
 - `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "probe.hpp"
 #include <emscripten/emscripten.h>
-#include <engine/device/webgpu/cull.hpp>
+#include <raysynapse/device/webgpu/cull.hpp>
 #include <exception>
 #include <memory>
 
@@ -27,14 +27,14 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE int probe_init(unsigned width, unsigned height, int runs) {
     return checked([&] {
         probe.reset();
-        const engine::gpu::Config config{
+        const raysynapse::gpu::Config config{
             .width = width, .height = height, .shaderDirectory = "/shaders", .gpuCulling = true};
         // Ask the live device with the same check the renderer uses.
         const auto gpu = wgpu::Device::Acquire(emscripten_webgpu_get_device());
         if (!gpu)
             throw std::runtime_error("Provide a WebGPU device");
         CullProbe::startEmpty(config);
-        probe = std::make_unique<CullProbe>(config, runs != 0, engine::webgpu::CullPass::supported(gpu));
+        probe = std::make_unique<CullProbe>(config, runs != 0, raysynapse::webgpu::CullPass::supported(gpu));
     });
 }
 EMSCRIPTEN_KEEPALIVE int probe_draw(int hidden, int gpuDriven, float time) {

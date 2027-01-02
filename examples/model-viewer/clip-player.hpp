@@ -3,9 +3,9 @@
 #include "dynamic-range.hpp"
 #include "rig-stamp.hpp"
 #include "scene_view.hpp"
-#include <engine/animation/import.hpp>
-#include <engine/animation/surface.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/animation/import.hpp>
+#include <raysynapse/animation/surface.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -23,7 +23,7 @@
 namespace model_viewer {
 
 struct ClipOptions {
-    engine::animation::ReadOptions readOptions{};
+    raysynapse::animation::ReadOptions readOptions{};
     int initialClipIndex = 0;       // Ignored when initialClipName is nonempty or rig has no clips.
     std::string initialClipName{};  // Optional clip name override; throws if nonempty and not found.
     bool loop = true;
@@ -48,32 +48,32 @@ class ClipPlayer {
     // Strong exception guarantee: on failure, this ClipPlayer remains unchanged.
     // A prior player is borrowed only during attachment. Its playback overrides the initial
     // clip, loop, speed and autoplay options. All geometry and packing options remain local.
-    [[nodiscard]] engine::render::Scene loadRig(const std::filesystem::path& rigPath,
+    [[nodiscard]] raysynapse::render::Scene loadRig(const std::filesystem::path& rigPath,
                                                 const ClipOptions& options = {}, const ClipPlayer* prior = nullptr) {
-        engine::render::Scene scene;
+        raysynapse::render::Scene scene;
         attachRig(scene, rigPath, options, prior);
         return scene;
     }
 
     // Stage both changes so an unknown clip or invalid rig leaves the old scene and player intact.
     // Append only before renderer creation. Use attachActor for a stage already under construction.
-    void attachRig(engine::render::Scene& scene, const std::filesystem::path& rigPath,
+    void attachRig(raysynapse::render::Scene& scene, const std::filesystem::path& rigPath,
                    const ClipOptions& options = {}, const ClipPlayer* prior = nullptr) {
         if (rigPath.empty())
             throw std::invalid_argument("Rig path must not be empty");
         auto staged = scene;
-        auto actor = engine::animation::appendActor(staged, rigPath, options.readOptions);
+        auto actor = raysynapse::animation::appendActor(staged, rigPath, options.readOptions);
         attachActor(staged, std::move(actor), options, prior);
         scene = std::move(staged);
     }
 
     // Attach an already-appended Actor (whose ranges live in scene) to this player.
-    void attachActor(engine::render::Scene& scene, engine::animation::Actor actor,
+    void attachActor(raysynapse::render::Scene& scene, raysynapse::animation::Actor actor,
                      const ClipOptions& options = {}, const ClipPlayer* prior = nullptr) {
         if (!std::isfinite(options.speed) || options.speed <= 0.0)
             throw std::invalid_argument("Playback speed must be finite and positive");
         ClipPlayer next;
-        next.actor_ = std::make_unique<engine::animation::Actor>(std::move(actor));
+        next.actor_ = std::make_unique<raysynapse::animation::Actor>(std::move(actor));
         const auto& mesh = *next.actor_;
         const auto& rig = mesh.rig;
         if (!next.player_.bind(rig))
@@ -156,8 +156,8 @@ class ClipPlayer {
     }
 
     [[nodiscard]] bool active() const noexcept { return actor_ != nullptr && player_.bound(); }
-    [[nodiscard]] const engine::animation::Actor* actor() const noexcept { return actor_.get(); }
-    [[nodiscard]] const engine::animation::Player& player() const noexcept { return player_; }
+    [[nodiscard]] const raysynapse::animation::Actor* actor() const noexcept { return actor_.get(); }
+    [[nodiscard]] const raysynapse::animation::Player& player() const noexcept { return player_; }
 
     [[nodiscard]] int clipCount() const noexcept {
         return active() ? static_cast<int>(actor_->rig.clips.size()) : 0;
@@ -205,7 +205,7 @@ class ClipPlayer {
     [[nodiscard]] unsigned firstPackedDraw() const noexcept {
         return active() && packedMotion_ ? range_.firstDraw() : UINT32_MAX;
     }
-    [[nodiscard]] bool matches(const engine::render::Scene& scene) const {
+    [[nodiscard]] bool matches(const raysynapse::render::Scene& scene) const {
         if (!active() || !range_.endsAt(scene.draws.size(), scene.vertices.size()) || !range_.matches(scene))
             return false;
         if (prefix_.empty())
@@ -215,7 +215,7 @@ class ClipPlayer {
     }
 
     // Hide the actor and restore its vertex colours without relocating the shared tail.
-    [[nodiscard]] bool detach(engine::render::Scene& scene) {
+    [[nodiscard]] bool detach(raysynapse::render::Scene& scene) {
         if (!matches(scene) || !setPackedMotion(false) || !publish(scene))
             return false;
         scene.nodes[actor_->node].visible = false;
@@ -243,7 +243,7 @@ class ClipPlayer {
     [[nodiscard]] const ModelBounds& restBounds() const noexcept { return restBounds_; }
 
     // World-space bounds of the animated actor from its latest skinned pose.
-    [[nodiscard]] ModelBounds actorWorldBounds(const engine::render::Scene& scene) const {
+    [[nodiscard]] ModelBounds actorWorldBounds(const raysynapse::render::Scene& scene) const {
         if (!active() || actor_->node >= scene.nodes.size())
             throw std::logic_error("No active animated actor in scene");
         const glm::mat4& world = scene.nodes[actor_->node].world;
@@ -269,7 +269,7 @@ class ClipPlayer {
     }
 
     // World-space bounds of the full scene (including deformed actor vertices).
-    [[nodiscard]] static ModelBounds sceneBounds(const engine::render::Scene& scene) {
+    [[nodiscard]] static ModelBounds sceneBounds(const raysynapse::render::Scene& scene) {
         return computeModelBounds(scene);
     }
 
@@ -423,7 +423,7 @@ class ClipPlayer {
     // Skin the current pose into Scene vertices, update draw bounds, and bump scene.deform.revision.
     // Avoids publishing unchanged poses. On seek/cut with packedMotion enabled, publishes twice to
     // seed zero local motion (previous position == current position).
-    [[nodiscard]] bool publish(engine::render::Scene& scene) {
+    [[nodiscard]] bool publish(raysynapse::render::Scene& scene) {
         if (!matches(scene))
             return false;
         if (!dirty_)
@@ -449,16 +449,16 @@ class ClipPlayer {
     }
 
     // Convenience: advance playback clock and publish dynamic vertex changes to Scene.
-    [[nodiscard]] bool step(engine::render::Scene& scene, double dt) {
+    [[nodiscard]] bool step(raysynapse::render::Scene& scene, double dt) {
         if (!advance(dt))
             return false;
         return publish(scene);
     }
 
-    // Submit dynamic vertex changes through engine::gpu::Pipeline (or a compatible test double).
+    // Submit dynamic vertex changes through raysynapse::gpu::Pipeline (or a compatible test double).
     // When inactive, forwards pipeline.draw(...) directly with default static behavior untouched.
-    template <class PipelineT, class LightingT, class EffectsT, class PolicyT = engine::render::ScenePolicy>
-    void submit(PipelineT& pipeline, engine::render::Scene& scene, engine::render::ViewInput view,
+    template <class PipelineT, class LightingT, class EffectsT, class PolicyT = raysynapse::render::ScenePolicy>
+    void submit(PipelineT& pipeline, raysynapse::render::Scene& scene, raysynapse::render::ViewInput view,
                 const LightingT& lighting, EffectsT effects, PolicyT&& policy = PolicyT{}) {
         if (active()) {
             if (view.cut)
@@ -474,7 +474,7 @@ class ClipPlayer {
     }
 
   private:
-    static int uniqueClip(const engine::animation::Rig& rig, std::string_view name) {
+    static int uniqueClip(const raysynapse::animation::Rig& rig, std::string_view name) {
         const int index = rig.clip(name);
         if (index < 0)
             throw std::invalid_argument("Action missing. Restore its exact name or press U for the first clip");
@@ -484,10 +484,10 @@ class ClipPlayer {
     }
 
     // Player borrows its rig. Preserve the address when a successful load replaces the viewer state.
-    std::unique_ptr<engine::animation::Actor> actor_;
+    std::unique_ptr<raysynapse::animation::Actor> actor_;
     DynamicRange prefix_, range_;
-    engine::animation::Player player_;
-    engine::animation::SurfaceFrames frames_;
+    raysynapse::animation::Player player_;
+    raysynapse::animation::SurfaceFrames frames_;
     std::unique_ptr<BoundStamp> stamp_;
     float stampLift_ = 0;
     size_t surfaceStart_ = 0, surfaceCount_ = 0;

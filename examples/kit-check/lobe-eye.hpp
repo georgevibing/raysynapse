@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Eyes (MaterialLobes::iris) on hardware against engine/render/lobes.hpp, pixel by pixel. Six corneas
+// Eyes (MaterialLobes::iris) on hardware against raysynapse/render/lobes.hpp, pixel by pixel. Six corneas
 // with stripes on the iris, so that an iris in the wrong place has the wrong colour:
 //   plain     faces the camera
 //   turned    looks away, up and aside
@@ -19,7 +19,7 @@
 #pragma once
 #include "lobes.hpp"
 
-#include <engine/render/lights.hpp>
+#include <raysynapse/render/lights.hpp>
 
 namespace lobecheck {
 // A square sRGB texture with its smaller copies, averaged as light. `bytes` holds the first level.

@@ -6,7 +6,7 @@
 
 #include <array>
 #include <cstdint>
-#include <engine/render/mesh.hpp>
+#include <raysynapse/render/mesh.hpp>
 
 namespace meridian {
 

@@ -4,12 +4,12 @@
 // stock surface, with still.slang (the same surface without materialVertex) and with wave.slang.
 // The D3D12 timestamps split the shadow passes (light) from the camera pass (scene). Divide by
 // ten for one 100k-vertex mesh. The GPU is shared, so read the differences as indicative only.
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 #include "vertex.hpp"
 
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <filesystem>

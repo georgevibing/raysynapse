@@ -4,11 +4,11 @@ project(ModelViewer LANGUAGES CXX)
 include(CTest)
 
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
-set(engine_root "${RAYSYNAPSE_ROOT}/engine")
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(_mv_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+set(raysynapse_root "${RAYSYNAPSE_ROOT}/raysynapse")
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(_mv_basis_cache "${RAYSYNAPSE_BASIS_CACHE_DIR}")
 if(NOT _mv_basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
     set(_mv_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
 endif()
@@ -20,18 +20,18 @@ if(_mv_basis_cache AND EXISTS "${_mv_basis_cache}/transcoder/basisu_transcoder.c
 else()
     set(_mv_want_transcoder OFF)
 endif()
-if(NOT DEFINED ENGINE_BASIS_TRANSCODER)
+if(NOT DEFINED RAYSYNAPSE_BASIS_TRANSCODER)
     set(_MV_TRANSCODER_AUTO ON CACHE INTERNAL "")
-    set(ENGINE_BASIS_TRANSCODER ${_mv_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+    set(RAYSYNAPSE_BASIS_TRANSCODER ${_mv_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
 elseif(_MV_TRANSCODER_AUTO AND NOT _mv_basis_cache STREQUAL "${_MV_LAST_BASIS_CACHE}")
-    set(ENGINE_BASIS_TRANSCODER ${_mv_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+    set(RAYSYNAPSE_BASIS_TRANSCODER ${_mv_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
 elseif(NOT DEFINED _MV_TRANSCODER_AUTO)
     set(_MV_TRANSCODER_AUTO OFF CACHE INTERNAL "")
 endif()
 set(_MV_LAST_BASIS_CACHE "${_mv_basis_cache}" CACHE INTERNAL "")
 set(_model_viewer_build_testing "${BUILD_TESTING}")
 set(BUILD_TESTING OFF)
-add_subdirectory("${engine_root}" renderer)
+add_subdirectory("${raysynapse_root}" renderer)
 set(BUILD_TESTING "${_model_viewer_build_testing}")
 unset(_model_viewer_build_testing)
 
@@ -46,7 +46,7 @@ add_custom_command(
         "${MODEL_VIEWER_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/model.mjs" "${example_pack}"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/model.mjs"
-        "${engine_root}/assets/pack.mjs"
+        "${raysynapse_root}/assets/pack.mjs"
     COMMENT "Generating model-viewer example.pack"
     VERBATIM)
 add_custom_target(model-viewer-example-pack DEPENDS "${example_pack}")
@@ -58,14 +58,14 @@ set_target_properties(model-viewer PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${player_dir}"
     RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${player_dir}"
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${player_dir}")
-target_link_libraries(model-viewer PRIVATE engine::device engine::assets engine::animation)
+target_link_libraries(model-viewer PRIVATE RaySynapse::device RaySynapse::assets RaySynapse::animation)
 add_dependencies(model-viewer model-viewer-example-pack)
 set_property(TARGET model-viewer APPEND PROPERTY LINK_DEPENDS "${example_pack}")
-engine_stage_pipeline(model-viewer)
-engine_stage_output(model-viewer)
-engine_stage_photometric(model-viewer)
-engine_stage_lobes(model-viewer) # Glass, cloth and brushed metal in a dropped glTF.
-engine_stage_upscaling(model-viewer) # After the camera variants used by every profile.
+raysynapse_stage_pipeline(model-viewer)
+raysynapse_stage_output(model-viewer)
+raysynapse_stage_photometric(model-viewer)
+raysynapse_stage_lobes(model-viewer) # Glass, cloth and brushed metal in a dropped glTF.
+raysynapse_stage_upscaling(model-viewer) # After the camera variants used by every profile.
 
 if(EMSCRIPTEN)
     set_target_properties(model-viewer PROPERTIES
@@ -106,8 +106,8 @@ if(EMSCRIPTEN)
     # What a game import will do with a dropped file, in the importer's own words.
     add_custom_command(
         OUTPUT "${player_dir}/model-report.mjs"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${engine_root}/animation/model-report.mjs" "${player_dir}/model-report.mjs"
-        DEPENDS "${engine_root}/animation/model-report.mjs"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${raysynapse_root}/animation/model-report.mjs" "${player_dir}/model-report.mjs"
+        DEPENDS "${raysynapse_root}/animation/model-report.mjs"
         VERBATIM)
     list(APPEND staged_web "${player_dir}/model-report.mjs")
     # Stage the pinned Basis Universal Wasm transcoder from the unified cache when present (no network fetch).
@@ -154,7 +154,7 @@ if(BUILD_TESTING)
         RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${test_dir}"
         RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${test_dir}")
     target_compile_definitions(model-viewer-tests PRIVATE MODEL_VIEWER_RUN_TESTS=1)
-    target_link_libraries(model-viewer-tests PRIVATE engine::assets engine::render)
+    target_link_libraries(model-viewer-tests PRIVATE RaySynapse::assets RaySynapse::render)
     if(EMSCRIPTEN)
         file(MAKE_DIRECTORY "${test_dir}")
         if(NOT EXISTS "${test_dir}/package.json")
@@ -183,14 +183,14 @@ if(BUILD_TESTING)
     add_custom_command(
         OUTPUT "${ribbon}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${test_dir}"
-        COMMAND "${MODEL_VIEWER_NODE}" "${engine_root}/animation/ribbon.mjs" "${ribbon}"
-        DEPENDS "${engine_root}/animation/ribbon.mjs" "${engine_root}/animation/pack.mjs"
-                "${engine_root}/assets/pack.mjs"
+        COMMAND "${MODEL_VIEWER_NODE}" "${raysynapse_root}/animation/ribbon.mjs" "${ribbon}"
+        DEPENDS "${raysynapse_root}/animation/ribbon.mjs" "${raysynapse_root}/animation/pack.mjs"
+                "${raysynapse_root}/assets/pack.mjs"
         VERBATIM)
     add_custom_target(model-viewer-ribbon DEPENDS "${ribbon}")
     # Offline checker, never copied into the viewer's player directory.
     add_executable(lens-sequence lens-sequence.cpp)
-    target_link_libraries(lens-sequence PRIVATE engine::render)
+    target_link_libraries(lens-sequence PRIVATE RaySynapse::render)
     set_target_properties(lens-sequence PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${test_dir}>" CXX_SCAN_FOR_MODULES OFF)
     if(EMSCRIPTEN)
@@ -203,7 +203,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/check-lens.mjs" "$<TARGET_FILE:lens-sequence>")
 
     add_executable(pose-oracle pose-oracle.cpp)
-    target_link_libraries(pose-oracle PRIVATE engine::animation)
+    target_link_libraries(pose-oracle PRIVATE RaySynapse::animation)
     add_dependencies(pose-oracle model-viewer-ribbon)
     if(EMSCRIPTEN)
         set_target_properties(pose-oracle PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${test_dir}" CXX_SCAN_FOR_MODULES OFF)
@@ -216,7 +216,7 @@ if(BUILD_TESTING)
     add_test(NAME pose-ribbon COMMAND pose-oracle "${ribbon}")
     foreach(suite IN ITEMS optics scene-fx clip lens-reference quality-plan shot-track import-camera upscaling)
         add_executable(${suite}-tests ${suite}-tests.cpp)
-        target_link_libraries(${suite}-tests PRIVATE engine::render)
+        target_link_libraries(${suite}-tests PRIVATE RaySynapse::render)
         if(EMSCRIPTEN)
             set_target_properties(${suite}-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${test_dir}" CXX_SCAN_FOR_MODULES OFF)
             target_link_options(${suite}-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
@@ -224,7 +224,7 @@ if(BUILD_TESTING)
             target_compile_options(${suite}-tests PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc)
         endif()
         if(suite STREQUAL "clip")
-            target_link_libraries(clip-tests PRIVATE engine::animation)
+            target_link_libraries(clip-tests PRIVATE RaySynapse::animation)
             add_dependencies(clip-tests model-viewer-ribbon)
             if(EMSCRIPTEN)
                 target_link_options(clip-tests PRIVATE -sNODERAWFS=1)

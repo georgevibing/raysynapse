@@ -6,11 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
+import { plainLoops, withoutIndents } from '../raysynapse/device/plain-loops.mjs';
 import { checkLoops, checkProgram, contracts } from './upscaling-wgsl.mjs';
 import { lacks, slangc } from './shader-tools.mjs';
 
-const root = resolve(import.meta.dirname, '..'), contract = contracts(readFileSync(join(root, 'engine/device/upscaling/fsr31.hpp'), 'utf8'));
+const root = resolve(import.meta.dirname, '..'), contract = contracts(readFileSync(join(root, 'raysynapse/device/upscaling/fsr31.hpp'), 'utf8'));
 const supplied = process.env.UPSCALING_WGSL_DIR;
 const folder = resolve(supplied || process.env.UPSCALING_WGSL_OUT || join(root, 'out/upscaling-contracts'));
 const skip = !supplied && lacks('Slang');
@@ -21,7 +21,7 @@ test('all 18 FSR programs have bounded loops and the C++ bindings/formats', { sk
   for (const tier of ['narrow', 'wide']) for (const pass of contract.passes) {
     const file = join(folder, `${pass.stem}-${tier}.wgsl`);
     if (!supplied) {
-      const args = [join(root, `engine/device/shaders/upscaling/${pass.stem}.slang`), '-stage', 'compute', '-entry', 'main', '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', ...(tier === 'wide' ? ['-DFSR31_WIDE=1'] : []), '-o', file];
+      const args = [join(root, `raysynapse/device/shaders/upscaling/${pass.stem}.slang`), '-stage', 'compute', '-entry', 'main', '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', ...(tier === 'wide' ? ['-DFSR31_WIDE=1'] : []), '-o', file];
       const result = spawnSync(slangc, args, { encoding: 'utf8', timeout: Math.max(1, 280000 - (Date.now() - started)), maxBuffer: 8 * 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, `${file}\n${result.stdout}${result.stderr}`);

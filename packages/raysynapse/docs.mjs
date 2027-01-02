@@ -24,7 +24,7 @@ const headings = (body, level) => { let code = false; return body.split('\n').fi
 
 /** The shader guide without the parts that only a C++ game needs. */
 const shaderGuide = () => page('docs/shaders.md').replace(/^<!-- C\+\+ -->\n[\s\S]*?^<!-- \/C\+\+ -->\n+/gm, '')
-  .replace(/^\[C\+\+\]\(#use-it-in-c\) and .*\n+/m, '').replace(/^\|.*(?:engine_stage_|CMake|computeBend|outside Quality::shaders).*\n/gm, '')
+  .replace(/^\[C\+\+\]\(#use-it-in-c\) and .*\n+/m, '').replace(/^\|.*(?:raysynapse_stage_|CMake|computeBend|outside Quality::shaders).*\n/gm, '')
   .replace('`shaders/stripes.slang`', '`src/shaders/stripes.slang`').replace(/^### Use it in TypeScript$/m, '### Compile and use it');
 
 /** Every page by its path below docs/. */

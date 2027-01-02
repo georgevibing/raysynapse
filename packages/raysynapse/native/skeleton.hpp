@@ -2,9 +2,9 @@
 // Serialises the joints, limbs and clips of a model without its mesh. Each module has its own memory, so the renderer
 // writes the bytes and the physics and animation modules read them.
 
-#include <engine/animation/animation.hpp>
-#include <engine/animation/limbs.hpp>
-#include <engine/physics/notes.hpp>
+#include <raysynapse/animation/animation.hpp>
+#include <raysynapse/animation/limbs.hpp>
+#include <raysynapse/physics/notes.hpp>
 
 #include <cstddef>
 #include <optional>
@@ -14,11 +14,11 @@
 
 namespace package {
 struct Skeleton {
-    engine::animation::Rig rig;
-    std::vector<engine::animation::Limb> limbs;
+    raysynapse::animation::Rig rig;
+    std::vector<raysynapse::animation::Limb> limbs;
 };
 namespace detail {
-using Notes = engine::physics::detail::Notes;
+using Notes = raysynapse::physics::detail::Notes;
 inline void words(Notes& n, std::string& text) {
     text.resize(n.count(text.size(), 1));
     for (auto& letter : text)
@@ -45,7 +45,7 @@ inline void fields(Notes& n, Skeleton& all) {
 }
 } // namespace detail
 
-inline std::vector<std::byte> writeSkeleton(const engine::animation::Rig& rig, std::span<const engine::animation::Limb> limbs) {
+inline std::vector<std::byte> writeSkeleton(const raysynapse::animation::Rig& rig, std::span<const raysynapse::animation::Limb> limbs) {
     Skeleton all;
     all.rig.bones = rig.bones, all.rig.clips = rig.clips, all.limbs.assign(limbs.begin(), limbs.end());
     for (const auto& morph : rig.morphs)

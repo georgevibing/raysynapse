@@ -2,8 +2,8 @@
   {
     "name": "Device, queue and memory",
     "native": "Queues, fences, heaps, loss and the messages of a driver follow a different contract on each API.",
-    "owner": ["engine/device/passes/submission.hpp", "engine/device/rhi/flight.hpp"],
-    "tests": ["engine/device/d3d12/recovery-tests.cpp", "engine/device/d3d12/failure-tests.cpp", "engine/device/tests/pictures/state-tests.cpp", "engine/device/vulkan/diagnostic-tests.cpp", "engine/device/lost-device-tests.cpp"],
+    "owner": ["raysynapse/device/passes/submission.hpp", "raysynapse/device/rhi/flight.hpp"],
+    "tests": ["raysynapse/device/d3d12/recovery-tests.cpp", "raysynapse/device/d3d12/failure-tests.cpp", "raysynapse/device/tests/pictures/state-tests.cpp", "raysynapse/device/vulkan/diagnostic-tests.cpp", "raysynapse/device/lost-device-tests.cpp"],
     "review": "A new queue, a new kind of memory or a change to when an object may be reused.",
     "files": [
       "d3d12/context.cpp", "d3d12/context.hpp", "d3d12/slot.hpp", "d3d12/map-cost.hpp",
@@ -14,8 +14,8 @@
   {
     "name": "Programs and their cache",
     "native": "Pipeline objects, root signatures and driver caches are native. Which variants exist is part of the build recipe.",
-    "owner": ["engine/device/passes/scene-programs.hpp", "engine/device/scene-programs.cpp", "engine/device/compile.cmake", "engine/device/stage.cmake"],
-    "tests": ["engine/device/tests/passes/scene-programs-tests.cpp", "engine/device/d3d12/cache-tests.cpp", "engine/device/vulkan/cache-tests.cpp", "engine/device/tests/pictures/worker-tests.cpp", "engine/device/webgpu/brief-tests.cpp", "engine/device/webgpu/program-queue-tests.cpp"],
+    "owner": ["raysynapse/device/passes/scene-programs.hpp", "raysynapse/device/scene-programs.cpp", "raysynapse/device/compile.cmake", "raysynapse/device/stage.cmake"],
+    "tests": ["raysynapse/device/tests/passes/scene-programs-tests.cpp", "raysynapse/device/d3d12/cache-tests.cpp", "raysynapse/device/vulkan/cache-tests.cpp", "raysynapse/device/tests/pictures/worker-tests.cpp", "raysynapse/device/webgpu/brief-tests.cpp", "raysynapse/device/webgpu/program-queue-tests.cpp"],
     "review": "A new way to compile, cache or replace a program while the game runs.",
     "files": [
       "d3d12/pipeline.cpp",
@@ -25,8 +25,8 @@
   {
     "name": "Frame recording",
     "native": "Barriers, encoder scopes, attachments and descriptor lifetimes differ. The camera plan supplies what is drawn.",
-    "owner": ["engine/device/transport.cpp", "engine/device/passes/frame-order.hpp", "engine/device/passes/mixed.hpp", "engine/device/passes/view-constants.hpp", "engine/device/passes/view-plan.hpp", "engine/device/passes/view-images.hpp", "engine/device/passes/material.hpp", "engine/device/passes/transparency.hpp", "engine/device/passes/visibility.hpp"],
-    "tests": ["engine/device/tests/passes/frame-order-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/view-plan-tests.cpp", "engine/device/tests/passes/view-images-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/pictures/pipeline-tests.cpp", "engine/device/tests/pictures/material-tests.cpp", "engine/device/tests/pictures/state-tests.cpp"],
+    "owner": ["raysynapse/device/transport.cpp", "raysynapse/device/passes/frame-order.hpp", "raysynapse/device/passes/mixed.hpp", "raysynapse/device/passes/view-constants.hpp", "raysynapse/device/passes/view-plan.hpp", "raysynapse/device/passes/view-images.hpp", "raysynapse/device/passes/material.hpp", "raysynapse/device/passes/transparency.hpp", "raysynapse/device/passes/visibility.hpp"],
+    "tests": ["raysynapse/device/tests/passes/frame-order-tests.cpp", "raysynapse/device/tests/passes/mixed-tests.cpp", "raysynapse/device/tests/passes/view-plan-tests.cpp", "raysynapse/device/tests/passes/view-images-tests.cpp", "raysynapse/device/tests/passes/transparency-tests.cpp", "raysynapse/device/tests/passes/visibility-tests.cpp", "raysynapse/device/tests/pictures/pipeline-tests.cpp", "raysynapse/device/tests/pictures/material-tests.cpp", "raysynapse/device/tests/pictures/state-tests.cpp"],
     "review": "A new pass, attachment or copy inside a camera, or a decision that two of these files would both make.",
     "files": [
       "d3d12/transport.cpp", "d3d12/targets.hpp", "d3d12/view-image.hpp", "d3d12/material-table.hpp", "d3d12/lobes.hpp",
@@ -37,8 +37,8 @@
   {
     "name": "Scene draws",
     "native": "How a pass over a place begins and ends, how it binds a program, a material, the triangles and the object numbers, and which draws go in one indirect call.",
-    "owner": ["engine/device/rhi/draws.hpp", "engine/device/passes/scene-draws.hpp", "engine/device/passes/draw-order.hpp", "engine/device/passes/scene-view.hpp", "engine/device/passes/scene-steps.hpp", "engine/device/passes/front-steps.hpp", "engine/device/passes/depth-steps.hpp", "engine/device/passes/world-steps.hpp", "engine/device/passes/frame-steps.hpp", "engine/device/passes/effect-steps.hpp"],
-    "tests": ["engine/device/tests/passes/scene-draws-tests.cpp", "engine/device/tests/passes/scene-steps-tests.cpp", "engine/device/tests/passes/front-steps-tests.cpp", "engine/device/tests/passes/depth-steps-tests.cpp", "engine/device/tests/passes/world-steps-tests.cpp", "engine/device/tests/passes/frame-steps-tests.cpp", "engine/device/d3d12/draws-tests.cpp", "engine/device/vulkan/draws-tests.cpp", "engine/device/webgpu/draws-tests.cpp", "engine/device/tests/passes/effect-steps-tests.cpp"],
+    "owner": ["raysynapse/device/rhi/draws.hpp", "raysynapse/device/passes/scene-draws.hpp", "raysynapse/device/passes/draw-order.hpp", "raysynapse/device/passes/scene-view.hpp", "raysynapse/device/passes/scene-steps.hpp", "raysynapse/device/passes/front-steps.hpp", "raysynapse/device/passes/depth-steps.hpp", "raysynapse/device/passes/world-steps.hpp", "raysynapse/device/passes/frame-steps.hpp", "raysynapse/device/passes/effect-steps.hpp"],
+    "tests": ["raysynapse/device/tests/passes/scene-draws-tests.cpp", "raysynapse/device/tests/passes/scene-steps-tests.cpp", "raysynapse/device/tests/passes/front-steps-tests.cpp", "raysynapse/device/tests/passes/depth-steps-tests.cpp", "raysynapse/device/tests/passes/world-steps-tests.cpp", "raysynapse/device/tests/passes/frame-steps-tests.cpp", "raysynapse/device/d3d12/draws-tests.cpp", "raysynapse/device/vulkan/draws-tests.cpp", "raysynapse/device/webgpu/draws-tests.cpp", "raysynapse/device/tests/passes/effect-steps-tests.cpp"],
     "review": "Another kind of draw, or a recorder that calls its API more often for the same list.",
     "files": [
       "d3d12/draws.hpp", "vulkan/draws.hpp", "webgpu/draws.hpp", "d3d12/scene-view.hpp", "vulkan/scene-view.hpp", "webgpu/scene-view.hpp"
@@ -47,8 +47,8 @@
   {
     "name": "Scene table",
     "native": "How a layout names a resource and how it is bound. Direct3D 12 also has the order of its root arguments.",
-    "owner": ["engine/device/passes/scene-table.hpp"],
-    "tests": ["engine/device/tests/passes/scene-table-tests.cpp"],
+    "owner": ["raysynapse/device/passes/scene-table.hpp"],
+    "tests": ["raysynapse/device/tests/passes/scene-table-tests.cpp"],
     "review": "Another resource for the programs of the scene, or a number beside the list.",
     "files": [
       "webgpu/scene-table.hpp"
@@ -57,8 +57,8 @@
   {
     "name": "Forward display",
     "native": "Swapchains, surfaces, images, uploads and submission are native. The steps of a frame, target identity, view order and statistics are shared.",
-    "owner": ["engine/device/passes/forward.hpp", "engine/device/passes/forward-draw.hpp", "engine/device/passes/forward-device.hpp", "engine/device/forward.cpp"],
-    "tests": ["engine/device/tests/passes/forward-tests.cpp", "engine/device/tests/passes/forward-device-tests.cpp", "engine/device/tests/pictures/forward-tests.cpp", "engine/device/vulkan/window-tests.cpp"],
+    "owner": ["raysynapse/device/passes/forward.hpp", "raysynapse/device/passes/forward-draw.hpp", "raysynapse/device/passes/forward-device.hpp", "raysynapse/device/forward.cpp"],
+    "tests": ["raysynapse/device/tests/passes/forward-tests.cpp", "raysynapse/device/tests/passes/forward-device-tests.cpp", "raysynapse/device/tests/pictures/forward-tests.cpp", "raysynapse/device/vulkan/window-tests.cpp"],
     "review": "A change to view order, target identity or when a picture counts as shown.",
     "files": [
       "d3d12/device.cpp", "d3d12/display.cpp", "d3d12/display.hpp",
@@ -69,8 +69,8 @@
   {
     "name": "Draw culling",
     "native": "Indirect arguments and their buffers have a native layout and state. The kernels and dispatch counts are shared.",
-    "owner": ["engine/device/passes/cull.hpp", "engine/device/passes/visibility.hpp", "engine/device/visibility.hpp"],
-    "tests": ["engine/device/tests/passes/visibility-tests.cpp", "engine/device/cull-tests.cpp", "engine/device/d3d12/failure-tests.cpp"],
+    "owner": ["raysynapse/device/passes/cull.hpp", "raysynapse/device/passes/visibility.hpp", "raysynapse/device/visibility.hpp"],
+    "tests": ["raysynapse/device/tests/passes/visibility-tests.cpp", "raysynapse/device/cull-tests.cpp", "raysynapse/device/d3d12/failure-tests.cpp"],
     "review": "A new indirect command, readback or fallback of the culling passes.",
     "files": [
       "d3d12/visibility.hpp",
@@ -80,8 +80,8 @@
   {
     "name": "Geometry, terrain and deformation",
     "native": "Upload memory, copy ranges and vertex buffer states are native.",
-    "owner": ["engine/device/passes/scene-data.hpp", "engine/device/passes/stream.hpp", "engine/device/passes/baked-light.hpp", "engine/device/passes/deform.hpp", "engine/device/passes/terrain-layers.hpp", "engine/device/passes/pictures.hpp"],
-    "tests": ["engine/device/tests/passes/scene-data-tests.cpp", "engine/device/tests/passes/stream-tests.cpp", "engine/device/tests/passes/baked-light-tests.cpp", "engine/device/tests/passes/terrain-layers-tests.cpp", "engine/device/tests/passes/pictures-tests.cpp", "engine/device/tests/pictures/streaming-tests.cpp", "engine/device/tests/pictures/deformation-tests.cpp", "engine/device/tests/pictures/terrain-tests.cpp"],
+    "owner": ["raysynapse/device/passes/scene-data.hpp", "raysynapse/device/passes/stream.hpp", "raysynapse/device/passes/baked-light.hpp", "raysynapse/device/passes/deform.hpp", "raysynapse/device/passes/terrain-layers.hpp", "raysynapse/device/passes/pictures.hpp"],
+    "tests": ["raysynapse/device/tests/passes/scene-data-tests.cpp", "raysynapse/device/tests/passes/stream-tests.cpp", "raysynapse/device/tests/passes/baked-light-tests.cpp", "raysynapse/device/tests/passes/terrain-layers-tests.cpp", "raysynapse/device/tests/passes/pictures-tests.cpp", "raysynapse/device/tests/pictures/streaming-tests.cpp", "raysynapse/device/tests/pictures/deformation-tests.cpp", "raysynapse/device/tests/pictures/terrain-tests.cpp"],
     "review": "A new upload path or a new consumer of posed vertices.",
     "files": [
       "d3d12/bend.cpp", "d3d12/geometry.cpp", "d3d12/geometry.hpp", "d3d12/terrain-layers.hpp",
@@ -92,8 +92,8 @@
   {
     "name": "Shadow pages",
     "native": "How a layer begins and ends, its copies and their barriers. Vulkan records pages on several threads and ends each layer before the next.",
-    "owner": ["engine/device/passes/pages.hpp", "engine/device/passes/page-steps.hpp", "engine/device/passes/lighting.hpp"],
-    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/page-steps-tests.cpp", "engine/device/tests/pictures/page-tests.cpp"],
+    "owner": ["raysynapse/device/passes/pages.hpp", "raysynapse/device/passes/page-steps.hpp", "raysynapse/device/passes/lighting.hpp"],
+    "tests": ["raysynapse/device/tests/passes/lighting-tests.cpp", "raysynapse/device/tests/passes/page-steps-tests.cpp", "raysynapse/device/tests/pictures/page-tests.cpp"],
     "review": "A new page format or page order.",
     "files": [
       "vulkan/pages.cpp", "d3d12/page-view.hpp", "webgpu/page-view.hpp"
@@ -102,8 +102,8 @@
   {
     "name": "Hardware ray tracing",
     "native": "Acceleration structures and ray queries exist on two of the three APIs. Each has a shared fallback.",
-    "owner": ["engine/device/passes/rays.hpp", "engine/device/passes/ray-trees.hpp"],
-    "tests": ["engine/device/tests/passes/rays-tests.cpp", "engine/device/tests/passes/ray-trees-tests.cpp", "engine/device/ray-shadows-tests.cpp", "engine/device/tests/pictures/ray-shadow-tests.cpp", "engine/device/tests/pictures/ray-transport-tests.cpp"],
+    "owner": ["raysynapse/device/passes/rays.hpp", "raysynapse/device/passes/ray-trees.hpp"],
+    "tests": ["raysynapse/device/tests/passes/rays-tests.cpp", "raysynapse/device/tests/passes/ray-trees-tests.cpp", "raysynapse/device/ray-shadows-tests.cpp", "raysynapse/device/tests/pictures/ray-shadow-tests.cpp", "raysynapse/device/tests/pictures/ray-transport-tests.cpp"],
     "review": "A browser that offers ray queries, or a new use of the structures.",
     "files": [
       "d3d12/rays.cpp", "d3d12/rays.hpp", "d3d12/ray-shadows.hpp",
@@ -113,8 +113,8 @@
   {
     "name": "Sky and clouds",
     "native": "The pass that lays the clouds over the scene is native, and the waits of what reads the sky.",
-    "owner": ["engine/device/passes/sky.hpp", "engine/device/passes/sky-picture.hpp", "engine/device/passes/sky-graph.hpp", "engine/device/passes/open-sky.hpp"],
-    "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/tests/passes/sky-graph-tests.cpp", "engine/device/tests/passes/open-sky-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/tests/pictures/sky-tests.cpp", "engine/device/tests/pictures/open-sky-tests.cpp"],
+    "owner": ["raysynapse/device/passes/sky.hpp", "raysynapse/device/passes/sky-picture.hpp", "raysynapse/device/passes/sky-graph.hpp", "raysynapse/device/passes/open-sky.hpp"],
+    "tests": ["raysynapse/device/tests/passes/sky-tests.cpp", "raysynapse/device/tests/passes/sky-graph-tests.cpp", "raysynapse/device/tests/passes/open-sky-tests.cpp", "raysynapse/device/open-sky-tests.cpp", "raysynapse/device/open-sky-clouds-tests.cpp", "raysynapse/device/tests/pictures/sky-tests.cpp", "raysynapse/device/tests/pictures/open-sky-tests.cpp"],
     "review": "A new sky image, a new cloud pass or another consumer of the light estimate.",
     "files": [
       "d3d12/open-sky.hpp",
@@ -125,8 +125,8 @@
   {
     "name": "Reflections",
     "native": "The images and constants of a mirrored camera, and what the scene binds of a trace, are native.",
-    "owner": ["engine/device/passes/reflection.hpp", "engine/device/passes/reflection-trace.hpp"],
-    "tests": ["engine/device/tests/passes/temporal-tests.cpp", "engine/device/reflections-tests.cpp", "engine/device/tests/pictures/reflection-tests.cpp", "engine/device/tests/pictures/planar-tests.cpp"],
+    "owner": ["raysynapse/device/passes/reflection.hpp", "raysynapse/device/passes/reflection-trace.hpp"],
+    "tests": ["raysynapse/device/tests/passes/temporal-tests.cpp", "raysynapse/device/reflections-tests.cpp", "raysynapse/device/tests/pictures/reflection-tests.cpp", "raysynapse/device/tests/pictures/planar-tests.cpp"],
     "review": "Another image of a mirrored camera, or a trace that needs one API to behave differently.",
     "files": [
       "d3d12/reflections.hpp",
@@ -137,8 +137,8 @@
   {
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/fog.hpp", "engine/device/passes/fog-volume.hpp", "engine/device/passes/weather.hpp", "engine/device/passes/air-volume.hpp", "engine/device/passes/falling.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/resolve.hpp", "engine/device/passes/host-resolve.hpp", "engine/device/passes/display.hpp", "engine/device/passes/focus.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp", "engine/device/passes/depth-pyramid.hpp", "engine/device/passes/scene-copy.hpp", "engine/device/passes/scatter.hpp", "engine/device/passes/reflection-trace.hpp", "engine/device/passes/diffuse-light.hpp", "engine/device/passes/hidden-objects.hpp", "engine/device/passes/skinning.hpp", "engine/device/passes/bend.hpp"],
-    "tests": ["engine/device/tests/passes/weather-tests.cpp", "engine/device/tests/passes/falling-tests.cpp", "engine/device/fog-tests.cpp", "engine/device/weather-frame-tests.cpp", "engine/device/tests/pictures/fog-tests.cpp", "engine/device/tests/pictures/weather-tests.cpp", "engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/bend-tests.cpp", "engine/device/tests/passes/skinning-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/tests/graph/display.cpp", "engine/device/tests/passes/resolve-tests.cpp", "engine/device/tests/passes/host-resolve-tests.cpp", "engine/device/tests/graph/resolve.cpp", "engine/device/tests/passes/scatter-tests.cpp", "engine/device/tests/graph/scatter.cpp", "engine/device/tests/passes/focus-tests.cpp", "engine/device/tests/graph/focus.cpp", "engine/device/focus-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/tests/passes/visibility-tests.cpp", "engine/device/tests/passes/transparency-tests.cpp", "engine/device/tests/pictures/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/tests/pictures/light-points-tests.cpp", "engine/device/tests/pictures/occlusion-tests.cpp", "engine/device/tests/pictures/outline-tests.cpp", "engine/device/tests/pictures/lobe-tests.cpp", "engine/device/hidden-tests.cpp", "engine/device/tests/pictures/hidden-tests.cpp"],
+    "owner": ["raysynapse/device/rhi/effects.hpp", "raysynapse/device/passes/fog.hpp", "raysynapse/device/passes/fog-volume.hpp", "raysynapse/device/passes/weather.hpp", "raysynapse/device/passes/air-volume.hpp", "raysynapse/device/passes/falling.hpp", "raysynapse/device/passes/bloom.hpp", "raysynapse/device/passes/resolve.hpp", "raysynapse/device/passes/host-resolve.hpp", "raysynapse/device/passes/display.hpp", "raysynapse/device/passes/focus.hpp", "raysynapse/device/passes/light-points.hpp", "raysynapse/device/passes/contact-shadows.hpp", "raysynapse/device/passes/ambient-occlusion.hpp", "raysynapse/device/passes/outline.hpp", "raysynapse/device/passes/depth-pyramid.hpp", "raysynapse/device/passes/scene-copy.hpp", "raysynapse/device/passes/scatter.hpp", "raysynapse/device/passes/reflection-trace.hpp", "raysynapse/device/passes/diffuse-light.hpp", "raysynapse/device/passes/hidden-objects.hpp", "raysynapse/device/passes/skinning.hpp", "raysynapse/device/passes/bend.hpp"],
+    "tests": ["raysynapse/device/tests/passes/weather-tests.cpp", "raysynapse/device/tests/passes/falling-tests.cpp", "raysynapse/device/fog-tests.cpp", "raysynapse/device/weather-frame-tests.cpp", "raysynapse/device/tests/pictures/fog-tests.cpp", "raysynapse/device/tests/pictures/weather-tests.cpp", "raysynapse/device/tests/passes/output-tests.cpp", "raysynapse/device/tests/passes/bend-tests.cpp", "raysynapse/device/tests/passes/skinning-tests.cpp", "raysynapse/device/tests/passes/temporal-tests.cpp", "raysynapse/device/tests/passes/display-tests.cpp", "raysynapse/device/tests/graph/display.cpp", "raysynapse/device/tests/passes/resolve-tests.cpp", "raysynapse/device/tests/passes/host-resolve-tests.cpp", "raysynapse/device/tests/graph/resolve.cpp", "raysynapse/device/tests/passes/scatter-tests.cpp", "raysynapse/device/tests/graph/scatter.cpp", "raysynapse/device/tests/passes/focus-tests.cpp", "raysynapse/device/tests/graph/focus.cpp", "raysynapse/device/focus-tests.cpp", "raysynapse/device/tests/passes/lighting-tests.cpp", "raysynapse/device/tests/passes/mixed-tests.cpp", "raysynapse/device/tests/passes/visibility-tests.cpp", "raysynapse/device/tests/passes/transparency-tests.cpp", "raysynapse/device/tests/pictures/output-tests.cpp", "raysynapse/device/ambient-occlusion-tests.cpp", "raysynapse/device/tests/pictures/light-points-tests.cpp", "raysynapse/device/tests/pictures/occlusion-tests.cpp", "raysynapse/device/tests/pictures/outline-tests.cpp", "raysynapse/device/tests/pictures/lobe-tests.cpp", "raysynapse/device/hidden-tests.cpp", "raysynapse/device/tests/pictures/hidden-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"
@@ -147,8 +147,8 @@
   {
     "name": "Scattering surfaces and marks",
     "native": "The render pass in which Vulkan draws scattering surfaces, and the programs and bindings that draw the shapes of outlines and what keeps rain away.",
-    "owner": ["engine/device/passes/scatter.hpp", "engine/device/passes/outline.hpp", "engine/device/outline.hpp"],
-    "tests": ["engine/device/tests/passes/scatter-tests.cpp", "engine/device/tests/pictures/scatter-tests.cpp", "engine/device/tests/pictures/outline-tests.cpp", "engine/device/tests/pictures/lobe-tests.cpp"],
+    "owner": ["raysynapse/device/passes/scatter.hpp", "raysynapse/device/passes/outline.hpp", "raysynapse/device/outline.hpp"],
+    "tests": ["raysynapse/device/tests/passes/scatter-tests.cpp", "raysynapse/device/tests/pictures/scatter-tests.cpp", "raysynapse/device/tests/pictures/outline-tests.cpp", "raysynapse/device/tests/pictures/lobe-tests.cpp"],
     "review": "Another image that the scene draws for the skin light, or another way to mark a shape.",
     "files": [
       "vulkan/scatter.cpp", "vulkan/page-marks.cpp"
@@ -157,8 +157,8 @@
   {
     "name": "Exposure, display and overlays",
     "native": "Swapchain formats and HDR colour spaces are native. On Vulkan a camera also has render passes and framebuffers around the display, and Direct3D 12 can build an adaptive resolve that is off.",
-    "owner": ["engine/device/passes/output.hpp", "engine/device/passes/picture-steps.hpp", "engine/device/passes/display.hpp", "engine/device/passes/hud.hpp", "engine/device/passes/debug-draw.hpp", "engine/device/hud.hpp", "engine/device/last-pass.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/picture-steps-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/output-tests.cpp", "engine/device/hud-tests.cpp", "engine/device/tests/pictures/output-tests.cpp", "engine/device/tests/pictures/debug-tests.cpp"],
+    "owner": ["raysynapse/device/passes/output.hpp", "raysynapse/device/passes/picture-steps.hpp", "raysynapse/device/passes/display.hpp", "raysynapse/device/passes/hud.hpp", "raysynapse/device/passes/debug-draw.hpp", "raysynapse/device/hud.hpp", "raysynapse/device/last-pass.hpp"],
+    "tests": ["raysynapse/device/tests/passes/output-tests.cpp", "raysynapse/device/tests/passes/picture-steps-tests.cpp", "raysynapse/device/tests/passes/display-tests.cpp", "raysynapse/device/output-tests.cpp", "raysynapse/device/hud-tests.cpp", "raysynapse/device/tests/pictures/output-tests.cpp", "raysynapse/device/tests/pictures/debug-tests.cpp"],
     "review": "A new display format, overlay or field in the callback for a host.",
     "files": [
       "d3d12/adaptive-resolve.hpp", "d3d12/overlay.hpp"
@@ -167,8 +167,8 @@
   {
     "name": "Upscaling",
     "native": "Storage formats and binding limits differ. Two vendor libraries run on Windows only and fall back to the shared technique.",
-    "owner": ["engine/device/passes/temporal.hpp", "engine/device/passes/reconstruction.hpp", "engine/device/passes/fsr31.hpp", "engine/device/passes/upscale-bridge.hpp", "engine/device/passes/upscale.hpp", "engine/device/passes/upscale-view.hpp", "engine/device/upscaling/plan.hpp", "engine/device/upscaling/policy.cpp"],
-    "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/upscale-view-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/tests/pictures/upscale-tests.cpp"],
+    "owner": ["raysynapse/device/passes/temporal.hpp", "raysynapse/device/passes/reconstruction.hpp", "raysynapse/device/passes/fsr31.hpp", "raysynapse/device/passes/upscale-bridge.hpp", "raysynapse/device/passes/upscale.hpp", "raysynapse/device/passes/upscale-view.hpp", "raysynapse/device/upscaling/plan.hpp", "raysynapse/device/upscaling/policy.cpp"],
+    "tests": ["raysynapse/device/tests/passes/upscale-policy-tests.cpp", "raysynapse/device/tests/passes/upscale-tests.cpp", "raysynapse/device/tests/passes/upscale-view-tests.cpp", "raysynapse/device/tests/passes/temporal-tests.cpp", "raysynapse/device/tests/passes/reconstruction-tests.cpp", "raysynapse/device/tests/passes/fsr31-tests.cpp", "raysynapse/device/upscaling/tests.cpp", "raysynapse/device/upscaling/vendor-plan-tests.cpp", "raysynapse/device/vulkan/upscaling-tests.cpp", "raysynapse/device/tests/pictures/upscale-tests.cpp"],
     "review": "A new provider, another input image or a change to what is refused.",
     "files": [
       "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",
@@ -179,8 +179,8 @@
   {
     "name": "Host fields and particles",
     "native": "A host lends buffers of its own API and draws particles from native ones. Each batch sends lists of its own. Order, tickets and dispatch counts are shared.",
-    "owner": ["engine/device/passes/field.hpp", "engine/device/passes/field-simulation.hpp", "engine/device/passes/field-order.hpp", "engine/device/field.hpp", "engine/device/passes/particles.hpp"],
-    "tests": ["engine/device/tests/passes/field-tests.cpp", "engine/device/tests/passes/particle-tests.cpp", "engine/device/tests/passes/particle-batch-tests.cpp", "engine/device/tests/pictures/field-tests.cpp", "engine/device/vulkan/particle-tests.cpp"],
+    "owner": ["raysynapse/device/passes/field.hpp", "raysynapse/device/passes/field-simulation.hpp", "raysynapse/device/passes/field-order.hpp", "raysynapse/device/field.hpp", "raysynapse/device/passes/particles.hpp"],
+    "tests": ["raysynapse/device/tests/passes/field-tests.cpp", "raysynapse/device/tests/passes/particle-tests.cpp", "raysynapse/device/tests/passes/particle-batch-tests.cpp", "raysynapse/device/tests/pictures/field-tests.cpp", "raysynapse/device/vulkan/particle-tests.cpp"],
     "review": "A new kernel, another copy back to the host or a change to when a result is published.",
     "files": [
       "d3d12/particles.cpp",
@@ -191,8 +191,8 @@
   {
     "name": "Timing and captures",
     "native": "Query heaps, timestamp periods, readbacks and a capture tool that only one API has are native.",
-    "owner": ["engine/device/pass-markers.hpp", "engine/device/capture-tool.cpp", "engine/device/picture-file.cpp"],
-    "tests": ["engine/device/tests/marker-tests.cpp", "engine/device/tests/capture-tool-tests.cpp", "engine/device/tests/picture-file-tests.cpp", "engine/device/frame-stats-tests.cpp", "engine/device/vulkan/timing-tests.cpp"],
+    "owner": ["raysynapse/device/pass-markers.hpp", "raysynapse/device/capture-tool.cpp", "raysynapse/device/picture-file.cpp"],
+    "tests": ["raysynapse/device/tests/marker-tests.cpp", "raysynapse/device/tests/capture-tool-tests.cpp", "raysynapse/device/tests/picture-file-tests.cpp", "raysynapse/device/frame-stats-tests.cpp", "raysynapse/device/vulkan/timing-tests.cpp"],
     "review": "Another query type or a capture that would wait inside a frame.",
     "files": [
       "d3d12/capture.cpp", "d3d12/timing.hpp",

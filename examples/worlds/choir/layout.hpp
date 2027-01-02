@@ -4,7 +4,7 @@
 #include "pieces.hpp"
 #include "timeline.hpp"
 
-#include <engine/render/lights.hpp>
+#include <raysynapse/render/lights.hpp>
 
 namespace choir {
 constexpr float bay = 8, pierX = 5.55f, wallX = 5.2f, deep = -1.3f;

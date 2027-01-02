@@ -4,7 +4,7 @@
 #pragma once
 #include "host/world.hpp"
 
-#include <engine/animation/graph.hpp>
+#include <raysynapse/animation/graph.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace meridian {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::mat4, glm::quat;
 
 // A value that follows its target like a weight on a spring. damp 1 settles without a swing.

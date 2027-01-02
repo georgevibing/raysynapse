@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Windows test host. The game scene and every exported diagnostic operation are
-// shared with the browser diagnostic. No vendor files, custom shaders or loop enter engine/.
+// shared with the browser diagnostic. No vendor files, custom shaders or loop enter raysynapse/.
 #include <windows.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>

@@ -9,7 +9,7 @@ import {createHash} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {dirname, join, relative, resolve} from "node:path";
 import {crc32, deflateRawSync} from "node:zlib";
-import {channel, label, names} from "./names.mjs";
+import {channel, label, names, nextNames, published} from "./names.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const git = (...args) => execFileSync("git", args, {cwd: root, maxBuffer: 1024 * 1024 * 1024});
@@ -141,7 +141,7 @@ export function web(build, version, read) {
     "                 emdawnwebgpu, runtime libraries, Basis Universal",
     "                 and Zstandard", "",
   ].join("\n"));
-  const basis = ["renderer", "engine"].map(name => join(build, name, "device/basis-v1_50_0_2/LICENSE")).find(existsSync);
+  const basis = ["renderer", "raysynapse"].map(name => join(build, name, "device/basis-v1_50_0_2/LICENSE")).find(existsSync);
   if (!basis) throw new Error("The viewer in " + build + " was built without the Basis Universal transcoder.");
   add("licenses/basis-universal-license.txt", readFileSync(basis));
   for (const {name, data} of licences(build, read)) add("licenses/" + name, data);
@@ -172,6 +172,12 @@ function setVersion(next) {
     if (after !== before) writeFileSync(join(root, file), after);
     return after !== before;
   });
+  for (const file of published) {
+    const before = text(file), after = nextNames(before);
+    if (after === before) continue;
+    writeFileSync(join(root, file), after);
+    if (!changed.includes(file)) changed.push(file);
+  }
   writeFileSync(join(root, "CHANGELOG.md"), text("CHANGELOG.md").replace(heading[0], () =>
     `## [Unreleased](${heading[1]}/compare/v${next}...HEAD)\n\n## [${next}](${heading[1]}/releases/tag/v${next}) · ${new Date().toLocaleDateString("sv")}`));
   execFileSync(process.execPath, [join(root, "tools/tool-revision.mjs"), "--write"], {cwd: root, stdio: "ignore"});

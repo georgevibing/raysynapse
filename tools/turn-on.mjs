@@ -40,7 +40,7 @@ export function turnOn(folder, names) {
   for (const { build, include, setup, frame } of names.map(wordsOf)) {
     change(join(folder, 'CMakeLists.txt'), (text) => {
       const lines = text.split('\n');
-      lines.splice(lines.findLastIndex((line) => /^engine_stage_(?!material)\w+\(game\)/.test(line)) + 1, 0, build);
+      lines.splice(lines.findLastIndex((line) => /^raysynapse_stage_(?!material)\w+\(game\)/.test(line)) + 1, 0, build);
       return lines.join('\n');
     });
     change(join(folder, 'raster.hpp'), (text) => {

@@ -3,7 +3,7 @@
 #include <stdexcept>
 
 namespace {
-using namespace engine::gpu;
+using namespace raysynapse::gpu;
 using namespace host::upscaling;
 void check(bool valid, const char* message) {
     if (!valid) throw std::runtime_error(message);

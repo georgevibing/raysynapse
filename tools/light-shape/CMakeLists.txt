@@ -5,7 +5,7 @@ set(root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 add_custom_command(OUTPUT "${shape}"
     COMMAND "${SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/shape.slang" -stage compute -entry shapeSample
         -I "${root}" -target cpp -O2 -o "${shape}"
-    DEPENDS shape.slang "${root}/engine/device/shaders/light-shape.slang" VERBATIM)
+    DEPENDS shape.slang "${root}/raysynapse/device/shaders/light-shape.slang" VERBATIM)
 add_executable(light-shape main.cpp "${shape}")
 target_compile_features(light-shape PRIVATE cxx_std_23)
 set_target_properties(light-shape PROPERTIES CXX_SCAN_FOR_MODULES OFF)
@@ -17,7 +17,7 @@ function(add_contact_check name)
     set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}-headers")
     file(MAKE_DIRECTORY "${out}")
     set(contact "${out}/contact-cpu.hpp")
-    set(shaders "${root}/engine/device/shaders")
+    set(shaders "${root}/raysynapse/device/shaders")
     add_custom_command(OUTPUT "${contact}"
         COMMAND "${SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/contact.slang" -stage compute -entry checkWalk
             -I "${shaders}" ${ARGN} -target cpp -O2 -o "${contact}"
@@ -37,8 +37,8 @@ add_contact_check(light-sky-walk -DSKY_WALK=1)
 set(sun "${CMAKE_CURRENT_BINARY_DIR}/sun-footprint-cpu.hpp")
 add_custom_command(OUTPUT "${sun}"
     COMMAND "${SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/sun-footprint.slang" -stage compute -entry checkFootprint
-        -I "${root}/engine/device/shaders" -target cpp -O2 -o "${sun}"
-    DEPENDS sun-footprint.slang "${root}/engine/device/shaders/surface.slang" VERBATIM)
+        -I "${root}/raysynapse/device/shaders" -target cpp -O2 -o "${sun}"
+    DEPENDS sun-footprint.slang "${root}/raysynapse/device/shaders/surface.slang" VERBATIM)
 add_executable(sun-footprint sun-footprint.cpp "${sun}")
 target_compile_features(sun-footprint PRIVATE cxx_std_23)
 set_target_properties(sun-footprint PROPERTIES CXX_SCAN_FOR_MODULES OFF)

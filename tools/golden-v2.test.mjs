@@ -7,11 +7,11 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { packed } from '../engine/assets/fidelity-reference.mjs';
-import { neutralLobes, readLobeChunk } from '../engine/assets/lobes.mjs';
-import { writePack } from '../engine/assets/pack.mjs';
-import { decodeLevel } from '../engine/animation/level.mjs';
-import { writeRig } from '../engine/animation/pack.mjs';
+import { packed } from '../raysynapse/assets/fidelity-reference.mjs';
+import { neutralLobes, readLobeChunk } from '../raysynapse/assets/lobes.mjs';
+import { writePack } from '../raysynapse/assets/pack.mjs';
+import { decodeLevel } from '../raysynapse/animation/level.mjs';
+import { writeRig } from '../raysynapse/animation/pack.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
 import { goldenLevel, goldenShots } from './golden-level.mjs';
 import { decodeRigPack, decodeScenePack } from './pack-decode.mjs';
@@ -99,7 +99,7 @@ test('current writers reproduce the frozen lobed v2 fixtures byte-for-byte (v2-l
     const rigRev = readV2ToolRevision(frozenRig, 'SKIN0002', 'v2-lobed.rig');
     execFileSync(
       process.execPath,
-      [resolve(ROOT, 'engine/animation/ribbon.mjs'), join(dir, 'ribbon.rig'), join(dir, 'v2-lobed.rig'), '--tool-revision', rigRev],
+      [resolve(ROOT, 'raysynapse/animation/ribbon.mjs'), join(dir, 'ribbon.rig'), join(dir, 'v2-lobed.rig'), '--tool-revision', rigRev],
       { stdio: 'pipe' },
     );
     assert.ok(readFileSync(join(dir, 'v2-lobed.rig')).equals(frozenRig), 'ribbon.mjs lobed output drifted from frozen v2-lobed.rig');
@@ -119,7 +119,7 @@ test('current SCENE002 and SKIN0002 writers reproduce frozen v2 golden fixtures 
     const studioOut = join(dir, 'v2-studio.pack');
     execFileSync(
       process.execPath,
-      [resolve(ROOT, 'engine/assets/studio.mjs'), studioOut, '--tool-revision', studioRev],
+      [resolve(ROOT, 'raysynapse/assets/studio.mjs'), studioOut, '--tool-revision', studioRev],
       { stdio: 'pipe' },
     );
     assert.ok(
@@ -132,7 +132,7 @@ test('current SCENE002 and SKIN0002 writers reproduce frozen v2 golden fixtures 
     const ribbonOut = join(dir, 'v2-ribbon.rig');
     execFileSync(
       process.execPath,
-      [resolve(ROOT, 'engine/animation/ribbon.mjs'), ribbonOut, '--tool-revision', ribbonRev],
+      [resolve(ROOT, 'raysynapse/animation/ribbon.mjs'), ribbonOut, '--tool-revision', ribbonRev],
       { stdio: 'pipe' },
     );
     assert.ok(

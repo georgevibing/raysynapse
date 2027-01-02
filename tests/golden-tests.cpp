@@ -1,11 +1,11 @@
-#include "../engine/animation/import.hpp"
-#include "../engine/assets/pack.hpp"
-#include "../engine/materials/environment.hpp"
-#include "../engine/render/renderer.hpp"
-#include "../engine/stage/level.hpp"
-#include "../engine/stage/stage.hpp"
+#include "../raysynapse/animation/import.hpp"
+#include "../raysynapse/assets/pack.hpp"
+#include "../raysynapse/materials/environment.hpp"
+#include "../raysynapse/render/renderer.hpp"
+#include "../raysynapse/stage/level.hpp"
+#include "../raysynapse/stage/stage.hpp"
 #ifdef GOLDEN_MATERIAL_IO
-#include "../engine/materials/io.hpp"
+#include "../raysynapse/materials/io.hpp"
 #endif
 
 #include <algorithm>
@@ -26,7 +26,7 @@
 #include <vector>
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 
 void check(bool ok, const char* message) {
     if (!ok)
@@ -609,7 +609,7 @@ void verifyStageErrorNaming(const std::filesystem::path& dir) {
         checkContains(msg, "hero.rig", "Stage::load SKIN0003");
         checkContains(msg, "v3", "Stage::load SKIN0003");
         checkContains(msg, "v1..v2", "Stage::load SKIN0003");
-        checkContains(msg, "engine/animation/compile.mjs", "Stage::load SKIN0003");
+        checkContains(msg, "raysynapse/animation/compile.mjs", "Stage::load SKIN0003");
     }
 
     {
@@ -675,7 +675,7 @@ void verifyLevelGolden(const std::filesystem::path& dir) {
         }
         checkContains(msg, "v1-level.level: ", context);
         checkContains(msg, needle, context);
-        checkContains(msg, "engine/animation/level.mjs", context);
+        checkContains(msg, "raysynapse/animation/level.mjs", context);
     };
     auto newer = bytes;
     std::memcpy(newer.data(), "LEVEL002", 8);

@@ -1,10 +1,10 @@
 #pragma once
 
-#include <engine/device/particle-interactions.hpp>
+#include <raysynapse/device/particle-interactions.hpp>
 #include <vector>
 
 namespace fixture {
-namespace px = engine::device::particles;
+namespace px = raysynapse::device::particles;
 
 inline float height(unsigned x, unsigned z) {
     return float((17 * x + 13 * z) % 5) * .0625f;

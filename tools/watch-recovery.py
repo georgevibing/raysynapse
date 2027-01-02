@@ -428,8 +428,8 @@ def main():
         parser.error("--seconds requires --stress and a duration from 1 to 1000000")
     args.seconds = args.seconds or 0
     exe = args.executable.resolve(strict=True)
-    if exe.name.lower() != "engine-hardware-recovery.exe" or not exe.is_file():
-        parser.error("Expected the standalone engine-hardware-recovery.exe")
+    if exe.name.lower() != "raysynapse-hardware-recovery.exe" or not exe.is_file():
+        parser.error("Expected the standalone raysynapse-hardware-recovery.exe")
     if args.output.exists() or args.output.is_symlink():
         parser.error("Use a fresh output directory")
     args.output.parent.mkdir(exist_ok=True, parents=True)

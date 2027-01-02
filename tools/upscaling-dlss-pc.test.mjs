@@ -78,8 +78,8 @@ function makeFakeSdk(baseDir, { includeDev = true, includeNotices = true, nested
   return baseDir;
 }
 
-test('STREAMLINE_HEADER_PINS stays synchronized with engine/device/d3d12/upscale/streamline.cmake', () => {
-  const cmake = readFileSync(join(root, 'engine/device/d3d12/upscale/streamline.cmake'), 'utf8');
+test('STREAMLINE_HEADER_PINS stays synchronized with raysynapse/device/d3d12/upscale/streamline.cmake', () => {
+  const cmake = readFileSync(join(root, 'raysynapse/device/d3d12/upscale/streamline.cmake'), 'utf8');
   const pins = [...cmake.matchAll(/^streamline_header\(([^ ]+) ([a-f0-9]{64})\)/gm)].map(m => [m[1], m[2]]);
   assert.deepEqual(STREAMLINE_HEADER_PINS, pins);
 });
@@ -681,13 +681,13 @@ test('dlss-pc.cpp, window-capture.hpp, upscale-fallbacks.hpp and effects-blend.h
   assert.match(dlssCpp, /pipeline\.upscaleState\(0\)/);
   assert.match(dlssCpp, /profiler\.json\(\)/);
   assert.match(dlssCpp, /referenceSamples = 64;[\s\S]*view\.period = referenceSamples;[\s\S]*effects\.feedback = 0;/);
-  const sr = readFileSync(join(root, 'engine/device/d3d12/upscale/upscale.cpp'), 'utf8');
+  const sr = readFileSync(join(root, 'raysynapse/device/d3d12/upscale/upscale.cpp'), 'utf8');
   assert.doesNotMatch(sr, /sl::DLSSPreset::/);
   assert.match(dlssCpp, /dlss-back/);
   assert.match(dlssCpp, /\.reversedDepth = opt\.reversedDepth/);
-  assert.match(dlssCmake, /engine_stage_upscaling\(game\)/);
-  assert.match(dlssCmake, /engine_stage_upscale_notices\(game\)/);
-  assert.doesNotMatch(dlssCmake, /ENGINE_UPSCALE_TESTING/);
+  assert.match(dlssCmake, /raysynapse_stage_upscaling\(game\)/);
+  assert.match(dlssCmake, /raysynapse_stage_upscale_notices\(game\)/);
+  assert.doesNotMatch(dlssCmake, /RAYSYNAPSE_UPSCALE_TESTING/);
 
   // window-capture.hpp undefs near/far/small after Win32 headers and provides readPngRgba.
   const wrlIdx = captureHpp.indexOf('#include <wrl/client.h>');

@@ -898,7 +898,7 @@ async function gameImportText(name, buffer) {
     if (!json) return '';
     const lines = foreseeLines(name, json);
     return ['In a game', ...lines.map((line) => '  ' + line),
-      '  This page previews the rest pose. A game, or node engine/animation/model.mjs with the',
+      '  This page previews the rest pose. A game, or node raysynapse/animation/model.mjs with the',
       '  Windows viewer, imports the file as described here.'].join('\n');
   } catch {
     return '';

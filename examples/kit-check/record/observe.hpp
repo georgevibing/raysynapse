@@ -8,11 +8,11 @@
 
 namespace kit_record {
 // The fields of the camera constants that the resolve reads. Later ones belong to surfaces alone.
-using Frame = std::array<unsigned char, offsetof(engine::gpu::detail::Constants, cutaways)>;
+using Frame = std::array<unsigned char, offsetof(raysynapse::gpu::detail::Constants, cutaways)>;
 struct Prefix {
     Header header;
     Frame frame;
-    engine::gpu::detail::OutputFrame output;
+    raysynapse::gpu::detail::OutputFrame output;
 };
 static_assert(sizeof(Prefix) == 128 + 768 + 112);
 
@@ -29,8 +29,8 @@ inline Prefix layer(Prefix p) {
 }
 
 template <class Packet>
-Prefix prefix(const Packet& packet, const engine::gpu::detail::Constants& frame,
-              const engine::gpu::detail::OutputFrame& output, unsigned w, unsigned h, unsigned samples,
+Prefix prefix(const Packet& packet, const raysynapse::gpu::detail::Constants& frame,
+              const raysynapse::gpu::detail::OutputFrame& output, unsigned w, unsigned h, unsigned samples,
               bool linear) {
     auto head = step;
     if (!head.name[0] || (samples != 1 && samples != 4))

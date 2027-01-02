@@ -46,8 +46,8 @@ On a touch screen, steer with one thumb and tap **Space** with the other. The [q
 
 ## What can you build?
 
-- **A level from code or Blender.** [Lay it out in Blender](../docs/levels.md), save it into the starter's `levels/` and play it: copies of one mesh load once, and its lights, cameras and custom properties come with it. Or combine [primitives](../docs/primitives.md), [extruded paths](../docs/paths.md) and [your own triangles](../docs/meshes.md), or import [glTF assets](../engine/assets/README.md). Fill a grandstand with [instances of one seat](../engine/render/README.md#draw-meshes). Swap [levels of detail](../docs/lod.md), [cull](../docs/culling.md) what the camera cannot see and [load](../docs/loading.md) a pack.
-- **Surfaces that respond to light.** Adjust roughness, metalness and normal maps with [physically based materials](../engine/materials/README.md). Add [dynamic shadows, indirect light and HDR](../engine/device/README.md#lighting-and-quality). Windows also supports optional DXR ray tracing. Add [fog and a flashlight](../docs/forward.md) to the forward pass or try the [weather](../docs/weather.md) guide.
+- **A level from code or Blender.** [Lay it out in Blender](../docs/levels.md), save it into the starter's `levels/` and play it: copies of one mesh load once, and its lights, cameras and custom properties come with it. Or combine [primitives](../docs/primitives.md), [extruded paths](../docs/paths.md) and [your own triangles](../docs/meshes.md), or import [glTF assets](../raysynapse/assets/README.md). Fill a grandstand with [instances of one seat](../raysynapse/render/README.md#draw-meshes). Swap [levels of detail](../docs/lod.md), [cull](../docs/culling.md) what the camera cannot see and [load](../docs/loading.md) a pack.
+- **Surfaces that respond to light.** Adjust roughness, metalness and normal maps with [physically based materials](../raysynapse/materials/README.md). Add [dynamic shadows, indirect light and HDR](../raysynapse/device/README.md#lighting-and-quality). Windows also supports optional DXR ray tracing. Add [fog and a flashlight](../docs/forward.md) to the forward pass or try the [weather](../docs/weather.md) guide.
 - **Animated machinery.** Send a signal with [Relay](../examples/relay/README.md), switch telegraph keys mid-animation and reuse unchanged poses.
 - **Game objects.** [Pool, pick and attach](../docs/gameplay.md) objects, switch to an [orthographic camera or project a point](../docs/cameras.md) and draw a [HUD over your render target](../docs/display.md). Count forward draws on the CPU with [frame statistics](../docs/frame-stats.md).
 - **Characters and moving props.** Blend [skeletal clips and morph targets](../docs/playback.md) from compiled rigs. [Skin meshes on the device](../docs/skinning.md) or [upload only the changed vertex ranges](../docs/skin-ranges.md). Try it on the [folding sign in Night Line](../examples/night-line/README.md#flip-the-counter-sign).
@@ -110,12 +110,12 @@ The [Tidal Relay source](../examples/orbit/README.md) shows how to combine a par
 Start with two shapes from Pocket Cosmos. Give a sphere a jade finish, tilt a gold torus around it and call `finish()` to get a scene your game can draw.
 
 ```cpp
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <glm/ext/matrix_transform.hpp>
 
-engine::render::Scene planet() {
-    using namespace engine::render;
+raysynapse::render::Scene planet() {
+    using namespace raysynapse::render;
     MeshBuilder b;
     auto jade = b.material({.name = "Jade", .base = {.17f, .83f, .76f, 1}, .roughness = .24f});
     auto gold = b.material({.name = "Gold", .base = {1, .52f, .14f, 1}, .roughness = .28f, .metallic = .72f});
@@ -148,7 +148,7 @@ Press **Space**. The highlight spreads across the globe while the brass stays sh
 
 ## Use RaySynapse in your game
 
-[Add `engine/` to your CMake project](../docs/build.md#integrate-with-cmake). The header-only [`engine::render`](../engine/render/README.md) needs only GLM. Link [`engine::device`](../engine/device/README.md) for GPU rendering. Choose a forward pass or the full pipeline, then enable assets, animation and materials as needed. [Night Shift](../examples/game/README.md) shows these pieces together in one player.
+[Add `raysynapse/` to your CMake project](../docs/build.md#integrate-with-cmake). The header-only [`RaySynapse::render`](../raysynapse/render/README.md) needs only GLM. Link [`RaySynapse::device`](../raysynapse/device/README.md) for GPU rendering. Choose a forward pass or the full pipeline, then enable assets, animation and materials as needed. [Night Shift](../examples/game/README.md) shows these pieces together in one player.
 
 RaySynapse is in **developer alpha** under the [MIT license](../LICENSE). Hardware testing covers Windows x64 and desktop Chromium on the RTX 4090. Linux and macOS support the CPU libraries and tests. See [platform limits](../docs/build.md#qualification-and-limitations) and [what works in a game](../docs/roadmap.md#building-a-game).
 

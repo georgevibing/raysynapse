@@ -3,13 +3,13 @@
 Hold a key and everything that fell flies back to where it was. Let go and the game goes on from there. See [save the physics and go back](../physics-saves.md).
 
 ```cpp
-#include <engine/physics/physics.hpp>
+#include <raysynapse/physics/physics.hpp>
 
 #include <deque>
 
 class Rewind {
   public:
-    explicit Rewind(engine::physics::World& world, float seconds = 10) : world(world), most(std::size_t(seconds * 10)) {}
+    explicit Rewind(raysynapse::physics::World& world, float seconds = 10) : world(world), most(std::size_t(seconds * 10)) {}
 
     // Once a frame, in place of world.update(). `back` is true while the player holds the key.
     void update(float seconds, bool back) {
@@ -31,8 +31,8 @@ class Rewind {
     }
 
   private:
-    engine::physics::World& world;
-    std::deque<engine::physics::Save> moments;
+    raysynapse::physics::World& world;
+    std::deque<raysynapse::physics::Save> moments;
     std::size_t most;
     float since = 0;
 };

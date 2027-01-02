@@ -2,17 +2,17 @@
 // Ambient occlusion on both players: kit-check --occlusion. Each step draws a few frames
 // and captures some of them. occlusion.mjs measures the captures against the frozen
 // criteria of docs/ambient-occlusion.md, and the crease steps against the CPU reference
-// of engine/device/ambient-occlusion.hpp over the same analytic depth.
+// of raysynapse/device/ambient-occlusion.hpp over the same analytic depth.
 // Grey surfaces of albedo 0.5. The measured steps light them with ambient light only and
 // read the exposed green channel (Measurement::exposed), so the ratio of two frames is exact.
 
-#include <engine/device/pipeline.hpp>
-#include <engine/render/atmosphere.hpp>
-#include <engine/render/bend.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/terrain-layers.hpp>
-#include <engine/render/terrain.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/atmosphere.hpp>
+#include <raysynapse/render/bend.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/terrain-layers.hpp>
+#include <raysynapse/render/terrain.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -21,7 +21,7 @@
 #include <vector>
 
 namespace occlusion {
-using namespace engine;
+using namespace raysynapse;
 enum Kind {
     measured, // Ambient only, exposed green channel.
     display,  // Ambient only, display codes.
@@ -233,26 +233,26 @@ inline render::Perspective lens(View view, int frame) {
 
 struct OcclusionCheck {
     using Step = occlusion::Step;
-    engine::render::Scene scene;
+    raysynapse::render::Scene scene;
     int floorNode = 0, wallNode = 0, postNode = 0, farNode = 0, ballNode = 0, cardNode = 0, boxNode = 0, stalkNode = 0;
-    std::vector<engine::render::Vertex> stalkBind; // The stalk's vertices before any bend.
+    std::vector<raysynapse::render::Vertex> stalkBind; // The stalk's vertices before any bend.
     // Layered ground: 16 m of flat heightfield in one green layer, in place of the floor.
     std::vector<float> groundMetres;
     std::vector<std::uint8_t> groundWeights;
-    std::unique_ptr<engine::render::Terrain> ground;
-    std::unique_ptr<engine::render::TerrainScene> groundScene;
+    std::unique_ptr<raysynapse::render::Terrain> ground;
+    std::unique_ptr<raysynapse::render::TerrainScene> groundScene;
     std::vector<int> groundShown; // Chunk nodes drawn at the crease view.
     std::uint32_t groundMaterial = 0;
     std::filesystem::path root;
     bool debug = false;
     occlusion::Setup current = occlusion::base;
     bool pointed = false; // The pipeline is one for light points.
-    std::unique_ptr<engine::render::atmosphere::Atlas> air;
-    std::unique_ptr<engine::gpu::Pipeline> pipeline;
+    std::unique_ptr<raysynapse::render::atmosphere::Atlas> air;
+    std::unique_ptr<raysynapse::gpu::Pipeline> pipeline;
     std::string refusals;
 
     explicit OcclusionCheck(const std::filesystem::path& directory, bool debugLayer) : root(directory), debug(debugLayer) {
-        using namespace engine;
+        using namespace raysynapse;
         render::MeshBuilder b;
         const auto grey = b.material({.name = "Grey", .base = {occlusion::albedo, occlusion::albedo, occlusion::albedo, 1},
                                       .roughness = 1});
@@ -310,7 +310,7 @@ struct OcclusionCheck {
     }
     static constexpr glm::vec3 boxHigh{2.2f, 1.f, -2.6f}, boxLow{2.2f, .15f, -2.6f}, stalkAt{1.6f, .6f, -2.6f};
     // The stalk leans by bending above a collar at its foot.
-    static engine::render::Bend stalkBend() {
+    static raysynapse::render::Bend stalkBend() {
         return {.pivotScale = {0, -.6f, 0, 1}, .reach = {1 / 1.2f, -10, .3f, .2f}, .top = {0, .5f, 0, 0},
                 .collar = .02f};
     }
@@ -327,7 +327,7 @@ struct OcclusionCheck {
 #endif
     }
     void use(occlusion::Setup setup, bool points = false) {
-        using namespace engine;
+        using namespace raysynapse;
         if (pipeline && setup == current && points == pointed)
             return;
         pointed = points;
@@ -395,7 +395,7 @@ struct OcclusionCheck {
 
     // Draw frame i of a step.
     void draw(const Step& step, int i) {
-        using namespace engine;
+        using namespace raysynapse;
         using namespace occlusion;
         if (step.kind == refused) {
             refusals = refuse();
@@ -559,7 +559,7 @@ struct OcclusionCheck {
 
     // Each refusal must name both settings. Returns them as a JSON array.
     std::string refuse() {
-        using namespace engine;
+        using namespace raysynapse;
         pipeline.reset();
         gpu::Config config{.width = 64, .height = 64, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         std::string out = "[";
@@ -617,7 +617,7 @@ struct OcclusionCheck {
 
     // The CPU reference at pixels near the crease: [x, y, visibility, gap], as JSON.
     static std::string reference(occlusion::View view) {
-        using namespace engine;
+        using namespace raysynapse;
         const auto p = occlusion::lens(view, 0);
         gpu::detail::OcclusionImage image;
         image.width = occlusion::width;

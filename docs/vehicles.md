@@ -7,8 +7,8 @@ A car that pulls away, shifts, slides on ice and climbs a curb. A motorcycle tha
 Add [physics](physics.md#use-it). A vehicle is a body that you have already, and its wheels:
 
 ```cpp
-#include <engine/physics/vehicle.hpp>
-using namespace engine::physics;
+#include <raysynapse/physics/vehicle.hpp>
+using namespace raysynapse::physics;
 
 const Body body = props.add(car, {.mass = 1400});       // The hull of the model, without wheels.
 

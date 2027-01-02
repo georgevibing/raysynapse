@@ -5,11 +5,11 @@
 // split, and once with virtual geometry off so the ring draws neutral grey. cluster-layer.mjs checks the pictures.
 #include "baked.hpp"
 
-#include <engine/stage/stage.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <fstream>
 
 namespace clusterlayercheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 struct Check {

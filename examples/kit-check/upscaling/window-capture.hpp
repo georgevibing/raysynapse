@@ -16,7 +16,7 @@
 #undef near
 #undef far
 #undef small
-#include <engine/device/last-pass.hpp>
+#include <raysynapse/device/last-pass.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -57,7 +57,7 @@ struct HiddenWindow {
 // Intercepts the display target's RENDER_TARGET -> PRESENT transition on the
 // Pipeline command list right after LastPass::draw, copying the finished
 // surface into a temporary readback buffer before Present() can discard it.
-class WindowCapture final : public engine::gpu::LastPass {
+class WindowCapture final : public raysynapse::gpu::LastPass {
   public:
     using FrameObserver = void (*)(void*, ID3D12Device&, ID3D12CommandQueue&, const Frame&);
 

@@ -5,17 +5,17 @@ Make every wall, stair and floor of the level that `game.json` names solid, and 
 ```cpp
 #include "host/world.hpp"
 
-#include <engine/physics/character.hpp>
-#include <engine/physics/stage.hpp>
+#include <raysynapse/physics/character.hpp>
+#include <raysynapse/physics/stage.hpp>
 
 struct Walk {
-    engine::physics::World solid;
-    engine::physics::Props props;
-    engine::physics::Character hero;
+    raysynapse::physics::World solid;
+    raysynapse::physics::Props props;
+    raysynapse::physics::Character hero;
 
     // Once, after the host::World is there. The level must be loaded.
     Walk(host::World& world, glm::vec3 start) : props(solid, world.stage), hero(solid, {.at = start}) {
-        engine::physics::LevelBodies bodies(world.level->file(), solid);
+        raysynapse::physics::LevelBodies bodies(world.level->file(), solid);
         bodies.make();
         bodies.add(solid);
         bodies.follow(props, *world.level, solid); // What has a mass or is driven moves its object.
@@ -34,7 +34,7 @@ struct Walk {
 };
 ```
 
-Link `engine::physics` and set `ENGINE_BUILD_PHYSICS` as the [guide](../physics.md#use-it) shows.
+Link `RaySynapse::physics` and set `RAYSYNAPSE_BUILD_PHYSICS` as the [guide](../physics.md#use-it) shows.
 
 ## What you should see
 

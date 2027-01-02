@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TOOL_REVISION as NODE_REVISION } from '../engine/assets/tool-revision.mjs';
-import { TOOL_REVISION as PACK_REVISION } from '../engine/assets/pack.mjs';
+import { TOOL_REVISION as NODE_REVISION } from '../raysynapse/assets/tool-revision.mjs';
+import { TOOL_REVISION as PACK_REVISION } from '../raysynapse/assets/pack.mjs';
 import { TOOL_REVISION as BROWSER_REVISION } from '../examples/model-viewer/web/tool-revision.mjs';
 import { checkToolRevision, parseCppRevision, REVISION_TARGETS } from './tool-revision.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ test('C++, Node and browser tool-revision constants agree and match package.json
 test('packs can be written and levels read without installed packages', () => {
   const folder = mkdtempSync(join(tmpdir(), 'pack-writers-'));
   try {
-    const writers = ['engine/assets/pack.mjs', 'engine/animation/pack.mjs', 'engine/animation/level.mjs'], seen = new Set();
+    const writers = ['raysynapse/assets/pack.mjs', 'raysynapse/animation/pack.mjs', 'raysynapse/animation/level.mjs'], seen = new Set();
     const copy = (file) => {
       if (seen.has(file)) return;
       seen.add(file);
@@ -36,7 +36,7 @@ test('packs can be written and levels read without installed packages', () => {
         else assert(name.startsWith('node:'), `${file} needs the package ${name}`);
     };
     writers.forEach(copy);
-    assert(seen.has('engine/assets/levels.mjs'));
+    assert(seen.has('raysynapse/assets/levels.mjs'));
     const code = writers.map((file) => `await import(${JSON.stringify(pathToFileURL(join(folder, file)).href)});`).join('');
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: folder, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);

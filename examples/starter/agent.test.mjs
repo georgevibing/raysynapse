@@ -726,9 +726,9 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   // `R.sceneKeys.concat('fog')` (bypassing any regex!) and run the REAL validator against `cases`!
   const driftedDir = temporary(t);
   const patchedImport = importSrc
-    .replaceAll("'../../engine/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/model.mjs')).href))
-    .replaceAll("'../../engine/animation/level.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/level.mjs')).href))
-    .replaceAll("'../../engine/assets/cluster-pack.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/assets/cluster-pack.mjs')).href))
+    .replaceAll("'../../raysynapse/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'raysynapse/animation/model.mjs')).href))
+    .replaceAll("'../../raysynapse/animation/level.mjs'", JSON.stringify(pathToFileURL(join(root, 'raysynapse/animation/level.mjs')).href))
+    .replaceAll("'../../raysynapse/assets/cluster-pack.mjs'", JSON.stringify(pathToFileURL(join(root, 'raysynapse/assets/cluster-pack.mjs')).href))
     .replaceAll("'./errors.mjs'", JSON.stringify(pathToFileURL(join(here, 'errors.mjs')).href))
     .replaceAll("'./game-schema.mjs'", JSON.stringify(pathToFileURL(join(here, 'game-schema.mjs')).href))
     .replace('R.sceneKeys', "R.sceneKeys.concat('fog')");
@@ -1321,9 +1321,9 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(missingBasis.ok, false);
   assert.equal(missingBasis.stage, 'setup');
   assert.equal(missingBasis.problems[0].code, 'RS-BUILD-BASIS-CACHE');
-  assert(missingBasis.problems[0].fix.includes(resolve(root, 'engine/assets/basis.mjs')));
-  const absMsg = absoluteBasisMessage('Run "node engine/assets/basis.mjs --fetch" first.', root);
-  assert(absMsg.includes(resolve(root, 'engine/assets/basis.mjs')) && !absMsg.includes('node engine/assets/basis.mjs'));
+  assert(missingBasis.problems[0].fix.includes(resolve(root, 'raysynapse/assets/basis.mjs')));
+  const absMsg = absoluteBasisMessage('Run "node raysynapse/assets/basis.mjs --fetch" first.', root);
+  assert(absMsg.includes(resolve(root, 'raysynapse/assets/basis.mjs')) && !absMsg.includes('node raysynapse/assets/basis.mjs'));
 
   // 11. ./dev shot --all is refused cleanly with RS-CLI-TARGET (never silently runs Windows only)
   const shotAll = dev(['shot', '--all', '--input', '[{"shot":"a"}]', '--json']);
@@ -1472,7 +1472,7 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   const modJson = JSON.parse(runDocs('stage', '--json').stdout);
   assertCliSchema(modJson, 'docs stage --json');
   assert.equal(modJson.kind, 'module');
-  assert(modJson.content.includes('engine::stage::Stage'));
+  assert(modJson.content.includes('raysynapse::stage::Stage'));
 
   const recJson = JSON.parse(runDocs('sun-shadow-cascades', '--json').stdout);
   assertCliSchema(recJson, 'docs recipe --json');
@@ -1482,36 +1482,36 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   // Single-word and qualified lookups in both text and JSON modes
   const drawText = runDocs('draw');
   assert.equal(drawText.status, 0, drawText.stderr);
-  assert(drawText.stdout.includes('Best match: engine::gpu::Pipeline::draw'), drawText.stdout.slice(0, 300));
+  assert(drawText.stdout.includes('Best match: raysynapse::gpu::Pipeline::draw'), drawText.stdout.slice(0, 300));
   assert(drawText.stdout.includes('Other matches ('), 'text mode must list other matches');
   assert(drawText.stdout.includes('host::Game::draw (host) — ./dev docs Game::draw'), drawText.stdout.slice(0, 800));
-  assert(drawText.stdout.includes('engine::text::draw (text) — ./dev docs text::draw'), drawText.stdout.slice(0, 800));
+  assert(drawText.stdout.includes('raysynapse::text::draw (text) — ./dev docs text::draw'), drawText.stdout.slice(0, 800));
   const drawJson = JSON.parse(runDocs('draw', '--json').stdout);
   assertCliSchema(drawJson, 'docs draw --json');
   assert.equal(drawJson.matches[0].module, 'pipeline');
-  assert.equal(drawJson.matches[0].qualifiedName, 'engine::gpu::Pipeline::draw');
+  assert.equal(drawJson.matches[0].qualifiedName, 'raysynapse::gpu::Pipeline::draw');
   assert(drawJson.matches.length >= 3, 'draw must include other matches in JSON');
   assert(drawJson.matches.every((m) => m.name && m.module && m.command));
 
   const loadJson = JSON.parse(runDocs('load', '--json').stdout);
   assertCliSchema(loadJson, 'docs load --json');
   assert.equal(loadJson.matches[0].module, 'stage');
-  assert.equal(loadJson.matches[0].qualifiedName, 'engine::stage::Stage::load');
+  assert.equal(loadJson.matches[0].qualifiedName, 'raysynapse::stage::Stage::load');
 
   const spawnJson = JSON.parse(runDocs('spawn', '--json').stdout);
   assertCliSchema(spawnJson, 'docs spawn --json');
   assert.equal(spawnJson.matches[0].module, 'stage');
-  assert.equal(spawnJson.matches[0].qualifiedName, 'engine::stage::Stage::spawn');
+  assert.equal(spawnJson.matches[0].qualifiedName, 'raysynapse::stage::Stage::spawn');
 
   const updateJson = JSON.parse(runDocs('update', '--json').stdout);
   assertCliSchema(updateJson, 'docs update --json');
   assert(['host', 'stage'].includes(updateJson.matches[0].module), `update ranked ${updateJson.matches[0].module}`);
-  assert(updateJson.matches.some((m) => m.module === 'stage' && m.qualifiedName === 'engine::stage::Stage::update'));
+  assert(updateJson.matches.some((m) => m.module === 'stage' && m.qualifiedName === 'raysynapse::stage::Stage::update'));
 
   const inputJson = JSON.parse(runDocs('input', '--json').stdout); // The module. Its page names the actions.
   assertCliSchema(inputJson, 'docs input --json');
   assert.equal(inputJson.kind, 'module');
-  assert(inputJson.content.includes('engine::input::Actions'));
+  assert(inputJson.content.includes('raysynapse::input::Actions'));
   const hostInput = JSON.parse(runDocs('host::Input', '--json').stdout);
   assert.equal(hostInput.matches[0].module, 'host');
   assert.equal(hostInput.matches[0].qualifiedName, 'host::Input');
@@ -1530,16 +1530,16 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   // Qualified names work directly
   const qualStage = JSON.parse(runDocs('Stage::spawn', '--json').stdout);
   assertCliSchema(qualStage, 'docs Stage::spawn --json');
-  assert.equal(qualStage.matches[0].qualifiedName, 'engine::stage::Stage::spawn');
+  assert.equal(qualStage.matches[0].qualifiedName, 'raysynapse::stage::Stage::spawn');
   const qualPipe = JSON.parse(runDocs('Pipeline::draw', '--json').stdout);
   assertCliSchema(qualPipe, 'docs Pipeline::draw --json');
   // Handles share a line of the digest, and each of them is still found.
   for (const name of ['Obstacle', 'navigation::Platform']) {
     const handle = JSON.parse(runDocs(name, '--json').stdout);
     assert.equal(handle.kind, 'symbol');
-    assert.match(handle.content ?? JSON.stringify(handle), /using engine::navigation::Ground, .*engine::navigation::Obstacle.* = Handle</);
+    assert.match(handle.content ?? JSON.stringify(handle), /using raysynapse::navigation::Ground, .*raysynapse::navigation::Obstacle.* = Handle</);
   }
-  assert.equal(qualPipe.matches[0].qualifiedName, 'engine::gpu::Pipeline::draw');
+  assert.equal(qualPipe.matches[0].qualifiedName, 'raysynapse::gpu::Pipeline::draw');
 
   const miss = runDocs('notARealRaySynapseSymbol', '--json');
   assert.equal(miss.status, 1);

@@ -8,9 +8,9 @@ Run `make lights` or use the [CMake commands](../examples/light-selection/README
 
 In your renderer, pass the lamps and a `render::lights::Options` to `Pipeline::setLights`, then check `lightStats()` after drawing.
 
-1. **Build together.** Build the [device](../engine/device/README.md) and its shaders from the same revision. Rebuild consumers that use the light list layout.
+1. **Build together.** Build the [device](../raysynapse/device/README.md) and its shaders from the same revision. Rebuild consumers that use the light list layout.
 2. **Keep a reference.** Start with `lights::Method::exhaustive`. Keep camera, exposure, geometry and light order fixed. Compare `tiled` and `clustered`, then lower `maxPerTile` to exercise the fallback.
-3. **Moving spots and layered transparency.** Follow the [four-sample example](../engine/device/README.md#experimental-coverage-and-selection). Try `separateCoverage`, `reconstructSpots`, `spotBounds` and `farBounds` one at a time.
+3. **Moving spots and layered transparency.** Follow the [four-sample example](../raysynapse/device/README.md#experimental-coverage-and-selection). Try `separateCoverage`, `reconstructSpots`, `spotBounds` and `farBounds` one at a time.
 
 | `lights::Options` | Meaning | Default |
 |---|---|---|

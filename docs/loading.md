@@ -1,15 +1,15 @@
 # Load packs from memory or in the background
 
-Load scenes and characters from files or memory. [Stream native texture levels](../engine/assets/README.md#stream-pack-mip-levels-in-stage) with `streamTextureBytes` or prepare an entire level in the background.
+Load scenes and characters from files or memory. [Stream native texture levels](../raysynapse/assets/README.md#stream-pack-mip-levels-in-stage) with `streamTextureBytes` or prepare an entire level in the background.
 
 ## Use it
 
 ### Load a scene from bytes
 
-`engine::assets::loadScene` and `engine::animation::appendActor` accept a file path or caller-owned bytes, with the same validation and error messages. Nothing keeps a reference to your buffer after the call returns. Save this as `from-memory.cpp`. The file read stands in for bytes from an archive, a download or an embedded resource.
+`raysynapse::assets::loadScene` and `raysynapse::animation::appendActor` accept a file path or caller-owned bytes, with the same validation and error messages. Nothing keeps a reference to your buffer after the call returns. Save this as `from-memory.cpp`. The file read stands in for bytes from an archive, a download or an embedded resource.
 
 ```cpp
-#include <engine/assets/pack.hpp>
+#include <raysynapse/assets/pack.hpp>
 #include <iostream>
 #include <iterator>
 #include <vector>
@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
     std::ifstream file(argv[1], std::ios::binary);
     const std::vector<char> raw(std::istreambuf_iterator<char>(file), {});
     try {
-        auto scene = engine::assets::loadScene(std::as_bytes(std::span(raw)));
+        auto scene = raysynapse::assets::loadScene(std::as_bytes(std::span(raw)));
         std::cout << scene.nodes.size() << " nodes, " << scene.draws.size() << " draws, "
                   << scene.textures.size() << " textures\n";
     } catch (const std::runtime_error& error) {
@@ -35,42 +35,42 @@ int main(int argc, char** argv) {
 Add an actor the same way. It leaves your scene unchanged if the rig is rejected.
 
 ```cpp
-auto actor = engine::animation::appendActor(scene, std::as_bytes(std::span(rigBytes)));
+auto actor = raysynapse::animation::appendActor(scene, std::as_bytes(std::span(rigBytes)));
 ```
 
 ### Leave large textures in the pack
 
-For a [Pipeline](../engine/device/README.md) that borrows a fixed scene, set the smallest mip chain to leave on disk, in bytes. Here the threshold is 1 MiB. Link `engine::assets` and `engine::device`.
+For a [Pipeline](../raysynapse/device/README.md) that borrows a fixed scene, set the smallest mip chain to leave on disk, in bytes. Here the threshold is 1 MiB. Link `RaySynapse::assets` and `RaySynapse::device`.
 
 ```cpp
-#include <engine/assets/pack.hpp>
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-auto scene = engine::assets::loadScene(path, {.deferTextureBytes = 1u << 20});
-engine::gpu::Pipeline pipeline(scene, config);
+auto scene = raysynapse::assets::loadScene(path, {.deferTextureBytes = 1u << 20});
+raysynapse::gpu::Pipeline pipeline(scene, config);
 ```
 
 `animation::appendActor` takes the same option. Keep the scene alive and its files unchanged. Each new pipeline reads the images again, including after device loss. A deferred texture has a `source` and empty `bytes`. Call `texture.materialize()` before using its pixels on the CPU. [Try it in Night Shift](../examples/game/README.md#load-the-hall-with-less-memory).
 
 ### Load in the background
 
-The opt-in `engine::assets-stream` library decodes packs on a worker thread where the build has one, and in bounded steps inside your frame loop otherwise. You publish the finished scene on the render thread. Save this as `background.cpp`.
+The opt-in `RaySynapse::assets-stream` library decodes packs on a worker thread where the build has one, and in bounded steps inside your frame loop otherwise. You publish the finished scene on the render thread. Save this as `background.cpp`.
 
 ```cpp
-#include <engine/assets/stream.hpp>
+#include <raysynapse/assets/stream.hpp>
 #include <chrono>
 #include <iostream>
 #include <thread>
 
-namespace assets = engine::assets;
+namespace assets = raysynapse::assets;
 
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cerr << "usage: background scene.pack\n";
         return 2;
     }
-    engine::render::Scene live; // What the renderer draws. Starts empty.
-    assets::Stream<engine::render::Scene> loads;
+    raysynapse::render::Scene live; // What the renderer draws. Starts empty.
+    assets::Stream<raysynapse::render::Scene> loads;
     if (!loads.threaded())
         std::cout << loads.fallback() << '\n';
     loads.submit(assets::Source::file(argv[1]), assets::sceneDecoder());
@@ -97,20 +97,20 @@ int main(int argc, char** argv) {
 }
 ```
 
-Put both files beside a copy of [engine/](../engine/README.md) and save this as `CMakeLists.txt`.
+Put both files beside a copy of [raysynapse/](../raysynapse/README.md) and save this as `CMakeLists.txt`.
 
 ```cmake
 cmake_minimum_required(VERSION 3.28)
 project(LoadDemo LANGUAGES CXX)
-set(ENGINE_BUILD_ASSETS ON)
-add_subdirectory(engine)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+add_subdirectory(raysynapse)
 add_executable(from-memory from-memory.cpp)
-target_link_libraries(from-memory PRIVATE engine::assets)
+target_link_libraries(from-memory PRIVATE RaySynapse::assets)
 add_executable(background background.cpp)
-target_link_libraries(background PRIVATE engine::assets-stream)
+target_link_libraries(background PRIVATE RaySynapse::assets-stream)
 ```
 
-Make a test pack with `node engine/assets/studio.mjs studio.pack` and run the commands below, adding `.exe` on Windows. `from-memory` prints `2 nodes, 2 draws, 1 textures` and `background` prints the frame that published two draws.
+Make a test pack with `node raysynapse/assets/studio.mjs studio.pack` and run the commands below, adding `.exe` on Windows. `from-memory` prints `2 nodes, 2 draws, 1 textures` and `background` prints the frame that published two draws.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -121,12 +121,12 @@ cmake --build build
 
 ### Load a level and an actor together
 
-`submitAll` hands several inputs to one decode, so the whole next scene publishes in one swap. Bind players after publishing, because a `Player` keeps the address of its rig. Link `engine::animation` as well.
+`submitAll` hands several inputs to one decode, so the whole next scene publishes in one swap. Bind players after publishing, because a `Player` keeps the address of its rig. Link `RaySynapse::animation` as well.
 
 ```cpp
 struct Level {
-    engine::render::Scene scene;
-    engine::animation::Actor actor;
+    raysynapse::render::Scene scene;
+    raysynapse::animation::Actor actor;
 };
 assets::Stream<Level> levels;
 levels.submitAll({assets::Source::file("level.pack"), assets::Source::file("hero.rig")},
@@ -134,7 +134,7 @@ levels.submitAll({assets::Source::file("level.pack"), assets::Source::file("hero
                      Level next;
                      next.scene = in[0].visit([](const auto& pack) { return assets::loadScene(pack); });
                      next.actor = in[1].visit(
-                         [&](const auto& rig) { return engine::animation::appendActor(next.scene, rig); });
+                         [&](const auto& rig) { return raysynapse::animation::appendActor(next.scene, rig); });
                      return next;
                  });
 ```
@@ -145,7 +145,7 @@ levels.submitAll({assets::Source::file("level.pack"), assets::Source::file("hero
 
 | Schedule | What it does |
 |---|---|
-| `Schedule::automatic` (default) | A worker when the build has threads, cooperative otherwise. Configure with `-DENGINE_ASSETS_THREADS=OFF` to build without the worker |
+| `Schedule::automatic` (default) | A worker when the build has threads, cooperative otherwise. Configure with `-DRAYSYNAPSE_ASSETS_THREADS=OFF` to build without the worker |
 | `Schedule::worker` | Requests a thread. If none can start, the stream runs cooperatively and `fallback()` says why |
 | `Schedule::cooperative` | All work inside `poll()`. Each call reads at most `chunkBytes` of one file or runs the decode once |
 
@@ -164,13 +164,13 @@ loads.submit(assets::Source::file("level.pack"),
              });
 ```
 
-Do the same for `signature` and `meshSignature` in `engine::animation::ReadOptions`.
+Do the same for `signature` and `meshSignature` in `raysynapse::animation::ReadOptions`.
 
 A `CancelScope` you add inside a decode hides the stream's own cancellation until it ends. Keep scopes on the stack and each flag alive until its scope ends.
 
 ### Compressed textures at upload
 
-Packs compiled with `--textures compressed` store block-aligned images as **UASTC 4×4** (`Format::uastc` / `Format::uastcsrgb`, 1 byte/texel). With `-DENGINE_BASIS_TRANSCODER=ON`, `engine::device` transcodes them for the active GPU. It is off by default in standalone `engine/` builds. The starter, District and viewer turn it on when `--textures compressed` is used or the unified cache holds `transcoder/basisu_transcoder.cpp`.
+Packs compiled with `--textures compressed` store block-aligned images as **UASTC 4×4** (`Format::uastc` / `Format::uastcsrgb`, 1 byte/texel). With `-DRAYSYNAPSE_BASIS_TRANSCODER=ON`, `RaySynapse::device` transcodes them for the active GPU. It is off by default in standalone `raysynapse/` builds. The starter, District and viewer turn it on when `--textures compressed` is used or the unified cache holds `transcoder/basisu_transcoder.cpp`.
 
 | GPU reports | Uploaded as |
 |---|---|
@@ -180,7 +180,7 @@ Packs compiled with `--textures compressed` store block-aligned images as **UAST
 
 `--uncompressed-textures` on Windows and `?textures=uncompressed` in the browser force RGBA8. Pre-encoded `Format::etc2`/`etc2srgb` textures still upload natively.
 
-To keep transcoding off the render thread, call `engine::gpu::prepareTexture(texture, support)` or `engine::gpu::prepareSceneTextures(scene, support)` (`engine/device/transcode.hpp`) inside your worker decoder with `pipeline.compressionSupport()`, as [District](../examples/district/main.cpp) does in `assets::Stream`.
+To keep transcoding off the render thread, call `raysynapse::gpu::prepareTexture(texture, support)` or `raysynapse::gpu::prepareSceneTextures(scene, support)` (`raysynapse/device/transcode.hpp`) inside your worker decoder with `pipeline.compressionSupport()`, as [District](../examples/district/main.cpp) does in `assets::Stream`.
 
 Every new Pipeline transcodes the scene's UASTC textures again. If your game makes a new one for another quality level, prepare the scene once before the first. `gpu::compressionSupport` gives the answer without a Pipeline:
 
@@ -199,7 +199,7 @@ Without `-pthread` the stream is cooperative and needs no extra link flags. File
 #include <emscripten.h>
 
 void onFetched(void* user, void* data, int size) {
-    auto& loads = *static_cast<assets::Stream<engine::render::Scene>*>(user);
+    auto& loads = *static_cast<assets::Stream<raysynapse::render::Scene>*>(user);
     const auto* begin = static_cast<const std::byte*>(data);
     // Emscripten frees the fetch buffer after this call, so the stream keeps its own copy.
     loads.submit(assets::Source::memory(std::vector<std::byte>(begin, begin + size)), assets::sceneDecoder());
@@ -216,9 +216,9 @@ With `-pthread` on the whole application each stream starts one worker. Set `-sP
 ### Test it
 
 ```sh
-cmake -S engine -B out/standalone-assets -G Ninja -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DBUILD_TESTING=ON
+cmake -S raysynapse -B out/standalone-assets -G Ninja -DRAYSYNAPSE_BUILD_ASSETS=ON -DRAYSYNAPSE_BUILD_ANIMATION=ON -DBUILD_TESTING=ON
 cmake --build out/standalone-assets
-ctest --test-dir out/standalone-assets -R "engine-(stream|rig-byte)-tests" --output-on-failure
+ctest --test-dir out/standalone-assets -R "raysynapse-(stream|rig-byte)-tests" --output-on-failure
 ```
 
 ## Cost
@@ -250,7 +250,7 @@ Keep drawing a loading state until the new scene is ready.
 - **An unknown texture format.** Pack reading rejects it with a message naming `unknown(N)`.
 - **A background load fails.** `poll()` reports `LoadStatus::failed` and `error()` holds the message. A missing file reports `Cannot read asset source` with its path. An oversized input reports `Asset source exceeds the stream byte limit`, so raise `StreamOptions::maxBytes` if the pack is trusted. Call `take()` to clear the status and submit again.
 - **A call throws `std::invalid_argument`.** An empty path, a null buffer, no sources, or a zero byte limit or chunk size. The stream is unchanged.
-- **A UASTC texture will not upload.** In a build with `ENGINE_BASIS_TRANSCODER=OFF` it throws `std::invalid_argument` naming the format and option. Turn the option on.
+- **A UASTC texture will not upload.** In a build with `RAYSYNAPSE_BASIS_TRANSCODER=OFF` it throws `std::invalid_argument` naming the format and option. Turn the option on.
 - **No worker started.** If `threaded()` is false and `fallback()` is not empty, loads still complete in `poll()`.
 - **A reader was cancelled.** After `Cancelled`, discard a partly parsed reader and open a new one.
 

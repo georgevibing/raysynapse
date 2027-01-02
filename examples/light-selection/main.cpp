@@ -1,4 +1,4 @@
-#include <engine/render/lights.hpp>
+#include <raysynapse/render/lights.hpp>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -8,7 +8,7 @@
 #include <ranges>
 #include <vector>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 namespace lights = render::lights;
 using Ids = std::vector<std::uint32_t>;
 

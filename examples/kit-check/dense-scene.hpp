@@ -2,8 +2,8 @@
 // The dense comparison with other engines (reference/README.md): the stone town that reference/dense-scene.mjs
 // wrote, drawn by the stock path at the starter's High level. Included by main.cpp.
 #pragma once
-#include <engine/assets/pages.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pages.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <chrono>
 #include <fstream>
@@ -12,10 +12,10 @@
 
 namespace densecheck {
 namespace fs = std::filesystem;
-namespace gpu = engine::gpu;
-namespace materials = engine::materials;
-namespace render = engine::render;
-namespace stage = engine::stage;
+namespace gpu = raysynapse::gpu;
+namespace materials = raysynapse::materials;
+namespace render = raysynapse::render;
+namespace stage = raysynapse::stage;
 struct Town {
     struct Pose {
         glm::vec3 eye{}, look{};
@@ -50,7 +50,7 @@ struct Town {
 #else
             const bool streams = fs::exists(apart);
 #endif
-            model = stage.load(std::as_bytes(std::span(bytes)), name, streams ? engine::assets::openPages(apart) : nullptr);
+            model = stage.load(std::as_bytes(std::span(bytes)), name, streams ? raysynapse::assets::openPages(apart) : nullptr);
         }
         text >> count;
         for (std::size_t i = 0; i < count && text; ++i) {
@@ -310,7 +310,7 @@ inline void travel(const fs::path& shaders, const fs::path& folder) {
     play("whole", 1024, Town::IMAGES, true);
 }
 #endif
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 } // namespace densecheck
 #include "busy.hpp"
 namespace densecheck {

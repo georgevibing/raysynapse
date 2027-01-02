@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+#include "reflection.hpp"
+#include "../passes/view-images.hpp"
+#include "scene-table.hpp"
+
+namespace raysynapse::gpu::vk {
+
+ReflectionPass::ReflectionPass(Context& ctx, EffectContext& effects, const Quality& quality, VkImageView empty,
+                               VkDescriptorSetLayout sceneBindings, std::span<const VkDescriptorSet, flights> scenes,
+                               const SceneTable& table, VkRenderPass renderPass, VkFormat depthType,
+                               VkImageUsageFlags usageFlags)
+    : device(ctx.device), blank(empty), scenePass(renderPass), depthFormat(depthType),
+      samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
+      depthUsage(usageFlags), reversed(quality.reversedDepth),
+      mirrored(quality.reflectionTechnique == ReflectionTechnique::automatic && !quality.reflectionPlanes.empty()),
+      // The FSR camera also resolves its virtual view before reducing
+      // the mirror, even with no stock temporal scale selected.
+      resolves(mirrored && (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()))) {
+    // Both captures use the camera shaders and scene bindings with their own
+    // uniforms. Neither may sample the trace that will consume their outputs.
+    pool = descriptorPool(device, {table}, (mirrored ? 2 : 1) * flights);
+    const auto capture = [&](unsigned flight, const Buffer& frame) {
+        const auto set = allocate(device, pool, sceneBindings);
+        bindTo<Reads::frame>(device, set, frame);
+        bindTo<Reads::reflectionImage>(device, set, blank);
+        bindTo<Reads::reflectedMotion>(device, set, blank);
+        borrow(copies[flight], table.without({Reads::frame, Reads::reflectionImage, Reads::reflectedMotion}), set, scenes[flight]);
+        return set;
+    };
+    for (unsigned k = 0; k < flights; ++k) {
+        surfaceFrame[k] = Buffer(ctx, sizeof(detail::Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        surfaceSets[k] = capture(k, surfaceFrame[k]);
+        if (mirrored) {
+            mirrorFrame[k] = Buffer(ctx, sizeof(detail::Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            mirrorSets[k] = capture(k, mirrorFrame[k]);
+        }
+    }
+    trace.create(effects, {unsigned(samples), resolves, quality.weather});
+}
+
+VkDeviceSize ReflectionPass::mirrorBytes(unsigned width, unsigned height) const noexcept {
+    return mirrored ? detail::mirrorBytes(width, height, unsigned(samples), resolves) : 0;
+}
+
+ReflectionPass::Camera::Camera(Context& ctx, EffectContext& effects, const ReflectionPass& pass, VkExtent2D size, bool reserveMirror) {
+    detail::requireBuffer(detail::reflectionTiles(size.width, size.height), ctx.properties.limits.maxStorageBufferRange,
+                          "Vulkan reflection tiles");
+    view = pass.trace.view(effects, {size.width, size.height});
+    if (!reserveMirror)
+        return;
+    const auto wanted = detail::mirrorExtent(size.width, size.height);
+    drawn.emplace(ctx, passes::view::mirrored({wanted.x, wanted.y}, unsigned(pass.samples)), pass.scenePass, pass.depthFormat, pass.depthUsage);
+    pass.trace.addMirror(effects, view, {wanted.x, wanted.y});
+}
+
+void ReflectionPass::Camera::prepare(ReflectionPass& pass, const passes::view::Prepared<detail::Constants>& now, const detail::Mirror& plane,
+                                     VkDescriptorSet sceneSet, unsigned flight) {
+    attempt = now.reflection;
+    bindTo<Reads::reflectionImage>(pass.device, sceneSet, attempt.active ? view.result.view : pass.blank);
+    // The single-sample motion attachment transports a moving reflected
+    // solid's velocity to its receiver. The virtual view itself writes it.
+    const bool carry = attempt.active && plane.moving && hasMirror() && pass.samples == VK_SAMPLE_COUNT_1_BIT;
+    bindTo<Reads::reflectedMotion>(pass.device, sceneSet, carry ? drawn->b.view : pass.blank);
+    if (!attempt.active)
+        return;
+    if (plane.index != UINT32_MAX) {
+        if (plane.size.x > drawn->a.extent.width || plane.size.y > drawn->a.extent.height)
+            throw std::logic_error("Planar reflection exceeds Vulkan mirror reservation");
+        const auto mirror = now.mirrored(plane, view.past);
+        pass.mirrorFrame[flight].write(&mirror, sizeof(mirror));
+    }
+    const auto front = now.front();
+    pass.surfaceFrame[flight].write(&front, sizeof(front));
+    vkUpdateDescriptorSets(pass.device, 0, nullptr, unsigned(pass.copies[flight].size()),
+                           pass.copies[flight].data());
+}
+
+void ReflectionPass::Camera::rest(VkCommandBuffer cmd) {
+    constexpr auto tests =
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    ready.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    ready.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | tests, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | tests, 0, 1,
+                         &ready, 0, nullptr, 0, nullptr);
+}
+} // namespace raysynapse::gpu::vk

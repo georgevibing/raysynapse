@@ -4,21 +4,21 @@ Replace meshes, materials and textures while the game runs, spread over several 
 
 ## Use it
 
-**Mesh streaming needs your content.** A missing resident version can leave a hole during a swap. No `raster.hpp` tier, Quality or Effects field or extra shader starts the stream. In your scene code use `engine::render::MeshStream stream(scene, {.capacity = 8, .triangles = 12});` for the small example below, then `stream.flush(budget)` before drawing. Use the same calls in a custom loop. Keep the old mesh until the replacement is ready.
+**Mesh streaming needs your content.** A missing resident version can leave a hole during a swap. No `raster.hpp` tier, Quality or Effects field or extra shader starts the stream. In your scene code use `raysynapse::render::MeshStream stream(scene, {.capacity = 8, .triangles = 12});` for the small example below, then `stream.flush(budget)` before drawing. Use the same calls in a custom loop. Keep the old mesh until the replacement is ready.
 
-Use [`render::MeshStream`](../engine/render/stream.hpp) when new triangles arrive during play. If you already know the geometry for every actor, a [gameplay pool](gameplay.md) shares vertex data across placements more cheaply. Watch [Tidal Relay](../examples/orbit/README.md#stream-the-reef) change live meshes and textures, then run its [streaming soak](../examples/orbit/README.md#run-the-streaming-soak) on either player.
+Use [`render::MeshStream`](../raysynapse/render/stream.hpp) when new triangles arrive during play. If you already know the geometry for every actor, a [gameplay pool](gameplay.md) shares vertex data across placements more cheaply. Watch [Tidal Relay](../examples/orbit/README.md#stream-the-reef) change live meshes and textures, then run its [streaming soak](../examples/orbit/README.md#run-the-streaming-soak) on either player.
 
 ### Replace a mesh over several frames
 
-Link `engine::render` and compile as C++23. This example needs only GLM and the headers. Each call to `frame` is one rendered frame. The first mesh is published at once. The next three frames keep the box visible, then the fourth shows the plane.
+Link `RaySynapse::render` and compile as C++23. This example needs only GLM and the headers. Each call to `frame` is one rendered frame. The first mesh is published at once. The next three frames keep the box visible, then the fourth shows the plane.
 
 ```cpp
-#include <engine/render/primitives.hpp>
-#include <engine/render/stream.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/stream.hpp>
 #include <iostream>
 
 int main() {
-    namespace r = engine::render;
+    namespace r = raysynapse::render;
     r::Scene scene;
     r::MeshStream stream(scene, {.capacity = 8, .triangles = 12});
     r::Renderer<> renderer(scene);
@@ -71,7 +71,7 @@ For a fixed mesh that bends, keep the index buffer and upload one contiguous pos
 3. Give both offsets to the stream. Keep it the only writer of that range for the life of the scene.
 
 ```cpp
-using engine::render::MeshStream;
+using raysynapse::render::MeshStream;
 MeshStream stream(scene, {.capacity = 12, .triangles = 144},
                   MeshStream::Prefix{firstAnimatedDraw, firstAnimatedVertex});
 // Build the world and device here. Each time the pose changes, pass the
@@ -84,7 +84,7 @@ Publish before updating the world and drawing. The vertices are copied. Use vert
 
 ### Change texture data
 
-Reserve `textureBytes`. Enable [material replacement](../engine/device/README.md#replace-material-textures-between-frames) with `ENGINE_MATERIAL_MAPS=ON` and use a photometric Pipeline with `Quality::materialMaps` or a forward Device with `Config::materialMaps`. Draw with direct `Pipeline::draw` and give the stream sole control of the device's map overrides.
+Reserve `textureBytes`. Enable [material replacement](../raysynapse/device/README.md#replace-material-textures-between-frames) with `RAYSYNAPSE_MATERIAL_MAPS=ON` and use a photometric Pipeline with `Quality::materialMaps` or a forward Device with `Config::materialMaps`. Draw with direct `Pipeline::draw` and give the stream sole control of the device's map overrides.
 
 ```cpp
 r::Texture ink{"Ink", 1, 1, 1, r::Format::srgb8, {35, 101, 218, 255}};

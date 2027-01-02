@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { plainLoops, withoutIndents, withoutSpaces } from '../engine/device/plain-loops.mjs';
+import { plainLoops, withoutIndents, withoutSpaces } from '../raysynapse/device/plain-loops.mjs';
 import { lacks, slangc } from './shader-tools.mjs';
 
 // Run a program written in the part of WGSL that is nearly JavaScript, and keep what it shows with see().
@@ -224,7 +224,7 @@ test('the build step rewrites a file in place', () => {
   try {
     const code = `@compute @workgroup_size(1, 1, 1)\nfn main()\n{\n    var i_0 : u32 = u32(0);\n    loop\n    {\n${exit('i_0 < u32(2)')}\n        i_0 = i_0 + u32(1);\n    }\n    return;\n}\n`;
     writeFileSync(file, code);
-    const step = spawnSync(process.execPath, [fileURLToPath(new URL('../engine/device/plain-loops.mjs', import.meta.url)), file], { encoding: 'utf8' });
+    const step = spawnSync(process.execPath, [fileURLToPath(new URL('../raysynapse/device/plain-loops.mjs', import.meta.url)), file], { encoding: 'utf8' });
     assert.equal(step.status, 0, step.stderr);
     assert.equal(loops(readFileSync(file, 'utf8')), 0);
     assert.match(readFileSync(file, 'utf8'), /^@compute/);
@@ -239,7 +239,7 @@ test('no shader calls what needs a later shader model of Direct3D 12', () => {
   const root = fileURLToPath(new URL('..', import.meta.url)), later = new RegExp(String.raw`\b(` + [
     '(un)?pack(Unorm|Snorm|Uint|Int|UintClamp|IntClamp)4x8\\w*', '(un)?pack_(clamp_)?[us]8\\w*', '(Resource|Sampler)DescriptorHeap', 'IsHelperLane', 'SampleCmp(Level|Grad|Bias)', 'GatherRaw',
     'Quad(Any|All)', 'Interlocked\\w+(64|FloatBitwise)'].join('|') + String.raw`)\s*[(<\[]`);
-  for (const folder of ['engine', 'examples']) for (const file of readdirSync(join(root, folder), { recursive: true }).filter((name) => name.endsWith('.slang')))
+  for (const folder of ['raysynapse', 'examples']) for (const file of readdirSync(join(root, folder), { recursive: true }).filter((name) => name.endsWith('.slang')))
     readFileSync(join(root, folder, file), 'utf8').split('\n').forEach((line, at) => assert.doesNotMatch(line.replace(/\/\/.*/, ''), later, `${folder}/${file}:${at + 1}`));
 });
 
@@ -251,19 +251,19 @@ test('no header that Direct3D 12 includes has a name that Windows takes away', (
     seen.add(file);
     const text = readFileSync(file, 'utf8');
     for (const [, name] of text.matchAll(/^#include "([^"]+)"/gm))
-      for (const path of [join(dirname(file), name), join(root, name), join(root, 'engine', name)]) if (existsSync(path)) { visit(path); break; }
+      for (const path of [join(dirname(file), name), join(root, name), join(root, 'raysynapse', name)]) if (existsSync(path)) { visit(path); break; }
     text.split('\n').forEach((line, at) => {
       if (/\b(near|far|small|interface)\b/.test(line.replace(/\/\/.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ''))) found.push(`${relative(root, file)}:${at + 1} ${line.trim()}`);
     });
   };
-  visit(join(root, 'engine/device/d3d12/transport.cpp'));
+  visit(join(root, 'raysynapse/device/d3d12/transport.cpp'));
   assert.ok([...seen].some((file) => file.endsWith('lightning.hpp')), 'It follows includes');
   assert.deepEqual(found, []);
 });
 
 // Direct3D 12 binds such a block by its address alone, without a size. A read out of bounds removes the device.
 test('the sky and the weather stay inside their blocks of constants', () => {
-  const shaders = fileURLToPath(new URL('../engine/device/shaders', import.meta.url)), files = readdirSync(shaders).filter((name) => /^(open-sky|weather).*\.slang$/.test(name));
+  const shaders = fileURLToPath(new URL('../raysynapse/device/shaders', import.meta.url)), files = readdirSync(shaders).filter((name) => /^(open-sky|weather).*\.slang$/.test(name));
   const text = new Map(files.map((name) => [name, readFileSync(join(shaders, name), 'utf8').replace(/\/\/.*/g, '')]));
   const all = [...text.values()].join('\n'), arrays = new Set(), kept = new Set();
   for (const [, block] of all.matchAll(/ConstantBuffer<(\w+)>/g)) {
@@ -278,7 +278,7 @@ test('the sky and the weather stay inside their blocks of constants', () => {
   });
   assert.deepEqual(found, [], 'Declare the array as Rows<N>, see rows.slang');
 
-  const device = fileURLToPath(new URL('../engine/device/d3d12', import.meta.url)); let buffers = 0;
+  const device = fileURLToPath(new URL('../raysynapse/device/d3d12', import.meta.url)); let buffers = 0;
   for (const file of ['open-sky.hpp', 'effects.hpp']) for (const [made] of readFileSync(join(device, file), 'utf8').matchAll(/context\.buffer\([^;]*[Cc]onstants[^;]*;/g))
     assert.match(made, /CONSTANT_REACH/, file), ++buffers;
   assert.equal(buffers, 1);
@@ -300,7 +300,7 @@ function checkResolveLoops(source) {
 
 // Unrolling the outer gathers of four-sample temporal resolve makes the Windows software adapter hang or draw wrong pixels.
 test('four-sample temporal resolve keeps its outer gathers rolled only for Direct3D 12', () => {
-  const source = readFileSync(fileURLToPath(new URL('../engine/device/shaders/resolve.slang', import.meta.url)), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL('../raysynapse/device/shaders/resolve.slang', import.meta.url)), 'utf8');
   checkResolveLoops(source);
   assert.throws(() => checkResolveLoops(source.replaceAll('RESOLVE_LOOP', '[unroll]')));
   assert.throws(() => checkResolveLoops(source.replace(' && !defined(WEB)', '')));
@@ -315,7 +315,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 test('resolve emits [loop] only for Direct3D 12 four-sample temporal programs and leaves other branches byte-identical', {
   skip: lacks('Slang'),
 }, () => {
-  const shaders = join(root, 'engine/device/shaders');
+  const shaders = join(root, 'raysynapse/device/shaders');
   const source = readFileSync(join(shaders, 'resolve.slang'), 'utf8');
   const folder = mkdtempSync(join(tmpdir(), 'resolve-loops-'));
   try {

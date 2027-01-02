@@ -3,7 +3,7 @@
 #include "medium-cpu.hpp"
 #include <algorithm>
 #include <cmath>
-#include <engine/render/medium.hpp>
+#include <raysynapse/render/medium.hpp>
 #include <iostream>
 #include <vector>
 
@@ -90,7 +90,7 @@ static bool checkDielectric() {
 }
 
 int main() {
-  using namespace engine::render::volume;
+  using namespace raysynapse::render::volume;
   std::vector<Vector<float, 4>> inputs;
   for (float tau : {0.f, .001f, .123f, 1.f, 20.f, 100.f})
     for (int c = -100; c <= 100; ++c)

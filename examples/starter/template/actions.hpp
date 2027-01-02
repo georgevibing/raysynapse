@@ -6,8 +6,8 @@
 
 enum class Do { move, copy, standard, toon, dissolve };
 
-inline std::vector<engine::input::Action> actions() {
-    using namespace engine::input;
+inline std::vector<raysynapse::input::Action> actions() {
+    using namespace raysynapse::input;
     return {
         {Do::move, "move", Type::stick, {wasd, arrows, Pad::leftStick, Touch::stick}},
         {Do::copy, "copy", Type::button, {Key::space, Pad::south, Touch::tap, Touch::button1}},

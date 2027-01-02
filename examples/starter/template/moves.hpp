@@ -4,7 +4,7 @@
 // docs/animation-graph.md in the RaySynapse repository.
 #include "host/world.hpp"
 
-#include <engine/animation/graph.hpp>
+#include <raysynapse/animation/graph.hpp>
 
 #include <algorithm>
 #include <iostream>
@@ -20,7 +20,7 @@ class Moves {
     // the model has no animation or its graph cannot be built: play a clip instead.
     bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed,
                float turn, glm::vec3 eye) {
-        using namespace engine::animation;
+        using namespace raysynapse::animation;
         auto* player = world.stage.player(model.object);
         const auto* rig = world.stage.rig(model.model);
         if (!player || !rig)
@@ -69,8 +69,8 @@ class Moves {
     static constexpr float spinPerRadian = .405f / .26f / 6.2832f;
 
     // Idle blends into Walk by speed. Turning on the spot plays Turn, backward for a right turn.
-    static engine::animation::graph::Description describe(const engine::animation::Rig& rig, const host::Model& model) {
-        namespace g = engine::animation::graph;
+    static raysynapse::animation::graph::Description describe(const raysynapse::animation::Rig& rig, const host::Model& model) {
+        namespace g = raysynapse::animation::graph;
         const auto clip = [&](std::string_view action) {
             int i = model.clipOf(action);
             if (i < 0)
@@ -93,9 +93,9 @@ class Moves {
         return d;
     }
 
-    std::unique_ptr<engine::animation::Graph> graph;
-    std::optional<engine::animation::Animator> animator;
-    engine::stage::Model built;
+    std::unique_ptr<raysynapse::animation::Graph> graph;
+    std::optional<raysynapse::animation::Animator> animator;
+    raysynapse::stage::Model built;
     std::vector<std::pair<std::string, int>> actions;
     float pace = 0, attention = 0;
     bool tried = false;

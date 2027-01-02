@@ -1,13 +1,13 @@
-// The particles module as the npm package calls it. engine/render has the motion, the sorting and the sprites, and
+// The particles module as the npm package calls it. raysynapse/render has the motion, the sorting and the sprites, and
 // ../src/particles.ts gives the vertices to a model of the renderer.
 #include "particles.gen.hpp"
 #include "desk.hpp"
 #include "look.hpp"
 #include "rows.hpp"
 
-#include <engine/render/fx-runtime.hpp>
-#include <engine/render/trail.hpp>
-#include <engine/render/weather.hpp>
+#include <raysynapse/render/fx-runtime.hpp>
+#include <raysynapse/render/trail.hpp>
+#include <raysynapse/render/weather.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace {
-using namespace engine::render;
+using namespace raysynapse::render;
 using namespace emscripten;
 using package::Address;
 using package::view;

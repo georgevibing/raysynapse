@@ -12,7 +12,7 @@ export const playerReady = 'The player passed the first half of the recipes.';
 // skips where there is none.
 export function textTests() {
   const files = globSync([
-    'tools/*.test.mjs', 'tools/launcher/*.test.mjs', 'tests/*.test.mjs', 'packaging/*.test.mjs', 'engine/device/d3d12/*.test.mjs',
+    'tools/*.test.mjs', 'tools/launcher/*.test.mjs', 'tests/*.test.mjs', 'packaging/*.test.mjs', 'raysynapse/device/d3d12/*.test.mjs',
     'examples/starter/*.test.mjs', 'examples/game/*.test.mjs', 'examples/game/measure/*.test.mjs', 'examples/orbit/*.test.mjs',
     'examples/kit-check/*.test.mjs', 'examples/kit-check/upscaling/*.test.mjs', 'examples/particle-lab/*.test.mjs',
     'examples/worlds/*.test.mjs', 'examples/night-line/*.test.mjs', 'examples/sponza-gi/*.test.mjs',

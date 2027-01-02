@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test, { beforeEach } from 'node:test';
-import { clusterMesh, clustersReady } from '../engine/assets/clusters.mjs';
-import { CLUSTER_WORDS, CORNER_WORDS, GROUP, MESH_WORDS, MOST_JOINTS, NONE, PAGE_WORDS, RECORD_WORDS, SKIN_VERSION, clusterSection, packClusters } from '../engine/assets/cluster-pack.mjs';
-import { Skin, WHOLE, nearest, pickPosed, posed, posedBox } from '../engine/assets/cluster-skin.mjs';
+import { clusterMesh, clustersReady } from '../raysynapse/assets/clusters.mjs';
+import { CLUSTER_WORDS, CORNER_WORDS, GROUP, MESH_WORDS, MOST_JOINTS, NONE, PAGE_WORDS, RECORD_WORDS, SKIN_VERSION, clusterSection, packClusters } from '../raysynapse/assets/cluster-pack.mjs';
+import { Skin, WHOLE, nearest, pickPosed, posed, posedBox } from '../raysynapse/assets/cluster-skin.mjs';
 
 await clustersReady;
 let seed = 1;

@@ -6,9 +6,9 @@ For a fixed fit, set `q.sunCascades = 4` and `q.sunDistance = 80.f` before const
 #include "host/world.hpp"
 
 // Configure 4 camera-fitted sun shadow cascades reaching 80 metres from the camera.
-inline engine::gpu::Quality makeCascadedQuality(const engine::materials::Environment& sky,
+inline raysynapse::gpu::Quality makeCascadedQuality(const raysynapse::materials::Environment& sky,
                                                 unsigned cascades = 4, unsigned pageSize = 1024) {
-    engine::gpu::Quality q;
+    raysynapse::gpu::Quality q;
     q.photometric = true;
     q.environment = &sky;
     q.outputPass = true;
@@ -18,7 +18,7 @@ inline engine::gpu::Quality makeCascadedQuality(const engine::materials::Environ
 }
 
 // Call once right after creating or restarting the Pipeline.
-inline void enableSunCascades(engine::gpu::Pipeline& pipeline, unsigned cascades = 4, float distance = 80.f) {
+inline void enableSunCascades(raysynapse::gpu::Pipeline& pipeline, unsigned cascades = 4, float distance = 80.f) {
     pipeline.setSunCascades(cascades, distance); // Zero turns cascades off.
 }
 ```

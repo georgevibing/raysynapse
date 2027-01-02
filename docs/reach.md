@@ -10,7 +10,7 @@ Start a [new game](../examples/starter/README.md) with `./dev` on Windows or `./
 
 Press **F5** for Auto, **F6** for Low, **F7** for Medium or **F8** for High. The window title shows the tier and the size of the picture and the scene. `--quality low` sets the initial choice.
 
-Auto reads [local memory headroom](../engine/device/README.md#choose-the-size-and-filter) once after setup. Below 1 GiB it starts at Low, below 4 GiB or without a reading at Medium, otherwise at High. Where High finds no memory at the start, Auto goes on at Medium.
+Auto reads [local memory headroom](../raysynapse/device/README.md#choose-the-size-and-filter) once after setup. Below 1 GiB it starts at Low, below 4 GiB or without a reading at Medium, otherwise at High. Where High finds no memory at the start, Auto goes on at Medium.
 
 ### Browser
 

@@ -1,14 +1,14 @@
 # Attach an object to a hand
 
-Place a held prop on an animated character's joint each frame using `engine::animation::attachment`.
+Place a held prop on an animated character's joint each frame using `raysynapse::animation::attachment`.
 
 ```cpp
 #include "host/world.hpp"
-#include <engine/animation/attachments.hpp>
+#include <raysynapse/animation/attachments.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 // Call after world.animate(seconds) so player->joints() holds the current frame's pose.
-inline bool attachPropToJoint(host::World& world, const host::Model& actor, engine::stage::Object prop,
+inline bool attachPropToJoint(host::World& world, const host::Model& actor, raysynapse::stage::Object prop,
                               std::string_view boneName, glm::vec3 localOffset = {0.f, 0.1f, 0.f}) {
     const auto* rig = world.stage.rig(actor.model);
     const auto* player = world.stage.player(actor.object);
@@ -17,7 +17,7 @@ inline bool attachPropToJoint(host::World& world, const host::Model& actor, engi
     if (bone < 0) return false;
     const glm::mat4 actorWorld = world.stage.where(actor.object);
     const glm::mat4 offset = glm::translate(glm::mat4(1.f), localOffset);
-    const glm::mat4 propWorld = engine::animation::attachment(actorWorld, player->joints(), bone, offset);
+    const glm::mat4 propWorld = raysynapse::animation::attachment(actorWorld, player->joints(), bone, offset);
     return world.stage.move(prop, propWorld);
 }
 ```

@@ -13,14 +13,14 @@
 
 namespace host {
 class Listener {
-    using Id = engine::input::Id;
+    using Id = raysynapse::input::Id;
     static constexpr unsigned keyCount = unsigned(Key::c) + 1;
     enum : std::uint16_t { move = keyCount, stick, look, escape, menu };
 
     // In the order of host::Key, each with its gamepad button.
-    static std::vector<engine::input::Action> actions() {
-        using namespace engine::input;
-        using K = engine::input::Key;
+    static std::vector<raysynapse::input::Action> actions() {
+        using namespace raysynapse::input;
+        using K = raysynapse::input::Key;
         constexpr std::array<std::pair<K, Pad>, keyCount> table{{
             {K::w, {}}, {K::a, {}}, {K::s, {}}, {K::d, {}}, {K::up, {}}, {K::left, {}}, {K::down, {}}, {K::right, {}},
             {K::q, Pad::leftBumper}, {K::e, Pad::rightBumper}, {K::space, Pad::south}, {K::enter, Pad::north},
@@ -49,11 +49,11 @@ class Listener {
     }
 
   public:
-    engine::input::Devices devices;
+    raysynapse::input::Devices devices;
 
     // Without a window it receives no device input and only replays.
-    explicit Listener(const std::optional<engine::input::Window>& window)
-        : devices(window.value_or(engine::input::Window{.canvas = ""})), keys(devices, actions()) {
+    explicit Listener(const std::optional<raysynapse::input::Window>& window)
+        : devices(window.value_or(raysynapse::input::Window{.canvas = ""})), keys(devices, actions()) {
         host::devices = &devices;
         host::keys = &keys;
     }
@@ -88,7 +88,7 @@ class Listener {
                 touch(i, false);
         }
         if (script.look != glm::vec2(0))
-            devices.post(devices.mouse(), engine::input::Mouse::drag, script.look / keys.settings().touchTurn);
+            devices.post(devices.mouse(), raysynapse::input::Mouse::drag, script.look / keys.settings().touchTurn);
         devices.advance(seconds);
         keys.update();
         return input = script; // Return the script unchanged, bit for bit.
@@ -100,7 +100,7 @@ class Listener {
     [[nodiscard]] bool asked() const { return keys.pressed(Id(menu)); }
 
   private:
-    engine::input::Actions keys;
+    raysynapse::input::Actions keys;
     Input input;
 };
 } // namespace host

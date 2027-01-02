@@ -57,7 +57,7 @@ EMSCRIPTEN_KEEPALIVE unsigned rs_recoveries() { return webViewer().recoveryCount
 EMSCRIPTEN_KEEPALIVE int rs_has_scene() { return webViewer().hasScene(); }
 EMSCRIPTEN_KEEPALIVE int rs_set_upscale(unsigned mode, unsigned technique) {
     g_fallbackError.clear();
-    return webViewer().setUpscale({engine::gpu::UpscaleMode(mode), engine::gpu::UpscaleTechnique(technique)});
+    return webViewer().setUpscale({raysynapse::gpu::UpscaleMode(mode), raysynapse::gpu::UpscaleTechnique(technique)});
 }
 EMSCRIPTEN_KEEPALIVE unsigned rs_upscale_choice(unsigned field) {
     const auto request = webViewer().upscaleState().requested;
@@ -765,8 +765,8 @@ class NativeWindow {
             // Run outside windowProc. Keep the old scene and playback clock on refusal.
             if (const auto command = std::exchange(upscaleCommand, 0u)) {
                 auto request = viewer->upscaleState().requested;
-                if (command < 306) request.mode = engine::gpu::UpscaleMode(command - 300);
-                else if (command >= 310) request.technique = engine::gpu::UpscaleTechnique(command - 310);
+                if (command < 306) request.mode = raysynapse::gpu::UpscaleMode(command - 300);
+                else if (command >= 310) request.technique = raysynapse::gpu::UpscaleTechnique(command - 310);
                 if (!viewer->setUpscale(request)) {
                     std::cerr << viewer->error() << '\n';
                     qualityNotice = widenAscii(viewer->upscaleMessage());

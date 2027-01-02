@@ -4,22 +4,22 @@ Ambient occlusion adds shade where a character’s feet meet the floor or a wall
 
 ## Turn it on
 
-**Ambient occlusion is off** to keep the frame short on small machines. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
+**Ambient occlusion is off** to keep the frame short on small machines. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = raysynapse::gpu::OcclusionQuality::high}`. Add `raysynapse_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `raysynapse_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = raysynapse::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
 
 After rebuilding, look under a chair or at the bottom of a doorway. Check `rendering.ambientOcclusion` in the [starter state](../examples/starter/template/AGENTS.md).
 
 ### Use your own loop
 
-Link `engine::device`. In CMake call `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_ambient_occlusion(game)`. If a custom surface uses `engine_stage_material`, add `OCCLUSION` to that call too.
+Link `RaySynapse::device`. In CMake call `raysynapse_stage_pipeline(game)`, `raysynapse_stage_photometric(game)` and `raysynapse_stage_ambient_occlusion(game)`. If a custom surface uses `raysynapse_stage_material`, add `OCCLUSION` to that call too.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.ambientOcclusion = true;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.ambientOcclusion = {.enabled = true, .radius = .5f};
 pipeline.draw(view, light, fx);
 ```
@@ -39,9 +39,9 @@ Set these fields in `fx.ambientOcclusion`. Start with `medium` for a walking cha
 
 ### Contact shadows for probes
 
-[Probes](indirect-light.md#light-a-level-with-probes) stand 0.75 m apart, so a ball or a table leg casts no shadow in their light. Set `.quality = engine::gpu::OcclusionQuality::traced` to add it. Rays through the scene's meshes find what is close to a surface and how much of each glowing panel it sees. Objects outside the picture count too.
+[Probes](indirect-light.md#light-a-level-with-probes) stand 0.75 m apart, so a ball or a table leg casts no shadow in their light. Set `.quality = raysynapse::gpu::OcclusionQuality::traced` to add it. Rays through the scene's meshes find what is close to a surface and how much of each glowing panel it sees. Objects outside the picture count too.
 
-It needs `Quality::diffuseGrid` and active probes. Keep `fx.ambientOcclusion` enabled and set `fx.indirect = 0` or `fx.diffuseLight = engine::gpu::DiffuseLight::off` to fall back to `high` in the same view. Restore `DiffuseLight::probes` and a positive indirect strength to trace again. Read `Pipeline::occlusionTraced()` after each draw to see which one ran. `radius` has no effect on rays. In the [light room](../examples/light-room/README.md) press **6** three times and look under the sphere.
+It needs `Quality::diffuseGrid` and active probes. Keep `fx.ambientOcclusion` enabled and set `fx.indirect = 0` or `fx.diffuseLight = raysynapse::gpu::DiffuseLight::off` to fall back to `high` in the same view. Restore `DiffuseLight::probes` and a positive indirect strength to trace again. Read `Pipeline::occlusionTraced()` after each draw to see which one ran. `radius` has no effect on rays. In the [light room](../examples/light-room/README.md) press **6** three times and look under the sphere.
 
 Windows [hardware probes](indirect-light.md#try-hardware-tracing-for-probes) accelerate contact with [back-face retries](progress.md#look-past-a-close-back-face). [Compare both paths](../examples/sponza-gi/README.md#compare-hardware-and-software).
 
@@ -55,13 +55,13 @@ Use one flat, one-sided emissive rectangle of two triangles, complete geometry, 
 
 Ambient light, the environment, clear coat, [room probes](local-probes.md) and indirect light can all receive shade. A [screen reflection](reflections.md#ambient-occlusion) keeps the lighting at the reflected surface. Only the environment fallback receives contact shade at the mirror.
 
-To combine reflections with occlusion in the [starter](../examples/starter/template/raster.hpp), stage `engine_stage_reflections(game)` too. Change the `false` just before the occlusion settings in High to `true`. Rebuild and look for both `rendering.ambientOcclusion` and `rendering.screenReflections`. The [combined effects example](../examples/starter/README.md#check-the-combined-effects) includes a glossy floor, fog and a scene drawn at 67%.
+To combine reflections with occlusion in the [starter](../examples/starter/template/raster.hpp), stage `raysynapse_stage_reflections(game)` too. Change the `false` just before the occlusion settings in High to `true`. Rebuild and look for both `rendering.ambientOcclusion` and `rendering.screenReflections`. The [combined effects example](../examples/starter/README.md#check-the-combined-effects) includes a glossy floor, fog and a scene drawn at 67%.
 
 ### How it works
 
 After a depth prepass, **light points** spread nearby shade across the picture. Check `pipeline.lightPoints().occlusion` after drawing. Direct3D 12 [shares samples between neighbours](progress.md#share-light-points-within-a-group). Vulkan and WebGPU read them directly. All three keep your ray count.
 
-Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare [one-frame-late](#limits) filtering. Traced light points also retain a field. After a cut, a full depth prepass lets the renderer refresh it immediately.
+Set `fx.lightPoints = raysynapse::gpu::LightPoints::everyPixel;` to compare [one-frame-late](#limits) filtering. Traced light points also retain a field. After a cut, a full depth prepass lets the renderer refresh it immediately.
 
 The [field](engineering/how-it-works.md#ambient-occlusion-on-visible-surfaces) survives rejected draws and failed resize allocations. After a late WebGPU allocation or submission error, recreate the pipeline and restore the scene.
 
@@ -73,7 +73,7 @@ Light points need depth, three compute steps and about 6.5 bytes per scene pixel
 
 A fresh `traced` view at light points needs about 9.5 bytes per pixel for history and scratch, saving 5.18 MB at 1920 × 1080 over per-pixel tracing. Count shared probe points separately. Check `pipeline.occlusionTraced()` and `pipeline.lightPoints().occlusion` after drawing.
 
-A switch to rays at every pixel grows the scratch buffer to about 12 bytes per pixel including history. Direct3D 12 can wait for the GPU at that switch or on resize. WebGPU rebuilds the two compute bind groups. The larger scratch stays until the view releases its buffers or changes internal size. If a view will use both paths, warm it at the intended size with `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` and then with `engine::gpu::LightPoints::automatic` before play.
+A switch to rays at every pixel grows the scratch buffer to about 12 bytes per pixel including history. Direct3D 12 can wait for the GPU at that switch or on resize. WebGPU rebuilds the two compute bind groups. The larger scratch stays until the view releases its buffers or changes internal size. If a view will use both paths, warm it at the intended size with `fx.lightPoints = raysynapse::gpu::LightPoints::everyPixel;` and then with `raysynapse::gpu::LightPoints::automatic` before play.
 
 Disabling the effect skips its passes and keeps existing buffers. If your game changes its quality level in play, set `Quality::ambientOcclusion` in every level and switch only the effect. The camera programs then stay the same. In a browser a level without it compiles others, and in one flight that held the page for 4 seconds. Remove the reservation from all tiers to release them on rebuild. Omitting the staging calls also reduces the browser download.
 

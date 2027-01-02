@@ -6,7 +6,7 @@ import {dirname, relative, resolve} from "node:path";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {installs} from "../docs/installs.mjs";
-import {channel, label, names, npmTag} from "./names.mjs";
+import {channel, label, names, nextNames, npmTag, published} from "./names.mjs";
 import {restamp} from "./release.mjs";
 
 const {version, homepage: site} = metadata, repo = metadata.repository.replace(/^github:/, "https://github.com/"), release = repo + "/releases/tag/v" + version;
@@ -60,7 +60,7 @@ const sdk = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
 test("the C++ SDK, its vcpkg port and its Conan recipe carry the release version", () => {
   assert.equal(sdk, version,
     `The vcpkg port is ${sdk} and the release is ${version}. Set one version everywhere.`);
-  assert.ok(read("engine/cmake/install.cmake").includes(`set(RAYSYNAPSE_PACKAGE_VERSION "${sdk}"`));
+  assert.ok(read("raysynapse/cmake/install.cmake").includes(`set(RAYSYNAPSE_PACKAGE_VERSION "${sdk}"`));
   assert.ok(read("packaging/conan/conanfile.py").includes(`version = "${sdk}"`));
   assert.equal(JSON.parse(read("versions/baseline.json")).default.raysynapse.baseline, sdk);
   const entries = JSON.parse(read("versions/r-/raysynapse.json")).versions;
@@ -87,6 +87,15 @@ test("the port, the install guides and the release guide name the same tag and a
   const decisions = read("docs/engineering/decisions.md");
   assert.ok(decisions.includes("\n## One version, one release\n") && decisions.includes("](../releases.md#maintain-a-release)"), "The decision is on record");
   assert.ok(releases.includes("\n## Maintain a release\n") && read("AGENTS.md").includes("](docs/releases.md#maintain-a-release)"), "AGENTS.md leads to the checklist");
+});
+
+test("the port and the install guides have the names of the published version", () => {
+  const earlier = /(?:\b|-D)(?:ENGINE_|engine(?:_|::|\/))/, old = earlier.test(read(published[0]));
+  for (const file of published) {
+    assert.equal(earlier.test(read(file)), old, file);
+    assert.doesNotMatch(nextNames(read(file)), /(?:\b|-D)(?:ENGINE_|engine(?:_|::|\/))|SOURCE_SUBDIR engine|new names/, file);
+  }
+  assert.equal(read("docs/distribution.md").includes("the next release has [new names]"), old, "The guide says that the names change");
 });
 
 test("the port of a new version offers every module", t => {

@@ -8,9 +8,9 @@
 #include "state.hpp"
 #include "upscaling.hpp"
 
-#include <engine/device/capture-tool.hpp>
-#include <engine/device/no-memory.hpp>
-#include <engine/render/console.hpp>
+#include <raysynapse/device/capture-tool.hpp>
+#include <raysynapse/device/no-memory.hpp>
+#include <raysynapse/render/console.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
 #endif
@@ -181,7 +181,7 @@ Options parse(int argc, wchar_t** argv) {
 }
 std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     const auto folder = playerFolder();
-    engine::gpu::Config config{.width = options.width,
+    raysynapse::gpu::Config config{.width = options.width,
                                .height = options.height,
                                .shaderDirectory = folder / "shaders",
                                .window = window};
@@ -198,7 +198,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     std::unique_ptr<host::Game> game;
     try {
         game = host::createGame(config, folder / "content");
-    } catch (const engine::gpu::NoMemory& error) {
+    } catch (const raysynapse::gpu::NoMemory& error) {
         if (options.quality || host::quiet)
             throw;
         std::cerr << error.what() << ". Auto tries Medium.\n";
@@ -212,7 +212,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
         game->restore(host::Live::saved(options.resume));
     std::cout << game->renderer().adapter() << std::endl;
     if (!options.console.empty()) {
-        const auto console = engine::render::Console::active();
+        const auto console = raysynapse::render::Console::active();
         if (!console)
             throw std::invalid_argument("--console needs a game that has a console. See docs/console.md");
         std::cout << console->run(options.console) << std::endl;
@@ -275,7 +275,7 @@ const wchar_t* tierName(host::Preset choice) {
     }
 }
 // The quality in use, for example "Medium 3840x2160, scene at 67%". An upscaler has a size of its own.
-std::wstring describe(const engine::gpu::Pipeline& renderer, unsigned width, unsigned height) {
+std::wstring describe(const raysynapse::gpu::Pipeline& renderer, unsigned width, unsigned height) {
     const bool sized = renderer.viewProfile().temporalScale != host::Scale::off && !host::upscales(renderer);
     const auto scene = sized ? host::percent(host::sceneScale) : 100;
     return std::wstring(tierName(host::preset)) + L" " + std::to_wstring(width) + L"x" + std::to_wstring(height) +
@@ -307,7 +307,7 @@ void play(const Options& options) {
     } guard{window.handle};
 
     // A tour replays the script of the game instead of reading devices.
-    host::Listener listener(options.tour ? std::nullopt : std::optional(engine::input::Window{.window = window.handle}));
+    host::Listener listener(options.tour ? std::nullopt : std::optional(raysynapse::input::Window{.window = window.handle}));
     host::detail::window = options.tour ? nullptr : window.handle;
     const auto game = start(options, window.handle);
 #ifdef GAME_UPSCALING
@@ -380,8 +380,8 @@ void play(const Options& options) {
 #ifdef GAME_UPSCALING
         if (const auto command = std::exchange(window.upscaleCommand, 0u)) {
             auto request = game->renderer().upscaleState().requested;
-            if (command < 306) request.mode = engine::gpu::UpscaleMode(command - 300);
-            else if (command >= 310) request.technique = engine::gpu::UpscaleTechnique(command - 310);
+            if (command < 306) request.mode = raysynapse::gpu::UpscaleMode(command - 300);
+            else if (command >= 310) request.technique = raysynapse::gpu::UpscaleTechnique(command - 310);
             try {
                 game->renderer().setUpscale(request);
                 window.upscaleProblem.clear();
@@ -537,7 +537,7 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
         game->observeState(wantState && i + 1 == options.smoke);
         const bool forTool = !options.gpuCapture.empty() && i + 1 == options.smoke;
         if (forTool)
-            if (const auto answer = engine::gpu::beginCapture(options.gpuCapture); !answer)
+            if (const auto answer = raysynapse::gpu::beginCapture(options.gpuCapture); !answer)
                 throw std::runtime_error(answer.text);
         const auto t0 = Clock::now();
         phase = "Game::update";
@@ -551,7 +551,7 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
         if (!options.frames.empty())
             game->renderer().capture(options.frames / (std::to_string(i) + ".png"));
         if (forTool)
-            std::cout << engine::gpu::endCapture().text << std::endl;
+            std::cout << raysynapse::gpu::endCapture().text << std::endl;
         framesDone = i + 1;
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
         if (trackFrames)
@@ -570,7 +570,7 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
     writeReport(options.report, true, "done", adapter, options.smoke, times, size.first, size.second);
     const auto tex = game->renderer().textureStats();
     std::cout << "textures uploaded=" << tex.uploadedFormats()
-              << " preferred=" << engine::render::formatName(tex.preferredFormat)
+              << " preferred=" << raysynapse::render::formatName(tex.preferredFormat)
               << " gpuBytes=" << tex.gpuBytes << " sourceBytes=" << tex.sourceBytes
               << " count=" << tex.count << " compressed=" << tex.compressedCount
               << " transcoded=" << tex.transcodedCount
@@ -674,7 +674,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto options = parse(argc, argv);
         reportFile = options.report;
         if (options.captureTool)
-            std::cout << "Records frames: " << engine::gpu::captureToolName(engine::gpu::prepareCapture()) << std::endl;
+            std::cout << "Records frames: " << raysynapse::gpu::captureToolName(raysynapse::gpu::prepareCapture()) << std::endl;
         if (options.help)
             std::cout << usage;
         else if (!options.script.empty())
@@ -691,7 +691,7 @@ int wmain(int argc, wchar_t** argv) {
             writeReport(reportFile, false, stage, {}, framesDone, {}, 0, 0, error.what(), phase);
         } catch (...) {}
         std::string text = error.what();
-        if (dynamic_cast<const engine::gpu::NoMemory*>(&error))
+        if (dynamic_cast<const raysynapse::gpu::NoMemory*>(&error))
             text += "\nClose other programs that use the graphics card, or start with --quality low.";
         std::cerr << text << std::endl;
         if (window)

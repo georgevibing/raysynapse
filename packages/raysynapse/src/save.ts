@@ -1,4 +1,4 @@
-// Saved games and settings for a page: engine/save/save.hpp under the same names. Import it from
+// Saved games and settings for a page: raysynapse/save/save.hpp under the same names. Import it from
 // 'raysynapse/save'. It works without the renderer and downloads its own small module.
 import { fail } from './errors.js';
 import { decode, encode } from './values.js';

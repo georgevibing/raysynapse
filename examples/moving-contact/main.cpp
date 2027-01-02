@@ -1,13 +1,13 @@
-#include <engine/animation/animation.hpp>
-#include <engine/render/fx-runtime.hpp>
+#include <raysynapse/animation/animation.hpp>
+#include <raysynapse/render/fx-runtime.hpp>
 
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 
-namespace anim = engine::animation;
-namespace fx = engine::render::fx;
+namespace anim = raysynapse::animation;
+namespace fx = raysynapse::render::fx;
 
 // A 10 cm arm turns through ten degrees during one particle tick. A particle
 // just outside the tip's circle is out of reach of the endpoint chord.

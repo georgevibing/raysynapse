@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { writePack } from '../../engine/assets/pack.mjs';
+import { writePack } from '../../raysynapse/assets/pack.mjs';
 import { packGlb } from './web/pack-glb.mjs';
 
 const CRC_TABLE = new Uint32Array(256);
@@ -306,7 +306,7 @@ function buildGlb(json, binBytes = null) {
   return out.buffer;
 }
 
-// Independent SCENE001 parser mirroring every check in engine/assets/pack.cpp (validateSurface=true).
+// Independent SCENE001 parser mirroring every check in raysynapse/assets/pack.cpp (validateSurface=true).
 function parseAndValidateScene001(bytes) {
   assert(bytes instanceof Uint8Array);
   assert(bytes.byteLength >= 32);
@@ -512,7 +512,7 @@ function parseAndValidateScene001(bytes) {
   }
 
   if (magic === 'SCENE002') {
-    // Simpler versions of the draws (engine/assets/levels.mjs) are the only section these models may have.
+    // Simpler versions of the draws (raysynapse/assets/levels.mjs) are the only section these models may have.
     const extCount = u32();
     assert(extCount <= 1);
     if (extCount) {
@@ -610,7 +610,7 @@ test('emissive sign survives both packers cell by cell', {
 });
 
 describe('packGlb: valid GLB imports and SCENE001 layout', () => {
-  test('matches engine/assets/pack.mjs byte-for-byte on equivalent indexed triangle', async () => {
+  test('matches raysynapse/assets/pack.mjs byte-for-byte on equivalent indexed triangle', async () => {
     const glb = makeSimpleTriangleGlb();
     const res = await packGlb(glb);
     assert.deepEqual(res.warnings, []);

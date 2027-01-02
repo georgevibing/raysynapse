@@ -26,7 +26,7 @@ test('every test file belongs to a regular run', t => {
   const lint = textTests(), steps = [...named(jobs), ...shaderTests];
   const patterns = [...steps, ...named(['Makefile', 'package.json'].map(text).join('\n'))];
   assert.deepEqual(missing(files, [...patterns, ...lint]), []);
-  assert.deepEqual(missing(['engine/device/new.test.mjs'], patterns), ['engine/device/new.test.mjs']);
+  assert.deepEqual(missing(['raysynapse/device/new.test.mjs'], patterns), ['raysynapse/device/new.test.mjs']);
   // The Makefile runs only on a manual start. So a CI job runs the test too, or the list states why none does.
   const local = names => missing(names, [...lint, ...steps]);
   assert.deepEqual(local(files).filter(file => !apart[file]?.trim()), []);
@@ -42,22 +42,22 @@ test('every test file belongs to a regular run', t => {
 test('every shared test of the device belongs to a target', t => {
   let files;
   try {
-    files = execFileSync('git', ['ls-files', 'engine/device/tests/*-tests.cpp'], {cwd: root, encoding: 'utf8'}).trim().split(/\r?\n/).filter(Boolean);
+    files = execFileSync('git', ['ls-files', 'raysynapse/device/tests/*-tests.cpp'], {cwd: root, encoding: 'utf8'}).trim().split(/\r?\n/).filter(Boolean);
   } catch {
     return t.skip('This copy of the source has no Git history');
   }
   assert.ok(files.length > 30);
-  const list = text('engine/CMakeLists.txt');
+  const list = text('raysynapse/CMakeLists.txt');
   const families = new Set([...list.matchAll(/foreach\(family IN ITEMS ([^)]+)\)/g)].flatMap(([, names]) => names.split(/\s+/)));
-  const pictures = text('engine/device/CMakeLists.txt');
+  const pictures = text('raysynapse/device/CMakeLists.txt');
   const unlisted = names => names.filter(file => {
     const [, picture] = file.match(/pictures\/([\w-]+)-tests\.cpp$/) ?? [];
-    if (picture) return !new RegExp(`_engine_compare_pipeline\\([\\w-]+ ${picture}\\)|tests/pictures/${picture}-tests\\.cpp`).test(pictures);
+    if (picture) return !new RegExp(`_raysynapse_compare_pipeline\\([\\w-]+ ${picture}\\)|tests/pictures/${picture}-tests\\.cpp`).test(pictures);
     const [, family] = file.match(/passes\/([\w-]+)-tests\.cpp$/) ?? [];
-    return family && families.has(family) ? !list.includes(`engine-${family}-schedule-tests`) : !list.includes(file.replace('engine/', ''));
+    return family && families.has(family) ? !list.includes(`raysynapse-${family}-schedule-tests`) : !list.includes(file.replace('raysynapse/', ''));
   });
   assert.deepEqual(unlisted(files), []);
-  for (const file of ['engine/device/tests/passes/new-tests.cpp', 'engine/device/tests/pictures/new-tests.cpp', 'engine/device/tests/pictures/ray-tests.cpp'])
+  for (const file of ['raysynapse/device/tests/passes/new-tests.cpp', 'raysynapse/device/tests/pictures/new-tests.cpp', 'raysynapse/device/tests/pictures/ray-tests.cpp'])
     assert.deepEqual(unlisted([file]), [file]);
 });
 
@@ -75,10 +75,10 @@ test('every test program of the engine that a build makes also runs with the oth
     assert.deepEqual(run.filter((name, at) => run.indexOf(name) !== at), [], 'CMake refuses a second test of the same name');
     return filled(/add_executable\(([^\s)]+)/g).filter(name => name.endsWith('-tests') && !registered.has(name));
   };
-  const list = text('engine/CMakeLists.txt');
+  const list = text('raysynapse/CMakeLists.txt');
   assert.deepEqual(unregistered(list), []);
-  const without = list.replace(/(foreach\(test IN ITEMS[^)]*) engine-fsr31-schedule-tests/, '$1');
+  const without = list.replace(/(foreach\(test IN ITEMS[^)]*) raysynapse-fsr31-schedule-tests/, '$1');
   assert.notEqual(without, list);
-  assert.deepEqual(unregistered(without), ['engine-fsr31-schedule-tests']);
-  assert.throws(() => unregistered(list.replace(/(foreach\(test IN ITEMS)/, '$1 engine-fsr31-schedule-tests')), /second test/);
+  assert.deepEqual(unregistered(without), ['raysynapse-fsr31-schedule-tests']);
+  assert.throws(() => unregistered(list.replace(/(foreach\(test IN ITEMS)/, '$1 raysynapse-fsr31-schedule-tests')), /second test/);
 });

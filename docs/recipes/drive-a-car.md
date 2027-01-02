@@ -5,25 +5,25 @@ Put wheels under a model, drive it with the keys or a gamepad and let the camera
 ```cpp
 #include "host/world.hpp"
 
-#include <engine/physics/stage.hpp>
-#include <engine/physics/vehicle.hpp>
+#include <raysynapse/physics/stage.hpp>
+#include <raysynapse/physics/vehicle.hpp>
 
 #include <array>
 
 struct Car {
-    engine::stage::Stage& stage;
-    engine::physics::Vehicle vehicle;
-    std::array<engine::stage::Object, 4> wheels;
+    raysynapse::stage::Stage& stage;
+    raysynapse::physics::Vehicle vehicle;
+    std::array<raysynapse::stage::Object, 4> wheels;
 
-    static engine::physics::VehicleSettings settings() {
-        engine::physics::VehicleSettings s;
+    static raysynapse::physics::VehicleSettings settings() {
+        raysynapse::physics::VehicleSettings s;
         s.axle({.at = {.8f, .35f, 1.4f}, .steer = .6f});
         s.axle({.at = {.8f, .35f, -1.3f}, .drive = 1, .hold = 1});
         return s;
     }
     // `body` is the model of the car without wheels, and `wheel` that of one wheel with its axle along x.
-    Car(engine::physics::World& world, engine::physics::Props& props, engine::stage::Stage& stage, engine::stage::Model body,
-        engine::stage::Model wheel, const glm::mat4& at)
+    Car(raysynapse::physics::World& world, raysynapse::physics::Props& props, raysynapse::stage::Stage& stage, raysynapse::stage::Model body,
+        raysynapse::stage::Model wheel, const glm::mat4& at)
         : stage(stage), vehicle(world, props.add(stage.spawn(body, at), {.mass = 1400}), settings()) {
         for (auto& one : wheels)
             one = stage.spawn(wheel, at);

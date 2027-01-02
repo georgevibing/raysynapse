@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Schema-3 probe of the bloom pyramid on D3D12, driven by ../pyramid.mjs.
 // Uploads each field as the output pass's exposed linear image (RGBA16F), runs the
-// production BloomPyramid (engine/device/passes/bloom.hpp, shaders/bloom.slang) and the
+// production BloomPyramid (raysynapse/device/passes/bloom.hpp, shaders/bloom.slang) and the
 // display pass's bloomGlow (glow.slang), and reads the normalized blur back as float.
 //   pyramid-probe request.bin response.bin [--debug]
 // request:  u32 'PYR3', width, height, count, then count fields of width*height float4.
 // response: u32 'PYR3', count, levels, name bytes, driver bytes, then name, driver padded
 //           to 4 bytes, then count fields of width*height float4.
-#include <engine/device/d3d12/context.hpp>
-#include <engine/device/d3d12/effects.hpp>
-#include <engine/device/d3d12/pipeline.hpp>
-#include <engine/device/passes/bloom.hpp>
+#include <raysynapse/device/d3d12/context.hpp>
+#include <raysynapse/device/d3d12/effects.hpp>
+#include <raysynapse/device/d3d12/pipeline.hpp>
+#include <raysynapse/device/passes/bloom.hpp>
 
 #include <DirectXPackedVector.h>
 #include <cstdint>
@@ -22,8 +22,8 @@
 #include <string>
 #include <vector>
 
-using namespace engine::gpu;
-using namespace engine::gpu::d3d12;
+using namespace raysynapse::gpu;
+using namespace raysynapse::gpu::d3d12;
 namespace {
 constexpr std::uint32_t MAGIC = 0x33525950; // "PYR3"
 

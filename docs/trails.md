@@ -4,16 +4,16 @@ A ribbon follows a moving point, such as a particle in flight. It turns to face 
 
 ## Use it
 
-[fx::Trail](../engine/render/trail.hpp) keeps a moving point's recent path. Your application supplies positions, time, size, colour, a camera and a material. The result uses the same indexed [geometry](../engine/render/fx.hpp) as decals.
+[fx::Trail](../raysynapse/render/trail.hpp) keeps a moving point's recent path. Your application supplies positions, time, size, colour, a camera and a material. The result uses the same indexed [geometry](../raysynapse/render/fx.hpp) as decals.
 
 Build this C++23 file with the [emitter CMake example](fx-runtime.md#emit-from-a-point-and-a-line). Replace the input array with measurements from your simulation. Three points give six vertices and twelve indices.
 
 ```cpp
-#include <engine/render/trail.hpp>
+#include <raysynapse/render/trail.hpp>
 #include <array>
 #include <iostream>
 
-namespace fx = engine::render::fx;
+namespace fx = raysynapse::render::fx;
 
 int main() {
     fx::Trail path(64);

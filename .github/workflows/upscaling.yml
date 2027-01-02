@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [upscaling]
-    paths: ['engine/**', 'examples/kit-check/**', 'examples/starter/template/**', '.github/workflows/upscaling.yml']
+    paths: ['raysynapse/**', 'examples/kit-check/**', 'examples/starter/template/**', '.github/workflows/upscaling.yml']
 permissions:
   contents: read
 concurrency:
@@ -263,13 +263,13 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
 
       - name: Build the ${{ matrix.program }} check
         id: native_build
         shell: bash
         run: |
-          node engine/assets/basis.mjs --fetch
+          node raysynapse/assets/basis.mjs --fetch
           export RAYSYNAPSE_BASIS_DIR="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/tools/basis-1.50.0.2"
           pnpm install --frozen-lockfile --ignore-scripts
           node --input-type=module -e '
@@ -279,7 +279,7 @@ jobs:
             const env = await activate(process.env), root = process.cwd().replaceAll("\\", "/");
             const kind = `-DCMAKE_BUILD_TYPE=${process.env.CONFIG}`;
             const programs = {
-              refusal: [["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", kind, "-DENGINE_ENABLE_STREAMLINE=ON", "-DENGINE_ENABLE_FSR_SIGNED=ON", "-DENGINE_UPSCALE_TESTING=ON"], ["--build", "out/kit-check", "--target", "kit-check-refusals", "--", "-k", "0"]],
+              refusal: [["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", kind, "-DRAYSYNAPSE_ENABLE_STREAMLINE=ON", "-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON", "-DRAYSYNAPSE_UPSCALE_TESTING=ON"], ["--build", "out/kit-check", "--target", "kit-check-refusals", "--", "-k", "0"]],
               drawing: [["-S", "examples/starter/template", "-B", "out/upscaling-diagnostic", "-G", "Ninja", kind, `-DRAYSYNAPSE_ROOT=${root}`, `-DCMAKE_PROJECT_INCLUDE=${root}/examples/kit-check/upscaling/diagnostic.cmake`],
                 ["--build", "out/upscaling-diagnostic", "--", "-k", "0"]],
             };

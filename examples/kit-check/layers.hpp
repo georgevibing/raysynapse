@@ -3,7 +3,7 @@
 // generated here (paving, gravel, moss, sand), a flat yard with a slope, and a path pattern.
 // Nothing here ships: the textures are small procedural images made for the measurement.
 #pragma once
-#include <engine/render/terrain-layers.hpp>
+#include <raysynapse/render/terrain-layers.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 #include <vector>
 
 namespace layers {
-using namespace engine;
+using namespace raysynapse;
 constexpr std::uint32_t side = 128; // Texels a side of every layer map.
 
 inline float hash(std::uint32_t x, std::uint32_t y, std::uint32_t seed) {

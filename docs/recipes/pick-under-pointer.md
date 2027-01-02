@@ -4,18 +4,18 @@ Cast an unjittered camera ray from normalized screen coordinates `(u, v)` and te
 
 ```cpp
 #include "host/world.hpp"
-#include <engine/render/camera.hpp>
+#include <raysynapse/render/camera.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
 
-struct StageHit { engine::stage::Object object; float distance; };
+struct StageHit { raysynapse::stage::Object object; float distance; };
 
 // host::Input does not expose a mouse cursor yet; pass {0.5f, 0.5f} for a centre crosshair
 // or feed normalized pointer coordinates [0, 1] from a custom host.
-inline std::optional<StageHit> pickStageObject(const engine::render::Perspective& camera,
-                                               const engine::stage::Stage& stage, float u, float v) {
+inline std::optional<StageHit> pickStageObject(const raysynapse::render::Perspective& camera,
+                                               const raysynapse::stage::Stage& stage, float u, float v) {
     const auto ray = camera.ray(u, v);
     if (!ray) return std::nullopt;
     std::optional<StageHit> best;
@@ -47,5 +47,5 @@ Passing `(0.5f, 0.5f)` with the starter camera returns the live `Stage` handle a
 
 ## Likely mistakes
 
-- **Calling `engine::render::raycast(stage.scene(), *ray)` on moved `Stage` objects**: `Stage` applies object transforms through `Stage::policy()`, not `Scene::nodes`, so `raycast(scene)` misses moved objects and hits only static ground meshes. Use `stage.objects()` + `stage.bounds()` for `Stage`, or `game::Picker` for pooled `game::World` actors.
+- **Calling `raysynapse::render::raycast(stage.scene(), *ray)` on moved `Stage` objects**: `Stage` applies object transforms through `Stage::policy()`, not `Scene::nodes`, so `raycast(scene)` misses moved objects and hits only static ground meshes. Use `stage.objects()` + `stage.bounds()` for `Stage`, or `game::Picker` for pooled `game::World` actors.
 - **Passing pixel coordinates instead of `[0, 1]`**: divide `x / width` and `y / height`; `camera.ray(u, v)` returns `std::nullopt` outside `[0, 1]`.

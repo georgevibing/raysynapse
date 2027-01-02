@@ -18,7 +18,7 @@ async function shaderFixture(t) {
   for (const dir of [kit, cache, join(project, 'dist/shaders')]) mkdirSync(dir, { recursive: true });
   for (const name of ['shaders.mjs', 'browser.mjs']) copyFileSync(join(import.meta.dirname, 'cli', name), join(cli, name));
   copyFileSync(join(import.meta.dirname, 'pack-shaders.mjs'), join(kit, 'pack-shaders.mjs'));
-  copyFileSync(join(import.meta.dirname, '../../engine/device/plain-loops.mjs'), join(kit, 'plain-loops.mjs'));
+  copyFileSync(join(import.meta.dirname, '../../raysynapse/device/plain-loops.mjs'), join(kit, 'plain-loops.mjs'));
   writeFileSync(join(project, 'dist/shaders/base.json'), '{}');
   writeFileSync(join(kit, 'names.json'), '{}');
   writeFileSync(join(kit, 'about.json'), '{"version":"1","id":"fixture"}');
@@ -330,7 +330,7 @@ test('the library knows every part of the base programs and asks for it when a s
 });
 
 test('the engine looks into a program only for words that packing keeps', () => {
-  const engine = (name) => readFileSync(new URL(`../../engine/device/webgpu/${name}`, import.meta.url), 'utf8');
+  const engine = (name) => readFileSync(new URL(`../../raysynapse/device/webgpu/${name}`, import.meta.url), 'utf8');
   const asked = ['transport.cpp', 'scene-pass.cpp', 'open-sky.hpp', 'weather.cpp'].flatMap((name) => [...engine(name).matchAll(/\bnames\(\w+, "[\w-]+", "([^"]+)"\)/g)]).map(([, word]) => word);
   assert.ok(asked.length, 'It finds such a place');
   assert.deepEqual(asked.filter((word) => !/^@\w+(\(\w+\))?$/.test(word)), [], 'a name is another one in the npm package');

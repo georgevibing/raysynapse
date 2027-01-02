@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CLUSTER_TRIANGLES, clusterMesh, clustersReady, cutClusters, pickClusters } from '../engine/assets/clusters.mjs';
-import { AWAY, CLUSTER_WORDS, GROUP, MESH_WORDS, NONE, PAGE_WORDS, PAGES_MAGIC, RECORD_WORDS, checksum, clusterSection, packClusters, pagesHead } from '../engine/assets/cluster-pack.mjs';
+import { CLUSTER_TRIANGLES, clusterMesh, clustersReady, cutClusters, pickClusters } from '../raysynapse/assets/clusters.mjs';
+import { AWAY, CLUSTER_WORDS, GROUP, MESH_WORDS, NONE, PAGE_WORDS, PAGES_MAGIC, RECORD_WORDS, checksum, clusterSection, packClusters, pagesHead } from '../raysynapse/assets/cluster-pack.mjs';
 
 await clustersReady;
 

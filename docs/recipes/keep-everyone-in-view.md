@@ -5,15 +5,15 @@ Make room for enemies, friends or a goal beside the player, and turn behind a pl
 ```cpp
 #include "host/game.hpp"
 
-#include <engine/render/camera-director.hpp>
+#include <raysynapse/render/camera-director.hpp>
 
 #include <vector>
 
 struct FightCamera {
-    engine::camera::Subject hero;
-    engine::camera::Orbit follow{.distance = 4.6f, .settle = .3f, .recentre = 2, .farthest = 14};
-    engine::camera::Director cameras;
-    std::vector<engine::camera::Body> company;
+    raysynapse::camera::Subject hero;
+    raysynapse::camera::Orbit follow{.distance = 4.6f, .settle = .3f, .recentre = 2, .farthest = 14};
+    raysynapse::camera::Director cameras;
+    std::vector<raysynapse::camera::Body> company;
 
     // Once a frame, after everybody has moved. `enemies` are the ones that are alive.
     void update(const host::Input& input, glm::vec3 player, const std::vector<glm::vec3>& enemies, float seconds) {

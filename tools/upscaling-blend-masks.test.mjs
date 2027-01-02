@@ -9,7 +9,7 @@ import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const read = file => readFileSync(join(root, file), 'utf8');
-const shader = 'engine/device/shaders/upscaling/upscale-masks.slang';
+const shader = 'raysynapse/device/shaders/upscaling/upscale-masks.slang';
 const folder = join(root, 'out/upscaling-blend-masks-contracts');
 const skip = lacks('Slang'), cpuSkip = skip || lacks('C++');
 
@@ -24,7 +24,7 @@ function compile(source, name, entry, stage, target = 'wgsl', flags = []) {
   mkdirSync(folder, { recursive: true });
   const file = join(folder, `${name}.${target}`);
   run(slangc, [source, '-stage', stage, '-entry', entry, '-target', target, '-matrix-layout-column-major', '-O2',
-    '-DWEB=1', ...flags, '-I', 'engine', '-o', file]);
+    '-DWEB=1', ...flags, '-I', 'raysynapse', '-o', file]);
   return readFileSync(file, 'utf8');
 }
 function bindings(code) {
@@ -55,7 +55,7 @@ test('all mask entries compile without warnings and use the existing host layout
     assert.match(code, /@location\(0\) output_\d+ : vec2<f32>/);
     assert.doesNotMatch(code, /textureStore|texture_storage/);
   }
-  const host = read('engine/device/passes/upscale.hpp');
+  const host = read('raysynapse/device/passes/upscale.hpp');
   const slot = (name, number) => assert.match(host, new RegExp(`\\b${name}\\{Resource::${name}, \\{\\.number = ${number}, `), name);
   [['frame', 0], ['colour', 1], ['motion', 2], ['before', 3]].forEach(([name, number]) => slot(name, number));
   assert.match(host, /snapshot\{frame, colour, motion, stores\(Resource::before, 3\)\}/);
@@ -66,8 +66,8 @@ test('all mask entries compile without warnings and use the existing host layout
   for (const [name, table] of [['composite', 'composite'], ['coverage', 'coverage']])
     assert.match(host, new RegExp(`Step\\{Program::${name}, [^}]*bindings::${table}, [\\s\\S]*?Resource::mask,\\s*rhi::Format::rg8, rhi::Blend::most\\}`));
   assert.doesNotMatch(host, /Read\{Resource::mask|mask\{Resource::mask/, 'the mask-writing pass never binds its attachment for sampling');
-  assert.match(read('engine/device/webgpu/scene-pass.hpp'), /BlendState most\{\{Op::Max, By::One, By::One\}/);
-  assert.match(read('engine/device/upscaling.cmake'), /if\(name STREQUAL "upscale-snapshot"\)\s+set\(flags -DUPSCALE_SNAPSHOT=1\)/);
+  assert.match(read('raysynapse/device/webgpu/scene-pass.hpp'), /BlendState most\{\{Op::Max, By::One, By::One\}/);
+  assert.match(read('raysynapse/device/upscaling.cmake'), /if\(name STREQUAL "upscale-snapshot"\)\s+set\(flags -DUPSCALE_SNAPSHOT=1\)/);
 });
 
 // Execute Slang's actual shared functions on its CPU target. The one-pixel
@@ -79,7 +79,7 @@ function cpuProbe(withoutCoverage = false) {
     include = join(folder, 'no-coverage.slang');
     const source = read(shader);
     assert.match(source, /float coverage=sceneMotion\.Load\(int3\(p,0\)\)\.w!=before\.a \? 1\. : 0\.;/);
-    writeFileSync(include, source.replace('#include "upscale-bridge.slang"', `#include "${join(root, 'engine/device/shaders/upscaling/upscale-bridge.slang').replaceAll('\\', '/')}"`)
+    writeFileSync(include, source.replace('#include "upscale-bridge.slang"', `#include "${join(root, 'raysynapse/device/shaders/upscaling/upscale-bridge.slang').replaceAll('\\', '/')}"`)
       .replace(/float coverage=sceneMotion\.Load\(int3\(p,0\)\)\.w!=before\.a \? 1\. : 0\.;/, 'float coverage=0.;'));
   }
   const source = join(folder, `${stem}.slang`);

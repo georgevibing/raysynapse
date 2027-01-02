@@ -4,16 +4,16 @@
 #pragma once
 #include "timeline.hpp"
 
-#include <engine/assets/pack.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/terrain.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/terrain.hpp>
 
 #include <cstring>
 #include <memory>
 
 namespace heliopause {
-using namespace engine;
+using namespace raysynapse;
 
 // The materials of maps.glb with their pictures.
 struct Maps {

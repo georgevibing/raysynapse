@@ -35,7 +35,7 @@ const encode = (light) => {
   const s = light / (1 + light);
   return 255 * (s <= 0.0031308 ? 12.92 * s : 1.055 * s ** (1 / 2.4) - 0.055);
 };
-// A CPU version of sharpened() in engine/device/shaders/output.slang.
+// A CPU version of sharpened() in raysynapse/device/shaders/output.slang.
 function sharpen(image, strength) {
   const { width, height, data } = image, out = new Float64Array(width * height * 3), plus = new Float64Array(width * height * 3);
   for (let i = 0; i < width * height; ++i) {

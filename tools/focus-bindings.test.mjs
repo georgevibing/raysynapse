@@ -58,7 +58,7 @@ for (const [backend, extension, inspect] of [
     const out = join(root, 'out');
     mkdirSync(out, { recursive: true });
     const dir = mkdtempSync(join(out, 'focus-bindings-'));
-    cmake('-S', 'tools/staging/focus', '-B', dir, '-G', 'Ninja', `-DENGINE_NODE=${process.execPath}`, `-DSLANGC=${resolve(slangc)}`);
+    cmake('-S', 'tools/staging/focus', '-B', dir, '-G', 'Ninja', `-DRAYSYNAPSE_NODE=${process.execPath}`, `-DSLANGC=${resolve(slangc)}`);
     cmake('--build', dir, '--target', backend, '--parallel', '1');
     if (backend === 'Vulkan') checkFormats(join(dir, 'shaders'));
 

@@ -1,4 +1,4 @@
-#include <engine/render/lod.hpp>
+#include <raysynapse/render/lod.hpp>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -6,7 +6,7 @@
 #include <numbers>
 #include <string_view>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 // The example owns its shapes. Duplicate the last column and row so closed
 // surfaces keep separate UVs at their seams.

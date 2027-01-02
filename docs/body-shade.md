@@ -26,17 +26,17 @@ To see it, stand in the shadow of a house and look at your character's feet. In 
 Fit the limbs of a rig and add the capsules of each posed character.
 
 ```cpp
-#include <engine/animation/limbs.hpp>
+#include <raysynapse/animation/limbs.hpp>
 
-const auto limbs = engine::animation::fitLimbs(rig, triangles); // Once. Throws for a bad rig.
+const auto limbs = raysynapse::animation::fitLimbs(rig, triangles); // Once. Throws for a bad rig.
 
 capsules.clear();                                               // Every frame.
 for (std::uint32_t i = 0; i < people.size(); ++i)
-    engine::animation::appendCapsules(limbs, people[i].player, people[i].place, i, capsules);
+    raysynapse::animation::appendCapsules(limbs, people[i].player, people[i].place, i, capsules);
 pipeline.setBodyShade(capsules);
 ```
 
-A car or a crate has no joints. Fill `engine::render::shade::Capsule` yourself with two ends, a radius and a body number, in world metres. Equal ends make a ball. An empty list turns the effect off.
+A car or a crate has no joints. Fill `raysynapse::render::shade::Capsule` yourself with two ends, a radius and a body number, in world metres. Equal ends make a ball. An empty list turns the effect off.
 
 ### Controls
 

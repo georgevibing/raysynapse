@@ -2,11 +2,11 @@
 #pragma once
 // What stands in the Physics Yard: its measures, its models and how things are cut into pieces. All of it is made from
 // numbers here, so there is no file to load but the dummy.
-#include <engine/materials/sky.hpp>
-#include <engine/physics/physics.hpp>
-#include <engine/physics/vehicle.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/materials/sky.hpp>
+#include <raysynapse/physics/physics.hpp>
+#include <raysynapse/physics/vehicle.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -20,8 +20,8 @@
 
 namespace yard {
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4, glm::quat;
-namespace render = engine::render;
-namespace physics = engine::physics;
+namespace render = raysynapse::render;
+namespace physics = raysynapse::physics;
 
 // ---- What touches what ----
 enum class On { ground, house, hero, driver, dummy, thing, car, rubble, nobody };
@@ -139,8 +139,8 @@ struct Chance {
     }
 };
 // A bright afternoon with thin clouds, drawn from numbers. The sun itself is a light of the scene.
-inline engine::materials::Panorama afternoon(vec3 sun) {
-    engine::materials::Panorama p{.width = 1024, .height = 512, .pixels = {}};
+inline raysynapse::materials::Panorama afternoon(vec3 sun) {
+    raysynapse::materials::Panorama p{.width = 1024, .height = 512, .pixels = {}};
     Chance chance{2026};
     constexpr unsigned side = 64;
     std::vector<float> lattice(side * side);

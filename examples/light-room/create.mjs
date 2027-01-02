@@ -10,8 +10,8 @@ if (!destination || extra.length)
 const { folder } = createProject(destination);
 // The starter already defers the grid until all materials and occlusion variants are registered.
 const build = join(folder, 'CMakeLists.txt');
-writeFileSync(build, readFileSync(build, 'utf8').replace(/^(engine_stage_material\(game [^)]*)\)/gm, '$1 OCCLUSION)') +
-  '\nengine_stage_ambient_occlusion(game)\n');
+writeFileSync(build, readFileSync(build, 'utf8').replace(/^(raysynapse_stage_material\(game [^)]*)\)/gm, '$1 OCCLUSION)') +
+  '\nraysynapse_stage_ambient_occlusion(game)\n');
 const settings = join(folder, 'game.json');
 const game = JSON.parse(readFileSync(settings, 'utf8'));
 game.level = 'room.glb';

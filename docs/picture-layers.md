@@ -4,7 +4,7 @@ Look at one part of the picture alone when something looks wrong: colour without
 
 ## Turn it on
 
-**The finished picture is the default** because players see nothing else. Nothing changes in `raster.hpp`. In `main.cpp`, add the member `engine::gpu::PictureLayer layer{};` to the game. In `update` add `if (input.pressed(host::Key::c)) layer = pipeline->layerAfter(layer);`. In `draw`, after the line that starts with `auto effects =`, add `effects.finish.layer = layer;`. Each press shows the next layer, and the finished picture comes after the last.
+**The finished picture is the default** because players see nothing else. Nothing changes in `raster.hpp`. In `main.cpp`, add the member `raysynapse::gpu::PictureLayer layer{};` to the game. In `update` add `if (input.pressed(host::Key::c)) layer = pipeline->layerAfter(layer);`. In `draw`, after the line that starts with `auto effects =`, add `effects.finish.layer = layer;`. Each press shows the next layer, and the finished picture comes after the last.
 
 [Physics Yard](../examples/physics-yard/README.md) does this on key **6**.
 
@@ -39,9 +39,9 @@ Look at one part of the picture alone when something looks wrong: colour without
 A console, a command line or a tool can use text. The names are the ones in the table and stay the same:
 
 ```cpp
-if (const auto layer = engine::gpu::pictureLayerNamed("roughness"))
+if (const auto layer = raysynapse::gpu::pictureLayerNamed("roughness"))
     effects.finish.layer = *layer;
-for (const auto& entry : engine::gpu::pictureLayers())
+for (const auto& entry : raysynapse::gpu::pictureLayers())
     menu.add(entry.name, entry.shows); // "roughness", "Roughness. Black is smooth"
 ```
 

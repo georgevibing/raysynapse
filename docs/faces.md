@@ -48,7 +48,7 @@ face->gaze().restless = 0;                      // A stare.
 
 ```cpp
 const auto& rig = *stage.rig(model);
-auto setup = engine::animation::findFace(rig);
+auto setup = raysynapse::animation::findFace(rig);
 setup.leftEye = rig.bone("Eye_01"), setup.rightEye = rig.bone("Eye_02");
 setup.expressions.push_back({.name = "suspicious", .shapes = {{"BrowDown", .8f}, {"Squint", .5f}}, .blink = .5f});
 stage.face(hero, setup);

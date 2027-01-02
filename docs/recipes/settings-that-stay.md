@@ -5,7 +5,7 @@ Remember the volume, the field of view and the language from one start to the ne
 ```cpp
 #include "host/game.hpp"
 
-#include <engine/sound/sound.hpp>
+#include <raysynapse/sound/sound.hpp>
 
 struct Choices {
     float volume, fieldOfView; // From 0 to 1, and in degrees.
@@ -21,9 +21,9 @@ inline Choices loadChoices() {
 }
 
 // Call it when the player moves the slider. The game writes it half a second after the last change.
-inline void chooseVolume(engine::sound::Mixer& sounds, float volume) {
+inline void chooseVolume(raysynapse::sound::Mixer& sounds, float volume) {
     host::settings().set("volume", volume);
-    sounds.volume(engine::sound::groups::all, volume);
+    sounds.volume(raysynapse::sound::groups::all, volume);
 }
 
 // A button "Back to the start values".

@@ -3,8 +3,8 @@
 // that author/lagoon.py gives them. CPU only.
 #pragma once
 
-#include <engine/assets/pack.hpp>
-#include <engine/render/mesh.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/mesh.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -19,16 +19,16 @@ namespace tidal::art {
 
 // One mesh with a run of indices for every material it uses.
 struct Model {
-    engine::render::Geometry shape;
+    raysynapse::render::Geometry shape;
     std::vector<std::uint32_t> sections;
     std::vector<std::string> finishes;
 };
 
 class Models {
-    engine::render::Scene source;
+    raysynapse::render::Scene source;
 
   public:
-    explicit Models(const std::filesystem::path& file) : source(engine::assets::loadScene(file)) {}
+    explicit Models(const std::filesystem::path& file) : source(raysynapse::assets::loadScene(file)) {}
 
     [[nodiscard]] Model model(std::string_view name) const {
         Model out;
@@ -57,7 +57,7 @@ class Models {
                                      ". Export lagoon.glb again with author/lagoon.py");
         return out;
     }
-    [[nodiscard]] const engine::render::Texture& texture(std::string_view name) const {
+    [[nodiscard]] const raysynapse::render::Texture& texture(std::string_view name) const {
         for (const auto& t : source.textures)
             if (t.name == name)
                 return t;

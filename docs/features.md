@@ -2,7 +2,7 @@
 
 Use the [starter](../examples/starter/README.md) to play, then [choose your features](choose.md) to change the picture. The [game API](game-api.md) lists the exact staging, lifetime and rejection rules. The library's bare Quality and Effects structs use different defaults.
 
-The starter matrix covers Windows D3D12 and browser WebGPU. For C++, select [native Vulkan](../examples/vulkan/README.md) with `-DENGINE_VULKAN=ON` (legacy alias `-DENGINE_EXPERIMENTAL_VULKAN=ON`). Windows defaults to D3D12 and browsers stay WebGPU-only. See [device coverage](devices.md#where-it-runs), [checks by feature](progress.md#bring-up-native-vulkan) and [frame time limits](progress.md#vulkan-depth-reuse-and-cloud-shadows).
+The starter matrix covers Windows D3D12 and browser WebGPU. For C++, select [native Vulkan](../examples/vulkan/README.md) with `-DRAYSYNAPSE_VULKAN=ON` (legacy alias `-DRAYSYNAPSE_EXPERIMENTAL_VULKAN=ON`). Windows defaults to D3D12 and browsers stay WebGPU-only. See [device coverage](devices.md#where-it-runs), [checks by feature](progress.md#bring-up-native-vulkan) and [frame time limits](progress.md#vulkan-depth-reuse-and-cloud-shadows).
 
 | Native Vulkan | Checked path | Fallback or limit |
 |---|---|---|
@@ -92,7 +92,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Sample geometry four times](lighting-motion.md) | Yes | Yes | Opt-in | `Quality::sceneSamples` | Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes. |
 | [Light only chosen objects](many-lights.md#light-only-chosen-objects) | Yes | Yes | With scene data | See guide | 16 layers on lamps, the sun and draws. Shadows, probes and baked light ignore them. |
 | [Light from many lamps](many-lights.md) | Yes | Yes | With scene data | `Pipeline::setLights` | Upload light lists. Finite range and per-view selection. |
-| [Bake bounce and lamp shadows](baked-light.md) | Yes | Yes | Opt-in | `Quality::bakedLight` | Supply values per vertex, or per draw with the side the light comes from. 12 bytes per vertex. Large Direct3D 12 scenes can share open lamp channels. Detail follows the mesh. Models with values per vertex draw from detail levels and not from clusters. Stage engine_stage_baked_light last. |
+| [Bake bounce and lamp shadows](baked-light.md) | Yes | Yes | Opt-in | `Quality::bakedLight` | Supply values per vertex, or per draw with the side the light comes from. 12 bytes per vertex. Large Direct3D 12 scenes can share open lamp channels. Detail follows the mesh. Models with values per vertex draw from detail levels and not from clusters. Stage raysynapse_stage_baked_light last. |
 | [Sample baked light](local-probes.md) | Yes | Yes | Opt-in | `Quality::probeEnvironment`, `Effects::probes` | Supply a box and a matching prefiltered room atlas. A static bake cannot follow a moving lamp. |
 | [Put a picture behind the scene](sky.md) | Yes | Yes | Opt-in | `Quality::sky` | Supply a panorama and the environment baked from it. Takes 43 MiB at 4096 × 2048. One picture per Pipeline. |
 | [Draw a sky with clouds, storms and night](open-sky.md) | Yes | Yes | Opt-in | `Quality::openSky`, `Effects::openSky` | State the sun, the clouds and the time each frame. Sets the sun and the light of the sky. 5 to 6 ms at medium and 1080p on a MacBook Air M5. Low draws coarser clouds. Read openSkyState(). |
@@ -110,7 +110,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Render another view](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTargets` | Reserve render targets and retain histories per view. Each extra camera repeats its draws. |
 | [Edit the scene](stage.md) | Yes | Yes | All | `Pipeline::edit` | Synchronise changes before draw. Replacement may allocate and retire buffers. `Pipeline::limits()` gives the largest buffer: 4 GB on Windows, and what the adapter allows in a browser. |
 | [Order triangles explicitly](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTriangleOrder` | Supply a valid order for the mesh. Uploads scale with index count. |
-| [Replace material maps](meshes.md) | Yes | Yes | Opt-in | `Quality::materialMaps`, `Pipeline::setMaterialMaps` | Reserve ENGINE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits. |
+| [Replace material maps](meshes.md) | Yes | Yes | Opt-in | `Quality::materialMaps`, `Pipeline::setMaterialMaps` | Reserve RAYSYNAPSE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits. |
 | [Request ray shadows](game-api.md) | DXR or pages | Pages | Experimental | `Quality::tracing`, `Effects::traceLocalShadows` | Photometric automatic falls back to local pages. Read shadowTechnique(). Required DXR throws if unavailable. |
 | [Reverse depth](game-api.md) | Yes | Yes | Opt-in | `Quality::reversedDepth` | Match the view convention. No additional image allocation. |
 | [Filter sun pages](sun-shadows.md) | Yes | Yes | Opt-in | `Quality::pageFilter`, `Quality::directionalRefinement`, `Effects::preciseShadowDepth`, `Effects::extendSunReceivers` | Select the page filter at creation. Extra taps or more precise receivers trade work for coverage. |
@@ -130,20 +130,20 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Skip objects behind others](culling.md) | Occlusion, or the view alone | Occlusion, or the view alone | All | `Quality::occlusionCulling` | On by default with shadow pages. The picture stays the same. Uses the bounds of each draw. Objects below 128 triangles draw without a test. |
 | [Import FBX, OBJ, USD, STL, PLY and VRM](import-support.md) | Yes | Yes | All | See guide | Converted once, when you build. The picture is the same as from a GLB. A level is a GLB. |
 | [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
-| [Hear keys, mouse, gamepads and touch](input.md) | Window messages, raw input, XInput and PlayStation and Switch gamepads by HID | Page events and the Gamepad API | All | See guide | Link engine::input and name the actions. Under 0.01 ms a frame and 35 kB in the browser. Browsers show a gamepad after its first button. Joy-Cons need Steam on Windows. |
+| [Hear keys, mouse, gamepads and touch](input.md) | Window messages, raw input, XInput and PlayStation and Switch gamepads by HID | Page events and the Gamepad API | All | See guide | Link RaySynapse::input and name the actions. Under 0.01 ms a frame and 35 kB in the browser. Browsers show a gamepad after its first button. Joy-Cons need Steam on Windows. |
 | [Let players choose their controls](own-controls.md) | Yes | Yes | All | See guide | listen() waits for the next press, bind() swaps with an action that has it already, and save() writes only the changes. One control at a time, no chords. |
 | [Record and replay input](input-recordings.md) | Yes | Yes | All | See guide | The same presses in the same steps when the frames take the same time. Up to 2 MB a minute. Keys that no action uses are left out. |
-| [Find the way](navigation.md) | Ground built on threads | Ground built in small steps | All | See guide | Link engine::navigation and give it the triangles of the level. Shortest ways, obstacles, doors, ladders, lifts, ships and crowds of dogs, people and giants, who also crouch and jump. 1,000 people take about 0.4 ms a frame, or 0.6 ms in a browser. |
-| [Fly and swim](flying.md) | Air built on threads | Air built in small steps | All | See guide | Part of engine::navigation. Name the rooms of air or water. Short ways over roofs and through windows, and flocks that fly around each other. 500 birds take about 0.3 ms a frame, or 0.4 ms in a browser. Everybody can hover. |
-| [Save games and settings](saving.md) | Files, on a thread | Browser storage, in small steps | All | See guide | Link engine::save and name what belongs to a type. Slots, autosaves, pictures and older versions. Under 2 ms a frame while it saves. A browser may delete what a site stores. |
-| [Bodies that fall and collide](physics.md) | Threads | One thread | All | See guide | Link engine::physics. 1,000 bodies in one restless pile take about 2 ms a step on one core. 200 kB in the browser. The same run gives the same result on both. |
-| [A character that walks](walking.md) | Yes | Yes | All | See guide | Part of engine::physics. Stairs, slopes, lifts, crouching, ladders and shoving. Under 0.01 ms a step. |
-| [A character that falls](ragdolls.md) | Yes | Yes | All | See guide | Part of engine::physics. Flinches, falls and gets up. 15 limbs, limits from your clips. Fifty falling take about 1.2 ms a step. |
-| [Cars, bikes and tanks](vehicles.md) | Yes | Yes | All | See guide | Part of engine::physics. Engine, gears, brakes, grip by material, trailers. About 0.01 ms a step each. |
-| [Things that break](breaking.md) | Yes | Yes | All | See guide | Part of engine::physics. You cut the pieces. One body and one object while it is whole. Breaking 24 of 1,000 pieces off takes 0.1 ms, all of them 0.4 ms. No dents and no bending. |
-| [Things that float](floating.md) | Yes | Yes | All | See guide | Part of engine::physics. You draw the water and give its waves. Currents, splashes, boats and swimmers. 1,000 things that float take 0.1 ms a step, 0.2 ms with waves. A ship makes no waves. |
-| [Save the physics and go back](physics-saves.md) | Yes | Yes | All | See guide | Part of engine::physics. The world goes on exactly as it did. 1,000 moving bodies take 0.3 ms to save and 0.2 ms to load, and 560 kB in a file that works on both. |
-| [Play sounds](sound.md) | WASAPI | AudioWorklet | All | See guide | Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key. |
+| [Find the way](navigation.md) | Ground built on threads | Ground built in small steps | All | See guide | Link RaySynapse::navigation and give it the triangles of the level. Shortest ways, obstacles, doors, ladders, lifts, ships and crowds of dogs, people and giants, who also crouch and jump. 1,000 people take about 0.4 ms a frame, or 0.6 ms in a browser. |
+| [Fly and swim](flying.md) | Air built on threads | Air built in small steps | All | See guide | Part of RaySynapse::navigation. Name the rooms of air or water. Short ways over roofs and through windows, and flocks that fly around each other. 500 birds take about 0.3 ms a frame, or 0.4 ms in a browser. Everybody can hover. |
+| [Save games and settings](saving.md) | Files, on a thread | Browser storage, in small steps | All | See guide | Link RaySynapse::save and name what belongs to a type. Slots, autosaves, pictures and older versions. Under 2 ms a frame while it saves. A browser may delete what a site stores. |
+| [Bodies that fall and collide](physics.md) | Threads | One thread | All | See guide | Link RaySynapse::physics. 1,000 bodies in one restless pile take about 2 ms a step on one core. 200 kB in the browser. The same run gives the same result on both. |
+| [A character that walks](walking.md) | Yes | Yes | All | See guide | Part of RaySynapse::physics. Stairs, slopes, lifts, crouching, ladders and shoving. Under 0.01 ms a step. |
+| [A character that falls](ragdolls.md) | Yes | Yes | All | See guide | Part of RaySynapse::physics. Flinches, falls and gets up. 15 limbs, limits from your clips. Fifty falling take about 1.2 ms a step. |
+| [Cars, bikes and tanks](vehicles.md) | Yes | Yes | All | See guide | Part of RaySynapse::physics. Engine, gears, brakes, grip by material, trailers. About 0.01 ms a step each. |
+| [Things that break](breaking.md) | Yes | Yes | All | See guide | Part of RaySynapse::physics. You cut the pieces. One body and one object while it is whole. Breaking 24 of 1,000 pieces off takes 0.1 ms, all of them 0.4 ms. No dents and no bending. |
+| [Things that float](floating.md) | Yes | Yes | All | See guide | Part of RaySynapse::physics. You draw the water and give its waves. Currents, splashes, boats and swimmers. 1,000 things that float take 0.1 ms a step, 0.2 ms with waves. A ship makes no waves. |
+| [Save the physics and go back](physics-saves.md) | Yes | Yes | All | See guide | Part of RaySynapse::physics. The world goes on exactly as it did. 1,000 moving bodies take 0.3 ms to save and 0.2 ms to load, and 560 kB in a file that works on both. |
+| [Play sounds](sound.md) | WASAPI | AudioWorklet | All | See guide | Link RaySynapse::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key. |
 | [Place sounds in the world](sound-space.md) | Headphones, stereo, 5.1 or 7.1 | Headphones, stereo or 5.1 | All | See guide | Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers. |
 | [Mix music, speech and effects](sound-mix.md) | Yes | Yes | All | See guide | duck() turns music down under speech. Saved mixes blend. hold() keeps a crowd of sounds from pressing the rest down. level() brings files to one loudness. A limiter and a loudness meter take 0.01 ms of every 21 ms. |
 | [Play many sounds at once](sound-voices.md) | Yes | Yes | All | See guide | 512 at once by default, of which the 64 most important are mixed. The rest go on in silence and come back in time. Priorities, and limits for a sound or a group. |
@@ -152,7 +152,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Sounds that feel alive](sound-feel.md) | Yes | Yes | All | See guide | play("step") takes step1, step2 or step3 and never the same twice in a row. vary() changes pitch and volume a little. drive() lets loops follow a value such as the revs of an engine. |
 | [See and fix sounds](sound-tools.md) | Yes | Yes | All | See guide | why("alarm") says in one line why a sound is silent. voices() lists all that plays with level and distance. A file saved in sounds/ is heard in the running game. |
 | [Draw text](text.md) | Yes | Yes | All | See guide | Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory. |
-| [Write in any script](text.md#write-in-any-script) | Yes | Yes | All | See guide | Link engine::shaping and supply a font for each script. Arabic, Hebrew, the scripts of India, Thai, Khmer and more. 103 kB in the browser. No colour emoji and no vertical text. |
+| [Write in any script](text.md#write-in-any-script) | Yes | Yes | All | See guide | Link RaySynapse::shaping and supply a font for each script. Arabic, Hebrew, the scripts of India, Thai, Khmer and more. 103 kB in the browser. No colour emoji and no vertical text. |
 | [Draw a HUD that turns, sweeps and glows](display.md#turn-sweep-and-light-up-the-hud) | Yes | Yes | All | See guide | Give a rectangle, sprite or view a HudStyle. 96 bytes for each quad on screen. Supply the smaller levels of a picture that is drawn small. |
 | [Show a live view in the HUD](display.md#show-a-live-view-in-the-hud) | Yes | Yes | All | See guide | A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none. |
 | [Leave large textures in the pack](loading.md#leave-large-textures-in-the-pack) | Yes | Keeps owned bytes | Direct Pipeline | See guide | Set ReadOptions::deferTextureBytes for a fixed scene. Save CPU memory and reread the pack at each upload. |
@@ -200,7 +200,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::pageFilter` | Requires `Quality::shadowPages`. Reserve a page pool or use the soft filter | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::lobes` |
 | `Quality::jointFiltering` | Reserve the integrated shader | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::volumes`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::shadowPages`, `Quality::atmosphere`, `Quality::shaders`, `Quality::lobes` |
-| `Quality::materialMaps` | Requires ENGINE_MATERIAL_MAPS | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::volumes`, `Pipeline::setTargets`, `Pipeline::edit`, `Quality::lobes` |
+| `Quality::materialMaps` | Requires RAYSYNAPSE_MATERIAL_MAPS | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::volumes`, `Pipeline::setTargets`, `Pipeline::edit`, `Quality::lobes` |
 | `Quality::differentialMotion` | Use the photometric map pass | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::volumes`, `Quality::fogTile`, `Quality::shadowPages`, `Quality::directionalRefinement`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::separateCoverage` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::layerInspection`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
@@ -213,8 +213,8 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend` |
 | `Quality::scatterBlur` | Requires `Quality::lobes`. Reserve lobes, which draw the surface itself | — |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |
-| `Quality::contactShadows` | Reserve the shade and stage engine_stage_contact_shadows | — |
-| `Quality::rayShadows` | Reserve the rays and stage engine_stage_ray_shadows | — |
+| `Quality::contactShadows` | Reserve the shade and stage raysynapse_stage_contact_shadows | — |
+| `Quality::rayShadows` | Reserve the rays and stage raysynapse_stage_ray_shadows | — |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::volumes` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::materialMaps` |
@@ -230,8 +230,8 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |
 | `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::resolve`, `Quality::field` |
 | `Quality::upscale` | Prepare optional upscaling; state reports the active fallback | — |
-| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
-| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
+| `Quality::resolve` | Requires `Quality::photometric`. Stage raysynapse_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
+| `Quality::field` | Requires `Quality::photometric`. Stage raysynapse_stage_field or raysynapse_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::bakedLight` |
 | `Quality::diffuseDraws` | 1 to 2048 draws | — |
 | `Quality::diffuseTextureMips` | Requires `Quality::diffuseGrid`. Reserve the grid for textured bounce | — |
@@ -268,9 +268,9 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::jointFiltering` | Requires `Quality::jointFiltering` and `Effects::filterNormals`. Reserve the integrated shader. Leave filterNormals unset or set it true | — |
 | `Effects::exposedPeak` | Positive photometric peak | — |
 | `Effects::finish` | Display finish | — |
-| `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
+| `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage raysynapse_stage_outlines | — |
 | `Effects::outlineMargin` | Metres from 0 to 1000 | — |
-| `Effects::debugDraw` | Requires `Quality::debugDraw`. Reserve debug shapes and stage engine_stage_debug_draw | — |
+| `Effects::debugDraw` | Requires `Quality::debugDraw`. Reserve debug shapes and stage raysynapse_stage_debug_draw | — |
 | `Effects::lastPass` | Your own drawing over the picture of the window | — |
 | `Effects::cutaways` | Up to four soft holes | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
@@ -282,14 +282,14 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::contactShadows` | Requires `Quality::contactShadows`. Reserve the shade or disable contact shadows | — |
 | `Effects::rayShadows` | Requires `Quality::rayShadows`. Reserve the rays or disable them | — |
 | `Effects::fog` | Requires `Quality::fogTile`. Reserve the grid or disable fog | — |
-| `Effects::openSky` | Requires `Quality::openSky`. Reserve the sky and stage engine_stage_open_sky, or leave its tier off | — |
-| `Effects::weather` | Requires `Quality::weather`. Reserve the weather and stage engine_stage_weather, or leave the weather clear | — |
-| `Effects::groundWater` | Requires `Quality::weather`. Reserve the weather and stage engine_stage_weather, or leave the ground dry | — |
+| `Effects::openSky` | Requires `Quality::openSky`. Reserve the sky and stage raysynapse_stage_open_sky, or leave its tier off | — |
+| `Effects::weather` | Requires `Quality::weather`. Reserve the weather and stage raysynapse_stage_weather, or leave the weather clear | — |
+| `Effects::groundWater` | Requires `Quality::weather`. Reserve the weather and stage raysynapse_stage_weather, or leave the ground dry | — |
 | `Effects::weatherLook` | Requires Quality::weather | — |
 | `Effects::screenReflections` | Requires `Quality::screenReflections`. Reserve reflection history or use default settings | — |
 | `Effects::disableLobes` | Requires `Quality::lobes`. Leave disableLobes false on a plain pipeline | — |
 | `Effects::scatterBlur` | Quality::scatterBlur reserves it. False draws the softer shadow edge | — |
-| `Effects::diffuseLight` | Requires `Quality::diffuseGrid`. Reserve the grid programs and stage engine_stage_diffuse_grid | — |
+| `Effects::diffuseLight` | Requires `Quality::diffuseGrid`. Reserve the grid programs and stage raysynapse_stage_diffuse_grid | — |
 | `Effects::diffuseSamples` | 4, 8 or 16 area samples per emitter | — |
 | `Effects::probeTracing` | Prefer hardware traversal for probes where available | — |
 | `Effects::lightPoints` | Work out probe light and occlusion at every pixel, to compare | — |

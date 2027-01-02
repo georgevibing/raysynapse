@@ -118,16 +118,16 @@ test('API digest is up to date and within every line budget', () => {
   const renderMd = res.files.get('render.md');
   assert(renderMd.includes('CompressionSupport'), 'render.md must cover compressed textures');
   const animMd = res.files.get('animation.md');
-  assert(animMd.includes('engine::animation::Graph'), 'animation.md must cover animation graph');
+  assert(animMd.includes('raysynapse::animation::Graph'), 'animation.md must cover animation graph');
   assert(animMd.includes('attachment('), 'animation.md must cover joint attachment()');
 });
 
 test('adjacent overloads share a row without losing signatures, comments or platform tags', (t) => {
   const scratch = temporary(t);
   copyHeadersAndDigest(scratch);
-  const header = join(scratch, 'engine/device/output.hpp');
+  const header = join(scratch, 'raysynapse/device/output.hpp');
   writeFileSync(header, readFileSync(header, 'utf8') + `
-namespace engine::gpu {
+namespace raysynapse::gpu {
 struct DigestOverloads {
     // Copies the values in metres; throws std::invalid_argument before changing state.
     void sample(const std::vector<float>& values, unsigned first = 0) const;
@@ -145,7 +145,7 @@ struct DigestOverloads {
 `);
   const { files, modules } = renderDigest(scratch);
   const page = files.get('pipeline.md');
-  const block = page.slice(page.indexOf('### `engine::gpu::DigestOverloads`')).split('\n');
+  const block = page.slice(page.indexOf('### `raysynapse::gpu::DigestOverloads`')).split('\n');
   const first = block.find((line) => line.includes('sample(const std::vector<float>&'));
   assert(first.includes('`void sample(const std::vector<float>& values, unsigned first = 0) const`'));
   assert(first.includes('metres') && first.includes('std::invalid_argument'));
@@ -156,7 +156,7 @@ struct DigestOverloads {
   assert(block.includes('- `bool sample(float value)`'));
   assert(block.includes('- `void other()`'));
   assert(block.some((line) => line.startsWith('- `bool sample(double value)`') && line.includes('Seconds')));
-  const symbols = collectSymbols(modules).signatures.filter((item) => item.qualifiedName.startsWith('engine::gpu::DigestOverloads::'));
+  const symbols = collectSymbols(modules).signatures.filter((item) => item.qualifiedName.startsWith('raysynapse::gpu::DigestOverloads::'));
   assert.equal(symbols.length, 5, 'render grouping must not combine extracted declarations');
   for (const item of symbols) assert(signatureMatchesRawHeader(readFileSync(header, 'utf8'), item));
 });
@@ -167,7 +167,7 @@ test('I1: digest preserves units, throws, limits and lifetimes for five named de
   // 1. lights::Light — units (metres, candela, radians) + zero-range rule + MAX_LIGHTS limit constant
   const lightsMd = readMod('lights');
   assert(lightsMd.includes('MAX_LIGHTS = 4096'), 'lights.md must emit MAX_LIGHTS limit constant');
-  const lightLine = lightsMd.split('\n').find((l) => l.includes('### `engine::render::lights::Light`')) ?? '';
+  const lightLine = lightsMd.split('\n').find((l) => l.includes('### `raysynapse::render::lights::Light`')) ?? '';
   for (const fact of ['metres', 'candela', 'zero range', 'radians']) {
     assert(lightLine.includes(fact), `lights::Light digest missing "${fact}": ${lightLine}`);
   }
@@ -188,13 +188,13 @@ test('I1: digest preserves units, throws, limits and lifetimes for five named de
 
   // 4. Graph — throw condition and rig/graph borrow lifetime
   const animMd = readMod('animation');
-  const graphLine = animMd.split('\n').find((l) => l.includes('### `engine::animation::Graph`')) ?? '';
+  const graphLine = animMd.split('\n').find((l) => l.includes('### `raysynapse::animation::Graph`')) ?? '';
   for (const fact of ['std::invalid_argument', 'borrows the rig', 'stable address', 'unique_ptr']) {
     assert(graphLine.includes(fact), `Graph digest missing "${fact}": ${graphLine}`);
   }
 
   // 5. Animator — allocation contract and graph outlive lifetime
-  const animLine = animMd.split('\n').find((l) => l.includes('### `engine::animation::Animator`')) ?? '';
+  const animLine = animMd.split('\n').find((l) => l.includes('### `raysynapse::animation::Animator`')) ?? '';
   for (const fact of ['never allocate', 'must outlive the animator', 'same address']) {
     assert(animLine.includes(fact), `Animator digest missing "${fact}": ${animLine}`);
   }
@@ -209,11 +209,11 @@ test('I1: digest preserves units, throws, limits and lifetimes for five named de
   // Negative controls: changing units ("candela"->"lumens", "radians"->"degrees"), limit (4096->8192)
   // or contract second sentences in scratch header copies must fail checkDigest().
   for (const [label, relHeader, modFile, from, to] of [
-    ['unit candela->lumens', 'engine/render/lights.hpp', 'lights.md', 'candela', 'lumens'],
-    ['unit radians->degrees', 'engine/render/lights.hpp', 'lights.md', 'radians from the emission axis', 'degrees from the emission axis'],
-    ['limit MAX_LIGHTS 4096->8192', 'engine/render/lights.hpp', 'lights.md', 'MAX_LIGHTS = 4096', 'MAX_LIGHTS = 8192'],
-    ['Source::memory contract', 'engine/assets/stream.hpp', 'assets.md', 'The buffer must not change while queued.', 'The buffer may change while queued.'],
-    ['Stage::skinning null contract', 'engine/stage/stage.hpp', 'stage.md', 'Null with Skin::cpu.', 'Non-null with Skin::cpu.'],
+    ['unit candela->lumens', 'raysynapse/render/lights.hpp', 'lights.md', 'candela', 'lumens'],
+    ['unit radians->degrees', 'raysynapse/render/lights.hpp', 'lights.md', 'radians from the emission axis', 'degrees from the emission axis'],
+    ['limit MAX_LIGHTS 4096->8192', 'raysynapse/render/lights.hpp', 'lights.md', 'MAX_LIGHTS = 4096', 'MAX_LIGHTS = 8192'],
+    ['Source::memory contract', 'raysynapse/assets/stream.hpp', 'assets.md', 'The buffer must not change while queued.', 'The buffer may change while queued.'],
+    ['Stage::skinning null contract', 'raysynapse/stage/stage.hpp', 'stage.md', 'Null with Skin::cpu.', 'Non-null with Skin::cpu.'],
   ]) {
     const scratch = temporary(t);
     copyHeadersAndDigest(scratch);
@@ -232,7 +232,7 @@ test('negative control: renaming a public function or adding a new declaration f
   copyHeadersAndDigest(scratch1);
   assert.equal(checkDigest(scratch1).ok, true, 'unchanged scratch copy must pass first');
 
-  const pipePath1 = join(scratch1, 'engine/device/pipeline.hpp');
+  const pipePath1 = join(scratch1, 'raysynapse/device/pipeline.hpp');
   const orig = readFileSync(pipePath1, 'utf8');
   assert(orig.includes('void setSunCascades(unsigned cascades, float distance, float reach = 0);'));
   writeFileSync(pipePath1, orig.replace('void setSunCascades(unsigned cascades, float distance, float reach = 0);', 'void setSunCascadesRenamed(unsigned cascades, float distance, float reach = 0);'));
@@ -247,7 +247,7 @@ test('negative control: renaming a public function or adding a new declaration f
 
   const scratch2 = temporary(t);
   copyHeadersAndDigest(scratch2);
-  const pipePath2 = join(scratch2, 'engine/device/pipeline.hpp');
+  const pipePath2 = join(scratch2, 'raysynapse/device/pipeline.hpp');
   const orig2 = readFileSync(pipePath2, 'utf8');
   writeFileSync(
     pipePath2,
@@ -338,20 +338,20 @@ test('M2 + m-f: comments are attributed to the right declarations and MAX_BYTES 
 
   // 3. Effects heading must not carry the directional shadow-bounds comment; Effects::extent carries it.
   const pipeMd = readMod('pipeline');
-  const effectsHeading = pipeMd.split('\n').find((l) => l.startsWith('### `engine::gpu::Effects`')) ?? '';
+  const effectsHeading = pipeMd.split('\n').find((l) => l.startsWith('### `raysynapse::gpu::Effects`')) ?? '';
   const extentLine = pipeMd.split('\n').find((l) => l.includes('`float extent = 6`')) ?? '';
   assert(!effectsHeading.includes('2*extent/resolution'), `Effects heading got extent comment: ${effectsHeading}`);
   assert(extentLine.includes('2*extent/resolution'), `Effects::extent missing texel formula: ${extentLine}`);
 
   // 4. Format comment must not start mid-sentence ("cross-platform texture support.").
   const renderMd = readMod('render');
-  const formatLine = renderMd.split('\n').find((l) => l.includes('enum class engine::render::Format')) ?? '';
+  const formatLine = renderMd.split('\n').find((l) => l.includes('enum class raysynapse::render::Format')) ?? '';
   assert(!formatLine.includes('— cross-platform'), `Format comment starts mid-sentence: ${formatLine}`);
   assert(formatLine.includes('Values 5..10'), `Format comment missing block-format note: ${formatLine}`);
 
   // 5. lights::Stats.lights must not carry the "references and maxOverlap" comment; references carries it.
   const lightsMd = readMod('lights');
-  const statsIdx = lightsMd.indexOf('### `engine::render::lights::Stats`');
+  const statsIdx = lightsMd.indexOf('### `raysynapse::render::lights::Stats`');
   const statsBlock = lightsMd.slice(statsIdx, lightsMd.indexOf('\n\n', statsIdx));
   const statsLightsLine = statsBlock.split('\n').find((l) => l.includes('`uint32_t lights{}`')) ?? '';
   const statsRefsLine = statsBlock.split('\n').find((l) => l.includes('`uint32_t references{}`')) ?? '';
@@ -359,8 +359,8 @@ test('M2 + m-f: comments are attributed to the right declarations and MAX_BYTES 
   assert(statsRefsLine.includes('references and maxOverlap'), `lights::Stats.references missing comment: ${statsRefsLine}`);
 
   // Both MAX_BYTES constants carry their owning namespace.
-  assert(lightsMd.includes('engine::render::lights::MAX_BYTES = 4 * 1024 * 1024'), 'lights::MAX_BYTES must be qualified');
-  assert(lightsMd.includes('engine::render::shadows::MAX_BYTES = 262144'), 'shadows::MAX_BYTES must be qualified');
+  assert(lightsMd.includes('raysynapse::render::lights::MAX_BYTES = 4 * 1024 * 1024'), 'lights::MAX_BYTES must be qualified');
+  assert(lightsMd.includes('raysynapse::render::shadows::MAX_BYTES = 262144'), 'shadows::MAX_BYTES must be qualified');
 });
 
 test('guides and recipes only reference real digest symbols (with negative control)', () => {
@@ -368,12 +368,12 @@ test('guides and recipes only reference real digest symbols (with negative contr
   const symbols = collectSymbols(modules);
 
   const fakeMissing = verifyDocSymbols(
-    'Call `engine::stage::Stage::teleportToMoon()` and `engine::gpu::Pipeline::enableMagic()` and `host::World::winGame()`.',
+    'Call `raysynapse::stage::Stage::teleportToMoon()` and `raysynapse::gpu::Pipeline::enableMagic()` and `host::World::winGame()`.',
     symbols,
   );
   assert.equal(fakeMissing.length, 3, `expected 3 missing fake symbols, got ${JSON.stringify(fakeMissing)}`);
-  assert(fakeMissing.includes('engine::stage::Stage::teleportToMoon'));
-  assert(fakeMissing.includes('engine::gpu::Pipeline::enableMagic'));
+  assert(fakeMissing.includes('raysynapse::stage::Stage::teleportToMoon'));
+  assert(fakeMissing.includes('raysynapse::gpu::Pipeline::enableMagic'));
   assert(fakeMissing.includes('host::World::winGame'));
 
   const filesToCheck = ['docs/agents.md'];

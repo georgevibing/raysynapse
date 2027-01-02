@@ -7,7 +7,7 @@ Bring your own panels, such as those of [Dear ImGui](https://github.com/ocornut/
 Derive a class from `LastPass` and give it to each frame:
 
 ```cpp
-#include <engine/device/last-pass.hpp>
+#include <raysynapse/device/last-pass.hpp>
 
 effects.lastPass = &panels; // Your object. Null draws nothing.
 ```
@@ -16,9 +16,9 @@ Its `draw` gets the size and the format of the picture, the device, the queue, a
 
 ### Record a Vulkan overlay
 
-Build the host with the Vulkan device target (`ENGINE_VULKAN=ON`, legacy alias `ENGINE_EXPERIMENTAL_VULKAN=ON`). Test `ENGINE_VULKAN` (or legacy `ENGINE_EXPERIMENTAL_VULKAN`) before `_WIN32` when choosing an integration. In `draw`, use the supplied `frame.commands` inside subpass zero of `frame.pass`. The command buffer already targets the finished picture. Leave both open and let the renderer submit. Keep the borrowed handles within the call. Rebuild any incompatible pipeline when `frame.format` changes. For scRGB draw in linear light and scale white by `frame.white`.
+Build the host with the Vulkan device target (`RAYSYNAPSE_VULKAN=ON`, legacy alias `RAYSYNAPSE_EXPERIMENTAL_VULKAN=ON`). Test `RAYSYNAPSE_VULKAN` (or legacy `RAYSYNAPSE_EXPERIMENTAL_VULKAN`) before `_WIN32` when choosing an integration. In `draw`, use the supplied `frame.commands` inside subpass zero of `frame.pass`. The command buffer already targets the finished picture. Leave both open and let the renderer submit. Keep the borrowed handles within the call. Rebuild any incompatible pipeline when `frame.format` changes. For scRGB draw in linear light and scale white by `frame.white`.
 
-See the [small overlay check](../engine/device/tests/pictures/output-tests.cpp) for a complete example using `vkCmdClearAttachments`. It checks the SDR and HDR frames and verifies a camera feed does not run the overlay. The Dear ImGui example below uses D3D12 and WebGPU.
+See the [small overlay check](../raysynapse/device/tests/pictures/output-tests.cpp) for a complete example using `vkCmdClearAttachments`. It checks the SDR and HDR frames and verifies a camera feed does not run the overlay. The Dear ImGui example below uses D3D12 and WebGPU.
 
 ### Use Dear ImGui
 
@@ -26,8 +26,8 @@ RaySynapse does not bring the library. Put it in your project, for example under
 
 ```cpp
 #pragma once
-#include <engine/device/last-pass.hpp>
-#include <engine/input/input.hpp>
+#include <raysynapse/device/last-pass.hpp>
+#include <raysynapse/input/input.hpp>
 #include <imgui.h>
 #include <stdexcept>
 #include <vector>
@@ -40,7 +40,7 @@ RaySynapse does not bring the library. Put it in your project, for example under
 #include <imgui_impl_wgpu.h>
 #endif
 
-class Panels final : public engine::gpu::LastPass {
+class Panels final : public raysynapse::gpu::LastPass {
   public:
     Panels() {
         ImGui::CreateContext();
@@ -51,7 +51,7 @@ class Panels final : public engine::gpu::LastPass {
         ImGui::DestroyContext();
     }
     // Once a frame in Game::draw, before your panels. False until the first frame has been drawn.
-    bool begin(engine::input::Devices& devices, unsigned width, unsigned height, float seconds) {
+    bool begin(raysynapse::input::Devices& devices, unsigned width, unsigned height, float seconds) {
         if (!device)
             return false;
         if (begun)
@@ -86,8 +86,8 @@ class Panels final : public engine::gpu::LastPass {
     }
 
   private:
-    static void listen(engine::input::Devices& devices, ImGuiIO& io) {
-        using namespace engine::input;
+    static void listen(raysynapse::input::Devices& devices, ImGuiIO& io) {
+        using namespace raysynapse::input;
         const auto at = devices.pointer();
         io.AddMousePosEvent(at ? at->x : -FLT_MAX, at ? at->y : -FLT_MAX);
         constexpr std::pair<Key, ImGuiKey> known[]{{Key::tab, ImGuiKey_Tab}, {Key::left, ImGuiKey_LeftArrow}, {Key::right, ImGuiKey_RightArrow},

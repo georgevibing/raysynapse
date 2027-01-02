@@ -5,20 +5,20 @@ Trail the player with a camera that turns with `input.look`, and show another vi
 ```cpp
 #include "host/game.hpp"
 
-#include <engine/render/camera-director.hpp>
+#include <raysynapse/render/camera-director.hpp>
 
 struct FollowCamera {
     enum class View { play, above };
-    engine::camera::Subject hero;
-    engine::camera::Orbit follow{.distance = 4.6f, .settle = .3f};
-    engine::camera::Director cameras;
+    raysynapse::camera::Subject hero;
+    raysynapse::camera::Orbit follow{.distance = 4.6f, .settle = .3f};
+    raysynapse::camera::Director cameras;
 
     // Once a frame, after the player has moved.
     void update(const host::Input& input, glm::vec3 player, float seconds) {
         hero.move(player + glm::vec3(0, .9f, 0));
         cameras.offer(View::play, follow.update(hero, input.look, seconds), {.name = "follow"});
         if (input.down(host::Key::e))
-            cameras.offer(View::above, engine::camera::look(player + glm::vec3(0, 9, 3), player),
+            cameras.offer(View::above, raysynapse::camera::look(player + glm::vec3(0, 9, 3), player),
                           {.priority = 1, .enter = .6f, .leave = .4f, .name = "above"});
         cameras.step(seconds);
     }

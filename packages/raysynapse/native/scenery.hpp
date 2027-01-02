@@ -3,10 +3,10 @@
 // like cameras.cpp.
 #include "living.hpp"
 
-#include <engine/device/pipeline.hpp>
-#include <engine/render/terrain-layers.hpp>
-#include <engine/stage/level.hpp>
-#include <engine/stage/terrain.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/terrain-layers.hpp>
+#include <raysynapse/stage/level.hpp>
+#include <raysynapse/stage/terrain.hpp>
 
 #include <map>
 #include <memory>
@@ -17,7 +17,7 @@
 namespace package {
 class Scenery : public Living {
   public:
-    Scenery(engine::stage::Stage& scene, engine::gpu::Effects& look) : Living(scene, look), stage(scene) {}
+    Scenery(raysynapse::stage::Stage& scene, raysynapse::gpu::Effects& look) : Living(scene, look), stage(scene) {}
 
     // Fire. The page writes the lists of a volume, so each Fire owns their storage.
     unsigned makeFire();
@@ -64,47 +64,47 @@ class Scenery : public Living {
   protected:
     Address sceneryRoot(const std::string& name);
     // Pipeline steps: what a new pipeline must reserve, what the active one has reserved, and the content of a frame.
-    void reserveScenery(engine::gpu::Quality& quality) const;
-    void useScenery(const engine::gpu::Quality& quality); // Call when a new pipeline becomes active.
+    void reserveScenery(raysynapse::gpu::Quality& quality) const;
+    void useScenery(const raysynapse::gpu::Quality& quality); // Call when a new pipeline becomes active.
     unsigned firesWanted() const { return unsigned(fires.size()) > fireRoom ? unsigned(fires.size()) : 0; }
-    void updateScenery(const engine::render::Perspective& camera, unsigned height); // Before the stage is uploaded.
-    void drawScenery(engine::gpu::Pipeline& pipeline, float seconds, std::size_t lights); // After the upload.
-    engine::render::Material draft; // Material of the next mesh, terrain or layer.
+    void updateScenery(const raysynapse::render::Perspective& camera, unsigned height); // Before the stage is uploaded.
+    void drawScenery(raysynapse::gpu::Pipeline& pipeline, float seconds, std::size_t lights); // After the upload.
+    raysynapse::render::Material draft; // Material of the next mesh, terrain or layer.
 
   private:
     struct Fire {
-        engine::gpu::Volume volume;
-        std::vector<engine::gpu::VolumeSource> sources;
-        std::vector<engine::gpu::VolumeSolid> solids;
-        std::vector<engine::gpu::VolumeMover> movers;
+        raysynapse::gpu::Volume volume;
+        std::vector<raysynapse::gpu::VolumeSource> sources;
+        std::vector<raysynapse::gpu::VolumeSolid> solids;
+        std::vector<raysynapse::gpu::VolumeMover> movers;
         std::vector<std::uint8_t> texels;
         std::vector<unsigned> lamps;
-        [[nodiscard]] engine::gpu::Volume whole() const;
+        [[nodiscard]] raysynapse::gpu::Volume whole() const;
     };
     struct Ground {
-        std::unique_ptr<engine::render::Terrain> terrain;
-        std::unique_ptr<engine::stage::TerrainModel> model;
-        engine::render::TerrainLayers layers; // Kept because each new pipeline needs them again.
-        engine::render::TerrainCost cost;
+        std::unique_ptr<raysynapse::render::Terrain> terrain;
+        std::unique_ptr<raysynapse::stage::TerrainModel> model;
+        raysynapse::render::TerrainLayers layers; // Kept because each new pipeline needs them again.
+        raysynapse::render::TerrainCost cost;
         std::string name;
         bool sent = false; // The active pipeline has the layers.
         std::vector<glm::uvec4> painted; // Regions since the last frame: column, row, columns, rows.
     };
     Ground& groundAt(unsigned ground);
     const Ground& groundAt(unsigned ground) const;
-    engine::stage::Level& levelAt(unsigned level) const;
+    raysynapse::stage::Level& levelAt(unsigned level) const;
     unsigned materialOf(const Ground& ground) const;
 
-    engine::stage::Stage& stage;
+    raysynapse::stage::Stage& stage;
     std::map<unsigned, Fire> fires;
     std::map<unsigned, Ground> grounds;
-    std::map<unsigned, std::unique_ptr<engine::stage::Level>> levels;
-    std::vector<engine::gpu::Volume> burning;
-    engine::render::TerrainLayers layerDraft;
-    engine::render::TerrainSettings groundSettings;
-    engine::render::Heights heights;
-    engine::render::Perspective seen;
-    engine::render::TerrainCost changed; // Cost of the last edit.
+    std::map<unsigned, std::unique_ptr<raysynapse::stage::Level>> levels;
+    std::vector<raysynapse::gpu::Volume> burning;
+    raysynapse::render::TerrainLayers layerDraft;
+    raysynapse::render::TerrainSettings groundSettings;
+    raysynapse::render::Heights heights;
+    raysynapse::render::Perspective seen;
+    raysynapse::render::TerrainCost changed; // Cost of the last edit.
     std::vector<float> answer = std::vector<float>(8);
     std::vector<std::string> shaders;
     unsigned made = 0, fireRoom = 0;

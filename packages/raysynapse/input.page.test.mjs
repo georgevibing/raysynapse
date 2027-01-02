@@ -2,7 +2,7 @@
 // Plays with the input of the finished package in real browsers. No GPU needed.
 //   make npm
 //   PLAYWRIGHT_PATH=<folder of playwright-core> RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/input.page.test.mjs
-// ENGINE_INPUT_BROWSERS and ENGINE_INPUT_WEBKIT work as in engine/input/web/page.test.mjs, which tests the module itself.
+// RAYSYNAPSE_INPUT_BROWSERS and RAYSYNAPSE_INPUT_WEBKIT work as in raysynapse/input/web/page.test.mjs, which tests the module itself.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,7 +10,7 @@ import { extname, join, resolve } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, ENGINE_INPUT_BROWSERS = 'chromium', ENGINE_INPUT_WEBKIT } = process.env;
+const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, RAYSYNAPSE_INPUT_BROWSERS = 'chromium', RAYSYNAPSE_INPUT_WEBKIT } = process.env;
 const skip = !PLAYWRIGHT_PATH || !RAYSYNAPSE_PACKAGE ? 'Set PLAYWRIGHT_PATH and RAYSYNAPSE_PACKAGE' : false;
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm' };
 // What docs/typescript.md tells a strict page to allow.
@@ -38,7 +38,7 @@ Object.assign(window, { input, canvas, devices, player, list });
 `;
 const XBOX = 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)';
 
-for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) describe(name, { skip }, () => {
+for (const name of skip ? ['no browser'] : RAYSYNAPSE_INPUT_BROWSERS.split(',')) describe(name, { skip }, () => {
   let server, browser, context, tab;
   const logs = [], asked = [], run = (code, value) => tab.evaluate(code, value);
   before(async () => {
@@ -53,7 +53,7 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
     });
     await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
     const playwright = await import(pathToFileURL(join(PLAYWRIGHT_PATH, 'index.mjs')).href);
-    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' && { channel: 'chromium' }), ...(name === 'webkit' && ENGINE_INPUT_WEBKIT && { executablePath: ENGINE_INPUT_WEBKIT }) });
+    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' && { channel: 'chromium' }), ...(name === 'webkit' && RAYSYNAPSE_INPUT_WEBKIT && { executablePath: RAYSYNAPSE_INPUT_WEBKIT }) });
   });
   after(async () => { await browser?.close(); server?.close(); });
   beforeEach(async () => {

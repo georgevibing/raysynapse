@@ -28,7 +28,7 @@ Her body plays four ordinary clips: walk, stop, stand and talk. Everything else 
 | Her eyes | They find you a moment before her head turns, make small jumps and blink | [Faces](../../docs/faces.md) |
 | Her brows and smile | One line of code each, at a time of the film. See `looks` in main.cpp | [Faces](../../docs/faces.md) |
 | Her ponytail | It swings with her steps and the wind, and stays out of her neck and back | [Swinging parts](../../docs/swinging-parts.md) |
-| Her feet | The clips walk on the spot. The program reads from the feet how far each step goes, so they do not slide | [Animation](../../engine/animation/README.md) |
+| Her feet | The clips walk on the spot. The program reads from the feet how far each step goes, so they do not slide | [Animation](../../raysynapse/animation/README.md) |
 | Her skin, eyes and hair | Light goes a little way into the skin, the iris lies behind the cornea, and hair shines along the strands | [Skin](../../docs/skin.md), [eyes](../../docs/eyes.md), [hair](../../docs/hair.md) |
 | The shots | Five shots with real lenses, then a camera that goes round her | [Cameras](../../docs/cameras.md) |
 

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
-import { pngMips, reduce } from '../../../engine/assets/textures.mjs';
+import { pngMips, reduce } from '../../../raysynapse/assets/textures.mjs';
 import sources from './sources.json' with { type: 'json' };
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

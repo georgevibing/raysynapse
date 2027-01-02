@@ -17,20 +17,20 @@
 
 namespace host {
 namespace detail {
-inline std::optional<engine::save::Settings> chosen;
+inline std::optional<raysynapse::save::Settings> chosen;
 inline Game* running = nullptr; // Set by the file with the main loop after createGame.
 #ifdef _WIN32
 inline HWND window = nullptr; // Null in scripted runs.
 #endif
 } // namespace detail
 
-engine::save::Settings& settings() {
+raysynapse::save::Settings& settings() {
     if (!detail::chosen)
-        detail::chosen.emplace(engine::save::Settings::Options{.game = GAME_ID, .memory = quiet});
+        detail::chosen.emplace(raysynapse::save::Settings::Options{.game = GAME_ID, .memory = quiet});
     return *detail::chosen;
 }
-engine::save::Store::Options saveOptions() {
-    engine::save::Store::Options out{.game = GAME_ID, .memory = quiet};
+raysynapse::save::Store::Options saveOptions() {
+    raysynapse::save::Store::Options out{.game = GAME_ID, .memory = quiet};
 #ifndef _WIN32 // On Windows the main loop calls Game::leave when it ends.
     out.leaving = [] {
         if (detail::running)
@@ -48,8 +48,8 @@ inline void keepSettings() {
 
 #ifdef _WIN32
 namespace host {
-engine::save::Picture picture(unsigned width, unsigned height) {
-    engine::save::Picture out;
+raysynapse::save::Picture picture(unsigned width, unsigned height) {
+    raysynapse::save::Picture out;
     RECT rect{};
     if (!detail::window || !GetClientRect(detail::window, &rect) || rect.right <= 0 || rect.bottom <= 0 || !width || !height)
         return out;
@@ -96,9 +96,9 @@ EM_JS(int, shrinkView, (unsigned width, unsigned height, unsigned char* to), {
 // clang-format on
 
 namespace host {
-engine::save::Picture picture(unsigned width, unsigned height) {
-    engine::save::Picture out{.width = width, .height = height, .pixels = std::vector<std::uint8_t>(std::size_t(width) * height * 4)};
-    return !quiet && width && height && shrinkView(width, height, out.pixels.data()) ? out : engine::save::Picture{};
+raysynapse::save::Picture picture(unsigned width, unsigned height) {
+    raysynapse::save::Picture out{.width = width, .height = height, .pixels = std::vector<std::uint8_t>(std::size_t(width) * height * 4)};
+    return !quiet && width && height && shrinkView(width, height, out.pixels.data()) ? out : raysynapse::save::Picture{};
 }
 } // namespace host
 #endif

@@ -1,11 +1,11 @@
 #pragma once
 
-// Plays the four loops with engine::sound, the same on Windows and in the browser. See audio/README.md.
+// Plays the four loops with RaySynapse::sound, the same on Windows and in the browser. See audio/README.md.
 
 #include "sound.hpp"
 #include <array>
 #include <cstddef>
-#include <engine/sound/sound.hpp>
+#include <raysynapse/sound/sound.hpp>
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -20,7 +20,7 @@ public:
     static constexpr std::array<std::string_view, 4> files{"fire", "embers", "wind", "score"};
 
     // Without a folder the host brings the files with supply().
-    explicit Playback(std::filesystem::path from = {}, engine::sound::Config config = {})
+    explicit Playback(std::filesystem::path from = {}, raysynapse::sound::Config config = {})
         : folder(std::move(from)), config(std::move(config)) {}
 
     // The audio output opens with the first call that needs it. Without sound it stays closed. After a
@@ -32,9 +32,9 @@ public:
         if (sounds || mode == Mode::off)
             return;
         if (folder.empty())
-            sounds = std::make_unique<engine::sound::Mixer>(config);
+            sounds = std::make_unique<raysynapse::sound::Mixer>(config);
         else {
-            sounds = std::make_unique<engine::sound::Mixer>(folder, config);
+            sounds = std::make_unique<raysynapse::sound::Mixer>(folder, config);
             for (auto name : files)
                 missing |= !sounds->load(name);
         }
@@ -64,7 +64,7 @@ public:
             begin();
         if (const bool quiet = muted || mode == Mode::off; quiet != paused) {
             paused = quiet;
-            paused ? sounds->pause(engine::sound::groups::all) : sounds->resume(engine::sound::groups::all);
+            paused ? sounds->pause(raysynapse::sound::groups::all) : sounds->resume(raysynapse::sound::groups::all);
         }
         const auto gains = mix(frame);
         // From one place both sides of a recording add up, so it is turned down to the level of the film.
@@ -76,17 +76,17 @@ public:
         sounds->treble(voices[1], gains.cutoff, .08f);
         sounds->listen({.position = vec3(frame.eye), .forward = vec3(frame.forward), .up = vec3(frame.up)});
         sounds->update(seconds);
-        if (failed() || state.status == engine::sound::Status::failed)
+        if (failed() || state.status == raysynapse::sound::Status::failed)
             return Status::failed;
         if (mode == Mode::off)
             return Status::off;
         if (!started)
             return Status::loading;
-        if (state.status == engine::sound::Status::blocked)
+        if (state.status == raysynapse::sound::Status::blocked)
             return Status::blocked;
         if (paused)
             return Status::muted;
-        return state.status == engine::sound::Status::silent ? Status::silent : Status::playing;
+        return state.status == raysynapse::sound::Status::silent ? Status::silent : Status::playing;
     }
     [[nodiscard]] Mode playing() const { return mode; }
     [[nodiscard]] std::string json() const { return sounds ? sounds->json() : "{}"; }
@@ -96,22 +96,22 @@ private:
     void begin() {
         for (std::size_t i = 0; i < files.size(); ++i) {
             sounds->stop(voices[i]);
-            engine::sound::Play play{.volume = 0, .loop = true};
+            raysynapse::sound::Play play{.volume = 0, .loop = true};
             if (i < 2) { // The bowl has a position. Its curve is flat, because mix() already applies the distance.
                 play.at = bowl;
-                play.space = {.reach = 100, .curve = engine::sound::curves::flat, .size = .28f, .air = 0};
+                play.space = {.reach = 100, .curve = raysynapse::sound::curves::flat, .size = .28f, .air = 0};
             }
             if (i == 3)
-                play.group = engine::sound::groups::music;
+                play.group = raysynapse::sound::groups::music;
             voices[i] = sounds->play(files[i], play);
         }
         started = true;
     }
 
     std::filesystem::path folder;
-    engine::sound::Config config;
-    std::unique_ptr<engine::sound::Mixer> sounds;
-    std::array<engine::sound::Voice, 4> voices{};
+    raysynapse::sound::Config config;
+    std::unique_ptr<raysynapse::sound::Mixer> sounds;
+    std::array<raysynapse::sound::Voice, 4> voices{};
     Mode mode = Mode::off;
     bool started = false, paused = false, missing = false;
 };

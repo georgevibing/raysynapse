@@ -4,7 +4,7 @@
 
 #include "font.hpp"
 
-#include <engine/render/roughness.hpp>
+#include <raysynapse/render/roughness.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace shift::props {
-inline void parcelMips(engine::render::Texture& t) {
+inline void parcelMips(raysynapse::render::Texture& t) {
     // Average in linear light, including the ticket's entire 3x2 final footprint.
     if (t.levels != 1 || t.bytes.size() != std::size_t(t.width) * t.height * 4)
         throw std::logic_error("Expected one opaque RGBA parcel texture");
@@ -51,11 +51,11 @@ inline void parcelMips(engine::render::Texture& t) {
     }
 }
 
-[[nodiscard]] inline engine::render::Texture parcelLabel(engine::render::Texture* varnish = nullptr) {
+[[nodiscard]] inline raysynapse::render::Texture parcelLabel(raysynapse::render::Texture* varnish = nullptr) {
     using Ink = std::array<std::uint8_t, 3>;
     constexpr Ink stock{240, 228, 201}, navy{22, 38, 51}, red{186, 49, 29};
     constexpr unsigned width = 384, height = 256;
-    engine::render::Texture t{"Night Line dispatch ticket", width, height, 1, engine::render::Format::srgb8, {}};
+    raysynapse::render::Texture t{"Night Line dispatch ticket", width, height, 1, raysynapse::render::Format::srgb8, {}};
     t.bytes.reserve(width * height * 6);
     t.bytes.resize(width * height * 4, 255);
     std::vector<std::uint8_t> mask;
@@ -116,9 +116,9 @@ inline void parcelMips(engine::render::Texture& t) {
 
     parcelMips(t);
     if (varnish) {
-        *varnish = {"Night Line ticket ink", width, height, t.levels, engine::render::Format::rgba8, {}};
+        *varnish = {"Night Line ticket ink", width, height, t.levels, raysynapse::render::Format::rgba8, {}};
         varnish->bytes.resize(t.bytes.size(), 255);
-        engine::render::applyRoughnessMask(*varnish, mask, .38f);
+        raysynapse::render::applyRoughnessMask(*varnish, mask, .38f);
     }
     return t;
 }

@@ -8,10 +8,10 @@ In the [model viewer](../examples/model-viewer/README.md), press **Y** to enable
 
 ### Grade in C++
 
-On an existing `engine::gpu::Pipeline`, start with the regular camera and light setup. Keep exposure fixed while you compare.
+On an existing `raysynapse::gpu::Pipeline`, start with the regular camera and light setup. Keep exposure fixed while you compare.
 
 ```cpp
-engine::gpu::Effects effects{};
+raysynapse::gpu::Effects effects{};
 effects.finish.filmic = true;
 effects.finish.temperature = .15f;
 effects.finish.contrast = 1.08f;
@@ -43,12 +43,12 @@ For saturated fabric in sunlight, try `effects.finish.luminanceShoulder = true;`
 Use the pyramid when bright things move: a lamp across the screen, a spark, a robot's eye. Its halo keeps the same brightness and shape at every sub-pixel position, and it leaves exposure metering and temporal history untouched. The [starter](../examples/starter/template/raster.hpp) uses it on Medium and High, and [District](../examples/district/main.cpp) uses it for its street.
 
 ```cpp
-engine::gpu::Quality quality{.photometric = true, .outputPass = true};
-quality.bloomPyramid = true; // Reserve it at creation. Stage engine_stage_bloom(game) in CMake.
-engine::gpu::Pipeline pipeline(scene, config, quality);
+raysynapse::gpu::Quality quality{.photometric = true, .outputPass = true};
+quality.bloomPyramid = true; // Reserve it at creation. Stage raysynapse_stage_bloom(game) in CMake.
+raysynapse::gpu::Pipeline pipeline(scene, config, quality);
 
 effects.finish.bloom = .06f; // 0 to 1. The pyramid mixes in a quarter of this: 1.5% of the blurred light.
-effects.finish.bloomFilter = engine::gpu::BloomFilter::pyramid;
+effects.finish.bloomFilter = raysynapse::gpu::BloomFilter::pyramid;
 pipeline.draw(view, lighting, effects);
 ```
 
@@ -57,7 +57,7 @@ Expect a soft, circular, wide halo instead of the two-pixel local glow, and a fa
 - **Exposure.** The halo scales with exposure. A manual and an automatic exposure at the same gain give the same halo.
 - **HDR.** With an HDR display the glow mixes in scene light before the HDR encoding.
 - **Render targets.** A target gets its own pyramid when it uses the output pass.
-- **Small lights.** A source at least one pixel across keeps a steady halo while it moves. A smaller one pulses, because the raster misses it at some positions. Draw it with the [filtered emitter](../engine/render/emitter.hpp), which spreads it over the pixels it touches, or make it at least a pixel across at the distance it is seen.
+- **Small lights.** A source at least one pixel across keeps a steady halo while it moves. A smaller one pulses, because the raster misses it at some positions. Draw it with the [filtered emitter](../raysynapse/render/emitter.hpp), which spreads it over the pixels it touches, or make it at least a pixel across at the distance it is seen.
 
 ### Choose the pyramid's strength
 
@@ -68,8 +68,8 @@ Use 0.06 on Medium and High. Coming from the local filter, start at 0.4 times it
 Temporal antialiasing and a lower render scale soften cloth, faces and stone joints. Sharpening raises the contrast of each pixel against its four neighbours. Edges that are already strong get less, so they gain no bright or dark rim.
 
 ```cpp
-engine::gpu::Quality quality{.photometric = true, .outputPass = true};
-engine::gpu::Pipeline pipeline(scene, config, quality);
+raysynapse::gpu::Quality quality{.photometric = true, .outputPass = true};
+raysynapse::gpu::Pipeline pipeline(scene, config, quality);
 
 effects.finish.sharpen = .5f; // 0 to 1. Zero turns it off.
 pipeline.draw(view, lighting, effects);

@@ -1,22 +1,22 @@
 # Ray-traced shadows
 
-Ray-traced shadows follow the exact shape of what throws them. A foot meets the ground, rough stone gets every small shadow, and edges grow softer with distance. The sun and up to four lamps can use them on Direct3D 12 and [native Vulkan](../engine/device/README.md#try-vulkan). Every other device draws the same scene with shadow maps and contact shadows.
+Ray-traced shadows follow the exact shape of what throws them. A foot meets the ground, rough stone gets every small shadow, and edges grow softer with distance. The sun and up to four lamps can use them on Direct3D 12 and [native Vulkan](../raysynapse/device/README.md#try-vulkan). Every other device draws the same scene with shadow maps and contact shadows.
 
 ## Turn it on
 
-Link `engine::device`. In CMake call `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_ray_shadows(game)`. Keep `engine_stage_contact_shadows(game)` for the devices that cannot trace. The order of the calls does not matter.
+Link `RaySynapse::device`. In CMake call `raysynapse_stage_pipeline(game)`, `raysynapse_stage_photometric(game)` and `raysynapse_stage_ray_shadows(game)`. Keep `raysynapse_stage_contact_shadows(game)` for the devices that cannot trace. The order of the calls does not matter.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.rayShadows = true;     // Once, when you make the pipeline.
 q.contactShadows = true; // For devices that cannot trace.
 q.sunCascades = 4;
 q.sunDistance = 80;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.rayShadows.enabled = true;
 fx.contactShadows.enabled = true;
 pipeline.draw(view, light, fx);
@@ -59,7 +59,7 @@ The Windows build compiles a second version of each camera program with shadow p
 
 ## Limits
 
-- **Hardware support.** Use DXR on Windows or Vulkan 1.2 with ray queries and acceleration structures. Vulkan uses the centre filter on shadow pages. Try the [paired checks](../engine/device/tests/pictures/ray-shadow-tests.cpp) for cutout casters, material, grid and baked lighting cameras. `rayShadows().reason` explains a whole-view fallback. It stays empty when rays and maps share the view.
+- **Hardware support.** Use DXR on Windows or Vulkan 1.2 with ray queries and acceleration structures. Vulkan uses the centre filter on shadow pages. Try the [paired checks](../raysynapse/device/tests/pictures/ray-shadow-tests.cpp) for cutout casters, material, grid and baked lighting cameras. `rayShadows().reason` explains a whole-view fallback. It stays empty when rays and maps share the view.
 - **The maps still draw.** Hair, light through thin leaves and what comes in during a load read them. Set `movingShadows` to keep them cheap.
 - **A scene comes in over some frames.** The card builds half a million triangles a frame, and the maps draw until all of it is there. A new object below that size has its shadow in its first frame.
 - **Some objects keep their maps.** Rays see neither how a host shader bends grass or cuts holes, nor the finest pieces of a [model that streams](virtual-geometry.md#read-the-detail-while-you-play). While such an object casts, the maps count as well, so no shadow is missing.
@@ -77,7 +77,7 @@ The Windows build compiles a second version of each camera program with shadow p
 - **`Quality::rayShadows requires Quality::photometric`, or `requires raster`.** Set `q.photometric = true` and leave `Quality::tracing` at raster.
 - **`Effects::rayShadows requires Quality::rayShadows`.** Reserve them when you make the pipeline.
 - **`RayShadows::lamps` or `rays` must be in a range.** Correct the field and draw again. The last good frame stays.
-- **`Quality::rayShadows needs rays-….dxil`, or another shader is missing.** Call `engine_stage_ray_shadows` for the target and build again. If you copy shader files yourself, take those that start with `rays-` and `bare-rays-` too. Vulkan also needs `ray-first-cut.spv` and `ray-edge-cut.spv` when a stock cutout first casts a traced shadow.
+- **`Quality::rayShadows needs rays-….dxil`, or another shader is missing.** Call `raysynapse_stage_ray_shadows` for the target and build again. If you copy shader files yourself, take those that start with `rays-` and `bare-rays-` too. Vulkan also needs `ray-first-cut.spv` and `ray-edge-cut.spv` when a stock cutout first casts a traced shadow.
 - **`drawn` is false.** Read `reason`. A loading scene needs some frames. A view that neither the sun nor a lamp with a shadow map reaches has nothing to trace, and neither has a scene without an object that rays can hit. When the card runs out of memory, the maps draw and rays try again after 300 frames or a scene edit.
 
 [How it works](engineering/how-it-works.md#ray-traced-shadows) · [The plan and its sources](engineering/shadows.md)

@@ -10,8 +10,8 @@
 // singular/non-finite inputs. Recovery: split >60 s clips, fix zero scales/degenerate
 // normals, re-author high-cancellation rigs exceeding 0.1 mm / 0.5 deg.
 
-#include <engine/animation/import.hpp>
-#include <engine/animation/motion-bounds.hpp>
+#include <raysynapse/animation/import.hpp>
+#include <raysynapse/animation/motion-bounds.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/matrix.hpp>
@@ -28,7 +28,7 @@
 #include <vector>
 
 namespace {
-using namespace engine::animation;
+using namespace raysynapse::animation;
 constexpr double kHz = 60.0, kMaxDur = 60.0, kPosTol = 1e-4, kNormDegTol = 0.5, kDetMin = 1e-18;
 constexpr float kFadeSec = 0.25f;
 constexpr size_t kFadeTicks = 15, kMaxTicks = 200'000, kMaxEvals = 200'000'000;
@@ -396,7 +396,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (arg == "--self-test") return runSelfTests();
-        engine::render::Scene scene;
+        raysynapse::render::Scene scene;
         const auto actor = appendActor(scene, std::filesystem::path(argv[1]));
         Report rep;
         std::string err;

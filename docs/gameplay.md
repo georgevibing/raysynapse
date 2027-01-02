@@ -4,21 +4,21 @@ Build the meshes once, then reuse them as actors while the game runs. Spawn and 
 
 ## Use it
 
-[`gameplay.hpp`](../engine/render/gameplay.hpp) works with any scene from [`MeshBuilder`](meshes.md). It needs GLM and the `engine::render` target. Link `engine::render` as shown in [the build guide](build.md#integrate-with-cmake).
+[`gameplay.hpp`](../raysynapse/render/gameplay.hpp) works with any scene from [`MeshBuilder`](meshes.md). It needs GLM and the `RaySynapse::render` target. Link `RaySynapse::render` as shown in [the build guide](build.md#integrate-with-cmake).
 
 ### Run a complete example
 
 This program owns its geometry, spawns one actor, picks it through the camera and fades it. It prints `Transparent draws: 1`.
 
 ```cpp
-#include <engine/render/gameplay.hpp>
+#include <raysynapse/render/gameplay.hpp>
 
 #include <cstdint>
 #include <iostream>
 #include <vector>
 
 int main() {
-    using namespace engine::render;
+    using namespace raysynapse::render;
     const glm::vec3 corners[] = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
     const std::uint32_t faces[] = {0, 1, 2, 0, 2, 3};
 
@@ -54,7 +54,7 @@ int main() {
 }
 ```
 
-To draw on a device, pass the same policy as the fourth argument of [`gpu::Pipeline::draw`](../engine/device/README.md).
+To draw on a device, pass the same policy as the fourth argument of [`gpu::Pipeline::draw`](../raysynapse/device/README.md).
 
 ### Follow the frame order
 
@@ -149,12 +149,12 @@ Style changes need `world.update()` only. Direct edits to vertices or draw bound
 
 ### Attach an item to a joint
 
-[`attachments.hpp`](../engine/animation/attachments.hpp) is header-only and needs no animation library.
+[`attachments.hpp`](../raysynapse/animation/attachments.hpp) is header-only and needs no animation library.
 
 ```cpp
-#include <engine/animation/attachments.hpp>
+#include <raysynapse/animation/attachments.hpp>
 
-const auto hand = engine::animation::attachment(actorWorld, player.joints(), boneIndex, offset);
+const auto hand = raysynapse::animation::attachment(actorWorld, player.joints(), boneIndex, offset);
 world.move(item, hand);
 ```
 

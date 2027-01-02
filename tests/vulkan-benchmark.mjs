@@ -13,7 +13,7 @@ if (!build || !output || extra || (option && option !== '--rays')) {
   process.exit(1);
 }
 mkdirSync(output);
-const program = (dir, name) => resolve(build, 'sample', dir, 'engine-' + name + (process.platform === 'win32' ? '.exe' : ''));
+const program = (dir, name) => resolve(build, 'sample', dir, 'raysynapse-' + name + (process.platform === 'win32' ? '.exe' : ''));
 const studio = program('player', 'studio'), meter = program('meter', 'meter');
 const schedule = '1 2\n0 0\n0 1\n0 2\n';
 let adapter;

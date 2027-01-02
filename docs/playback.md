@@ -8,7 +8,7 @@ The [game starter](../examples/starter/README.md#use-your-own-model) plays impor
 
 ### Open the built player
 
-Run `node engine/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/player/model-viewer.exe out/ribbon.rig --clip-time 1`. Omit `--clip-time 1` for normal playback. For WebGPU, generate the same fixture with `node engine/animation/ribbon.mjs out/viewer-web/player/demo.rig`, then `make serve` and open [the animated viewer](http://127.0.0.1:8080/?rig). Add `&still` to hold the start pose.
+Run `node raysynapse/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/player/model-viewer.exe out/ribbon.rig --clip-time 1`. Omit `--clip-time 1` for normal playback. For WebGPU, generate the same fixture with `node raysynapse/animation/ribbon.mjs out/viewer-web/player/demo.rig`, then `make serve` and open [the animated viewer](http://127.0.0.1:8080/?rig). Add `&still` to hold the start pose.
 
 | Key | Action |
 |---|---|
@@ -22,14 +22,14 @@ A second blend starts from the current pose and a seek cancels a blend.
 
 ### Play a clip in your own loop
 
-Generate a small test strip, or compile your own animated glTF after installing the [compiler dependencies](../engine/animation/README.md#compile-gltf):
+Generate a small test strip, or compile your own animated glTF after installing the [compiler dependencies](../raysynapse/animation/README.md#compile-gltf):
 
 ```sh
-node engine/animation/ribbon.mjs out/ribbon.rig
-node engine/animation/compile.mjs models/arm.glb out/arm.rig
+node raysynapse/animation/ribbon.mjs out/ribbon.rig
+node raysynapse/animation/compile.mjs models/arm.glb out/arm.rig
 ```
 
-In CMake, enable `ENGINE_BUILD_ASSETS` and `ENGINE_BUILD_ANIMATION` before adding the engine. Link `engine::animation` alongside `engine::device`. Load the scene before creating the pipeline. For WebAssembly, first mount the same bytes at the path you pass to `loadRig`.
+In CMake, enable `RAYSYNAPSE_BUILD_ASSETS` and `RAYSYNAPSE_BUILD_ANIMATION` before adding the engine. Link `RaySynapse::animation` alongside `RaySynapse::device`. Load the scene before creating the pipeline. For WebAssembly, first mount the same bytes at the path you pass to `loadRig`.
 
 ```cpp
 #include "examples/model-viewer/clip-player.hpp"
@@ -55,7 +55,7 @@ At one second the strip's top edge moves 0.84 units right and 0.12 up while the 
 - **Loop or hold.** `setLooping(false)` holds the last pose. At `scrubNormalized(1.0)` a looping clip wraps and a one-shot holds the end. Seek to zero to replay.
 - **Change the model.** Prepare a new [ClipPlayer](../examples/model-viewer/clip-player.hpp) and scene together and swap both in after upload succeeds.
 
-Pass camera cuts through `view.cut` so submission resets motion and history. Opt into `ClipOptions::packedMotion` only with a matching motion shader, an opaque actor at the end of the dynamic range and opaque vertex colours. For independent actors sharing a stage, use the [engine animation API](../engine/animation/README.md#use-it-in-another-application).
+Pass camera cuts through `view.cut` so submission resets motion and history. Opt into `ClipOptions::packedMotion` only with a matching motion shader, an opaque actor at the end of the dynamic range and opaque vertex colours. For independent actors sharing a stage, use the [engine animation API](../raysynapse/animation/README.md#use-it-in-another-application).
 
 ### Play a clip with a stage
 
@@ -66,7 +66,7 @@ Try the [folding sign](../examples/night-line/README.md#flip-the-counter-sign). 
 Export the edited model from Blender as a GLB with **Animation** enabled, outside the served directory. Compile it to the rig the player uses, here the [counter sign](../examples/night-line/README.md#flip-the-counter-sign) in a built web viewer:
 
 ```sh
-node engine/animation/compile.mjs --require-clip out/counter/counter.glb out/viewer-web/player/demo.rig
+node raysynapse/animation/compile.mjs --require-clip out/counter/counter.glb out/viewer-web/player/demo.rig
 ```
 
 Wait for **Updated**, then press **Shift+U** to keep the current action or **U** to start the first clip.
@@ -87,7 +87,7 @@ Keep all `cut` and `move` keys identical, including frame numbers, eye positions
 After `make viewer` with the default Ninja generator and tests enabled, run these from the repository root.
 
 ```powershell
-node engine/animation/ribbon.mjs out/ribbon.rig
+node raysynapse/animation/ribbon.mjs out/ribbon.rig
 out/viewer/pose-oracle.exe out/ribbon.rig
 out/viewer/pose-oracle.exe out/counter/counter.rig
 ```
@@ -96,7 +96,7 @@ The last line needs the optional [counter build](../examples/night-line/README.m
 
 ### Follow the deformed surface
 
-Optional [surface reconstruction](../engine/animation/README.md#follow-the-deformed-surface) makes shading follow smooth, deforming geometry. In a copy of the viewer stage, add `rig-surface 0` for the first draw of the attached rig, a draw with its own vertices.
+Optional [surface reconstruction](../raysynapse/animation/README.md#follow-the-deformed-surface) makes shading follow smooth, deforming geometry. In a copy of the viewer stage, add `rig-surface 0` for the first draw of the attached rig, a draw with its own vertices.
 
 ### One library of clips for many characters
 
@@ -136,7 +136,7 @@ Joints match by name and each character keeps its own bone lengths. The last val
 - **The checker reports a mismatch.** It names the first clip, tick, vertex and channel. For a rejection, check for degenerate normals or singular transforms, then re-export and retry.
 - **A call returns false.** `advance`, `seek` and `selectClip` return false for invalid times and unknown clip names. Check each return value.
 - **UV maps disagree.** The compiler names the material and the two indices. [Select the intended map in Blender](engineering/import-report.md#keep-the-right-uv-map) or bake them onto one layout and recompile.
-- **A texture is WebP or KTX2.** Keep the embedded PNG or JPEG fallback, which the compiler reads without a decoder. A required WebP map needs a re-export as PNG. For KTX2 output, append the trusted Basis transcoder directory and rebuild the [matching material library](../engine/animation/README.md#compile-gltf) if the image name changed.
+- **A texture is WebP or KTX2.** Keep the embedded PNG or JPEG fallback, which the compiler reads without a decoder. A required WebP map needs a re-export as PNG. For KTX2 output, append the trusted Basis transcoder directory and rebuild the [matching material library](../raysynapse/animation/README.md#compile-gltf) if the image name changed.
 - **`rig-surface` is rejected.** The player refuses an absent rig, a missing draw, vertices shared across draws and conflicting UV orientations. Split the vertices, or remove the line and reopen the stage to keep authored shading.
 
 [Compiled example](../examples/model-viewer/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#play-an-animation)

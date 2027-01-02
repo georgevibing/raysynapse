@@ -6,7 +6,7 @@
 #include "wake.hpp"
 #include "water.hpp"
 
-#include <engine/render/gameplay.hpp>
+#include <raysynapse/render/gameplay.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -186,7 +186,7 @@ struct MapSink {
     struct Binding {
         unsigned material;
         Channel channel;
-        const engine::render::Texture* pixels;
+        const raysynapse::render::Texture* pixels;
     };
     bool reject = true;
     std::array<unsigned, 12> bound{};
@@ -199,16 +199,16 @@ struct MapSink {
         count = 0;
         for (const auto& map : bindings) {
             require(map.channel == Channel::albedo && map.pixels &&
-                        map.pixels->format == engine::render::Format::srgb8 && map.pixels->levels == 5,
+                        map.pixels->format == raysynapse::render::Format::srgb8 && map.pixels->levels == 5,
                     "Each tide garden uploads a full sRGB mip chain");
-            engine::render::mesh_detail::texture(*map.pixels);
+            raysynapse::render::mesh_detail::texture(*map.pixels);
             bound[count++] = map.material;
         }
     }
 };
 
 void gardens() {
-    engine::render::Scene scene;
+    raysynapse::render::Scene scene;
     Gardens garden(scene);
     MapSink sink;
     const auto* vertices = scene.vertices.data();
@@ -245,8 +245,8 @@ void gardens() {
 
 // Independent vertical ray through the actual triangles. A mark's rectangular
 // projection can overlap another one even where its stencil is transparent.
-double topAt(vec2 point, std::span<const engine::render::Vertex> mesh, std::span<const std::uint32_t> indices,
-             const engine::render::Texture* stencil = nullptr) {
+double topAt(vec2 point, std::span<const raysynapse::render::Vertex> mesh, std::span<const std::uint32_t> indices,
+             const raysynapse::render::Texture* stencil = nullptr) {
     double top = -std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < indices.size(); i += 3) {
         const auto& a = mesh[indices[i]];
@@ -399,7 +399,7 @@ void wake() {
 }
 
 void scenery() {
-    namespace play = engine::render::game;
+    namespace play = raysynapse::render::game;
     auto scenery = art::build();
     auto& scene = scenery.scene;
     require(scenery.lensMaterial < scene.materials.size() && scenery.dockMaterial < scene.materials.size() &&
@@ -409,7 +409,7 @@ void scenery() {
                 scenery.pulses.size() == maxPulses && scenery.ropes.size() == maxTow,
             "Every rules slot has an actor slot");
     for (const auto& t : scene.textures)
-        engine::render::mesh_detail::texture(t);
+        raysynapse::render::mesh_detail::texture(t);
 
     // The fixed scene, without pooled actors. A phone or a small laptop draws it every frame.
     std::set<std::uint32_t> pooled;

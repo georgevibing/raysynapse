@@ -1,20 +1,20 @@
 # Frame a scene with a camera
 
-A [Perspective](../engine/render/camera.hpp) value is the view the renderer culls, sorts and jitters. The same value places HUD labels and casts pick rays, so the overlay, the cursor and the image agree. It has a perspective lens and a parallel (orthographic) lens. [Game cameras](game-cameras.md) follow, blend and cut on top of it.
+A [Perspective](../raysynapse/render/camera.hpp) value is the view the renderer culls, sorts and jitters. The same value places HUD labels and casts pick rays, so the overlay, the cursor and the image agree. It has a perspective lens and a parallel (orthographic) lens. [Game cameras](game-cameras.md) follow, blend and cut on top of it.
 
 ## Use it
 
-The camera is part of `engine::render`, a C++23 API that needs only GLM.
+The camera is part of `RaySynapse::render`, a C++23 API that needs only GLM.
 
 ### Place a label over a top-down map
 
 Save this as `main.cpp`. A parallel camera looks straight down on a map 20 metres tall in a 1280×720 window. It places a label anchor, casts the centre pick ray and prepares one temporal frame. Expect three lines without opening a window.
 
 ```cpp
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <cstdio>
 
-namespace r = engine::render;
+namespace r = raysynapse::render;
 
 int main() {
     const unsigned width = 1280, height = 720;
@@ -39,14 +39,14 @@ pick from y 29.9 along y -1
 history reset
 ```
 
-Build it like the [mesh guide](meshes.md#make-a-two-tone-kite) with `target_link_libraries(app PRIVATE engine::render)`. Supply your own scene to the renderer. For pixels multiply `uv` by the window size.
+Build it like the [mesh guide](meshes.md#make-a-two-tone-kite) with `target_link_libraries(app PRIVATE RaySynapse::render)`. Supply your own scene to the renderer. For pixels multiply `uv` by the window size.
 
 ### Draw it on hardware
 
-The forward [Device](../engine/device/README.md) draws both lenses on Direct3D 12 and WebGPU. Prepare a direct single-sample frame from the same camera. `Sampling::single` is the default.
+The forward [Device](../raysynapse/device/README.md) draws both lenses on Direct3D 12 and WebGPU. Prepare a direct single-sample frame from the same camera. `Sampling::single` is the default.
 
 ```cpp
-engine::gpu::Device device(scene, {.width = width, .height = height, .shaderDirectory = shaders, .window = hwnd});
+raysynapse::gpu::Device device(scene, {.width = width, .height = height, .shaderDirectory = shaders, .window = hwnd});
 device.render(renderer.prepare({.camera = camera, .width = width, .height = height}), lighting);
 ```
 
@@ -96,10 +96,10 @@ Draw the camera where the frame shows it. A camera that moves only with a fixed 
 
 ### Light a parallel view
 
-The photometric raster [Pipeline](../engine/device/README.md) draws orthographic views on Direct3D 12 and WebGPU. Stage both `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. With a populated scene, the camera above, a window configuration and `<engine/device/pipeline.hpp>`, create the pipeline once and add a warm point lamp over the map.
+The photometric raster [Pipeline](../raysynapse/device/README.md) draws orthographic views on Direct3D 12 and WebGPU. Stage both `raysynapse_stage_pipeline(my_player)` and `raysynapse_stage_photometric(my_player)`. With a populated scene, the camera above, a window configuration and `<raysynapse/device/pipeline.hpp>`, create the pipeline once and add a warm point lamp over the map.
 
 ```cpp
-engine::gpu::Pipeline map(scene, config, {.sceneSamples = 4, .photometric = true});
+raysynapse::gpu::Pipeline map(scene, config, {.sceneSamples = 4, .photometric = true});
 const r::lights::Light lamp{.position = {4, 3, -5}, .range = 9, .intensity = {200, 125, 70}};
 map.setLights(std::span(&lamp, 1));
 
@@ -118,7 +118,7 @@ Reuse a prepared view for picking within the same frame.
 
 - **Parallel views in the Pipeline** need photometric raster. They do not work with active ray tracing, reverse depth or an atmosphere atlas.
 - **The forward Device** draws parallel views with `Sampling::single`. For `renderTo`, prepare the packet at the [target size](display.md) with a matching aspect.
-- **Precision.** `project`, `ray` and the image share one view matrix in single precision. Tens of thousands of units from the origin, positions and the view direction lose precision visibly. Keep coordinates near the camera with [world coordinates](../engine/world/README.md).
+- **Precision.** `project`, `ray` and the image share one view matrix in single precision. Tens of thousands of units from the origin, positions and the view direction lose precision visibly. Keep coordinates near the camera with [world coordinates](../raysynapse/world/README.md).
 - **Screen points lose depth.** Pick with a ray and keep the original viewport.
 - **No projection.** A perspective lens returns no value for points on or behind the eye plane. Points between the eye and the near plane project with `inside` false. A parallel lens places every finite point and reports points outside the clip range with `inside` false.
 

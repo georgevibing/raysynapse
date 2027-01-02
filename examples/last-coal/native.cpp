@@ -1,6 +1,6 @@
 #include "scene.hpp"
 #include "playback.hpp"
-#include <engine/device/d3d12/display.hpp>
+#include <raysynapse/device/d3d12/display.hpp>
 #include <windowsx.h>
 #include <algorithm>
 #include <chrono>
@@ -13,7 +13,7 @@
 #include <vector>
 
 namespace coal {
-using namespace engine::gpu::d3d12;
+using namespace raysynapse::gpu::d3d12;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 UINT width = 1672, height = 941;
@@ -312,7 +312,7 @@ struct Player {
         return state;
     }
 
-    void simulate(List& list, engine::device::flow::Dispatch step) {
+    void simulate(List& list, raysynapse::device::flow::Dispatch step) {
         const auto i = step.field, p = step.pressure;
         velocity[i].use(list, readAccess);
         field[i].use(list, readAccess);
@@ -371,7 +371,7 @@ struct Player {
         list.SetComputeRootConstantBufferView(0, address);
         const bool simulateFX = frame.settings.y != 4;
         if (advance && simulateFX)
-            engine::device::flow::step(8, [&](auto dispatch) { simulate(list, dispatch); });
+            raysynapse::device::flow::step(8, [&](auto dispatch) { simulate(list, dispatch); });
         if (simulateFX && (advance || ordered || frame.sim.options.x >= 16)) {
             velocity[0].use(list, readAccess);
             field[0].use(list, readAccess);

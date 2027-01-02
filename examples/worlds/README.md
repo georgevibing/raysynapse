@@ -49,7 +49,7 @@ Time is the only input. A scene draws any second of the loop without knowing the
 ## Add a world
 
 1. Make a folder with `scene.hpp`. Derive a class from `worlds::World` in [world.hpp](world.hpp) and return it from `make()` in a namespace with the name of the world. Give it a scene, a quality for each level, a camera for each second and a function that draws one frame.
-2. Add `world.cmake`. List surface shaders with `engine_stage_material`, models with `world_model` and other files with `world_file`.
+2. Add `world.cmake`. List surface shaders with `raysynapse_stage_material`, models with `world_model` and other files with `world_file`.
 3. Add one line to [CMakeLists.txt](CMakeLists.txt): `world(NAME FOLDER)`. Add the name to the list in [player.mjs](player.mjs).
 4. Build and look at it with `worlds.exe --world NAME`.
 

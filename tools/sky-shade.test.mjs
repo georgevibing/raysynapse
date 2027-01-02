@@ -4,7 +4,7 @@ import test from 'node:test';
 
 // Clouds of an open sky shade the sun and the moon. A program that adds this light somewhere has to ask for that shade, or a room
 // under a closed deck gets the bounce of full sunshine. So every shader that names the light is in this list.
-const folder = new URL('../engine/device/shaders/', import.meta.url), light = /frame\.radiance\.(rgb|xyz)/;
+const folder = new URL('../raysynapse/device/shaders/', import.meta.url), light = /frame\.radiance\.(rgb|xyz)/;
 const known = {
   'air-light.slang': 'airSun() for fog, smoke and rain, which ask cloudSun()',
   'bounce.slang': 'cloudLeft',
@@ -50,7 +50,7 @@ test('a partially lit normal map keeps the full directional footprint and its sh
 });
 
 test('the temporal edge filter accepts just the packed modes from 8 through 11', () => {
-  const schedule = readFileSync(new URL('../engine/device/passes/temporal.hpp', import.meta.url), 'utf8');
+  const schedule = readFileSync(new URL('../raysynapse/device/passes/temporal.hpp', import.meta.url), 'utf8');
   assert.match(schedule, /bool recoversEdges\(float packed\)\s*{\s*return packed >= 8 && packed < 12;/);
 });
 
@@ -308,7 +308,7 @@ test('The four shifted masks cover exactly the twelve outer taps of each child',
 
 test('The optional front shader needs live points, uncoated stock draws and no local lights', () => {
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
-  assert.match(read('compile.cmake'), /name STREQUAL "grid-physical-occlusion-center-pages-ps"\)\s+engine_shader\(front [^)]*-DBARE_CAMERA=1 -DRAYSYNAPSE_GRID_FRONT=1\)/);
+  assert.match(read('compile.cmake'), /name STREQUAL "grid-physical-occlusion-center-pages-ps"\)\s+raysynapse_shader\(front [^)]*-DBARE_CAMERA=1 -DRAYSYNAPSE_GRID_FRONT=1\)/);
   const host = read('d3d12/transport.cpp');
   assert.match(read('scene-programs.cpp'), /Version only\{\.points = true, \.bare = true\};\s+if \(of\.traits\.points == Points::file && !q\.upscale && q\.sceneSamples == 1 && staged\(names\.pixel\(Look::behind, stock, only\)\)\)/);
   assert.match(host, /const auto\* const points = states\.programs->find\(Look::behind, \{\}, \{\.points = true, \.bare = true\}\);\s+if \(front && behind && program\.shader < 0 && points && sunOnly && !reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(run,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);\s+\}\)\)\s+return \{points, \{\.points = 1\}\};\s+#endif/);
@@ -325,7 +325,7 @@ test('Scheduled points fetch visibility first and retain blocked support', () =>
 
 test('Depth-only pages use the same transform and keep the original coverage path for uncertain alpha', () => {
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
-  assert.match(read('CMakeLists.txt'), /if\(WIN32 AND NOT groupedBindings AND RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE AND NOT RAYSYNAPSE_EXPERIMENTAL_PANEL_GI\)\s+engine_shader\(solidPage [^)]*vsSolidPage vertex -DPAGE_CAST=1 -DSOLID_PAGE=1\)/);
+  assert.match(read('CMakeLists.txt'), /if\(WIN32 AND NOT groupedBindings AND RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE AND NOT RAYSYNAPSE_EXPERIMENTAL_PANEL_GI\)\s+raysynapse_shader\(solidPage [^)]*vsSolidPage vertex -DPAGE_CAST=1 -DSOLID_PAGE=1\)/);
   assert.match(read('shaders/shadow-pages.slang'), /vsSolidPage\([^{}]+\{\s+return vertex\(v,id,pageVP\.matrix\)\.clip;/);
   const host = read('d3d12/transport.cpp');
   const listed = read('scene-programs.cpp');

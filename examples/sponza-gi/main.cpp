@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A matched pair on an external SCENE002 pack. The scene and its licence stay with the caller.
-#include <engine/assets/pack.hpp>
+#include <raysynapse/assets/pack.hpp>
 #ifdef _WIN32
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #endif
 #include <algorithm>
 #include <array>
@@ -21,7 +21,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-using namespace engine;
+using namespace raysynapse;
 using glm::vec3;
 
 constexpr auto help = R"(sponza-gi --inspect INPUT.pack
@@ -193,7 +193,7 @@ Options options(int argc, char** argv) {
         if (span(cell(o.eye + o.walk) - cell(o.eye)) < 2)
             throw std::invalid_argument("--route needs two probe cell crossings. Set a farther --target");
     }
-#ifndef ENGINE_STUDIO_BENCHMARK
+#ifndef RAYSYNAPSE_STUDIO_BENCHMARK
     if (o.timings)
         throw std::invalid_argument("Rebuild on Windows with -DSPONZA_TIMESTAMPS=ON to use --timings");
 #endif
@@ -269,7 +269,7 @@ void route(std::ostream& report, const fs::path& still, gpu::Pipeline& pipeline,
     // Off discards the probe field. reset() separately clears the camera history.
     pipeline.draw(view, light, {.indirect = 0, .bounceRadius = 0, .reflections = 0});
     pipeline.reset();
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     std::ostringstream times;
     times << std::setprecision(9);
 #endif
@@ -291,7 +291,7 @@ void route(std::ostream& report, const fs::path& still, gpu::Pipeline& pipeline,
             !matches(o, state))
             throw std::runtime_error("Technique changed during " + still.filename().string() +
                                      " route at tick " + std::to_string(tick));
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         if (o.timings) {
             const auto t = pipeline.benchmarkSample();
             if (tick)
@@ -330,7 +330,7 @@ void route(std::ostream& report, const fs::path& still, gpu::Pipeline& pipeline,
         report << '}';
     }
     report << ']';
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     if (o.timings)
         report << ",\"routeGpuMs\":[" << times.str() << ']';
 #endif
@@ -384,7 +384,7 @@ void capture(std::ostream& report, const fs::path& output, const fs::path& shade
     if (o.lastOnly)
         report << ",\"lastOnly\":true";
     quality.diffuseDraws = 2048;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     quality.benchmark = o.timings != 0;
 #endif
     gpu::Pipeline pipeline(scene, config, quality);
@@ -477,7 +477,7 @@ void capture(std::ostream& report, const fs::path& output, const fs::path& shade
                << ",\"trackedBytes\":" << pipeline.memory().bytes;
         if (o.recoverEdges)
             report << ",\"historyFrames\":" << state.historyFrames;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         if (o.timings) {
             // The readback and the untimed draw above precede the measured range.
             report << ",\"serializedGpuMs\":[";
@@ -532,7 +532,7 @@ int main(int argc, char** argv) try {
             throw std::invalid_argument("Choose a fresh output directory. Already exists: " +
                                         std::string(argv[2]));
     }
-    auto scene = engine::assets::loadScene(
+    auto scene = raysynapse::assets::loadScene(
         input, {.magic = "SCENE002", .validateSurface = true, .deferTextureBytes = 1, .keepLastTexel = o.mips});
     std::ostringstream report;
     report << std::boolalpha << std::setprecision(std::numeric_limits<float>::max_digits10);

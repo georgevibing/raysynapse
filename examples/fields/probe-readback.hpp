@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <array>
 #include <cstdint>
 #include <stdexcept>
@@ -21,7 +21,7 @@ class ProbeReadback {
 
     // Probe lanes 255 and 256 straddle a workgroup boundary. Only lane 256
     // increments W. Powers of two make all accumulated sums exact.
-    static bool consume(engine::gpu::Pipeline& pipeline, uint64_t tag, glm::vec4 expected) {
+    static bool consume(raysynapse::gpu::Pipeline& pipeline, uint64_t tag, glm::vec4 expected) {
         std::array<glm::vec4, 2> data{};
         if (!pipeline.pollField(tag, data))
             return false;
@@ -34,7 +34,7 @@ class ProbeReadback {
   public:
     unsigned draws = 0;
     // The browser must yield between calls for asynchronous maps to finish.
-    bool advance(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view) {
+    bool advance(raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::ViewInput& view) {
         const auto draw = [&](uint64_t tag, unsigned steps, float x, bool reset = false,
                               unsigned first = 255) {
             const std::array inputs{glm::vec4(x, 0, 0, 0)};

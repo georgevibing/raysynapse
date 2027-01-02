@@ -6,17 +6,17 @@ Up to four shadow maps, called cascades, follow the camera. They give soft shado
 
 A [new game](../examples/starter/README.md) uses three cascades on Medium and four on High. Both have [far shadows](#shade-the-distance) out to 320 m. High asks for tiles automatically. Low keeps one shadow map around the player.
 
-In your own loop, include `<engine/device/pipeline.hpp>`. Reserve one page per cascade for each view you draw, then choose the cascades once.
+In your own loop, include `<raysynapse/device/pipeline.hpp>`. Reserve one page per cascade for each view you draw, then choose the cascades once.
 
 ```cpp
-engine::gpu::Quality quality{.photometric = true, .shadowPages = 3, .pageSize = 1024};
-engine::gpu::Pipeline pipeline(scene, config, quality);
+raysynapse::gpu::Quality quality{.photometric = true, .shadowPages = 3, .pageSize = 1024};
+raysynapse::gpu::Pipeline pipeline(scene, config, quality);
 pipeline.setSunCascades(3, 80); // Three cascades out to 80 m. setSunCascades(0, 0) turns them off.
 // Every frame, as before. The sun is light.direction.
 pipeline.draw(view, light, effects);
 ```
 
-Stage the [page shaders](../engine/device/README.md#local-lights-and-shadow-pages). Each view, including `renderTo`, draws from the same pool. `setSunCascades` keeps lights selected with `setShadowPages`. [District](../examples/district/README.md) uses three cascades to 90 m.
+Stage the [page shaders](../raysynapse/device/README.md#local-lights-and-shadow-pages). Each view, including `renderTo`, draws from the same pool. `setSunCascades` keeps lights selected with `setShadowPages`. [District](../examples/district/README.md) uses three cascades to 90 m.
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -36,12 +36,12 @@ Shorten the distance or increase `pageSize` to sharpen the shadows.
 To match High in your own loop, set these fields **before** construction. Zero `shadowPages` lets the renderer count the ordinary pages. Reserve any extra views and lamps yourself.
 
 ```cpp
-engine::gpu::Quality q{.photometric = true, .pageSize = 1024};
+raysynapse::gpu::Quality q{.photometric = true, .pageSize = 1024};
 q.sunCascades = 4;
 q.sunDistance = 80;
 q.sunReach = 320;
-q.sunPoolMiB = engine::render::shadows::SUN_POOL_MIB;
-engine::gpu::Pipeline pipeline(scene, config, q);
+q.sunPoolMiB = raysynapse::render::shadows::SUN_POOL_MIB;
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 ```
 
 Between frames, call `pipeline.selectRaster(pipeline.rasterProfile(), 4, 80, 1024, 320, q.sunPoolMiB)` to return to High. Leaving out the last argument restores the ordinary pool. `Quality::sunCache` defaults to true. Set it to false to force cascades.
@@ -53,8 +53,8 @@ Tiles track streamed casters during warmup, even offscreen. In `pipeline.shadowS
 Add two wide maps to shade streets beyond the last cascade.
 
 ```cpp
-engine::gpu::Quality quality{.photometric = true, .shadowPages = 5, .pageSize = 1024}; // Two pages more.
-engine::gpu::Pipeline pipeline(scene, config, quality);
+raysynapse::gpu::Quality quality{.photometric = true, .shadowPages = 5, .pageSize = 1024}; // Two pages more.
+raysynapse::gpu::Pipeline pipeline(scene, config, quality);
 pipeline.setSunCascades(3, 80, 320); // Cascades out to 80 m, far shadows out to 320 m.
 ```
 
@@ -71,7 +71,7 @@ quality.movingShadows = true; // Before you create the Pipeline. Default false.
 Skinned characters and surfaces whose shader moves them count as moving by themselves. Say it for anything else, such as a door or a car, in the draw policy:
 
 ```cpp
-void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
+void configure(unsigned id, const raysynapse::render::Material&, raysynapse::render::DrawStyle& style) const {
     style.moves = isMoving[id]; // Your own list. Leave it set while the draw rests.
 }
 ```
@@ -80,7 +80,7 @@ It works for the pages of the sun and of [shadowed lamps](display.md#cast-spotli
 
 ### Change the edge filter
 
-**The starter uses soft pages.** Hard edges and remaining receiver specks make the other filters a choice for your scene. In `raster.hpp` add `q.pageFilter = engine::gpu::PageFilter::compact;` in `prepared` before returning q. Add `engine_stage_page_filters(game)`. In your loop reserve pages with `q.shadowPages = 4;` before creating the Pipeline. There is no Effects selector. Use `engine::gpu::PageFilter::soft` to restore the default. Keep the compact filter separate from lobes, occlusion, reflections, atmosphere and directional refinement.
+**The starter uses soft pages.** Hard edges and remaining receiver specks make the other filters a choice for your scene. In `raster.hpp` add `q.pageFilter = raysynapse::gpu::PageFilter::compact;` in `prepared` before returning q. Add `raysynapse_stage_page_filters(game)`. In your loop reserve pages with `q.shadowPages = 4;` before creating the Pipeline. There is no Effects selector. Use `raysynapse::gpu::PageFilter::soft` to restore the default. Keep the compact filter separate from lobes, occlusion, reflections, atmosphere and directional refinement.
 
 ### Trim static casters
 

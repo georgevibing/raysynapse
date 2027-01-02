@@ -4,7 +4,7 @@ Bake the light of one room into a box. Diffuse light then changes between eight 
 
 ## Turn it on
 
-**Local probes are off** because a baked reflection stays put when a door moves. There is no tier entry. In `raster.hpp` give `quality` your baked atlas in place of `sky` with `q.environment = &light.atlas;` and in `frame` set `fx.probes = light.probes;` using the room data below. The same fields apply in a custom loop. Keep `engine_stage_photometric(game)`. Clear the probes with `fx.probes = {};` when you leave the room.
+**Local probes are off** because a baked reflection stays put when a door moves. There is no tier entry. In `raster.hpp` give `quality` your baked atlas in place of `sky` with `q.environment = &light.atlas;` and in `frame` set `fx.probes = light.probes;` using the room data below. The same fields apply in a custom loop. Keep `raysynapse_stage_photometric(game)`. Clear the probes with `fx.probes = {};` when you leave the room.
 
 ### Keep the sky outside the room
 
@@ -12,14 +12,14 @@ For a separate sky, use `q.environment = &sky;` and `q.probeEnvironment = &light
 
 ### Bake a room
 
-Supply one function that returns the linear RGB light arriving at a position from a direction, in the same radiance units as your lights. It can trace your own geometry or evaluate a simple model. The calls are in [probes.hpp](../engine/materials/probes.hpp), and [Night Shift](../examples/game/probes.hpp) uses them.
+Supply one function that returns the linear RGB light arriving at a position from a direction, in the same radiance units as your lights. It can trace your own geometry or evaluate a simple model. The calls are in [probes.hpp](../raysynapse/materials/probes.hpp), and [Night Shift](../examples/game/probes.hpp) uses them.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/probes.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/probes.hpp>
 #include <iostream>
 
-namespace mat = engine::materials;
+namespace mat = raysynapse::materials;
 
 // A grey room with a warm panel in the ceiling at y = 3.
 glm::vec3 arriving(glm::vec3 from, glm::vec3 d) {
@@ -45,14 +45,14 @@ RoomLight bakeRoom() {
     }
 }
 
-void start(engine::render::Scene& scene, const engine::gpu::Config& config) {
+void start(raysynapse::render::Scene& scene, const raysynapse::gpu::Config& config) {
     const auto light = bakeRoom();
-    engine::gpu::Quality quality{.photometric = true};
+    raysynapse::gpu::Quality quality{.photometric = true};
     if (!light.atlas.rgba16f.empty())
         quality.environment = &light.atlas; // Borrowed during construction only.
-    engine::gpu::Pipeline pipe(scene, config, quality);
+    raysynapse::gpu::Pipeline pipe(scene, config, quality);
 
-    engine::gpu::Effects effects;
+    raysynapse::gpu::Effects effects;
     effects.probes = light.probes; // Pass effects with every frame.
 }
 ```
@@ -83,7 +83,7 @@ Use the same capture position for both calls, or the reflections shift. Move the
 The optional room atlas adds one more copy of the sky atlas's storage. Both share a texture binding. Bake and upload the pair before switching to the new pipeline.
 
 - **Startup.** `captureEnvironment` defaults to a 128 × 64 panorama, 32-pixel tiles and 64 samples per direction. `bakeProbes` calls your function 8 × `samples` times. Both run on the calling thread and give the same result each time on one build.
-- **Larger atlases.** Bake them offline and store the result of [`encodeEnvironment`](../engine/materials/environment.hpp).
+- **Larger atlases.** Bake them offline and store the result of [`encodeEnvironment`](../raysynapse/materials/environment.hpp).
 - **Storage.** Volume storage grows with the number of grid cells.
 
 ## Limits

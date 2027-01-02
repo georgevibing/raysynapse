@@ -5,7 +5,7 @@
 
 #include "clerk-clips.hpp"
 
-#include <engine/animation/animation.hpp>
+#include <raysynapse/animation/animation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -79,12 +79,12 @@ class Skin {
         float side = 1, loose = 0, straight = 0, spread = 0;
     };
     std::vector<Joint> joints;
-    std::vector<engine::animation::Transform> locals;
+    std::vector<raysynapse::animation::Transform> locals;
     std::vector<float> moments, weights;
 
   public:
     Skin() = default;
-    explicit Skin(const engine::animation::Rig& rig) {
+    explicit Skin(const raysynapse::animation::Rig& rig) {
         const auto index = [](std::string_view name) {
             const auto it = std::ranges::find(names, name, [](const char* n) { return std::string_view(n); });
             return it == names.end() ? count : std::uint32_t(it - names.begin());
@@ -148,7 +148,7 @@ class Skin {
         return weights;
     }
 
-    [[nodiscard]] std::span<const engine::animation::Transform> pose(const engine::animation::Rig& rig, const Frame& f) {
+    [[nodiscard]] std::span<const raysynapse::animation::Transform> pose(const raysynapse::animation::Rig& rig, const Frame& f) {
         constexpr glm::quat still{1, 0, 0, 0};
         for (std::size_t i = 0; i < joints.size(); ++i) {
             const auto& j = joints[i];

@@ -3,7 +3,7 @@
 People find their way over the lift by themselves. They wait for it, ride and step off. See [find the way](../navigation.md#walk-on-a-ship-a-train-or-a-lift).
 
 ```cpp
-#include <engine/navigation/crowd.hpp>
+#include <raysynapse/navigation/crowd.hpp>
 #include <algorithm>
 #include <vector>
 
@@ -11,21 +11,21 @@ class Lift {
     static constexpr float speed = 2, stay = 2, most = 10; // Metres in a second, and seconds at a floor.
     glm::vec3 shaft;                            // Its middle, on the lowest floor.
     std::vector<float> floors;                  // Metres above that.
-    std::vector<engine::navigation::Link> doors;
-    engine::navigation::Platform cabin;
+    std::vector<raysynapse::navigation::Link> doors;
+    raysynapse::navigation::Platform cabin;
     std::size_t next = 0;
     float height = 0, still = 0, here = 0;
 
   public:
     // The cabin is 3 by 3 metres. Every floor ends 0.1 metres in front of it, on the side of lower z.
-    Lift(engine::navigation::Map& map, glm::vec3 where, std::vector<float> heights) : shaft(where), floors(std::move(heights)), cabin(map.platform({.at = where})) {
+    Lift(raysynapse::navigation::Map& map, glm::vec3 where, std::vector<float> heights) : shaft(where), floors(std::move(heights)), cabin(map.platform({.at = where})) {
         const std::vector<glm::vec3> plate{{-1.5f, 0, -1.5f}, {-1.5f, 0, 1.5f}, {1.5f, 0, 1.5f}, {-1.5f, 0, -1.5f}, {1.5f, 0, 1.5f}, {1.5f, 0, -1.5f}};
         map.add({.points = plate}, {}, 1, cabin);
         for (const float up : floors)
             doors.push_back(map.link({.from = where + glm::vec3(0, up, -2.1f), .to = {0, 0, -.6f}, .seconds = .6f, .toOn = cabin, .gap = 1.6f, .wait = 4}));
     }
     // Once a frame, before map.update().
-    void update(engine::navigation::Map& map, const engine::navigation::Crowd& crowd, float seconds) {
+    void update(raysynapse::navigation::Map& map, const raysynapse::navigation::Crowd& crowd, float seconds) {
         for (const auto& one : crowd.crossings()) // It stays while people get on and off.
             if (std::ranges::find(doors, one.link) != doors.end())
                 still = 0;

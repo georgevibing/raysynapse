@@ -34,9 +34,9 @@ struct ReplayTrace {
         {fsr31::Pass::accumulate, fsr31::Resource::result, "accumulate", "result", 3},
     }};
     Allocation readback;
-    engine::webgpu::Device gpu;
+    raysynapse::webgpu::Device gpu;
     bool lowMips = false;
-    ReplayTrace(engine::webgpu::Device device, Extent render) : gpu(std::move(device)), lowMips(reductionMipCount(render) <= 6) {}
+    ReplayTrace(raysynapse::webgpu::Device device, Extent render) : gpu(std::move(device)), lowMips(reductionMipCount(render) <= 6) {}
     ~ReplayTrace() { gpu.retire(readback.buffer); }
     ReplayTrace(const ReplayTrace&) = delete;
     ReplayTrace& operator=(const ReplayTrace&) = delete;

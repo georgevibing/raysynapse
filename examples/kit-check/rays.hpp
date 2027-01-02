@@ -6,12 +6,12 @@
 // baked.mjs reads the shots. A browser cannot trace, so there the same requests must draw the shadow maps.
 #include "baked.hpp"
 #include <algorithm>
-#include <engine/render/append.hpp>
-#include <engine/render/thin.hpp>
+#include <raysynapse/render/append.hpp>
+#include <raysynapse/render/thin.hpp>
 #include <utility>
 
 namespace raycheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::Read, bakedcheck::width, bakedcheck::height;
 
 inline render::Perspective above() {
@@ -632,7 +632,7 @@ struct Check {
             try {
                 render({.unstaged = true}, rays);
             } catch (const std::exception& e) {
-                refused = std::string_view(e.what()).find("Call engine_stage_ray_shadows") != std::string_view::npos;
+                refused = std::string_view(e.what()).find("Call raysynapse_stage_ray_shadows") != std::string_view::npos;
             }
             if (!refused)
                 throw std::runtime_error("Rays without their cameras were not refused by name");
@@ -682,7 +682,7 @@ struct Check {
         attempt("traced frames", "Tracing::automatic", [&] { make({.tracing = gpu::Tracing::automatic, .photometric = true, .rayShadows = true}); });
 #ifndef __EMSCRIPTEN__
         folder = withoutRays();
-        attempt("cameras that are not staged", "engine_stage_ray_shadows", [&] { make({.photometric = true, .shadowPages = 8, .rayShadows = true}); });
+        attempt("cameras that are not staged", "raysynapse_stage_ray_shadows", [&] { make({.photometric = true, .shadowPages = 8, .rayShadows = true}); });
         std::filesystem::remove_all(folder);
 #endif
         refusals = text + "]";

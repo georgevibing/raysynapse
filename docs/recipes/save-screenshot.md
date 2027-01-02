@@ -8,7 +8,7 @@ Capture an 8-bit PNG directly from Windows D3D12 with `Pipeline::capture()`, or 
 #include <filesystem>
 
 // Save a PNG on Windows (no-op in browser builds; on the web use `./dev shot --web`).
-inline bool saveScreenshot(const engine::gpu::Pipeline& pipeline, const std::filesystem::path& path) {
+inline bool saveScreenshot(const raysynapse::gpu::Pipeline& pipeline, const std::filesystem::path& path) {
 #ifndef __EMSCRIPTEN__
     pipeline.capture(path); // Waits for the GPU to finish the last presented frame.
     return true;

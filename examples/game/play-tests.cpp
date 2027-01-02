@@ -21,7 +21,7 @@
 #include <vector>
 
 namespace {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 constexpr float tick = 1.f / 60;
 
 void check(bool ok, std::string_view message) {
@@ -40,8 +40,8 @@ bool mentions(const shift::Game& game, std::string_view text) {
 
 void renderScale() {
     using shift::Game;
-    using engine::gpu::Device;
-    using engine::gpu::Pipeline;
+    using raysynapse::gpu::Device;
+    using raysynapse::gpu::Pipeline;
     // Different sizes expose accidental inclusion of the dormant full view
     // or counting the monitor twice while toggling a retained pair.
     using Charge = std::array<std::uint64_t, 3>;
@@ -777,7 +777,7 @@ void gradeControls() {
               !options[2].parse(value, "1.80000001") && !options[3].parse(value, "-.00001") &&
               value == saved,
           "Reject out-of-range grade values before narrowing");
-    engine::gpu::Finish finish;
+    raysynapse::gpu::Finish finish;
     finish.bloom = .14f;
     finish.shutter = .32f;
     finish.defocus = 3.f;

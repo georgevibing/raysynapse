@@ -5,12 +5,12 @@
 // or works the same out from the planes. The two pictures must be equal. A sheet that shows the colour behind it
 // must vanish. behind.slang has the scene again. baked.mjs compares the pairs.
 #include "baked.hpp"
-#include <engine/device/transport.hpp>
+#include <raysynapse/device/transport.hpp>
 #include <algorithm>
 #include <map>
 
 namespace behindcheck {
-using namespace engine;
+using namespace raysynapse;
 
 enum Setup { stock, four, native, scale67, scale67four, paged, foggy, foggyFour, reversed, reversedFour, rich, richFour, fixed, alternate, bare, burning };
 enum Look : int { clear = 0, metres = 1, place = 2, aside = 3, along = 4, nothing = 5, colour = 6, surface = 7, trap = 8, water = 9, flat = 10, soft = 11 };

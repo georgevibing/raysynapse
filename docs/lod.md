@@ -24,18 +24,18 @@ They have simpler versions too, and there is nothing to turn on. The importer be
 
 ### Your own mesh
 
-Without a stage, use the [LOD header](../engine/render/lod.hpp). It is opt-in C++23 and needs only GLM. Start with [a mesh and material](meshes.md).
+Without a stage, use the [LOD header](../raysynapse/render/lod.hpp). It is opt-in C++23 and needs only GLM. Start with [a mesh and material](meshes.md).
 
 ### Select a level for a camera
 
 Save this as `main.cpp` and build it with the [mesh project](meshes.md#make-a-two-tone-kite). It prints the level and triangle count for a near and a far camera.
 
 ```cpp
-#include <engine/render/lod.hpp>
+#include <raysynapse/render/lod.hpp>
 #include <cmath>
 #include <iostream>
 
-namespace r = engine::render;
+namespace r = raysynapse::render;
 
 int main() {
     std::vector<glm::vec3> points;

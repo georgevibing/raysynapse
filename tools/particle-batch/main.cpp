@@ -1,11 +1,11 @@
-#include <engine/device/d3d12/particles.hpp>
-#include <engine/device/particle-curve.hpp>
+#include <raysynapse/device/d3d12/particles.hpp>
+#include <raysynapse/device/particle-curve.hpp>
 #include "receiver.hpp"
 #include <fstream>
 #include <iostream>
 #include <vector>
 
-using namespace engine::gpu::d3d12;
+using namespace raysynapse::gpu::d3d12;
 using Particle = particle::Particle;
 
 void require(bool ok, const char* message) {
@@ -101,7 +101,7 @@ void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::pat
     source[1].style = {1, 0, 0, 1};
     source[2].positionAge[2] = -1;
     source[2].style = {0, 0, 1, 1};
-    using Key = engine::render::fx::LifetimeKey;
+    using Key = raysynapse::render::fx::LifetimeKey;
     const std::array keys{Key{.25f, .25f, {0, .25f, 1, .25f}}, Key{.75f, .5f, {.5f, 1, 1, 1}}};
     if (styled) {
         source[0].positionAge[3] = .5f;

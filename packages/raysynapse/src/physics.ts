@@ -1,4 +1,4 @@
-// Physics for a page: engine/physics under the same names. Import it from 'raysynapse/physics'. It works without the
+// Physics for a page: raysynapse/physics under the same names. Import it from 'raysynapse/physics'. It works without the
 // renderer and downloads its own module.
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';

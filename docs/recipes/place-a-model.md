@@ -20,14 +20,14 @@ Load a model from `models/` via `game.json`, spawn extra copies at run time with
 #include "host/world.hpp"
 
 // Spawn a second copy of an already-loaded model at (x, y, z) metres, turned by heading (radians).
-inline engine::stage::Object placeExtraCopy(host::World& world, std::size_t modelIndex,
+inline raysynapse::stage::Object placeExtraCopy(host::World& world, std::size_t modelIndex,
                                             glm::vec3 position, float heading) {
     const auto& model = world.models.at(modelIndex);
     return world.stage.spawn(model.model, host::World::placed(model, position, heading));
 }
 
 // Remove a previously spawned copy. Returns false for stale or unknown handles; call sync() before draw.
-inline bool removeExtraCopy(host::World& world, engine::stage::Object object) {
+inline bool removeExtraCopy(host::World& world, raysynapse::stage::Object object) {
     return world.stage.remove(object);
 }
 ```

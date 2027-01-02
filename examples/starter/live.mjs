@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join, relative } from 'node:path';
-import { isModel } from '../../engine/assets/convert.mjs';
+import { isModel } from '../../raysynapse/assets/convert.mjs';
 import { refreshModels } from './publish.mjs';
 import { builtProgram, sendPart } from './package.mjs';
 

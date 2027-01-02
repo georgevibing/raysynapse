@@ -19,7 +19,7 @@ struct ImportCamera {
         return zfar == 0 ? std::max(2 * znear, glm::distance(from, bounds.center) + 2 * bounds.radius) : zfar;
     }
 
-    [[nodiscard]] std::optional<engine::render::Perspective> view(const ModelBounds& bounds,
+    [[nodiscard]] std::optional<raysynapse::render::Perspective> view(const ModelBounds& bounds,
                                                                   float viewportAspect) const noexcept {
         constexpr float pi = std::numbers::pi_v<float>;
         if (!(yfov > 0 && yfov < pi && std::isfinite(aspect) && aspect >= 0 &&
@@ -34,7 +34,7 @@ struct ImportCamera {
             const double halfHeight = std::tan(.5 * yfov) * aspect / viewportAspect;
             vertical = static_cast<float>(2 * std::atan(halfHeight));
         }
-        engine::render::Perspective result{eye, forward, vertical, viewportAspect, znear, farClip(bounds, eye), up};
+        raysynapse::render::Perspective result{eye, forward, vertical, viewportAspect, znear, farClip(bounds, eye), up};
         if (!result.valid())
             return {};
         return result;
@@ -46,7 +46,7 @@ struct ImportCamera {
         controller.startFlightAt(glm::vec3(0), {0, 0, -1});
     }
 
-    [[nodiscard]] std::optional<engine::render::Perspective> resolve(CameraController& controller,
+    [[nodiscard]] std::optional<raysynapse::render::Perspective> resolve(CameraController& controller,
             const ModelBounds& bounds, float viewportAspect, float yaw, float pitch) const noexcept {
         auto lens = view(bounds, viewportAspect);
         if (!lens || !controller.isFlying())

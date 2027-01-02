@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Ambient occlusion drawn by kit-check --occlusion (occlusion.hpp), measured against the
 // frozen criteria of docs/ambient-occlusion.md and the CPU reference of
-// engine/device/ambient-occlusion.hpp over the same analytic depth.
+// raysynapse/device/ambient-occlusion.hpp over the same analytic depth.
 // Run through check.mjs:
 //   node check.mjs --occlusion <capture directory from kit-check --occlusion>
 //   node check.mjs --occlusion --web <player folder> <new directory>
@@ -325,7 +325,7 @@ function grade(dir, meta, technique) {
       effects: ['Effects::ambientOcclusion', 'Quality::ambientOcclusion'],
     };
     // A build without material maps (the browser player) refuses them before occlusion is asked.
-    const unbuilt = { materialMaps: 'Build with ENGINE_MATERIAL_MAPS' };
+    const unbuilt = { materialMaps: 'Build with RAYSYNAPSE_MATERIAL_MAPS' };
     for (const { case: name, message } of refusals)
       if (!wanted[name].every((word) => message.includes(word)) && !(unbuilt[name] && message.includes(unbuilt[name])))
         fail(`refused ${name}: "${message}"`);

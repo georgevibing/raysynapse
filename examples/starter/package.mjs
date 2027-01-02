@@ -8,7 +8,7 @@ import { writeZip } from './archive.mjs';
 export { zip } from './archive.mjs';
 import { coded } from './errors.mjs';
 import { cutProgram, packPrograms, sameAfterPacking, shortNames, unpackGroup } from '../../packages/raysynapse/pack-shaders.mjs';
-import { core, known } from '../../engine/device/pack-upscaling.mjs';
+import { core, known } from '../../raysynapse/device/pack-upscaling.mjs';
 import { isUpscaleRuntimePath, stageUpscaleRuntime } from './upscale-runtime.mjs';
 
 // "My first game!" becomes MyFirstGame. Letters and digits of any script stay.
@@ -111,6 +111,9 @@ function replace(folder, file, top, fill) {
   }
 }
 
+// A part of the library in a build. The game names the folder. It was often engine before January 2027.
+const built = (at, part) => ['raysynapse', 'renderer', 'engine'].map((name) => join(at.build, name, part)).find((path) => existsSync(path));
+
 // The code that RaySynapse builds into a game, and where each licence is on this computer.
 // at.build is the folder the player was built in.
 const PARTS = [
@@ -118,7 +121,7 @@ const PARTS = [
   { name: 'GLM', terms: 'MIT', file: 'GLM.txt', from: (at) => join(at.fetched('glm'), 'copying.txt'), see: 'https://github.com/g-truc/glm/blob/master/copying.txt' },
   // The header ends with its two licences.
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt',
-    absent: (at) => /^ENGINE_BUILD_TEXT:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache), from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
+    absent: (at) => /^RAYSYNAPSE_BUILD_TEXT:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache), from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
   // Fetched only by a build with text shaping.
   { name: 'HarfBuzz', terms: 'Old MIT', file: 'HarfBuzz.txt', absent: (at) => !existsSync(at.fetched('harfbuzz')), from: (at) => join(at.fetched('harfbuzz'), 'COPYING'),
@@ -128,39 +131,39 @@ const PARTS = [
   // A shared dependency folder can exist even when physics is off.
   // A parent project can also enable the module outside the cache.
   { name: 'Jolt Physics', terms: 'MIT', file: 'JoltPhysics.txt',
-    absent: (at) => !['engine/physics', 'renderer/physics'].some((folder) => existsSync(join(at.build, folder))) &&
-      (/^ENGINE_BUILD_PHYSICS:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache) ||
-        (!/^ENGINE_BUILD_PHYSICS:[^=]*=(?:ON|TRUE|YES|1)\s*$/im.test(at.cache) && !existsSync(at.fetched('jolt')))),
+    absent: (at) => !built(at, 'physics') &&
+      (/^RAYSYNAPSE_BUILD_PHYSICS:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache) ||
+        (!/^RAYSYNAPSE_BUILD_PHYSICS:[^=]*=(?:ON|TRUE|YES|1)\s*$/im.test(at.cache) && !existsSync(at.fetched('jolt')))),
     from: (at) => join(at.fetched('jolt'), 'LICENSE'),
     see: 'https://github.com/jrouwe/JoltPhysics/blob/v5.7.0/LICENSE' },
   // Its changed sources are part of the navigation module.
-  { name: 'Recast Navigation, changed', terms: 'Zlib', file: 'Recast.txt', absent: (at) => !['engine/navigation', 'renderer/navigation'].some((folder) => existsSync(join(at.build, folder))),
-    from: (at) => join(at.renderer, 'engine/navigation/recast/License.txt'), see: 'https://github.com/recastnavigation/recastnavigation/blob/main/License.txt' },
+  { name: 'Recast Navigation, changed', terms: 'Zlib', file: 'Recast.txt', absent: (at) => !built(at, 'navigation'),
+    from: (at) => join(at.renderer, 'raysynapse/navigation/recast/License.txt'), see: 'https://github.com/recastnavigation/recastnavigation/blob/main/License.txt' },
   // The sources of both decoders end with their licences. A build without the sound module has neither.
   ...[['stb_vorbis', 'MIT or public domain', 'stb_vorbis.c', /This software is available under 2 licenses/, 'https://github.com/nothings/stb/blob/master/LICENSE'],
     ['dr_mp3', 'MIT-0 or public domain', 'dr_mp3.h', /This software is available as a choice of the following licenses/, 'https://github.com/mackron/dr_libs/blob/master/LICENSE']]
     .map(([name, terms, source, cut, see]) => ({ name, terms, file: `${name}.txt`, cut, see,
-      absent: (at) => !['engine/sound', 'renderer/sound'].some((folder) => existsSync(join(at.build, folder))),
-      from: (at) => join(at.renderer, 'engine/sound/third-party', source) })),
+      absent: (at) => !built(at, 'sound'),
+      from: (at) => join(at.renderer, 'raysynapse/sound/third-party', source) })),
   { name: 'SADIE II, measurements of a head by the University of York', terms: 'Apache-2.0', file: 'SADIE-II.txt',
-    absent: (at) => !['engine/sound', 'renderer/sound'].some((folder) => existsSync(join(at.build, folder))),
-    from: (at) => join(at.renderer, 'engine/sound/third-party/LICENSE.txt'), cut: /headphones\.inc, made from the SADIE II database/,
+    absent: (at) => !built(at, 'sound'),
+    from: (at) => join(at.renderer, 'raysynapse/sound/third-party/LICENSE.txt'), cut: /headphones\.inc, made from the SADIE II database/,
     see: 'https://www.york.ac.uk/sadie-project/database.html' },
   { name: 'Speech recordings used to train the mouth shape reader', terms: 'CC BY 4.0, CC BY-SA 3.0 and CC0 1.0', file: 'speech.txt',
-    absent: (at) => !['engine/sound', 'renderer/sound'].some((folder) => existsSync(join(at.build, folder))),
-    from: (at) => join(at.renderer, 'engine/sound/third-party/speech.txt'), see: 'https://github.com/georgevibing/raysynapse/blob/main/NOTICES.md#speech' },
-  // The transcoder is optional. With ENGINE_BASIS_TRANSCODER off the build has no Basis Universal code.
+    absent: (at) => !built(at, 'sound'),
+    from: (at) => join(at.renderer, 'raysynapse/sound/third-party/speech.txt'), see: 'https://github.com/georgevibing/raysynapse/blob/main/NOTICES.md#speech' },
+  // The transcoder is optional. With RAYSYNAPSE_BASIS_TRANSCODER off the build has no Basis Universal code.
   { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
-    absent: (at) => /^ENGINE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache),
-    from: (at) => [join(at.build, 'engine/device/basis-v1_50_0_2/LICENSE'), join(at.build, 'renderer/device/basis-v1_50_0_2/LICENSE')].find((file) => existsSync(file)),
+    absent: (at) => /^RAYSYNAPSE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache),
+    from: (at) => built(at, 'device/basis-v1_50_0_2/LICENSE'),
     see: 'https://github.com/BinomialLLC/basis_universal/blob/v1_50_0_2/LICENSE' },
   // Optional Windows native upscaler MIT interface headers, compiled only when enabled.
   { name: 'NVIDIA Streamline interface headers', terms: 'MIT', file: 'streamline.txt', windows: true,
-    absent: (at) => !/^ENGINE_ENABLE_STREAMLINE:[^=]*=(?:ON|TRUE|YES|1)\s*$/im.test(at.cache),
+    absent: (at) => !/^RAYSYNAPSE_ENABLE_STREAMLINE:[^=]*=(?:ON|TRUE|YES|1)\s*$/im.test(at.cache),
     from: (at) => [join(at.build, 'player/licenses/streamline.txt'), join(at.build, 'licenses/streamline.txt')].find((file) => existsSync(file)),
     see: 'https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt' },
   { name: 'AMD FidelityFX interface headers', terms: 'MIT', file: 'amd-fidelityfx-interface.txt', windows: true,
-    absent: (at) => !/^ENGINE_ENABLE_FSR_SIGNED:[^=]*=(?:ON|TRUE|YES|1)\s*$/im.test(at.cache),
+    absent: (at) => !/^RAYSYNAPSE_ENABLE_FSR_SIGNED:[^=]*=(?:ON|TRUE|YES|1)\s*$/im.test(at.cache),
     from: (at) => [join(at.build, 'player/licenses/amd-fidelityfx-interface.txt'), join(at.build, 'licenses/amd-fidelityfx-interface.txt')].find((file) => existsSync(file)),
     see: 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/api/include/ffx_api.h' },
   { name: 'Emscripten runtime with musl, libc++ and compiler-rt', terms: 'MIT, University of Illinois/NCSA and Apache 2.0 with LLVM exceptions', file: 'Emscripten.txt', web: true,
@@ -256,19 +259,19 @@ function named(player, files) {
 }
 
 // Refuse to package a build whose CMakeCache has GAME_TEXTURES=compressed with
-// ENGINE_BASIS_TRANSCODER=OFF (or UASTC packs without the transcoder compiled in).
+// RAYSYNAPSE_BASIS_TRANSCODER=OFF (or UASTC packs without the transcoder compiled in).
 function checkPackTranscoderParity(project, web) {
   const build = join(project, 'out', web ? 'web' : 'windows');
   const cacheFile = join(build, 'CMakeCache.txt');
   if (!existsSync(cacheFile)) return;
   const cache = readFileSync(cacheFile, 'utf8');
-  const transcoderOn = /^ENGINE_BASIS_TRANSCODER:BOOL=(?:ON|1|TRUE)$/im.test(cache);
+  const transcoderOn = /^RAYSYNAPSE_BASIS_TRANSCODER:BOOL=(?:ON|1|TRUE)$/im.test(cache);
   if (transcoderOn) return;
   const texturesCompressed = /^GAME_TEXTURES:STRING=compressed$/im.test(cache);
   if (texturesCompressed) {
     throw Error(
-      `Refusing to package ${web ? 'web' : 'windows'}: GAME_TEXTURES=compressed but ENGINE_BASIS_TRANSCODER is OFF in ${cacheFile}. ` +
-      'Rebuild with ENGINE_BASIS_TRANSCODER=ON (run "node engine/assets/basis.mjs --fetch" first if offline).',
+      `Refusing to package ${web ? 'web' : 'windows'}: GAME_TEXTURES=compressed but RAYSYNAPSE_BASIS_TRANSCODER is OFF in ${cacheFile}. ` +
+      'Rebuild with RAYSYNAPSE_BASIS_TRANSCODER=ON (run "node raysynapse/assets/basis.mjs --fetch" first if offline).',
     );
   }
 }

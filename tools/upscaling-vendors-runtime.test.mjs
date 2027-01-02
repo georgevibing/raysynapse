@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 test('packaged provider JSON feeds the native identity contract and refuses malformed files', { timeout: 180000 }, () => {
-  const root = resolve(import.meta.dirname, '..'), directory = join(root, 'engine/device/d3d12/upscale');
+  const root = resolve(import.meta.dirname, '..'), directory = join(root, 'raysynapse/device/d3d12/upscale');
   const output = join(root, 'out/upscaling-vendors/runtime-locks');
   mkdirSync(output, { recursive: true });
   const windows = process.platform === 'win32', binary = join(output, windows ? 'runtime-tests.exe' : 'runtime-tests');

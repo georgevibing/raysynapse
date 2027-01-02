@@ -4,7 +4,7 @@ Fill a street with low mist or let sunlight through a gap in a roof. Distant sur
 
 ## Turn it on
 
-**Fog is off** because beams broaden during a pan. In `raster.hpp` change the `0` before `.01f` in the High row of `levels` to `8`. Use `16` for cheaper, wider cells. The `.01f` is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
+**Fog is off** because beams broaden during a pan. In `raster.hpp` change the `0` before `.01f` in the High row of `levels` to `8`. Use `16` for cheaper, wider cells. The `.01f` is extinction per metre. The starter stages `raysynapse_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
 
 Rebuild and select High. The [starter state](../examples/starter/template/AGENTS.md) should report `rendering.fog`. In [District](../examples/district/README.md), use `DISTRICT=dusk,fog` on Windows or `?district=dusk,fog` in the browser to see a layer of street mist.
 
@@ -13,22 +13,22 @@ Rebuild and select High. The [starter state](../examples/starter/template/AGENTS
 Stage the shaders in CMake.
 
 ```cmake
-engine_stage_pipeline(my_game)
-engine_stage_photometric(my_game)
-engine_stage_fog(my_game)
+raysynapse_stage_pipeline(my_game)
+raysynapse_stage_photometric(my_game)
+raysynapse_stage_fog(my_game)
 ```
 
 Reserve the grid before creating the pipeline. Choose the density each frame. This example adds a layer at ground level that thins as you climb.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.fogTile = 8;
 q.fogSlices = 64;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.fog.extinction = .01f;
 fx.fog.layerExtinction = .05f;
 fx.fog.layerHeight = 0;
@@ -62,7 +62,7 @@ The sun and local lights use the same shadows as the surfaces. The environment a
 
 [Temporal reconstruction](lighting-motion.md) counts `fogTile` in scene pixels. At 67% of 1920 × 1080 the scene is 1287 × 724. A tile of 8 covers that view with 161 × 91 cells per depth slice. Both temporal techniques keep the fog aligned as the camera samples different parts of a pixel.
 
-For a planetary sky, clear `fogTile`, stage `engine_stage_atmosphere(game)` and supply an [atmosphere atlas](../engine/render/README.md#atmospheric-scattering). Leave screen reflections off. The sky draws at output resolution even when the scene uses a smaller viewport.
+For a planetary sky, clear `fogTile`, stage `raysynapse_stage_atmosphere(game)` and supply an [atmosphere atlas](../raysynapse/render/README.md#atmospheric-scattering). Leave screen reflections off. The sky draws at output resolution even when the scene uses a smaller viewport.
 
 ### When the fog starts again
 

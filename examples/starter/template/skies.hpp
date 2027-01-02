@@ -2,17 +2,17 @@
 // Seventeen sky and weather presets. They need the open sky (docs/open-sky.md in the RaySynapse repository) and, for
 // precipitation near the camera, Quality::weather (docs/rain-and-snow.md). Each frame:
 //   const auto now = skies::blend(skies::fairWeather(), skies::downpour(), t); // t from 0 to 1 over 20 s or more
-//   skies::show(now, fx, engine::render::SkyTier::medium, seconds);
+//   skies::show(now, fx, raysynapse::render::SkyTier::medium, seconds);
 // Lengths are in metres, precipitation in mm/h and wind in m/s toward world X and Z.
-#include <engine/render/sky-blend.hpp>
-#include <engine/render/weather-sky.hpp>
+#include <raysynapse/render/sky-blend.hpp>
+#include <raysynapse/render/weather-sky.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 namespace skies {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 struct State {
     render::OpenSky sky;

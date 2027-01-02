@@ -4,18 +4,18 @@ Upload an RGBA/sRGB image into the scene, sync it to the pipeline, and queue it 
 
 ```cpp
 #include "host/hud.hpp"
-#include <engine/render/mesh.hpp>
+#include <raysynapse/render/mesh.hpp>
 
 // Call once in MyGame's constructor (or reload) to register and upload an icon texture.
-inline unsigned loadBadgeTexture(host::World& world, engine::gpu::Pipeline& pipeline) {
-    engine::render::Texture icon{"badge", 2, 2, 1, engine::render::Format::srgb8, {
+inline unsigned loadBadgeTexture(host::World& world, raysynapse::gpu::Pipeline& pipeline) {
+    raysynapse::render::Texture icon{"badge", 2, 2, 1, raysynapse::render::Format::srgb8, {
         255, 80, 60, 255,   255, 220, 80, 255,
         80, 200, 255, 255,  80, 255, 140, 255,
     }};
-    engine::render::MeshBuilder b;
+    raysynapse::render::MeshBuilder b;
     const auto tex = b.texture(std::move(icon));
     const auto mat = b.material({.name = "Badge"}, {.albedo = tex});
-    b.mesh(engine::render::triangles({{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}), mat);
+    b.mesh(raysynapse::render::triangles({{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}), mat);
     const auto model = world.stage.load(b.finish(), "badge");
     (void)world.stage.sync(pipeline); // Upload the new texture before Hud::sprite references it.
     return static_cast<unsigned>(world.stage.materials(model)[0].albedo);

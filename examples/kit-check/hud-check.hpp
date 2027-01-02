@@ -3,13 +3,13 @@
 // HUD quads on both players: kit-check --hud (docs/display.md). describe() lists every quad, and
 // hud.mjs draws the same quads on the CPU from 256 samples a pixel and compares the pictures.
 #include "baked.hpp"
-#include <engine/device/device.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <algorithm>
 #include <numbers>
 
 namespace hudcheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 using gpu::Hud, gpu::HudStyle;
 inline constexpr float turnOf(float degrees) { return degrees * std::numbers::pi_v<float> / 180; }

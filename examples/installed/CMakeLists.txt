@@ -4,7 +4,7 @@ project(FirstDraw LANGUAGES CXX)
 find_package(RaySynapse CONFIG REQUIRED COMPONENTS device)
 add_executable(first-draw main.cpp)
 target_link_libraries(first-draw PRIVATE RaySynapse::device)
-engine_stage_forward(first-draw)
+raysynapse_stage_forward(first-draw)
 
 set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
 set_target_properties(first-draw PROPERTIES

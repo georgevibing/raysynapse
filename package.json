@@ -13,10 +13,10 @@
   },
   "scripts": {
     "lint": "node tools/lint.mjs",
-    "compile:scene": "node engine/assets/compile.mjs",
-    "compile:rig": "node engine/animation/compile.mjs",
-    "compile:materials": "node engine/materials/from-gltf.mjs",
-    "pack:studio": "node engine/assets/studio.mjs out/studio.pack"
+    "compile:scene": "node raysynapse/assets/compile.mjs",
+    "compile:rig": "node raysynapse/animation/compile.mjs",
+    "compile:materials": "node raysynapse/materials/from-gltf.mjs",
+    "pack:studio": "node raysynapse/assets/studio.mjs out/studio.pack"
   },
   "devDependencies": {
     "@fontsource-variable/manrope": "5.3.2",

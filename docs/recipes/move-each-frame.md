@@ -7,13 +7,13 @@ Move a live stage object smoothly in `update()`, or teleport it across a jump wi
 #include <cmath>
 
 // Orbit an object smoothly around a centre point; pass teleport=true on respawns or cuts.
-inline void moveEachFrame(host::World& world, const host::Model& model, engine::stage::Object obj,
+inline void moveEachFrame(host::World& world, const host::Model& model, raysynapse::stage::Object obj,
                           float timeSeconds, bool teleport = false) {
     const float angle = timeSeconds * 0.8f;
     const glm::vec3 pos(std::cos(angle) * 3.f, 0.f, std::sin(angle) * 3.f);
     const float heading = -angle;
     const glm::mat4 transform = host::World::placed(model, pos, heading);
-    const auto motion = teleport ? engine::stage::Motion::teleport : engine::stage::Motion::continuous;
+    const auto motion = teleport ? raysynapse::stage::Motion::teleport : raysynapse::stage::Motion::continuous;
     (void)world.stage.move(obj, transform, motion);
 }
 ```
@@ -24,5 +24,5 @@ The object glides in a 3-metre circle around the origin facing its travel direct
 
 ## Likely mistakes
 
-- **Moving with `Motion::continuous` on a respawn or camera cut**: temporal history reprojects from the old position and causes a one-frame ghost trail; pass `engine::stage::Motion::teleport`.
+- **Moving with `Motion::continuous` on a respawn or camera cut**: temporal history reprojects from the old position and causes a one-frame ghost trail; pass `raysynapse::stage::Motion::teleport`.
 - **Forgetting `model.fit` (via `host::World::placed`)**: raw `glm::translate` skips the model's foot-origin and metre-scale fit, sinking or resizing the mesh.

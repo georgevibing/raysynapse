@@ -1,5 +1,5 @@
 #pragma once
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -8,8 +8,8 @@
 
 namespace histogram {
 constexpr unsigned records = 65536, samples = records - 513;
-inline std::span<const engine::gpu::FieldNode> graph() {
-    using namespace engine::gpu;
+inline std::span<const raysynapse::gpu::FieldNode> graph() {
+    using namespace raysynapse::gpu;
     using enum FieldAccess;
     static constexpr FieldRange clear[]{{0, 257, write}};
     static constexpr FieldRange vote[]{{0, 256, atomic}, {256, 1, atomic}, {257, samples, write}};
@@ -28,18 +28,18 @@ struct Histogram {
     std::vector<glm::vec4> data = std::vector<glm::vec4>(records);
     bool zero{};
 
-    engine::gpu::FieldFrame frame(unsigned tick, bool reset, bool pause, bool clear) {
+    raysynapse::gpu::FieldFrame frame(unsigned tick, bool reset, bool pause, bool clear) {
         inputs.front() = glm::vec4(tick * 5, 0, 0, 0);
         pending = tick + 1;
         zero = clear;
         submitted = Clock::now();
         return {.inputs = inputs,
                 .reset = reset || clear,
-                .passes = pause ? std::span<const engine::gpu::FieldNode>{} : graph(),
+                .passes = pause ? std::span<const raysynapse::gpu::FieldNode>{} : graph(),
                 .copy = {pending, 0, records}};
     }
 
-    bool poll(engine::gpu::Pipeline& pipeline, bool) {
+    bool poll(raysynapse::gpu::Pipeline& pipeline, bool) {
         if (!pending)
             return true;
         if (!pipeline.pollField(pending, data)) {

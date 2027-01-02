@@ -9,8 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { compileRig } from '../../../engine/animation/gltf.mjs';
-import { importModel } from '../../../engine/animation/model.mjs';
+import { compileRig } from '../../../raysynapse/animation/gltf.mjs';
+import { importModel } from '../../../raysynapse/animation/model.mjs';
 import { findBlender } from '../../night-line/build.mjs';
 
 export async function buildModels(folder, { blender = findBlender(), run = spawnSync, keep = false, cloth = false } = {}) {

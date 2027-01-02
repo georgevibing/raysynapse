@@ -15,7 +15,7 @@
 #include <wincodec.h> // Before `far` goes away below.
 #include <wrl/client.h>
 
-#ifdef ENGINE_ENABLE_STREAMLINE
+#ifdef RAYSYNAPSE_ENABLE_STREAMLINE
 #include <sl.h>
 #endif
 #undef near
@@ -25,9 +25,9 @@
 #include "window-capture.hpp"
 #include "host/world.hpp"
 #include "effects.hpp"
-#include <engine/device/pipeline.hpp>
-#include <engine/render/console.hpp>
-#include <engine/render/profile.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/console.hpp>
+#include <raysynapse/render/profile.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <atomic>
@@ -53,7 +53,7 @@
 #include <vector>
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
@@ -165,26 +165,26 @@ const char* controlName(ControlKind kind) {
 }
 
 // Host-only negative-control interceptor for Streamline slSetConstants. Keeps all
-// vendor DLLs untouched on disk and requires no public Config switch in engine/.
+// vendor DLLs untouched on disk and requires no public Config switch in raysynapse/.
 class ControlHook {
   public:
     explicit ControlHook(ControlKind kind) : active(kind) {
         intercepts.store(0, std::memory_order_relaxed);
         if (kind == ControlKind::none)
             return;
-#ifdef ENGINE_ENABLE_STREAMLINE
+#ifdef RAYSYNAPSE_ENABLE_STREAMLINE
         currentKind = kind;
         realSetConstants = nullptr;
         realGetProc = &GetProcAddress;
         patchCurrentImage();
         require(!patched.empty(), "Cannot locate GetProcAddress import slot for negative control");
 #else
-        throw std::runtime_error("Negative controls require ENGINE_ENABLE_STREAMLINE=ON");
+        throw std::runtime_error("Negative controls require RAYSYNAPSE_ENABLE_STREAMLINE=ON");
 #endif
     }
 
     ~ControlHook() {
-#ifdef ENGINE_ENABLE_STREAMLINE
+#ifdef RAYSYNAPSE_ENABLE_STREAMLINE
         for (const auto& entry : patched) {
             DWORD previous = 0;
             if (VirtualProtect(entry.slot, sizeof(ULONG_PTR), PAGE_READWRITE, &previous)) {
@@ -212,7 +212,7 @@ class ControlHook {
     ControlKind active = ControlKind::none;
     static inline std::atomic<unsigned> intercepts{0};
 
-#ifdef ENGINE_ENABLE_STREAMLINE
+#ifdef RAYSYNAPSE_ENABLE_STREAMLINE
     using GetProcFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
     struct PatchedSlot {
         ULONG_PTR* slot = nullptr;

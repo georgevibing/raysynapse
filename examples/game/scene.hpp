@@ -13,10 +13,10 @@
 #include "skyline.hpp"
 #include "surfaces.hpp"
 
-#include <engine/animation/import.hpp>
-#include <engine/assets/pack.hpp>
-#include <engine/render/append.hpp>
-#include <engine/render/fx.hpp>
+#include <raysynapse/animation/import.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/append.hpp>
+#include <raysynapse/render/fx.hpp>
 
 #include <algorithm>
 #include <array>
@@ -31,7 +31,7 @@
 #include <vector>
 
 namespace shift {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 // Placement in the pack's frame. Metres, Y up, the ticket counter faces +Z
 // and its brass top lies at 1.108 m between z 0 and 0.87.
@@ -80,7 +80,7 @@ struct Station {
     render::Scene scene;
     Props props;
     Cutaway cutaway;
-    engine::animation::SkinnedMesh<engine::animation::Rig> clerk; // Uniform, gloves and boots.
+    raysynapse::animation::SkinnedMesh<raysynapse::animation::Rig> clerk; // Uniform, gloves and boots.
     air::Dust dust;                          // Not ready when attaching failed. The reason is in notes.
     std::optional<std::uint32_t> secondHand; // The clock hand baked into the hall pack.
     glm::mat4 secondHandRest{1};
@@ -92,7 +92,7 @@ struct Station {
 [[nodiscard]] inline render::Scene loadHall(const std::filesystem::path& pack, std::size_t deferTextureBytes = 0) {
     try {
         // The hall stays on disk for the life of the game, including a device restart.
-        return engine::assets::loadScene(pack, {.deferTextureBytes = deferTextureBytes});
+        return raysynapse::assets::loadScene(pack, {.deferTextureBytes = deferTextureBytes});
     } catch (const std::exception& error) {
         throw std::runtime_error("Cannot load the Night Line pack at " + pack.string() + ". " + error.what() +
                                  ". Build it with examples/night-line/build.mjs");
@@ -244,7 +244,7 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     }
     // The rig names its finishes. Draw them with the maps the other models use.
     const auto rigMaterials = hall.materials.size();
-    station.clerk = engine::animation::appendActor(hall, crew.clerk);
+    station.clerk = raysynapse::animation::appendActor(hall, crew.clerk);
     for (std::uint32_t i = 0; i < station.clerk.drawCount; ++i) {
         auto& draw = hall.draws[station.clerk.firstDraw + i];
         const auto& name = hall.materials[draw.material].name;

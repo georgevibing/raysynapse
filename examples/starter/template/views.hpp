@@ -5,7 +5,7 @@
 #include "host/game.hpp"
 #include "host/world.hpp"
 
-#include <engine/render/camera-director.hpp>
+#include <raysynapse/render/camera-director.hpp>
 
 #include <algorithm>
 #include <vector>
@@ -15,17 +15,17 @@ class Views {
     static constexpr float narrowest = .6f;          // Lens::frame: a window narrower than 3:5 still shows this width.
 
   public:
-    engine::camera::Director cameras;
-    engine::camera::Subject hero;
-    engine::camera::Orbit follow{.distance = 4.382066f, .settle = .3f, .pitch = -.289271f, .lens = {.frame = narrowest}};
-    engine::camera::Fly fly{.lens = {.frame = narrowest}};
+    raysynapse::camera::Director cameras;
+    raysynapse::camera::Subject hero;
+    raysynapse::camera::Orbit follow{.distance = 4.382066f, .settle = .3f, .pitch = -.289271f, .lens = {.frame = narrowest}};
+    raysynapse::camera::Fly fly{.lens = {.frame = narrowest}};
     bool flying = false;
 
     // Everything except the player and its copies blocks the camera.
-    Views(host::World& world, const std::vector<engine::stage::Object>& copies) {
+    Views(host::World& world, const std::vector<raysynapse::stage::Object>& copies) {
         cameras.farClip = 120;
-        cameras.walls = [&](const engine::render::Ray& ray) {
-            const auto hit = world.stage.pick(ray, [&](engine::stage::Object object) {
+        cameras.walls = [&](const raysynapse::render::Ray& ray) {
+            const auto hit = world.stage.pick(ray, [&](raysynapse::stage::Object object) {
                 return object != world.models.front().object && std::ranges::find(copies, object) == copies.end();
             });
             return hit ? hit->distance : ray.distance;
@@ -49,7 +49,7 @@ class Views {
         hero.move(player + glm::vec3(0, .85f, 0));
         cameras.offer(View::play, follow.update(hero, flying ? glm::vec2(0) : input.look, seconds), {.name = "follow"});
         if (const auto view = world.levelView(1)) { // C selects one.
-            auto shot = engine::camera::from(*view);
+            auto shot = raysynapse::camera::from(*view);
             shot.lens.frame = narrowest;
             cameras.farClip = std::max(cameras.farClip, view->farClip);
             cameras.offer(std::size_t(View::level) + world.view, shot, {.priority = 1, .name = "level camera"});

@@ -1,6 +1,6 @@
 # Add depth of field and motion blur
 
-Soften surfaces away from a focus distance and streak surfaces that move. Both effects are experimental, off by default and work with an `engine::gpu::Pipeline` on D3D12 and WebGPU.
+Soften surfaces away from a focus distance and streak surfaces that move. Both effects are experimental, off by default and work with an `raysynapse::gpu::Pipeline` on D3D12 and WebGPU.
 
 ## Turn it on
 
@@ -10,7 +10,7 @@ Give a [game camera](game-cameras.md) a real lens and hand its blur to the rende
 follow.lens.stop = 2.8f;   // The f-number. 0 keeps everything sharp.
 follow.lens.shutter = 180; // Degrees at 24 pictures a second. 0 draws no motion blur.
 
-const engine::camera::Frame shot = cameras.frame(width, height);
+const raysynapse::camera::Frame shot = cameras.frame(width, height);
 effects.finish.blur(shot.blur);
 ```
 
@@ -24,7 +24,7 @@ New games have this already. Without it a simpler filter draws the same request.
 
 ```cpp
 quality.outputPass = true;
-quality.focusBlur = true; // With engine_stage_output(game) and engine_stage_focus(game) in CMake.
+quality.focusBlur = true; // With raysynapse_stage_output(game) and raysynapse_stage_focus(game) in CMake.
 ```
 
 What is far and what is near blur apart, after temporal filtering. So a sharp face keeps a clean edge, a blurred object in front spreads over what stands behind it, and a small lamp becomes an even disc with the light it had. `pipeline.focusBlur()` says what drew the last view: `layered`, `compact` or `none`.
@@ -85,8 +85,8 @@ Disable one lens effect at a time to isolate blur.
 | No streak on a moving object | Check [motion view 2](finish.md#diagnostic-modes). Black means no usable motion |
 | A streak across a camera cut | Pass `shot.number` as `ViewInput::shot`, or set `ViewInput::cut` on the first frame of the new shot |
 | Grain in wide blur | `pipeline.focusBlur()` says `compact`. [Reserve the layers](#reserve-the-layers-in-your-own-pipeline), or lower `defocus` |
-| `Quality::focusBlur requires Quality::outputPass` | Set `outputPass` and stage `engine_stage_output` |
-| A missing `focus-` shader | Add `engine_stage_focus(game)` to CMake and build again |
+| `Quality::focusBlur requires Quality::outputPass` | Set `outputPass` and stage `raysynapse_stage_output` |
+| A missing `focus-` shader | Add `raysynapse_stage_focus(game)` to CMake and build again |
 | Wrong colours after updating | Rebuild the application and its staged shaders together |
 
 **Turn it off.** Set `defocus` and `shutter` to zero, or reset the whole finish with `effects.finish = {};`.

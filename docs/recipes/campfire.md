@@ -3,7 +3,7 @@
 Light a live wood fire that licks around its logs, smokes, throws sparks and lights the ground, with `Pipeline::setVolumes`.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <array>
 #include <vector>
 
@@ -11,12 +11,12 @@ Light a live wood fire that licks around its logs, smokes, throws sparks and lig
 // other lamps of the level and gets the one of the fire. `fuel` runs from 0, out, to 1. `wind` is in metres a second.
 struct Campfire {
     glm::vec3 place{0};
-    std::array<engine::gpu::VolumeSolid, 3> logs{};
-    std::array<engine::gpu::VolumeSource, 1> gas{};
+    std::array<raysynapse::gpu::VolumeSolid, 3> logs{};
+    std::array<raysynapse::gpu::VolumeSource, 1> gas{};
     std::array<unsigned, 1> lamp{};
 
-    engine::gpu::Volume burn(std::vector<engine::render::lights::Light>& lamps, float fuel, glm::vec3 wind) {
-        using namespace engine::gpu;
+    raysynapse::gpu::Volume burn(std::vector<raysynapse::render::lights::Light>& lamps, float fuel, glm::vec3 wind) {
+        using namespace raysynapse::gpu;
         const auto log = [&](glm::vec3 a, glm::vec3 b) {
             return VolumeSolid{.shape = VolumeShape::cylinder, .a = place + a, .b = place + b, .radius = .06f, .burn = .6f * fuel};
         };
@@ -38,7 +38,7 @@ struct Campfire {
 };
 
 // Each frame. Lamps first, because a fire names its lamp by the place in that list.
-inline void drawCampfire(engine::gpu::Pipeline& pipeline, Campfire& fire, std::vector<engine::render::lights::Light> lamps,
+inline void drawCampfire(raysynapse::gpu::Pipeline& pipeline, Campfire& fire, std::vector<raysynapse::render::lights::Light> lamps,
                          float fuel, glm::vec3 wind, double seconds) {
     const auto volume = fire.burn(lamps, fuel, wind);
     pipeline.setLights(lamps);
@@ -46,7 +46,7 @@ inline void drawCampfire(engine::gpu::Pipeline& pipeline, Campfire& fire, std::v
 }
 ```
 
-Add `engine_stage_volumes(game)` to `CMakeLists.txt` and `q.volumes = 4;` to `prepared()` in `raster.hpp`. Put three logs of your own where the cylinders are.
+Add `raysynapse_stage_volumes(game)` to `CMakeLists.txt` and `q.volumes = 4;` to `prepared()` in `raster.hpp`. Put three logs of your own where the cylinders are.
 
 ## What you should see
 

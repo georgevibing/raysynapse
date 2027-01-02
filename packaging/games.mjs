@@ -6,7 +6,7 @@
 import {createHash} from "node:crypto";
 import {copyFileSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
-import {defaultBasisCacheDir} from "../engine/assets/basis.mjs";
+import {defaultBasisCacheDir} from "../raysynapse/assets/basis.mjs";
 import {copyUpscalingShaders, writeNotices} from "../examples/starter/package.mjs";
 import viewer from "./viewer.json" with {type: "json"};
 

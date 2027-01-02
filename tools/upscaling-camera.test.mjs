@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
+import { plainLoops, withoutIndents } from '../raysynapse/device/plain-loops.mjs';
 import { lacks, slangc } from './shader-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -37,9 +37,9 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
   const started = Date.now(), pinned = join(folder, 'base');
   rmSync(pinned, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  const paths = run('git', ['ls-tree', '-r', '--name-only', lighting, '--', 'engine/device/shaders', 'engine/materials', 'engine/render'])
+  const paths = run('git', ['ls-tree', '-r', '--name-only', lighting, '--', 'raysynapse/device/shaders', 'raysynapse/materials', 'raysynapse/render'])
     .stdout.trim().split('\n').filter(path => /\.(?:slang|inl)$/.test(path));
-  assert.ok(paths.includes('engine/device/shaders/transport.slang'));
+  assert.ok(paths.includes('raysynapse/device/shaders/transport.slang'));
   for (const path of paths) {
     const file = join(pinned, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -49,13 +49,13 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
   // Never strip branches based on the code currently under test.
   const patch = join(folder, 'camera.patch');
   run('git', ['diff', '--no-ext-diff', `--output=${patch}`, base, introduced, '--',
-    ...['mesh', 'transport', 'sky'].map(name => `engine/device/shaders/${name}.slang`)]);
+    ...['mesh', 'transport', 'sky'].map(name => `raysynapse/device/shaders/${name}.slang`)]);
   assert.match(readFileSync(patch, 'utf8'), /\+#ifdef UPSCALE_CAMERA/);
   run('git', ['apply', '--no-index', '--reverse', '--directory=out/upscaling-camera-contracts/base', patch]);
-  const types = join(pinned, 'engine/device/shaders/types.slang');
-  const [half] = run('git', ['show', `${halves}:engine/device/shaders/types.slang`]).stdout.match(/^float3 halfPart\(float3 value\) \{[^]*?^\}$/m);
+  const types = join(pinned, 'raysynapse/device/shaders/types.slang');
+  const [half] = run('git', ['show', `${halves}:raysynapse/device/shaders/types.slang`]).stdout.match(/^float3 halfPart\(float3 value\) \{[^]*?^\}$/m);
   writeFileSync(types, `${readFileSync(types, 'utf8')}\n${half}\n`);
-  const camera = join(pinned, 'engine/device/shaders/transport.slang'), code = readFileSync(camera, 'utf8');
+  const camera = join(pinned, 'raysynapse/device/shaders/transport.slang'), code = readFileSync(camera, 'utf8');
   const packed = 'float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));';
   assert.equal(code.split(packed).length, 2, 'the control packs a position once');
   writeFileSync(camera, code.replace(packed, 'float3 coarse=halfPart(clamp(i.position,-65000.,65000.));'));
@@ -68,10 +68,10 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
   ];
   const compile = (source, row, kind) => {
     const file = join(folder, `${row.name}-${kind}.wgsl`);
-    const args = [join(source, 'engine/device/shaders/transport.slang'), '-stage', 'fragment', '-entry', row.entry,
+    const args = [join(source, 'raysynapse/device/shaders/transport.slang'), '-stage', 'fragment', '-entry', row.entry,
       '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1', '-DPHOTOMETRIC=1',
       ...row.flags.map(flag => `-D${flag}=1`), ...(kind === 'biased' ? ['-DUPSCALE_CAMERA=1'] : []),
-      '-I', join(source, 'engine'), '-o', file];
+      '-I', join(source, 'raysynapse'), '-o', file];
     const result = run(slangc, args, Math.max(1, 280000 - (Date.now() - started)));
     assert.doesNotMatch(result.stderr, /warning\[/i, `${row.name}/${kind}: compiler warning`);
     const code = withoutIndents(plainLoops(readFileSync(file, 'utf8')));

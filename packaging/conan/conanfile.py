@@ -11,8 +11,8 @@ from conan.tools.files import copy, get
 MODULES = ("assets", "animation", "materials", "text", "shaping", "sound", "input", "save", "navigation", "physics",
            "editor", "device")
 
-# Third-party sources built into physics and shaping, with the releases and hashes of engine/physics/jolt.cmake and
-# engine/text/harfbuzz.cmake. An optional fourth entry is the pattern of files to unpack: the test fonts of HarfBuzz
+# Third-party sources built into physics and shaping, with the releases and hashes of raysynapse/physics/jolt.cmake and
+# raysynapse/text/harfbuzz.cmake. An optional fourth entry is the pattern of files to unpack: the test fonts of HarfBuzz
 # have names that exceed the Windows path limit in a long folder.
 BUNDLED = {
     "physics": {
@@ -44,8 +44,8 @@ class RaySynapse(ConanFile):
         root = Path(self.recipe_folder).parents[1]
         for name in ("CMakeLists.txt", "LICENSE", "NOTICES.md"):
             copy2(root / name, self.export_sources_folder)
-        copy(self, "*", src=str(root / "engine"),
-             dst=str(Path(self.export_sources_folder) / "engine"))
+        copy(self, "*", src=str(root / "raysynapse"),
+             dst=str(Path(self.export_sources_folder) / "raysynapse"))
 
     def config_options(self):
         if self.settings.os == "Windows":
@@ -86,8 +86,8 @@ class RaySynapse(ConanFile):
         tc.variables["RAYSYNAPSE_PACKAGE_VERSION"] = str(self.version)
         tc.variables["FETCHCONTENT_FULLY_DISCONNECTED"] = True
         for name in MODULES:
-            tc.variables[f"ENGINE_BUILD_{name.upper()}"] = bool(self.options.get_safe(name))
-        tc.variables["ENGINE_MATERIAL_JSON"] = bool(self.options.material_json)
+            tc.variables[f"RAYSYNAPSE_BUILD_{name.upper()}"] = bool(self.options.get_safe(name))
+        tc.variables["RAYSYNAPSE_MATERIAL_JSON"] = bool(self.options.material_json)
         if self.options.text:
             include = self.dependencies["stb"].cpp_info.includedirs[0]
             tc.variables["STB_TRUETYPE_INCLUDE_DIR"] = Path(include).as_posix()

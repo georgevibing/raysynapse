@@ -134,14 +134,14 @@ export interface Quality {
   occlusionCulling: boolean;
   /**
    * Reserve the procedural atmospheric sky of `Effects.openSky`. Requires photometric raster and
-   * engine_stage_open_sky.
+   * raysynapse_stage_open_sky.
    * @defaultValue false
    */
   openSky: boolean;
   /**
    * Reserve rain, snow and wet ground for `Effects.weather` and `Effects.groundWater`. Allocates
    * about 7 MB on first use and draws nothing in dry weather. Requires photometric raster,
-   * outputPass and engine_stage_weather.
+   * outputPass and raysynapse_stage_weather.
    * @defaultValue false
    */
   weather: boolean;
@@ -157,8 +157,8 @@ export interface Quality {
    */
   directionalRefinement: boolean;
   /**
-   * Compact and hard require engine_stage_page_filters and photometric raster without atmosphere,
-   * cutout coverage or directional refinement.
+   * Compact and hard require raysynapse_stage_page_filters and photometric raster without
+   * atmosphere, cutout coverage or directional refinement.
    * @defaultValue 'soft'
    */
   pageFilter: PageFilter;
@@ -168,7 +168,7 @@ export interface Quality {
    */
   jointFiltering: boolean;
   /**
-   * Stage the matched photometric vertex and pixel pair with engine_stage_differential_motion.
+   * Stage the matched photometric vertex and pixel pair with raysynapse_stage_differential_motion.
    * @defaultValue false
    */
   differentialMotion: boolean;
@@ -190,20 +190,20 @@ export interface Quality {
   fixedMaterials: boolean;
   /**
    * Reserve the output pass for `Effects.exposure` automatic and setOutput HDR. Requires photometric
-   * raster and engine_stage_output.
+   * raster and raysynapse_stage_output.
    * @defaultValue false
    */
   outputPass: boolean;
   /**
    * Draw `Material.lobes` (transmission, volume, sheen, specular, ior, glTF anisotropy) with their
-   * own programs. Requires photometric raster and engine_stage_lobes.
+   * own programs. Requires photometric raster and raysynapse_stage_lobes.
    * @defaultValue false
    */
   lobes: boolean;
   /**
    * Reserve screen-space subsurface blur for surfaces with `MaterialLobes.scatter`, selected by
-   * `Effects.scatterBlur`. Requires lobes and engine_stage_scatter. A view that draws such a surface
-   * takes 33 bytes a pixel, or 69 with four sceneSamples.
+   * `Effects.scatterBlur`. Requires lobes and raysynapse_stage_scatter. A view that draws such a
+   * surface takes 33 bytes a pixel, or 69 with four sceneSamples.
    * @defaultValue false
    */
   scatterBlur: boolean;
@@ -211,20 +211,20 @@ export interface Quality {
    * Reserve ambient occlusion for `Effects.ambientOcclusion`: readable camera depth, its compute
    * programs and light points. Traced contact adds a history and scratch per view, about 9.5 bytes
    * per pixel from points or 12 after tracing at every pixel. A change to a larger scratch buffer
-   * can wait for the GPU. Requires photometric raster and engine_stage_ambient_occlusion.
+   * can wait for the GPU. Requires photometric raster and raysynapse_stage_ambient_occlusion.
    * @defaultValue false
    */
   ambientOcclusion: boolean;
   /**
    * Reserve contact shadows for `Effects.contactShadows`: readable camera depth, two compute
    * programs and 4 bytes a pixel of the largest view, or 8 with lamps. Requires photometric raster
-   * and engine_stage_contact_shadows.
+   * and raysynapse_stage_contact_shadows.
    * @defaultValue false
    */
   contactShadows: boolean;
   /**
    * Volumetric fog grid for `Effects.fog`: pixels per froxel across, zero for none, and slices in
-   * depth. Requires photometric raster and engine_stage_fog.
+   * depth. Requires photometric raster and raysynapse_stage_fog.
    * @defaultValue 0
    */
   fogTile: number;
@@ -232,7 +232,8 @@ export interface Quality {
   fogSlices: number;
   /**
    * Simulated fire and smoke for `Pipeline.setVolumes`: the maximum number at once, 0 (none) to 16,
-   * and the cells of each, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
+   * and the cells of each, 4096 to 16777216. Requires photometric raster and
+   * raysynapse_stage_volumes.
    * @defaultValue 0
    */
   volumes: number;
@@ -246,31 +247,31 @@ export interface Quality {
   volumeTechnique: VolumeTechnique;
   /**
    * Reserve the bloom pyramid for `Finish.bloomFilter` pyramid. Requires outputPass and
-   * engine_stage_bloom.
+   * raysynapse_stage_bloom.
    * @defaultValue false
    */
   bloomPyramid: boolean;
   /**
    * Draw `Finish.defocus` in separate near and far layers after the resolve, with a larger radius
-   * and preserved highlights. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of
-   * each view that blurs, allocated at its first blurred frame.
+   * and preserved highlights. Requires outputPass and raysynapse_stage_focus. About 7 bytes a pixel
+   * of each view that blurs, allocated at its first blurred frame.
    * @defaultValue false
    */
   focusBlur: boolean;
   /**
    * Reserve `Effects.outlines`, with 1 or 4 samples of the outlined shapes. Zero keeps none.
-   * Requires photometric raster and engine_stage_outlines.
+   * Requires photometric raster and raysynapse_stage_outlines.
    * @defaultValue 0
    */
   outlineSamples: number;
   /**
-   * Reserve `Effects.debugDraw`. Requires photometric raster and engine_stage_debug_draw.
+   * Reserve `Effects.debugDraw`. Requires photometric raster and raysynapse_stage_debug_draw.
    * @defaultValue false
    */
   debugDraw: boolean;
   /**
    * Reserve screen-space reflections of the previous frame for `Effects.screenReflections`. Requires
-   * photometric raster and engine_stage_reflections.
+   * photometric raster and raysynapse_stage_reflections.
    * @defaultValue false
    */
   screenReflections: boolean;
@@ -306,7 +307,7 @@ export interface Quality {
    */
   sunPoolMiB: number;
   /**
-   * Stage engine_stage_diffuse_grid after camera and material programs.
+   * Stage raysynapse_stage_diffuse_grid after camera and material programs.
    * @defaultValue false
    */
   diffuseGrid: boolean;
@@ -3123,7 +3124,7 @@ export interface TemporalState {
  * Copied settings for one view. The containing optional is absent by default: no programs, queries
  * or GPU resources are prepared. Pipeline setters reject invalid enums before changing the
  * request, naming Upscale.mode or Upscale.technique in std::invalid_argument. Stage
- * engine_stage_upscaling for the optional programs; this header prepares nothing.
+ * raysynapse_stage_upscaling for the optional programs; this header prepares nothing.
  */
 export interface Upscale {
   /** @defaultValue 'off' */

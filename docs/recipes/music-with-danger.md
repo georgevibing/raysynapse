@@ -3,16 +3,16 @@
 Play calm music, bring in the drums as enemies come near, and change to a fight on the bar.
 
 ```cpp
-#include <engine/sound/sound.hpp>
+#include <raysynapse/sound/sound.hpp>
 #include <algorithm>
 
 // The files are sounds/strings, sounds/drums and sounds/fight, each as .wav, .ogg or .mp3.
 struct GameMusic {
-    const engine::sound::Music calm{.layers = {{"strings"}, {"drums", 0}}, .tempo = 120};
-    const engine::sound::Music fight{.layers = {{"fight"}}, .tempo = 120};
+    const raysynapse::sound::Music calm{.layers = {{"strings"}, {"drums", 0}}, .tempo = 120};
+    const raysynapse::sound::Music fight{.layers = {{"fight"}}, .tempo = 120};
 
     // Every frame. metres: to the nearest enemy.
-    void update(engine::sound::Mixer& sounds, float metres, bool fighting) const {
+    void update(raysynapse::sound::Mixer& sounds, float metres, bool fighting) const {
         sounds.music(fighting ? fight : calm, {.fade = .5f});
         if (!fighting)
             sounds.layer(1, std::clamp(1 - (metres - 5) / 20, 0.f, 1.f)); // From 25 metres on, full at 5.

@@ -31,7 +31,7 @@ int main() {
     check(host::settings().get("volume", 1.f) == .25f, "and found again");
     host::settings().clear();
     check(host::settings().write(), "and cleared");
-    engine::save::Store saves(host::saveOptions());
+    raysynapse::save::Store saves(host::saveOptions());
     const auto folder = saves.folder();
     check(folder.filename() == L"Kept_ _a test__" && folder.parent_path().filename() == L"Saved Games", "a name that Windows takes");
     std::error_code error;

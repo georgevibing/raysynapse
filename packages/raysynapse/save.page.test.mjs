@@ -2,7 +2,7 @@
 // Saves with the finished package in real browsers. No GPU needed.
 //   make npm
 //   PLAYWRIGHT_PATH=<folder of playwright-core> RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/save.page.test.mjs
-// ENGINE_SAVE_BROWSERS and ENGINE_SAVE_WEBKIT work as in engine/save/web/page.test.mjs, which tests the module itself.
+// RAYSYNAPSE_SAVE_BROWSERS and RAYSYNAPSE_SAVE_WEBKIT work as in raysynapse/save/web/page.test.mjs, which tests the module itself.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,7 +10,7 @@ import { extname, join, resolve } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, ENGINE_SAVE_BROWSERS = 'chromium', ENGINE_SAVE_WEBKIT } = process.env;
+const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, RAYSYNAPSE_SAVE_BROWSERS = 'chromium', RAYSYNAPSE_SAVE_WEBKIT } = process.env;
 const skip = !PLAYWRIGHT_PATH || !RAYSYNAPSE_PACKAGE ? 'Set PLAYWRIGHT_PATH and RAYSYNAPSE_PACKAGE' : false;
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm' };
 // What docs/typescript.md tells a strict page to allow.
@@ -24,7 +24,7 @@ const saves = await save.openSaves({ ...game, version: 3, leaving: () => window.
 Object.assign(window, { save, saves, settings, decode, encode });
 `;
 
-for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) describe(name, { skip }, () => {
+for (const name of skip ? ['no browser'] : RAYSYNAPSE_SAVE_BROWSERS.split(',')) describe(name, { skip }, () => {
   let server, browser, context, tab;
   const logs = [], run = (code, value) => tab.evaluate(code, value);
   const open = async () => {
@@ -46,7 +46,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) desc
     });
     await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
     const playwright = await import(pathToFileURL(join(PLAYWRIGHT_PATH, 'index.mjs')).href);
-    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' && { channel: 'chromium' }), ...(name === 'webkit' && ENGINE_SAVE_WEBKIT && { executablePath: ENGINE_SAVE_WEBKIT }) });
+    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' && { channel: 'chromium' }), ...(name === 'webkit' && RAYSYNAPSE_SAVE_WEBKIT && { executablePath: RAYSYNAPSE_SAVE_WEBKIT }) });
   });
   after(async () => { await browser?.close(); server?.close(); });
   beforeEach(async () => {

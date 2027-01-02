@@ -1,5 +1,5 @@
-// engine/assets/basis.mjs with the pinned transcoder of the package instead of a download to disk.
-export { BASIS, encodeMipTwice, encodeUastcMip, inspectKtx2Header } from '../../../engine/assets/basis.mjs';
+// raysynapse/assets/basis.mjs with the pinned transcoder of the package instead of a download to disk.
+export { BASIS, encodeMipTwice, encodeUastcMip, inspectKtx2Header } from '../../../raysynapse/assets/basis.mjs';
 import { fetchCodec, importCodec } from './codec.js';
 
 let made;
@@ -20,4 +20,4 @@ export function ensureBasisTranscoder() {
   });
   return made;
 }
-export const ensureBasisEncoder = () => { throw Error('Textures are compressed ahead of time, with node engine/animation/model.mjs'); };
+export const ensureBasisEncoder = () => { throw Error('Textures are compressed ahead of time, with node raysynapse/animation/model.mjs'); };

@@ -4,11 +4,11 @@ Tell a moment of your game with real film shots. Set a few keys for the camera, 
 
 ## Use it
 
-Link `engine::render` and include one header. The film plays through the [director](game-cameras.md), which cuts, blends and tells the renderer.
+Link `RaySynapse::render` and include one header. The film plays through the [director](game-cameras.md), which cuts, blends and tells the renderer.
 
 ```cpp
-#include <engine/render/camera-shots.hpp>
-namespace cam = engine::camera;
+#include <raysynapse/render/camera-shots.hpp>
+namespace cam = raysynapse::camera;
 
 const cam::Key arrive[] = {
     {.at = 0, .eye = {6, 1.2f, 8}, .target = {0, 1, 0}, .focal = 35},

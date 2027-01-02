@@ -111,10 +111,10 @@ function contract(source) {
   ]) {
     assert.ok(path && destination && inside(path, destination), `Upload ${label}, including partial failures`);
   }
-  assert.match(build, /"examples\/kit-check"[^\n]*"-DENGINE_ENABLE_STREAMLINE=ON"/, 'Compile the DLSS adapter and renderer on Windows');
-  assert.match(build, /"examples\/kit-check"[^\n]*"-DENGINE_ENABLE_FSR_SIGNED=ON"/, 'Compile the AMD signed adapter and renderer on Windows');
-  assert.match(build, /"examples\/kit-check"[^\n]*"-DENGINE_UPSCALE_TESTING=ON"/, 'Enable private vendor test hook only for kit-check');
-  assert.doesNotMatch(build, /"examples\/starter\/template"[^\n]*ENGINE_UPSCALE_TESTING/, 'Starter must not enable private vendor test hook');
+  assert.match(build, /"examples\/kit-check"[^\n]*"-DRAYSYNAPSE_ENABLE_STREAMLINE=ON"/, 'Compile the DLSS adapter and renderer on Windows');
+  assert.match(build, /"examples\/kit-check"[^\n]*"-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON"/, 'Compile the AMD signed adapter and renderer on Windows');
+  assert.match(build, /"examples\/kit-check"[^\n]*"-DRAYSYNAPSE_UPSCALE_TESTING=ON"/, 'Enable private vendor test hook only for kit-check');
+  assert.doesNotMatch(build, /"examples\/starter\/template"[^\n]*RAYSYNAPSE_UPSCALE_TESTING/, 'Starter must not enable private vendor test hook');
   const refusals = job(source, 'refusals'), refusal = steps(refusals).find(step => /kit-check-refusals\.exe/.test(step));
   assert.equal(scalar(refusals, 'needs'), 'direct3d12');
   assert.equal(scalar(refusals, 'fail-fast'), 'false');
@@ -315,9 +315,9 @@ test('workflow checks reject a hardware run, dropped part, hidden failure, stale
     [', vendor-effects', ''],
     ['vendor-amd ', ''],
     ['vendor-missing-file ', ''],
-    [', "-DENGINE_ENABLE_STREAMLINE=ON"', ''],
-    [', "-DENGINE_ENABLE_FSR_SIGNED=ON"', ''],
-    [', "-DENGINE_UPSCALE_TESTING=ON"', ''],
+    [', "-DRAYSYNAPSE_ENABLE_STREAMLINE=ON"', ''],
+    [', "-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON"', ''],
+    [', "-DRAYSYNAPSE_UPSCALE_TESTING=ON"', ''],
   ]) {
     assert.ok(workflow.includes(before), `Negative control exists: ${before}`);
     assert.throws(() => contract(workflow.replace(before, after)));
@@ -328,14 +328,14 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
   assert.equal(scalar(job(ciWorkflow, 'cpp-core'), 'timeout-minutes'), '25', 'Do not lengthen cpp-core timeout');
   const core = job(ciWorkflow, 'cpp-packages');
   assert.equal(scalar(core, 'timeout-minutes'), '25', 'Do not lengthen cpp-packages timeout');
-  const adapterStep = steps(core).find(step => step.includes('ENGINE_ENABLE_STREAMLINE=ON'));
+  const adapterStep = steps(core).find(step => step.includes('RAYSYNAPSE_ENABLE_STREAMLINE=ON'));
   assert.ok(adapterStep, 'Windows cpp-packages compiles both native upscaler adapters');
   assert.equal(scalar(adapterStep, 'timeout-minutes'), '6', 'Keep adapter step timeout at 6 minutes');
-  assert.match(adapterStep, /-DENGINE_ENABLE_STREAMLINE=ON\s+-DENGINE_ENABLE_FSR_SIGNED=ON/);
-  for (const target of ['engine-upscale', 'upscaling-adapters', 'engine-upscale-tests',
-                        'engine-upscale-vendor-tests', 'engine-upscale-selection-tests', 'engine-upscale-runtime-tests'])
+  assert.match(adapterStep, /-DRAYSYNAPSE_ENABLE_STREAMLINE=ON\s+-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON/);
+  for (const target of ['raysynapse-upscale', 'upscaling-adapters', 'raysynapse-upscale-tests',
+                        'raysynapse-upscale-vendor-tests', 'raysynapse-upscale-selection-tests', 'raysynapse-upscale-runtime-tests'])
     assert.ok(adapterStep.includes(target), `ci.yml missing target ${target}`);
-  assert.match(adapterStep, /engine-upscale-\(tests\|vendor-tests\|selection-tests\|runtime-tests\)/);
+  assert.match(adapterStep, /raysynapse-upscale-\(tests\|vendor-tests\|selection-tests\|runtime-tests\)/);
 
   const starter = job(ciWorkflow, 'starter-project');
   assert.equal(scalar(starter, 'timeout-minutes'), '60', 'Do not lengthen starter-project timeout');
@@ -344,7 +344,7 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
   assert.equal(scalar(shaders, 'runs-on'), 'windows-latest');
   const fallbackStep = steps(shaders).find(step => step.includes('kit-check-upscale-fallbacks'));
   assert.ok(fallbackStep, 'A Windows job builds the renderer with DLSS enabled and runs WARP fallbacks');
-  assert.match(fallbackStep, /"-DENGINE_ENABLE_STREAMLINE=ON",\s*"-DENGINE_ENABLE_FSR_SIGNED=ON",\s*"-DENGINE_UPSCALE_TESTING=ON"/);
+  assert.match(fallbackStep, /"-DRAYSYNAPSE_ENABLE_STREAMLINE=ON",\s*"-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON",\s*"-DRAYSYNAPSE_UPSCALE_TESTING=ON"/);
   assert.match(fallbackStep, /"kit-check-host-shaders",\s*"kit-check-upscale-fallbacks",\s*"kit-check-dlss-pc"/);
   assert.match(fallbackStep, /host-shaders\.mjs out\/kit-check\/host-shaders-player\/kit-check-host-shaders\.exe out\/drawn\/host-shaders/);
   assert.match(fallbackStep, /kit-check-upscale-fallbacks\.exe out\/drawn\/upscale-fallbacks --software --debug/);
@@ -356,7 +356,7 @@ test('main CI compiles both adapters and the renderer with DLSS enabled and prov
     'examples/starter/upscale-runtime.test.mjs',
     'examples/starter/upscaling-package.test.mjs',
     'examples/kit-check/upscaling/workflow.test.mjs',
-    'engine/device/d3d12/upscale-transport.test.mjs',
+    'raysynapse/device/d3d12/upscale-transport.test.mjs',
   ]) assert.ok(lint.includes(testFile), `tools/lint.mjs must run ${testFile} in CI node-tests`);
   const slangStep = steps(shaders).find(step => step.includes('...shaderTests'));
   assert.ok(slangStep, 'The same job runs every test that compiles shaders');

@@ -17,7 +17,7 @@ export const GAME_RULES = Object.freeze({
   roughness: { min: 0, max: 1 },
   metallic: { min: 0, max: 1 },
   glow: { min: 0, max: 65504 },
-  wetting: ['automatic', 'sealed', 'porous', 'foliage'], // In the order of engine::render::Wetting.
+  wetting: ['automatic', 'sealed', 'porous', 'foliage'], // In the order of raysynapse::render::Wetting.
   textAt: { min: 0, max: 10000 },
   textSize: { min: 4, max: 400, default: 20 },
   textWhen: ['always', 'wide', 'narrow'],

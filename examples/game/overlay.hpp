@@ -5,7 +5,7 @@
 
 #include "game.hpp"
 
-#include <engine/text/hud.hpp>
+#include <raysynapse/text/hud.hpp>
 
 namespace shift {
 inline void Game::loadFont() {
@@ -20,7 +20,7 @@ inline void Game::loadFont() {
 // A scale of 1 gives capitals about 7 pixels high. Spacing is in ems.
 namespace type {
 inline constexpr float em = 10.4f;
-[[nodiscard]] inline engine::text::Style style(float scale, float spacing) {
+[[nodiscard]] inline raysynapse::text::Style style(float scale, float spacing) {
     const float size = std::clamp(em * scale, 4.f, 200.f);
     return {.size = size, .spacing = spacing * size};
 }
@@ -39,8 +39,8 @@ inline void Game::label(std::string_view text, float x, float y, float scale, gl
     const auto style = type::style(scale, spacing);
     // A soft edge in the dark keeps thin strokes readable over lamps.
     const float drop = std::max(1.f, std::round(.07f * style.size));
-    engine::text::draw(hud, fonts, face, text, {x, y + drop}, style, {.006f, .012f, .016f, .72f * color.a});
-    engine::text::draw(hud, fonts, face, text, {x, y}, style, color);
+    raysynapse::text::draw(hud, fonts, face, text, {x, y + drop}, style, {.006f, .012f, .016f, .72f * color.a});
+    raysynapse::text::draw(hud, fonts, face, text, {x, y}, style, color);
 }
 
 inline void Game::centred(std::string_view text, float x, float y, float scale, glm::vec4 color, float spacing) {

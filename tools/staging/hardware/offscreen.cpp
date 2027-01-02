@@ -6,7 +6,7 @@
 
 namespace hardware {
 namespace {
-using namespace engine::gpu;
+using namespace raysynapse::gpu;
 using Gpu = Card::Gpu;
 using enum rhi::BindingAccess;
 

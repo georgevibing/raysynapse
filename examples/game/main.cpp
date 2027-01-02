@@ -2,8 +2,8 @@
 // and captures. Gameplay, scene content and rendering live in game.hpp.
 #include "game.hpp"
 
-#include <engine/device/device.hpp>
-#include <engine/device/pacing.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/device/pacing.hpp>
 
 #include <algorithm>
 #include <array>
@@ -38,7 +38,7 @@
 
 namespace host {
 namespace fs = std::filesystem;
-using namespace engine;
+using namespace raysynapse;
 
 constexpr float pi = 3.14159265358979f;
 constexpr float maxStep = .1f;        // Longest simulated step in seconds after a stall.
@@ -231,7 +231,7 @@ class Session {
             quality.pageSize = shift::Game::shadowPageSize;
             quality.pageFilter = display.shadowFilter;
         }
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
         quality.benchmark = gpuProbe;
 #endif
         // The polished floor mirrors the hall. Contact shade needs the soft page filter.
@@ -243,7 +243,7 @@ class Session {
         // pixel do not fit in memory at 3840 x 2160. Game::detail gives the pixels back.
         quality.temporalScale = gpu::TemporalScale::percent67;
         quality.ambientOcclusion = quality.pageFilter == gpu::PageFilter::soft;
-        engine::materials::Environment atlas;
+        raysynapse::materials::Environment atlas;
         if (display.probes) {
             atlas = night_probe::bake();
             quality.environment = &atlas;
@@ -264,7 +264,7 @@ class Session {
         simplify(display.simple);
     }
     const char* renderer() const { return pipeline_ ? "pipeline" : "forward"; }
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
     gpu::BenchmarkSample benchmarkSample() const { return pipeline_->benchmarkSample(); }
 #endif
     Session(const Session&) = delete;
@@ -471,9 +471,9 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
                           .volumes = bool(flags & 8), .varnish = bool(flags & 16), .ticketRun = bool(flags & 32),
                           .layers = bool(flags & 64),
                           .localShadows = bool(flags & (128 | 256 | 512)),
-                          .shadowFilter = flags & 512   ? engine::gpu::PageFilter::hard
-                                          : flags & 256 ? engine::gpu::PageFilter::compact
-                                                        : engine::gpu::PageFilter::soft,
+                          .shadowFilter = flags & 512   ? raysynapse::gpu::PageFilter::hard
+                                          : flags & 256 ? raysynapse::gpu::PageFilter::compact
+                                                        : raysynapse::gpu::PageFilter::soft,
                           .emitterFilter = !(flags & 1024), .mirror = !(flags & 2048), .simple = bool(flags & 4096)});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
@@ -898,7 +898,7 @@ Options parse(const std::vector<std::wstring>& args) {
     if (options.gpuProbe) {
         if (!options.measure || !options.capture.empty())
             throw std::invalid_argument("Use --gpu-probe with --measure and without --capture");
-#ifndef ENGINE_STUDIO_BENCHMARK
+#ifndef RAYSYNAPSE_STUDIO_BENCHMARK
         throw std::invalid_argument("Rebuild with -DGAME_GPU_PROBE=ON to use --gpu-probe");
 #endif
     }
@@ -1295,7 +1295,7 @@ int runSmoke(const Options& options) {
             cpu += std::chrono::duration<double, std::milli>(elapsed).count();
             if (options.measure) {
                 samples.next(start, elapsed, session.viewWidth(), session.viewHeight(), won);
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
                 if (options.gpuProbe)
                     samples.gpu(session.benchmarkSample());
 #endif

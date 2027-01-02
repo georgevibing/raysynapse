@@ -46,7 +46,7 @@ export function revisionOf(root) {
 // The renderer this file belongs to, when it runs from a checkout or a source archive.
 export function checkout() {
   const root = resolve(here, '../..');
-  if (!existsSync(join(root, 'engine/CMakeLists.txt'))) return null;
+  if (!existsSync(join(root, 'raysynapse/CMakeLists.txt'))) return null;
   const { repository } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   return { root, repository: repositoryUrl(repository), revision: revisionOf(root) };
 }

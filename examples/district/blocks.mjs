@@ -4,8 +4,8 @@
 //   node blocks.mjs <output folder> <count> [--textures fast|compressed]
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { writePack } from '../../engine/assets/pack.mjs';
-import { compressMipsToUastc, encoder, FORMAT, validateTextureMode } from '../../engine/assets/textures.mjs';
+import { writePack } from '../../raysynapse/assets/pack.mjs';
+import { compressMipsToUastc, encoder, FORMAT, validateTextureMode } from '../../raysynapse/assets/textures.mjs';
 
 const args = process.argv.slice(2);
 let textureMode = 'fast';

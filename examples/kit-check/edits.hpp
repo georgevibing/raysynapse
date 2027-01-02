@@ -3,11 +3,11 @@
 // Pipeline::edit on both players. kit-check --edits draws a town after small changes of every kind, and once more
 // with a new pipeline that never saw an edit. The two pictures must be the same byte for byte. kit-check --edits-cost
 // and check.mjs --edits --cost time what such a change costs in every frame of play.
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,7 +34,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void* thread
 #endif
 
 namespace editcheck {
-using namespace engine;
+using namespace raysynapse;
 inline constexpr unsigned width = 960, height = 540;
 
 // One edit of each kind that a game makes during play.

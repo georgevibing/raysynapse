@@ -24,6 +24,13 @@ export function names(version) {
   };
 }
 
+// The port and the two install guides have the names of the published version. Up to 0.1.0-alpha.14 the library was
+// called engine in code. A test of the current sources changes a copy of the port with nextNames, and
+// `release.mjs version` changes these files for the next version.
+export const published = ["ports/raysynapse/portfile.cmake", "ports/raysynapse/usage", "docs/distribution.md", "packaging/conan/README.md"];
+export const nextNames = text => text.replace(/\n.*the next release has \[new names\].*\n/, "").replace(/\bengine::/g, "RaySynapse::")
+  .replace(/(?<=\b|-D)ENGINE_/g, "RAYSYNAPSE_").replace(/\bengine(?=_|\/)|(?<=SOURCE_SUBDIR )engine\b/g, "raysynapse");
+
 // The npm tag of a version. npm i raysynapse installs the tag latest. Until there is a stable version
 // that is the newest alpha or beta. Afterwards those get a tag of their own and latest stays stable.
 export function npmTag(version, latest) {

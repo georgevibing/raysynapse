@@ -63,7 +63,7 @@ export function observe(engine, mode, foreground, read = load) {
   step('Source atmosphere, prior;', 'Source atmosphere, prior, recorded;');
   step('.prior = on.prior, .exposure = exposure};', '.prior = on.prior, .exposure = exposure, .recorded = on.recorded};');
   for (const api of ['d3d12', 'webgpu'])
-    replace(api + '/transport.cpp', 'namespace engine::gpu {', '#include "observe.hpp"\nnamespace engine::gpu {');
+    replace(api + '/transport.cpp', 'namespace raysynapse::gpu {', '#include "observe.hpp"\nnamespace raysynapse::gpu {');
 
   const win = (a, b) => replace('d3d12/transport.cpp', a, b);
   win('struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {', 'struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {\n    d3d12::Resource observations, inputCopy' +
@@ -147,7 +147,7 @@ if (import.meta.main) {
   const [engine, root] = process.argv.slice(2, 4).map(p => resolve(p));
   if (!engine || !root || basename(root) !== 'record-inputs' || !relative(engine, root).startsWith('..'))
     throw Error('Expected separate engine and build/record-inputs directories');
-  const copy = join(root, 'engine');
+  const copy = join(root, 'raysynapse');
   if ([root, copy].some(p => existsSync(p) && lstatSync(p).isSymbolicLink()))
     throw Error('Choose an unlinked input build directory');
   const changes = observe(engine, process.argv[4] ?? 'opaque', process.argv[5] === 'ON');

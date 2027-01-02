@@ -27,13 +27,13 @@ In a capture, check `rendering.temporal` and `rendering.internalSize`. Expect `s
 
 ### Keep thin detail in motion
 
-In an existing [photometric Pipeline](../engine/device/README.md#reconstruct-a-temporal-view), set the scale once when you create the camera. Continue to pass the output dimensions to the view.
+In an existing [photometric Pipeline](../raysynapse/device/README.md#reconstruct-a-temporal-view), set the scale once when you create the camera. Continue to pass the output dimensions to the view.
 
 ```cpp
-engine::gpu::Quality q{.photometric = true};
-q.temporalScale = engine::gpu::TemporalScale::percent67;
-engine::gpu::Pipeline pipeline(scene, config, q);
-view.sampling = engine::render::Sampling::temporal;
+raysynapse::gpu::Quality q{.photometric = true};
+q.temporalScale = raysynapse::gpu::TemporalScale::percent67;
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
+view.sampling = raysynapse::render::Sampling::temporal;
 pipeline.draw(view, light, effects);
 const auto active = pipeline.temporalState();
 ```
@@ -42,7 +42,7 @@ Read `active.technique`, `active.width` and `active.height` after each draw. Wit
 
 The moving filter follows a surface using its motion and checks the previous depth before reusing colour. At the outline of a person or a post it follows the nearer surface from both sides, so the edge stays smooth while the background slides behind it. A thin ridge can keep its previous sample as the camera moves. To keep it through a missed frame, the filter needs a separate surface behind it. For moving actors, supply [previous poses](skinning.md). For a [moving material](shaders.md), describe the displacement using position, time and parameters. If an edit replaces the surface, restart its history. Keep [indirect light](indirect-light.md) off for normal play. What you see through a blended pane, smoke or steam is smoothed like the rest of the view.
 
-For a still comparison, insert `q.temporalHistory = engine::gpu::TemporalHistory::surface;` just before creating the Pipeline. Stop the camera, freeze the scene and leave jitter at its default. Check `active.coverage` and `active.identity()`. A moving view reports `none`. The default sequence for `surface` spans the whole pixel at one and four samples. After one complete still frame, the larger history can collect separate observations of the surfaces in each pixel. This works with opaque and cutout stock materials. A change of pose, draw visibility, colour or lighting ends the hold. A moving actor, moving [fire or smoke](volumes.md), a blended draw, an extra material lobe or a custom shader keeps the moving filter.
+For a still comparison, insert `q.temporalHistory = raysynapse::gpu::TemporalHistory::surface;` just before creating the Pipeline. Stop the camera, freeze the scene and leave jitter at its default. Check `active.coverage` and `active.identity()`. A moving view reports `none`. The default sequence for `surface` spans the whole pixel at one and four samples. After one complete still frame, the larger history can collect separate observations of the surfaces in each pixel. This works with opaque and cutout stock materials. A change of pose, draw visibility, colour or lighting ends the hold. A moving actor, moving [fire or smoke](volumes.md), a blended draw, an extra material lobe or a custom shader keeps the moving filter.
 
 For a wire or a small lamp, [supply its width](meshes.md#keep-a-wire-visible) before creating the pipeline. This gives it a minimum footprint even on the first frame. With reconstruction the foreground draws at output resolution at all three scales. It has its own motion and uses the enlarged scene depth. Check crossings with a pane or fence. A single depth can hide the wrong layer.
 
@@ -61,7 +61,7 @@ The smaller viewport reduces scene shading. Shadow maps, resolve, display and HU
 | `shared` | 33.18 MB | One lock per output pixel. Less memory. Subpixel detail can vanish when samples miss it. |
 | `supersampled` | 165.89 MB | The same locks plus a 3840 × 2160 colour and depth history. Four positions per output pixel cost more bandwidth. Still views reuse this memory for coverage. D3D12 and Vulkan [reuse a 5×5 neighbourhood](progress.md#vulkan-temporal-sampling-and-instance-uploads) across the four positions. WebGPU reads taps directly. |
 
-Leave `q.temporalHistory` at `TemporalHistory::automatic` to let each player choose at creation and resize. Windows and Vulkan [plan with the free GPU memory](memory.md#keep-memory-for-your-own-work). A browser does not report it and allows 256 MiB. If the larger grid cannot fit, the player selects `shared`. To force the smaller tier, insert `q.temporalHistory = engine::gpu::TemporalHistory::output;` before creating the Pipeline. Reduce the output size or target count if the smaller pair also exceeds the budget.
+Leave `q.temporalHistory` at `TemporalHistory::automatic` to let each player choose at creation and resize. Windows and Vulkan [plan with the free GPU memory](memory.md#keep-memory-for-your-own-work). A browser does not report it and allows 256 MiB. If the larger grid cannot fit, the player selects `shared`. To force the smaller tier, insert `q.temporalHistory = raysynapse::gpu::TemporalHistory::output;` before creating the Pipeline. Reduce the output size or target count if the smaller pair also exceeds the budget.
 
 Reducing scene size does not always make the whole frame faster. Compare the same camera path with each history setting; the [timing record](progress.md#replay-a-thin-edge) keeps the measured costs and limits.
 
@@ -83,6 +83,6 @@ Use photometric raster on Windows D3D12 or hardware WebGPU. The [starter check](
 - **Flashes or faint lines.** Try `native` with one scene sample. Restore `TemporalScale::off` to use the original filter. Choose `Sampling::single` for an unjittered comparison.
 - **A trail after a jump.** Signal a cut on the first frame at the new location. Check previous poses, moving materials and target identity if a trail remains.
 - **Unexpected `shared` or a history budget error.** Check the output size and number of targets. Reduce either to free history storage. Reducing the scene scale alone leaves that cost unchanged.
-- **A shader is missing.** Rebuild the [photometric programs](../engine/device/README.md#reconstruct-a-temporal-view) for each player, including the atmosphere or output variants you use.
+- **A shader is missing.** Rebuild the [photometric programs](../raysynapse/device/README.md#reconstruct-a-temporal-view) for each player, including the atmosphere or output variants you use.
 
 [Stationary and moving comparisons](progress.md#hold-a-still-view) · [Earlier quality and cost](progress.md#measure-temporal-detail) · [Compiled example](../examples/kit-check/temporal.hpp) · [How this was measured](engineering/temporal-quality.md) · [Earlier filter measurements](engineering/measurements.md#lighting-motion-51)

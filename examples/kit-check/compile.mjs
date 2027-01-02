@@ -16,7 +16,7 @@ if (!folder || !existsSync(folder)) throw Error('Name the folder with the .wgsl 
 const require = createRequire(import.meta.url), { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
 const PART = {};
-for (const [, name, value] of readFileSync(new URL('../../engine/device/shaders/constants.slang', import.meta.url), 'utf8').matchAll(/PART_(\w+)\s*=\s*(\d+)u/g))
+for (const [, name, value] of readFileSync(new URL('../../raysynapse/device/shaders/constants.slang', import.meta.url), 'utf8').matchAll(/PART_(\w+)\s*=\s*(\d+)u/g))
   PART[name] = Number(value);
 const parts = (...names) => names.reduce((sum, name) => sum | (PART[name] ?? (() => { throw Error(`constants.slang has no PART_${name}`); })()), 0);
 // The part of the bodies, 32, is a constant of its own.

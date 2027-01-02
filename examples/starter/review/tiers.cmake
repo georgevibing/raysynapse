@@ -12,7 +12,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND NOT CMAKE_PROJECT_NAME
         target_compile_definitions(${player} PRIVATE RS_TIER_REPLAY=1)
         target_include_directories(${player} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
         if(WIN32 AND NOT EMSCRIPTEN)
-            target_compile_definitions(engine-device PUBLIC ENGINE_STUDIO_BENCHMARK=1)
+            target_compile_definitions(raysynapse-device PUBLIC RAYSYNAPSE_STUDIO_BENCHMARK=1)
         endif()
     endfunction()
     cmake_language(DEFER CALL prepare_tier_replay)

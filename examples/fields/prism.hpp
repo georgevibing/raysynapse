@@ -1,14 +1,14 @@
 #pragma once
 
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <glm/gtc/packing.hpp>
 #include <array>
 
 namespace prism {
 // A pair of emission ramps in linear RGB. Each layer has eight samples
 // followed by the four pairwise averages at mip 1.
-inline const engine::gpu::ResolveProgram& program() {
-    using namespace engine;
+inline const raysynapse::gpu::ResolveProgram& program() {
+    using namespace raysynapse;
     static const std::array layers{
         render::Texture{"Spectrum", 8, 1, 2, render::Format::rgba8, {248, 8,   4,   255, 252, 68,  0,   255,
                                                                      252, 208, 0,   255, 96,  236, 4,   255,
@@ -38,8 +38,8 @@ inline const engine::gpu::ResolveProgram& program() {
     return source;
 }
 
-inline engine::gpu::ResolveFrame frame(unsigned tick, bool enabled) {
-    engine::gpu::ResolveFrame request{.enabled = enabled};
+inline raysynapse::gpu::ResolveFrame frame(unsigned tick, bool enabled) {
+    raysynapse::gpu::ResolveFrame request{.enabled = enabled};
     request.parameters[0].x = .125f + .75f * float(tick % 120) / 119.f;
     request.parameters[4].x = .25f;
     request.parameters[8].y = .5f;

@@ -154,7 +154,7 @@ int main(int argc, char** argv) try {
         a.step(1. / 60);
         reference.step(1. / 60);
         expect(std::memcmp(a.scene.vertices.data(), reference.scene.vertices.data(),
-                           a.scene.vertices.size() * sizeof(engine::render::Vertex)) == 0,
+                           a.scene.vertices.size() * sizeof(raysynapse::render::Vertex)) == 0,
                "identical skin", tick / 60.);
         expect(a.closed() == reference.closed() && a.player.minimum() == reference.player.minimum() &&
                    a.player.maximum() == reference.player.maximum(),
@@ -164,7 +164,7 @@ int main(int argc, char** argv) try {
     std::printf("360 steps, %llu skin updates including one blend, %zu bytes per "
                 "update\n",
                 static_cast<unsigned long long>(changes),
-                a.scene.vertices.size() * sizeof(engine::render::Vertex));
+                a.scene.vertices.size() * sizeof(raysynapse::render::Vertex));
     expect(changes > 0 && changes < 180, "at least half the updates avoided on the fixed route");
     a.seek(1.5);
     auto held = positions(a);

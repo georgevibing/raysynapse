@@ -3,8 +3,8 @@
 // author/build.mjs compiles them next to the station pack.
 #pragma once
 
-#include <engine/assets/pack.hpp>
-#include <engine/render/mesh.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/mesh.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace shift {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 // Still models by node name, and the clerk's skinned uniform.
 struct Crew {
@@ -31,7 +31,7 @@ struct Crew {
 [[nodiscard]] inline Crew loadCrew(const std::filesystem::path& folder) {
     const auto pack = folder / "night-shift.pack", rig = folder / "clerk.rig";
     try {
-        return {engine::assets::loadScene(pack), rig};
+        return {raysynapse::assets::loadScene(pack), rig};
     } catch (const std::exception& error) {
         throw std::runtime_error("Cannot load the Night Shift models at " + pack.string() + ". " + error.what() +
                                  ". Build them with examples/game/author/build.mjs");

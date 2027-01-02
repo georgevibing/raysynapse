@@ -15,7 +15,7 @@ From the checkout root, with Blender 5.1.0 on PATH and an RTX 4090 available for
 
 ~~~sh
 blender -b --factory-startup --python-exit-code 1 -P examples/light-room/room.py -- out/room --render
-node engine/animation/level.mjs out/room/room.glb out/room/room.level
+node raysynapse/animation/level.mjs out/room/room.glb out/room/room.level
 ~~~
 
 Omit `--render` to recreate just the editable level and its export without a GPU. The level compiler should report 17 placements, four cameras, two `delta` properties and zero punctual lights. The ceiling panel is an emissive mesh. If a custom export loses its cameras or properties, check the [Blender export settings](../../../docs/levels.md#export-settings).

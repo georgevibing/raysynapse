@@ -1,7 +1,7 @@
 #pragma once
 // Records how long the frames of a scripted run take, for ./dev measure.
 
-#include <engine/render/profile.hpp>
+#include <raysynapse/render/profile.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -15,7 +15,7 @@ class Recording {
     Recording(std::size_t frames, std::size_t warm)
         : own({.spans = std::size_t(1) << 18, .frames = std::max<std::size_t>(frames + 8, 1200)}),
           counted(frames - std::min(frames, warm)) {
-        if (!engine::render::Profiler::active())
+        if (!raysynapse::render::Profiler::active())
             own.start();
     }
     // Call before each frame and once after the last.
@@ -26,11 +26,11 @@ class Recording {
     [[nodiscard]] std::string trace() const { return read().trace(); }
 
   private:
-    [[nodiscard]] const engine::render::Profiler& read() const {
-        const auto* const active = engine::render::Profiler::active();
+    [[nodiscard]] const raysynapse::render::Profiler& read() const {
+        const auto* const active = raysynapse::render::Profiler::active();
         return active ? *active : own;
     }
-    engine::render::Profiler own;
+    raysynapse::render::Profiler own;
     std::size_t counted;
 };
 } // namespace host

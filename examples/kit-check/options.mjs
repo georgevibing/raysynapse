@@ -7,7 +7,7 @@ import { modes } from './indirect-modes.mjs';
 
 const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain', 'lobes', 'volumes', 'behind'];
 const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders', 'lobes', 'volumes'];
-const rules = readFileSync(new URL('../../engine/device/raster-options.def', import.meta.url), 'utf8');
+const rules = readFileSync(new URL('../../raysynapse/device/raster-options.def', import.meta.url), 'utf8');
 const excluded = [];
 for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quality_(\w+)\)$/gm)) {
   const i = settings.indexOf(left), j = settings.indexOf(right);

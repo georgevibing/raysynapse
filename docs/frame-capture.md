@@ -13,9 +13,9 @@ One call, or `capture` in the console, records everything that the graphics card
 The Windows player of the starter has `--capture-tool`. In your own program, call this before the first `Pipeline`:
 
 ```cpp
-#include <engine/device/capture-tool.hpp>
+#include <raysynapse/device/capture-tool.hpp>
 
-const auto tool = engine::gpu::prepareCapture(); // renderDoc, pix or none.
+const auto tool = raysynapse::gpu::prepareCapture(); // renderDoc, pix or none.
 ```
 
 ### From the game
@@ -24,7 +24,7 @@ Record the frame in which something went wrong:
 
 ```cpp
 if (looksWrong)
-    if (const auto answer = engine::gpu::captureFrames("captures/wrong"); !answer)
+    if (const auto answer = raysynapse::gpu::captureFrames("captures/wrong"); !answer)
         tell(answer.text); // Why nothing was recorded.
 ```
 
@@ -33,9 +33,9 @@ if (looksWrong)
 A frame ends when a window shows it. A test without one marks the beginning and the end:
 
 ```cpp
-engine::gpu::beginCapture("captures/test");
+raysynapse::gpu::beginCapture("captures/test");
 pipeline->draw(view, light, effects);
-tell(engine::gpu::endCapture().text);
+tell(raysynapse::gpu::endCapture().text);
 ```
 
 `--smoke 60 --gpu-capture captures/test` does this for the last frame of a scripted run.

@@ -10,19 +10,19 @@ For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf van
 
 A mesh can have a lightmap on its first UV set and the printed design on its second. In Blender, add a **UV Map** node to the material and choose the map with the design. Feed that node into the **Vector** input of each image texture used by the material. Use the same UV map for the **Normal Map** node. Export the GLB with normals and tangents.
 
-Open it in the viewer. Check an asymmetric detail such as lettering. The import report can warn about unused UV sets. The [mesh](../../engine/assets/README.md#compile-a-static-gltf-scene) and [rig](../playback.md) compilers now keep the material’s common set even when it is `TEXCOORD_1`. The output still has one UV pair per vertex.
+Open it in the viewer. Check an asymmetric detail such as lettering. The import report can warn about unused UV sets. The [mesh](../../raysynapse/assets/README.md#compile-a-static-gltf-scene) and [rig](../playback.md) compilers now keep the material’s common set even when it is `TEXCOORD_1`. The output still has one UV pair per vertex.
 
 If colour, normal or packed surface maps select different UV sets, bake them onto one common layout in Blender. Include occlusion in the red channel of the metallic-roughness map and select that same set. Bake any mapping transforms before ordinary compilation. [See the matched ticket and rejected export](../progress.md#keep-the-selected-uv-set).
 
 ## Import a JPEG from Blender
 
-For an opaque colour photo, keep Blender’s image setting on **Automatic**. Export a GLB. Open it in the viewer for a static preview, then [pack the mesh](../../engine/assets/README.md#compile-a-static-gltf-scene) or [compile the rig](../playback.md) for movement. The compilers decode JPEG before generating mip levels. The original lossy compression remains visible. Keep masks, normal and roughness maps as PNG.
+For an opaque colour photo, keep Blender’s image setting on **Automatic**. Export a GLB. Open it in the viewer for a static preview, then [pack the mesh](../../raysynapse/assets/README.md#compile-a-static-gltf-scene) or [compile the rig](../playback.md) for movement. The compilers decode JPEG before generating mip levels. The original lossy compression remains visible. Keep masks, normal and roughness maps as PNG.
 
 If conversion reports a truncated image or an oversized working set, re-export the source within 16,384 pixels per side and 16,777,216 total pixels. For browser preview use at most 4096 × 4096. Check the [tested scope](../progress.md#compile-blender-jpeg-maps).
 
 ## Import KTX2 textures and read texture costs
 
-Self-contained GLBs using `KHR_texture_basisu` (KTX2 with Basis ETC1S or UASTC) — including files that declare `KHR_texture_basisu` in `extensionsRequired` without a PNG or JPEG fallback — import directly in both the browser viewer and the CLI compilers (`engine/assets/compile.mjs`, `engine/animation/compile.mjs` and `engine/animation/model.mjs`). No extra CLI argument is needed; the pinned Basis Universal `v1_50_0_2` Wasm transcoder is staged with the browser viewer (`basis_transcoder.js` / `basis_transcoder.wasm`) and cached offline under `out/tools/basis-1.50.0.2/` (verified by SHA-256).
+Self-contained GLBs using `KHR_texture_basisu` (KTX2 with Basis ETC1S or UASTC) — including files that declare `KHR_texture_basisu` in `extensionsRequired` without a PNG or JPEG fallback — import directly in both the browser viewer and the CLI compilers (`raysynapse/assets/compile.mjs`, `raysynapse/animation/compile.mjs` and `raysynapse/animation/model.mjs`). No extra CLI argument is needed; the pinned Basis Universal `v1_50_0_2` Wasm transcoder is staged with the browser viewer (`basis_transcoder.js` / `basis_transcoder.wasm`) and cached offline under `out/tools/basis-1.50.0.2/` (verified by SHA-256).
 
 Both the browser **Import report** and the game model importer print a shared **Textures** cost block listing each texture's dimensions, mip count, source format (`png`, `jpeg`, `webp`, `ktx2 (etc1s)` or `ktx2 (uastc)`), stored format(s), stored bytes and estimated GPU bytes on BC7, ASTC 4×4 and uncompressed devices, followed by totals:
 
@@ -34,11 +34,11 @@ Textures (1):
 
 ## Keep a fallback texture
 
-For static workflows that want to avoid any compressed decoder, or for surface filtering (`--surface-filtering`), export an embedded PNG or JPEG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. With an optional alternative and no explicit `basisDirectory`, the ordinary static compiler uses the core image. Passing an explicit legacy `basisDirectory` still transcodes KTX2 directly to BC7; pass `--basis` to `engine/materials/from-gltf.mjs` to preserve the same image IDs.
+For static workflows that want to avoid any compressed decoder, or for surface filtering (`--surface-filtering`), export an embedded PNG or JPEG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. With an optional alternative and no explicit `basisDirectory`, the ordinary static compiler uses the core image. Passing an explicit legacy `basisDirectory` still transcodes KTX2 directly to BC7; pass `--basis` to `raysynapse/materials/from-gltf.mjs` to preserve the same image IDs.
 
 ```sh
-node engine/assets/compile.mjs models/plate.glb out/plate.pack
-node engine/materials/from-gltf.mjs models/plate.glb out/plate.materials.json rail plate --png
+node raysynapse/assets/compile.mjs models/plate.glb out/plate.pack
+node raysynapse/materials/from-gltf.mjs models/plate.glb out/plate.materials.json rail plate --png
 ```
 
 The `--png` switch selects the core image even if it is JPEG. For surface filtering, export ordinary PNG or JPEG maps without compression extensions.
@@ -74,7 +74,7 @@ Check the material name in the report before editing the mesh. The viewer stores
 
 ## Keep the lettering on a glowing sign
 
-A single material with an `emissiveTexture` can turn an OPEN sign into a solid bright panel in the browser preview. The browser report flags `material.emissive_texture`, and its **In a game** lines say what the [shared model import](../../engine/animation/README.md#import-a-model-for-play) does instead. That import keeps the pattern and glows in one colour, so a sign with a single lettering colour needs no conversion. The steps below are for a sign with several colours, or for `engine/assets/compile.mjs`, which warns and keeps uniform emission. Stop before replacing a good pack if strict preflight exits 2.
+A single material with an `emissiveTexture` can turn an OPEN sign into a solid bright panel in the browser preview. The browser report flags `material.emissive_texture`, and its **In a game** lines say what the [shared model import](../../raysynapse/animation/README.md#import-a-model-for-play) does instead. That import keeps the pattern and glows in one colour, so a sign with a single lettering colour needs no conversion. The steps below are for a sign with several colours, or for `raysynapse/assets/compile.mjs`, which warns and keeps uniform emission. Stop before replacing a good pack if strict preflight exits 2.
 
 For flat pixel artwork, make a standalone panel with one material per colour. From the repository root with Node 24 and the pinned dependencies, choose a new output name.
 
@@ -82,7 +82,7 @@ For flat pixel artwork, make a standalone panel with one material per colour. Fr
 pnpm install --frozen-lockfile
 node examples/model-viewer/light-panel.mjs --example open.glb --strength 4
 node examples/model-viewer/batch-report.mjs --strict open.glb
-node engine/assets/compile.mjs open.glb out/open.pack
+node raysynapse/assets/compile.mjs open.glb out/open.pack
 ```
 
 Drop `open.glb` in the source browser viewer or open `out/viewer/player/model-viewer.exe out/open.pack` on Windows. The source has warm lettering, a cyan outline and zero emission between them. The face points along +Z, with the origin at the bottom centre. Replace `--example` with `sign.png` and add `--width 1.5` for a 1.5 m panel. Use a separate output file. Reapply the sign transform in your scene.
@@ -103,7 +103,7 @@ Open [the viewer](../../examples/model-viewer/README.md#browser-webgpu), drop **
 For the offline path, [build the Windows viewer](../../examples/model-viewer/README.md#windows-d3d12) and run these commands from the repository root with its Node dependencies installed. Repeat with `generated` in both paths.
 
 ```sh
-node engine/assets/compile.mjs out/meridian/authored.glb out/meridian/authored.pack
+node raysynapse/assets/compile.mjs out/meridian/authored.glb out/meridian/authored.pack
 out/viewer/player/model-viewer.exe out/meridian/authored.pack
 ```
 

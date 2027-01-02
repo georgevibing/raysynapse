@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 namespace package {
-using namespace engine;
+using namespace raysynapse;
 namespace {
 template <class T> Address address(const T& value) { return reinterpret_cast<Address>(&value); }
 template <class T> T& have(T* it) {

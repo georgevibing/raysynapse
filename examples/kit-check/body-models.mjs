@@ -7,7 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { importModel } from '../../engine/animation/model.mjs';
+import { importModel } from '../../raysynapse/animation/model.mjs';
 import { paint } from './reference/mesh.mjs';
 
 const folder = resolve(process.argv[2]), turn = 2 * Math.PI;

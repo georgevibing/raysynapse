@@ -8,12 +8,12 @@ CPU-skinned actors share one contiguous deformation tail starting at `scene.defo
 
 ### Publish actors
 
-Use `engine::animation::skinRange` from `engine/animation/skin-range.hpp` in place of `actor.skin`. It has the same arguments, result and failure behaviour and records the actor's range on success.
+Use `raysynapse::animation::skinRange` from `raysynapse/animation/skin-range.hpp` in place of `actor.skin`. It has the same arguments, result and failure behaviour and records the actor's range on success.
 
 ```cpp
-#include "engine/animation/skin-range.hpp"
+#include "raysynapse/animation/skin-range.hpp"
 
-using namespace engine;
+using namespace raysynapse;
 render::Scene scene;                        // caller-owned static content first
 auto walker = animation::appendActor(scene, walkerPath);
 auto runner = animation::appendActor(scene, runnerPath);
@@ -32,7 +32,7 @@ if (walk.advance(dt) && !animation::skinRange(scene, walker, walk))
 
 `walkerPath`, `runnerPath` and the clip names are your content. With packed motion, publish every actor each frame, including paused ones, so its previous position advances.
 
-`engine::animation::SkinCache` publishes through `skinRange`, so a cached actor records its own range when it skins. An exact repeat publishes nothing while the shared revision is also unchanged. After another actor publishes, the cache skins its actor again on the next `publish`, even for the same pose. If one actor moves every frame, skip `publish` for paused actors to keep their ranges out of the upload.
+`raysynapse::animation::SkinCache` publishes through `skinRange`, so a cached actor records its own range when it skins. An exact repeat publishes nothing while the shared revision is also unchanged. After another actor publishes, the cache skins its actor again on the next `publish`, even for the same pose. If one actor moves every frame, skip `publish` for paused actors to keep their ranges out of the upload.
 
 ### Write vertices directly
 
@@ -51,7 +51,7 @@ if (!scene.deform.record(first, count))
 
 ## Cost
 
-- **CPU players.** Binding several players to one immutable rig on the same thread lets them reuse the same tables of weights and packed colours. Each needs its own pose and output. Active shape keys use that output as temporary storage. Keep it separate from the rig and from other players. [Binding and lifetime](../engine/animation/README.md#use-it-in-another-application)
+- **CPU players.** Binding several players to one immutable rig on the same thread lets them reuse the same tables of weights and packed colours. Each needs its own pose and output. Active shape keys use that output as temporary storage. Keep it separate from the rig and from other players. [Binding and lifetime](../raysynapse/animation/README.md#use-it-in-another-application)
 - **History.** 136 bytes in every scene. It never allocates.
 - **Upload.** Overlapping and adjacent ranges are merged. More than `SkinUpload::MAX_RANGES` (8) ranges are joined across their smallest gaps, so a few unchanged vertices may be copied.
 - **D3D12 upload memory** grows to a power of two, capped at the complete tail. A small edit can use a small buffer even with a large [mesh stream](streaming.md). Each frame slot keeps its high-water capacity, and full uploads can still allocate the complete tail per slot.
@@ -71,7 +71,7 @@ Each device remembers the revision it last committed. When the revision changes,
 Each device tracks its own revision. A lagging device, or one whose submission failed, retries everything since its last commit. A picture that the queue accepted counts as committed, even when presenting it fails. A change made while a view is being recorded goes into the next one.
 
 - **Not with GPU ownership.** Do not publish ranges to a pipeline that owns the tail through GPU skinning or bends.
-- **Fixed layout.** The vertex count, draw count and tail start change only through a [scene edit](../engine/device/README.md#edit-a-scene-under-its-pipeline). Changing them any other way needs a new device.
+- **Fixed layout.** The vertex count, draw count and tail start change only through a [scene edit](../raysynapse/device/README.md#edit-a-scene-under-its-pipeline). Changing them any other way needs a new device.
 - **Unseen misses.** `record` cannot see the size of `scene.vertices`, so a range that ends beyond it returns true and the device uploads the whole tail. A valid range that misses some written vertices cannot be detected, and devices may keep the old data there.
 - **`SkinCache`** does not support packed motion.
 

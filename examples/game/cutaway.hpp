@@ -3,7 +3,7 @@
 // just the four freestanding columns so the split can see past them.
 #pragma once
 
-#include <engine/render/gameplay.hpp>
+#include <raysynapse/render/gameplay.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,7 +30,7 @@ struct Cutaway {
     // Call once after appendStatic has checked the draws and composed the
     // node transforms. Each split stays in its original index range. Keep
     // all existing draw IDs, append new ones before any deformation data.
-    void prepare(engine::render::Scene& scene, std::size_t hallDrawCount) {
+    void prepare(raysynapse::render::Scene& scene, std::size_t hallDrawCount) {
         columns.assign(scene.draws.size(), 0);
         const auto count = std::min(hallDrawCount, scene.draws.size());
         for (std::size_t id = 0; id < count; ++id) {
@@ -99,18 +99,18 @@ struct Cutaway {
         }
     }
 
-    struct Policy : engine::render::game::Policy {
+    struct Policy : raysynapse::render::game::Policy {
         std::span<const std::uint8_t> columns;
         unsigned hidden;
-        void configure(unsigned id, const engine::render::Material& material,
-                       engine::render::DrawStyle& style) const {
-            engine::render::game::Policy::configure(id, material, style);
+        void configure(unsigned id, const raysynapse::render::Material& material,
+                       raysynapse::render::DrawStyle& style) const {
+            raysynapse::render::game::Policy::configure(id, material, style);
             if (id < columns.size() && (columns[id] & hidden))
                 style.visible = false;
         }
     };
 
-    [[nodiscard]] Policy policy(engine::render::game::Policy base, glm::vec3 anchor,
+    [[nodiscard]] Policy policy(raysynapse::render::game::Policy base, glm::vec3 anchor,
                                 bool split = true) const {
         unsigned hidden = 0;
         if (split) {

@@ -2,11 +2,11 @@
 // Rain, snow and wet ground in a street, on both players (docs/rain-and-snow.md). A shot is a line of settings, such as
 // `rain | rain=10 wind=3 wet=1 frames=24`, and weather.mjs holds those that it measures.
 //   kit-check-weather <new folder> <file of shots> [--debug] [--software]
-#include <engine/device/pipeline.hpp>
-#include <engine/render/lightning.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/weather-sky.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/lightning.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/weather-sky.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -24,7 +24,7 @@
 #endif
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 using glm::vec2, glm::vec3, glm::vec4;
 

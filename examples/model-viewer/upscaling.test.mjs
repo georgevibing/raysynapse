@@ -155,12 +155,12 @@ test('default starter does not prepare upscaling and browser menus fill techniqu
   const starter = new URL('../starter/template/', import.meta.url);
   const cmake = await readFile(new URL('CMakeLists.txt', starter), 'utf8');
   assert.match(cmake, /option\(GAME_UPSCALING[^\n]* OFF\)/);
-  assert.match(cmake, /if\(GAME_UPSCALING\)[\s\S]*?cmake_language\(DEFER CALL engine_stage_upscaling game\)[\s\S]*?endif\(\)/);
-  assert(cmake.indexOf('DEFER CALL engine_stage_upscaling') > cmake.indexOf('DEFER CALL engine_stage_diffuse_grid'));
+  assert.match(cmake, /if\(GAME_UPSCALING\)[\s\S]*?cmake_language\(DEFER CALL raysynapse_stage_upscaling game\)[\s\S]*?endif\(\)/);
+  assert(cmake.indexOf('DEFER CALL raysynapse_stage_upscaling') > cmake.indexOf('DEFER CALL raysynapse_stage_diffuse_grid'));
   const viewerCmake = await readFile(new URL('CMakeLists.txt', import.meta.url), 'utf8');
-  assert(viewerCmake.indexOf('engine_stage_upscaling(model-viewer)') > viewerCmake.indexOf('engine_stage_lobes(model-viewer)'));
+  assert(viewerCmake.indexOf('raysynapse_stage_upscaling(model-viewer)') > viewerCmake.indexOf('raysynapse_stage_lobes(model-viewer)'));
   const raster = await readFile(new URL('raster.hpp', starter), 'utf8');
-  assert.match(raster, /#ifdef GAME_UPSCALING\s+q\.upscale = engine::gpu::Upscale\{\}/);
+  assert.match(raster, /#ifdef GAME_UPSCALING\s+q\.upscale = raysynapse::gpu::Upscale\{\}/);
   for (const file of [new URL('host/web/index.html', starter), new URL('web/index.html', import.meta.url)]) {
     const html = await readFile(file, 'utf8');
     for (const id of ['upscale-mode', 'upscale-technique', 'upscale-status']) assert.match(html, new RegExp(`id="${id}"`));

@@ -4,33 +4,33 @@ Birds fly from place to place above the level that `game.json` names, around its
 
 ```cpp
 #include "host/world.hpp"
-#include <engine/navigation/flock.hpp>
-#include <engine/navigation/level.hpp>
+#include <raysynapse/navigation/flock.hpp>
+#include <raysynapse/navigation/level.hpp>
 #include <memory>
 #include <random>
 class Birds {
-    engine::stage::Stage& stage;
-    engine::navigation::Map map;
-    std::unique_ptr<engine::navigation::Volume> air;
-    std::unique_ptr<engine::navigation::Flock> flock;
-    std::vector<engine::stage::Object> objects;
+    raysynapse::stage::Stage& stage;
+    raysynapse::navigation::Map map;
+    std::unique_ptr<raysynapse::navigation::Volume> air;
+    std::unique_ptr<raysynapse::navigation::Flock> flock;
+    std::vector<raysynapse::stage::Object> objects;
     std::minstd_rand numbers{7};
     glm::vec3 home;
     float roll() { return float(numbers() % 10000) / 10000; }
 
   public:
-    Birds(host::World& world, engine::stage::Model model, glm::vec3 nest, int count) : stage(world.stage), home(nest) {
-        engine::navigation::LevelGround ground(world.level->file(), map); // The level must be there.
-        air = std::make_unique<engine::navigation::Volume>(map, engine::navigation::VolumeSettings{.radius = .4f, .rooms = {{nest - glm::vec3(60, 20, 60), nest + glm::vec3(60, 30, 60)}}});
+    Birds(host::World& world, raysynapse::stage::Model model, glm::vec3 nest, int count) : stage(world.stage), home(nest) {
+        raysynapse::navigation::LevelGround ground(world.level->file(), map); // The level must be there.
+        air = std::make_unique<raysynapse::navigation::Volume>(map, raysynapse::navigation::VolumeSettings{.radius = .4f, .rooms = {{nest - glm::vec3(60, 20, 60), nest + glm::vec3(60, 30, 60)}}});
         map.finish();
-        flock = std::make_unique<engine::navigation::Flock>(*air);
+        flock = std::make_unique<raysynapse::navigation::Flock>(*air);
         for (int i = 0; i < count; ++i) {
             flock->add({.at = nest + glm::vec3(i % 5, i / 25, i / 5 % 5), .speed = 7, .tag = objects.size()});
             objects.push_back(stage.spawn(model, glm::translate(glm::mat4(1), nest)));
         }
     }
     void bang() { // All of them together, each to its own place around the nest.
-        std::vector<engine::navigation::Member> all;
+        std::vector<raysynapse::navigation::Member> all;
         for (const auto& bird : flock->flyers())
             all.push_back(bird.member);
         flock->go(all, home);
@@ -39,7 +39,7 @@ class Birds {
         map.update();
         flock->update(seconds);
         for (const auto& bird : flock->flyers()) {
-            if (bird.doing != engine::navigation::Doing::going)
+            if (bird.doing != raysynapse::navigation::Doing::going)
                 if (const auto next = air->random([this] { return roll(); }, bird.at, 40))
                     flock->go(bird.member, *next);
             const float yaw = std::atan2(bird.facing.x, bird.facing.z), pitch = -std::asin(glm::clamp(bird.facing.y, -1.f, 1.f));

@@ -85,7 +85,7 @@ bpy.ops.export_scene.gltf(filepath='levels/yard.glb', export_format='GLB', expor
 
 ### Check the report
 
-`./dev`, `./dev build` and `node engine/animation/level.mjs level.glb out.level` print what the level holds, with one line for its textures if it has any:
+`./dev`, `./dev build` and `node raysynapse/animation/level.mjs level.glb out.level` print what the level holds, with one line for its textures if it has any:
 
 ```text
 levels/yard.glb imported as a level: 5 models, 21 placements, 6 lights, 2 cameras
@@ -99,12 +99,12 @@ The [import support matrix](import-support.md) has an **In a level** column for 
 
 ### Use a level without the starter
 
-`node engine/animation/level.mjs level.glb out.level` writes the level file, and [engine/stage/level.hpp](../engine/stage/level.hpp) reads it onto your own [Stage](stage.md):
+`node raysynapse/animation/level.mjs level.glb out.level` writes the level file, and [raysynapse/stage/level.hpp](../raysynapse/stage/level.hpp) reads it onto your own [Stage](stage.md):
 
 ```cpp
-#include <engine/stage/level.hpp> // CMake: engine::stage
+#include <raysynapse/stage/level.hpp> // CMake: RaySynapse::stage
 
-engine::stage::Level level(engine::stage::readLevel(bytes, "yard.level")); // Throws by name on damage.
+raysynapse::stage::Level level(raysynapse::stage::readLevel(bytes, "yard.level")); // Throws by name on damage.
 while (!level.build(stage, 2)) {} // Two models a call, so a large level can arrive over several frames.
 pipeline.setLights(level.lights()); // Point and spot lights in world space, candela.
 if (level.sun()) light.direction = level.sun()->toward, light.radiance = level.sun()->light; // Lux.
@@ -113,7 +113,7 @@ for (const auto node : level.having("spawn")) { /* level.nodes()[node].position(
 level.clear(stage); // Removes the level's models and copies. Everything else on the stage stays.
 ```
 
-`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. With `--stream` detailed models and large images leave their [detail in a file](virtual-geometry.md#read-the-detail-while-you-play), `out.level.pages`. Open it with `engine::assets::openPages()` and pass that to `readLevel` after the name. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
+`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. With `--stream` detailed models and large images leave their [detail in a file](virtual-geometry.md#read-the-detail-while-you-play), `out.level.pages`. Open it with `raysynapse::assets::openPages()` and pass that to `readLevel` after the name. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
 
 ## Cost
 

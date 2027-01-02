@@ -8,18 +8,18 @@ Contact shadows add the fine shadows of the sun and of lamps that a shadow map i
 
 ### Use your own loop
 
-Link `engine::device`. In CMake call `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_contact_shadows(game)`.
+Link `RaySynapse::device`. In CMake call `raysynapse_stage_pipeline(game)`, `raysynapse_stage_photometric(game)` and `raysynapse_stage_contact_shadows(game)`.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.contactShadows = true; // Once, when you make the pipeline.
 q.sunCascades = 3;       // Direct3D 12 needs shadow pages for them.
 q.sunDistance = 40;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.contactShadows.enabled = true;
 pipeline.draw(view, light, fx);
 ```
@@ -68,7 +68,7 @@ About 0.1 ms at 1920 × 1080 on an RTX 4090 for the sun, and 0.1 to 0.15 ms for 
 - **`Quality::contactShadows requires Quality::photometric`, or `requires raster`.** Set `q.photometric = true` and leave `Quality::tracing` at raster.
 - **`Effects::contactShadows requires Quality::contactShadows`.** Reserve them when you make the pipeline.
 - **`ContactShadows::strength`, `thickness`, `length` or `lamps` must be in a range.** Correct the field and draw again. The last good frame stays.
-- **A shader is missing.** Call `engine_stage_contact_shadows` for the target and build again.
+- **A shader is missing.** Call `raysynapse_stage_contact_shadows` for the target and build again.
 - **A lamp has none.** Read `pipeline.contactLamps()`. If it is 0, the lamp is not in the list of `setShadowPages`, or its light does not reach the view.
 - **Nothing changes.** Read `pipeline.contactShadows()`. If it is true, look at a small object in low sun from a few metres away. Large shadows look the same with and without them.
 

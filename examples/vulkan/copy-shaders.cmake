@@ -2,7 +2,7 @@
 # The build manifest contains source paths. Only flat filenames go into the APK.
 cmake_minimum_required(VERSION 3.28)
 if(NOT IS_ABSOLUTE "${ASSETS}" OR NOT EXISTS "${MANIFEST}")
-    message(FATAL_ERROR "Set ASSETS to the generated Android asset directory and MANIFEST to ENGINE_SHADER_MANIFEST")
+    message(FATAL_ERROR "Set ASSETS to the generated Android asset directory and MANIFEST to RAYSYNAPSE_SHADER_MANIFEST")
 endif()
 file(STRINGS "${MANIFEST}" sources ENCODING UTF-8)
 if(NOT sources)

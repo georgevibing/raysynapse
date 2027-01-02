@@ -1,5 +1,5 @@
 #pragma once
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <array>
 #include <cmath>
@@ -11,8 +11,8 @@ constexpr float length = .45f, beam = .14f;
 
 // A kinematic test hull, built as an ordinary scene mesh. Rows go from
 // the keel up across the gunwale and down the inside of the hull.
-inline engine::render::Scene boat() {
-    engine::render::Scene scene;
+inline raysynapse::render::Scene boat() {
+    raysynapse::render::Scene scene;
     scene.nodes.push_back({"Hull"});
     scene.materials.push_back({"Paint", glm::vec4(1), glm::vec3(0), .35f});
     constexpr unsigned slices = 96;
@@ -78,7 +78,7 @@ struct Basin {
                 data[3 + i + j * side] = {base, .225f * std::exp(-1.3f * (a * a + b * b)), 0, 0};
             }
     }
-    void update(engine::render::Scene& scene, float time, bool coupled, bool movingBed) {
+    void update(raysynapse::render::Scene& scene, float time, bool coupled, bool movingBed) {
         const auto position = [](float t) {
             return glm::vec2{2.55f * std::sin(.64f * t - 1.1f), -.25f + .38f * std::sin(1.7f * t)};
         };

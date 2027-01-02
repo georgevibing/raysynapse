@@ -2,15 +2,15 @@ cmake_minimum_required(VERSION 3.28)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(PhysicsYard LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_TEXT ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_PHYSICS ON)
-set(ENGINE_BUILD_SAVE ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_TEXT ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_PHYSICS ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 # The window, the keyboard and the web page are the starter's. main.cpp, yard.hpp and dummy.mjs are this game.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
@@ -22,21 +22,21 @@ add_executable(physics-yard main.cpp)
 target_compile_features(physics-yard PRIVATE cxx_std_23)
 target_compile_definitions(physics-yard PRIVATE GAME_TITLE="${GAME_TITLE}")
 target_include_directories(physics-yard PRIVATE "${starter}")
-target_link_libraries(physics-yard PRIVATE engine::device engine::stage engine::text engine::physics engine::animation engine::input engine::save)
+target_link_libraries(physics-yard PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::physics RaySynapse::animation RaySynapse::input RaySynapse::save)
 set_target_properties(physics-yard PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
-engine_stage_pipeline(physics-yard)
-engine_stage_photometric(physics-yard)
-engine_stage_output(physics-yard)
-engine_stage_hud(physics-yard)
-engine_stage_skinning(physics-yard)
-engine_stage_bloom(physics-yard) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
-engine_stage_focus(physics-yard) # raster.hpp asks for it.
-engine_stage_sky(physics-yard) # The clouds behind the yard.
-engine_stage_reflections(physics-yard) # The water, at High.
-engine_stage_contact_shadows(physics-yard) # raster.hpp asks for them at Medium and High.
-engine_stage_ray_shadows(physics-yard) # raster.hpp asks for them at High, on Windows cards that can trace.
-engine_stage_debug_draw(physics-yard) # The shapes behind key 4.
-cmake_language(DEFER CALL engine_stage_diffuse_grid physics-yard) # Light that bounces, at Medium and High.
+raysynapse_stage_pipeline(physics-yard)
+raysynapse_stage_photometric(physics-yard)
+raysynapse_stage_output(physics-yard)
+raysynapse_stage_hud(physics-yard)
+raysynapse_stage_skinning(physics-yard)
+raysynapse_stage_bloom(physics-yard) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
+raysynapse_stage_focus(physics-yard) # raster.hpp asks for it.
+raysynapse_stage_sky(physics-yard) # The clouds behind the yard.
+raysynapse_stage_reflections(physics-yard) # The water, at High.
+raysynapse_stage_contact_shadows(physics-yard) # raster.hpp asks for them at Medium and High.
+raysynapse_stage_ray_shadows(physics-yard) # raster.hpp asks for them at High, on Windows cards that can trace.
+raysynapse_stage_debug_draw(physics-yard) # The shapes behind key 4.
+cmake_language(DEFER CALL raysynapse_stage_diffuse_grid physics-yard) # Light that bounces, at Medium and High.
 
 # The crash test dummy, made and imported by the build.
 find_program(YARD_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
@@ -48,8 +48,8 @@ if(EMSCRIPTEN)
 endif()
 add_custom_command(OUTPUT "${content}/dummy.rig"
     COMMAND "${YARD_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/dummy.mjs" "${CMAKE_CURRENT_BINARY_DIR}/dummy.glb"
-    COMMAND "${YARD_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${CMAKE_CURRENT_BINARY_DIR}/dummy.glb" "${content}/dummy" ${dummy_options}
-    DEPENDS dummy.mjs "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
+    COMMAND "${YARD_NODE}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${CMAKE_CURRENT_BINARY_DIR}/dummy.glb" "${content}/dummy" ${dummy_options}
+    DEPENDS dummy.mjs "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs"
     COMMENT "Making the dummy" VERBATIM)
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"
     COMMAND "${CMAKE_COMMAND}" -E copy "${starter}/fonts/NotoSans.ttf" "${content}/fonts/NotoSans.ttf"

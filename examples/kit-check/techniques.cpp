@@ -2,9 +2,9 @@
 // Techniques that no browser has, in one page (docs/ray-traced-shadows.md, docs/upscaling.md). A request that may
 // choose must draw the nearest technique and say why. One that insists must be refused with a reason, and the next
 // pipeline has to draw the same picture as if nobody had asked. techniques.mjs compares the pictures.
-#include <engine/device/pipeline.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <emscripten.h>
 #include <iostream>
 #include <memory>
@@ -12,7 +12,7 @@
 #include <string>
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 constexpr unsigned width = 480, height = 270;
 
 struct Step {

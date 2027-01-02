@@ -4,13 +4,13 @@ Give a surface what plain paint cannot show: glass that bends the view behind it
 
 ## Turn it on
 
-**Glass, sheen, anisotropy and clear coat follow the model** on every tier. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
+**Glass, sheen, anisotropy and clear coat follow the model** on every tier. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Keep `raysynapse_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
 Supply the floor in `q.reflectionPlanes` to retain off-screen objects behind the glass. Check a lit lens in motion for bright flecks.
 
 ### Glass, cloth and brushed metal
 
-In code, set `Material::lobes` ([MaterialLobes](../engine/render/lobes.hpp)) and draw in a photometric raster Pipeline with `Quality::lobes = true`. Every field starts neutral, so a material that leaves it alone draws exactly as before.
+In code, set `Material::lobes` ([MaterialLobes](../raysynapse/render/lobes.hpp)) and draw in a photometric raster Pipeline with `Quality::lobes = true`. Every field starts neutral, so a material that leaves it alone draws exactly as before.
 
 ```cpp
 auto glass = b.material({.name = "bottle", .base = {0.9f, 1, 0.95f, 1}, .roughness = .05f,
@@ -66,7 +66,7 @@ auto paint = b.material({.name = "paint", .base = {.55f, .02f, .02f, 1}, .roughn
 | `coatRoughnessMap` | green: roughness | linear |
 | `coatNormalMap` | tangent-space normal, for orange peel or drops | linear |
 
-It draws with lamps, the sun, the environment and [screen reflections](reflections.md). A glTF file carries it as `KHR_materials_clearcoat` with the same three maps, and the importers read it. In a [material library](../engine/materials/README.md#surface-contract) set `coat` and `coatRoughness`.
+It draws with lamps, the sun, the environment and [screen reflections](reflections.md). A glTF file carries it as `KHR_materials_clearcoat` with the same three maps, and the importers read it. In a [material library](../raysynapse/materials/README.md#surface-contract) set `coat` and `coatRoughness`.
 
 ## Cost
 

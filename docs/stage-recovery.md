@@ -9,17 +9,17 @@ A [Stage](stage.md) keeps the last complete pose of an animated copy when its cl
 Check the result of `update` once per simulation step, between the input and drawing code. It advances every copy once.
 
 ```cpp
-#include <engine/stage/stage.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <iostream>
 
-bool step(engine::stage::Stage& stage, float seconds) {
+bool step(raysynapse::stage::Stage& stage, float seconds) {
     const auto result = stage.update(seconds);
     if (result)
         return true;
     std::cerr << result.message() << " (" << result.failed << " affected)\n";
-    if (result.error == engine::stage::UpdateError::invalidTime)
+    if (result.error == raysynapse::stage::UpdateError::invalidTime)
         return false;
-    if (result.error == engine::stage::UpdateError::invalidPose) {
+    if (result.error == raysynapse::stage::UpdateError::invalidPose) {
         // Use the rest of the frame. Sample the first key on the next step.
         if (auto* player = stage.player(result.first))
             (void)player->seek(0);

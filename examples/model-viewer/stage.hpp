@@ -2,10 +2,10 @@
 
 #include "shot-track.hpp"
 #include "rig-stamp.hpp"
-#include <engine/render/lights.hpp>
+#include <raysynapse/render/lights.hpp>
 #include <algorithm>
 #include <charconv>
-#include <engine/render/scene.hpp>
+#include <raysynapse/render/scene.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cmath>
 #include <filesystem>
@@ -19,7 +19,7 @@
 namespace model_viewer {
 // Example-only lighting, lens framing and rigid motion in the pack's Y-up, metre space.
 struct Stage {
-    using Light = engine::render::lights::Light;
+    using Light = raysynapse::render::lights::Light;
     std::vector<Light> lights;
     std::vector<uint32_t> shadowed;
     ShotTrack shots;
@@ -36,7 +36,7 @@ struct Stage {
     bool effects = false;
     glm::vec3 decal{}, emitter{}, rigOrigin{0};
 
-    static Stage read(const std::filesystem::path& file, const engine::render::Scene& scene) {
+    static Stage read(const std::filesystem::path& file, const raysynapse::render::Scene& scene) {
         Stage result;
         if (file.empty()) return result;
         if (std::filesystem::file_size(file) > 65536)
@@ -94,7 +94,7 @@ struct Stage {
                 const auto normal = triple(-1, 1);
                 const auto half = triple(.000001f, 10000);
                 const auto roll = number(-6.29f, 6.29f);
-                const auto box = engine::render::fx::DecalBox::fromNormal(center, normal, half, {0, 0, -1}, roll);
+                const auto box = raysynapse::render::fx::DecalBox::fromNormal(center, normal, half, {0, 0, -1}, roll);
                 result.stamp = RigStamp{box, number(0, std::min(.1f, half.z)), triple(0, 1), number(0, 1)};
             } else if (kind == "rig-origin" && !haveRigOrigin) {
                 result.rigOrigin = {number(-10000, 10000), number(-10000, 10000), number(-10000, 10000)};
@@ -140,7 +140,7 @@ struct Stage {
         return result;
     }
 
-    void animate(engine::render::Scene& scene, float seconds) const {
+    void animate(raysynapse::render::Scene& scene, float seconds) const {
         if (rotor.empty()) return;
         scene.nodes.at(index).local = glm::rotate(rest, glm::radians(speed * seconds), glm::vec3{0, 0, 1});
         scene.updateWorld();

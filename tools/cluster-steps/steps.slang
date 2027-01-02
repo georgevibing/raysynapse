@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The steps of engine/device/shaders/clusters.slang that one thread runs between the walks down the trees. See main.cpp.
+// The steps of raysynapse/device/shaders/clusters.slang that one thread runs between the walks down the trees. See main.cpp.
 struct Plain {
     uint n;
     uint load() { return n; }
@@ -11,7 +11,7 @@ struct Plain {
 #define AGAIN 1
 #define RETRY 1
 #define BIN 1
-#include "engine/device/shaders/clusters.slang"
+#include "raysynapse/device/shaders/clusters.slang"
 
 [numthreads(1,1,1)]
 void clusterSteps(uint3 id:SV_DispatchThreadID) {

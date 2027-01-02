@@ -14,7 +14,7 @@
 #include "layers.hpp"
 #include "lobes.hpp"
 
-#include <engine/render/terrain.hpp>
+#include <raysynapse/render/terrain.hpp>
 
 #include <sstream>
 

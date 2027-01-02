@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isModel } from '../../engine/assets/convert.mjs';
+import { isModel } from '../../raysynapse/assets/convert.mjs';
 import { coded } from './errors.mjs';
 import { GAME_RULES } from './game-schema.mjs';
 import { failure, ImportError, importForGame, importLevelForGame, levelReport, pagesBeside, PLAYER_KEY_FILE, readGame, report } from './import.mjs';
@@ -55,7 +55,7 @@ function levelRoster(folder) {
 //   model   size x y z turn | pack | action=clip ...
 //   material mask r g b a roughness metallic r g b | pack | name | wetting
 //                                            mask 1 colour, 2 roughness, 4 metallic, 8 glow. The wetting is a number
-//                                            of engine::render::Wetting, left out when game.json has none
+//                                            of raysynapse::render::Wetting, left out when game.json has none
 //   text    when x y size | words            when 0 always, 1 wide, 2 narrow
 //   level   | file                             the level game.json names, from levels/
 export function describeScene(names, stage, game, levels = []) {

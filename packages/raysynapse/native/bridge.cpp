@@ -9,16 +9,16 @@
 #include "scenery.hpp"
 #include "skeleton.hpp"
 
-#include <engine/assets/pages.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/device/raster-options.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/materials/sky.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/sky-blend.hpp>
-#include <engine/render/weather-sky.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pages.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/device/raster-options.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/materials/sky.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/sky-blend.hpp>
+#include <raysynapse/render/weather-sky.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <emscripten/bind.h>
 #include <sys/stat.h>
@@ -46,7 +46,7 @@ extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
 
 namespace {
 using namespace emscripten;
-using namespace engine;
+using namespace raysynapse;
 using package::Address;
 
 constexpr const char* shaderFolder = "/shaders";
@@ -841,7 +841,7 @@ class Renderer : public package::Scenery {
         fx.field = off.field;
 #define RS_OPTION(owner, field, value, use) PACKAGE_RESET_##owner(field)
 #define RS_CONFLICT(a, b)
-#include <engine/device/raster-options.def>
+#include <raysynapse/device/raster-options.def>
 #undef RS_OPTION
 #undef RS_CONFLICT
 #undef PACKAGE_RESET_Effects

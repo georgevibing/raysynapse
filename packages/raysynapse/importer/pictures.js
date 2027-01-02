@@ -1,6 +1,6 @@
 // Pictures that a browser does not read by itself. A small file of its own, because most pages never need it.
 import { readSky } from 'raysynapse-readers';
-import { pictureType, readTga } from '../../../engine/assets/pictures.mjs';
+import { pictureType, readTga } from '../../../raysynapse/assets/pictures.mjs';
 import { setBase } from './codec.js';
 
 /** An OpenEXR sky as { width, height, data }, with three linear numbers a pixel. */

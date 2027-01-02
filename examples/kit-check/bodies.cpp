@@ -5,10 +5,10 @@
 //   kit-check-bodies <new folder> [--debug] [--rig <file>] [--only <shots>]
 // --only draws the shots whose names start so. --rig draws another model in the place of the trunk, to look at. Its frames have no limits. bodies.mjs --cost times a
 // group of bodies instead.
-#include <engine/assets/pages.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pages.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,14 +22,14 @@
 #include <vector>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
-#elif defined(ENGINE_STUDIO_BENCHMARK)
+#elif defined(RAYSYNAPSE_STUDIO_BENCHMARK)
 #include "busy.hpp"
 #include <chrono>
 #include <iomanip>
 #endif
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 
@@ -604,7 +604,7 @@ struct Cost {
         if (baked && world.empty())
             bakeGround(place->scene());
         q.skinning = place->skinning();
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         q.benchmark = true;
 #endif
         pipeline = std::make_unique<gpu::Pipeline>(place->scene(), gpu::Config{.width = WIDE, .height = HIGH, .shaderDirectory = shaders, .canvas = canvas.c_str(), .repeatable = !game}, q);
@@ -791,7 +791,7 @@ int main(int argc, char** argv) try {
     std::string only;
     take("--rig", [&](std::string file) { rigs.push_back(std::move(file)); });
     take("--only", [&](std::string name) { only = std::move(name); });
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     // In a build with -DKIT_CHECK_COST=ON: --cost <bodies> <metres> [--rig <file>]... [--world <folder>]. Each way to
     // draw twice, in turns.
     // --ways names some of them.

@@ -112,7 +112,7 @@ function snapshot(folder, { files, contents, dynamic }) {
   };
 }
 
-/** What a shader can do, read from its text as engine_stage_material of the C++ build does. */
+/** What a shader can do, read from its text as raysynapse_stage_material of the C++ build does. */
 export function abilities({ raw, strange }) {
   const text = bare(raw);
   return {

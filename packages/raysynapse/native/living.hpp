@@ -3,7 +3,7 @@
 // cameras.cpp. `object` must be a copy with joints, which the page checks first.
 #include "cameras.hpp"
 
-#include <engine/stage/stage.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <array>
 #include <optional>
@@ -13,7 +13,7 @@
 namespace package {
 class Living : public Cameras {
   public:
-    Living(engine::stage::Stage& scene, engine::gpu::Effects& look) : Cameras(scene, look), stage(scene) {}
+    Living(raysynapse::stage::Stage& scene, raysynapse::gpu::Effects& look) : Cameras(scene, look), stage(scene) {}
 
     emscripten::val faceNames(double object) const;
     void faceSet(double object, const std::string& name, float amount, float seconds) { face(object).set(name, amount, seconds); }
@@ -52,14 +52,14 @@ class Living : public Cameras {
     std::uint64_t owner = 0; // Owner id in every handle of this stage.
 
   private:
-    engine::animation::Face& face(double object) const;
-    engine::animation::Swing& swinging(double object) const;
-    engine::stage::Object object(double id) const;
+    raysynapse::animation::Face& face(double object) const;
+    raysynapse::animation::Swing& swinging(double object) const;
+    raysynapse::stage::Object object(double id) const;
 
-    engine::stage::Stage& stage;
+    raysynapse::stage::Stage& stage;
     std::array<float, 15> shapes{};
-    engine::animation::FaceSetup draft;
-    std::vector<engine::animation::ExpressionPart>* keys = nullptr;
-    std::vector<engine::animation::SwingPart> parts;
+    raysynapse::animation::FaceSetup draft;
+    std::vector<raysynapse::animation::ExpressionPart>* keys = nullptr;
+    std::vector<raysynapse::animation::SwingPart> parts;
 };
 } // namespace package

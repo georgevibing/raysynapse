@@ -6,10 +6,10 @@
 #include "../world.hpp"
 #include "light.hpp"
 
-#include <engine/materials/environment.hpp>
-#include <engine/materials/sky.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/materials/sky.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 #include <optional>
 
 namespace flats {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec3, glm::mat4;
 using worlds::Pose, worlds::Tier, worlds::View;
 constexpr float turn = 2 * std::numbers::pi_v<float>;

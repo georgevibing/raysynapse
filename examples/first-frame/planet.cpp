@@ -1,9 +1,9 @@
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <glm/ext/matrix_transform.hpp>
 
-engine::render::Scene planet() {
-    using namespace engine::render;
+raysynapse::render::Scene planet() {
+    using namespace raysynapse::render;
     MeshBuilder b;
     auto jade = b.material({.name = "Jade", .base = {.17f, .83f, .76f, 1}, .roughness = .24f});
     auto gold = b.material({.name = "Gold", .base = {1, .52f, .14f, 1}, .roughness = .28f, .metallic = .72f});
@@ -15,13 +15,13 @@ engine::render::Scene planet() {
 }
 
 #include "../model-viewer/orrery.hpp"
-#include <engine/render/encode.hpp>
-#include <engine/render/paths.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/encode.hpp>
+#include <raysynapse/render/paths.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <iostream>
 
 int main() {
-    using namespace engine::render;
+    using namespace raysynapse::render;
     const auto simple = planet();
     const auto full = model_viewer::orrery();
     const ViewInput view{.camera = {{0, 0, 6}, {0, 0, -1}, glm::radians(60.f), 16.f / 9, .1f, 100.f},

@@ -4,16 +4,16 @@ A guard walks through a wall, and before you can look, the moment is gone. This 
 
 ## Turn it on
 
-**It is off by default.** Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, and give your game a [`TimeControl`](pause-and-inspect.md#pause-step-and-slow-down). Include `<engine/render/debug-history.hpp>` and `<engine/input/time-keys.hpp>`, and add one member in `main.cpp`:
+**It is off by default.** Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, and give your game a [`TimeControl`](pause-and-inspect.md#pause-step-and-slow-down). Include `<raysynapse/render/debug-history.hpp>` and `<raysynapse/input/time-keys.hpp>`, and add one member in `main.cpp`:
 
 ```cpp
-engine::render::DebugHistory before;
+raysynapse::render::DebugHistory before;
 ```
 
 In `update`, give it its keys:
 
 ```cpp
-engine::input::drive(before, clock, *host::devices);
+raysynapse::input::drive(before, clock, *host::devices);
 ```
 
 In `draw`, say what you want to know. Then draw what it returns instead of your own list:
@@ -32,7 +32,7 @@ Try it in [Physics Yard](../examples/physics-yard/README.md): press **4** for th
 
 ### From the console or a script
 
-`engine::render::addCommands(console, before, clock)` adds `back 60`, `forward 10` and `now` to the [console](console.md). Each answers with the values and notes of the frame, so an agent can read them. `before.csv()` has all frames as a table.
+`raysynapse::render::addCommands(console, before, clock)` adds `back 60`, `forward 10` and `now` to the [console](console.md). Each answers with the values and notes of the frame, so an agent can read them. `before.csv()` has all frames as a table.
 
 ### What to draw
 

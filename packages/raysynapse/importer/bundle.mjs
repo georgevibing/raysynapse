@@ -4,8 +4,8 @@
 import { build } from 'esbuild';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
-import { defaultBasisCacheDir, ensureBasisTranscoder } from '../../../engine/assets/basis.mjs';
+import { join, resolve, sep } from 'node:path';
+import { defaultBasisCacheDir, ensureBasisTranscoder } from '../../../raysynapse/assets/basis.mjs';
 
 const here = import.meta.dirname, root = resolve(here, '../../..');
 const replaced = {
@@ -32,6 +32,8 @@ function checkNames(files) {
   }
 }
 
+const library = (file) => file.startsWith(join(root, 'raysynapse') + sep);
+
 export async function bundleImporter(dist) {
   await ensureBasisTranscoder(); // Downloads and checks the pinned files once.
   const basis = defaultBasisCacheDir();
@@ -52,8 +54,8 @@ export async function bundleImporter(dist) {
           if (path === './sync-inflate' && importer.includes('pngjs')) return { path: join(here, 'sync-inflate.cjs') };
           if (path === './wasm.mjs' && /[\\/]readers[\\/]index\.mjs$/.test(importer)) return { path: join(here, 'readers.js') };
           if (path === './usd.mjs' && /[\\/]readers[\\/]index\.mjs$/.test(importer)) return { path: join(here, 'usd.js') };
-          if (path === './clusters.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'clusters.js') };
-          if (path === './basis.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'basis.js') };
+          if (path === './clusters.mjs' && importer.startsWith(join(root, 'raysynapse'))) return { path: join(here, 'clusters.js') };
+          if (path === './basis.mjs' && importer.startsWith(join(root, 'raysynapse'))) return { path: join(here, 'basis.js') };
           // esbuild marks a file as a module only when it finds the path itself, and the first import decides.
           // So a replacement comes from here for its neighbours too, and two builds give the same bytes.
           if (path.startsWith('./') && importer.startsWith(here) && standIns.has(path.slice(2))) return { path: join(here, path) };
@@ -63,7 +65,7 @@ export async function bundleImporter(dist) {
           return { path: join(here, file) };
         });
         // The command line at the end of a tool.
-        bundle.onLoad({ filter: /[\\/]engine[\\/].*\.mjs$/ }, ({ path }) => ({ contents: readFileSync(path, 'utf8').replace('if (process.argv[1] &&', 'if (false &&') }));
+        bundle.onLoad({ filter: /\.mjs$/ }, ({ path }) => library(path) ? { contents: readFileSync(path, 'utf8').replace('if (process.argv[1] &&', 'if (false &&') } : undefined);
         // Bundlers warn about the way this asks old versions of Node for TextDecoder.
         bundle.onLoad({ filter: /mikktspace_module_bg\.js$/ }, ({ path }) => ({ contents: readFileSync(path, 'utf8').replace(/typeof TextDecoder === 'undefined' \? .* : TextDecoder/, 'TextDecoder') }));
         bundle.onLoad({ filter: /basis_transcoder\.js$/ }, ({ path }) => ({ contents: readFileSync(path, 'utf8') + '\nexport default BASIS;\n' }));
@@ -77,7 +79,7 @@ export async function bundleImporter(dist) {
   const result = { metafile: { inputs: Object.assign({}, ...parts.map((part) => part.metafile.inputs)), outputs: Object.assign({}, ...parts.map((part) => part.metafile.outputs)) } };
   const left = Object.keys(result.metafile.inputs).filter((file) => /node_modules\/(sharp|@img)\//.test(file));
   if (left.length) throw Error('The importer bundle holds Node code: ' + left);
-  checkNames(Object.keys(result.metafile.inputs).filter((file) => /engine\/.*\.mjs$/.test(file)));
+  checkNames(Object.keys(result.metafile.inputs).filter((file) => file.endsWith('.mjs') && library(resolve(file))));
   const built = ['gltf.js', 'pictures.js', 'codecs/usd.js', 'codecs/draco_decoder.js'].map((name) => readFileSync(join(dist, name), 'utf8').match(/new Function\b|\beval\(/)).find(Boolean);
   if (built) throw Error(`The importer bundle builds code from text (${built[0]}), which a strict content security policy blocks`);
   // Minifying drops the comments that keep other bundlers from resolving an address at build time.

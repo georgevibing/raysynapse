@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 function watch() {
-  const header = readFileSync(new URL('../engine/device/webgpu/watch.hpp', import.meta.url), 'utf8');
-  const body = header.match(/EM_JS\(void, engine_memory_watch, \(\), \{([\s\S]*?)\r?\n\}\);/)[1];
+  const header = readFileSync(new URL('../raysynapse/device/webgpu/watch.hpp', import.meta.url), 'utf8');
+  const body = header.match(/EM_JS\(void, raysynapse_memory_watch, \(\), \{([\s\S]*?)\r?\n\}\);/)[1];
   class Resource { destroy() {} }
   const device = { createBuffer: () => new Resource(), createTexture: () => new Resource() };
   const pending = new Map();
@@ -15,7 +15,7 @@ function watch() {
     unregister(resource) { return pending.delete(resource); }
   }
   runInNewContext('(() => {' + body + '})()', { Module: { preinitializedWebGPUDevice: device }, FinalizationRegistry: Registry });
-  return { device, pending, book: device.engineMemory };
+  return { device, pending, book: device.raysynapseMemory };
 }
 
 test('streaming unique labels retires the record and the finalizer at explicit destruction', () => {

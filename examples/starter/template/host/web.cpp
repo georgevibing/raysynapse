@@ -7,7 +7,7 @@
 #include "resolution.hpp"
 #include "state.hpp"
 #include "upscaling.hpp"
-#include <engine/render/console.hpp>
+#include <raysynapse/render/console.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
 #endif
@@ -67,7 +67,7 @@ EMSCRIPTEN_KEEPALIVE double pictureLimit() {
 // step is a row of that table. forceUncompressed != 0 forces RGBA8 fallback. quiet != 0 plays no sound.
 EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned step, int forceUncompressed, int quiet) {
     return guarded("createGame", [&] {
-        engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
+        raysynapse::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
         config.forceUncompressedTextures = forceUncompressed != 0;
         host::preset = stepAt(step).preset;
@@ -87,7 +87,7 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned ste
         game.reset();
         listener.reset();
         // An automated run replays its script instead of reading devices.
-        listener.emplace(host::quiet ? std::nullopt : std::optional(engine::input::Window{.canvas = "#view"}));
+        listener.emplace(host::quiet ? std::nullopt : std::optional(raysynapse::input::Window{.canvas = "#view"}));
         game = host::createGame(config, "/content");
         host::detail::running = game.get();
     });
@@ -97,9 +97,9 @@ EMSCRIPTEN_KEEPALIVE const char* gameTextureStats() {
         return "{}";
     const auto stats = game->renderer().textureStats();
     const auto uploaded = stats.uploadedFormats();
-    const auto preferred = engine::render::formatName(stats.preferredFormat);
+    const auto preferred = raysynapse::render::formatName(stats.preferredFormat);
     textureJson = "{\"uploaded\":\"" + uploaded + "\",\"preferred\":\"" + preferred +
-                  "\",\"format\":\"" + uploaded + "\",\"summary\":\"" + engine::render::compressionSummary(stats.support) +
+                  "\",\"format\":\"" + uploaded + "\",\"summary\":\"" + raysynapse::render::compressionSummary(stats.support) +
                   "\",\"fallbackReason\":\"" + stats.fallbackReason +
                   "\",\"forcedUncompressed\":" + (stats.support.forceUncompressed ? "true" : "false") +
                   ",\"bc\":" + (stats.support.bc ? "true" : "false") +
@@ -140,7 +140,7 @@ EMSCRIPTEN_KEEPALIVE int upscales() {
 EMSCRIPTEN_KEEPALIVE int chooseUpscale(unsigned mode, unsigned technique) {
     if (!game) return 0;
     try {
-        game->renderer().setUpscale({engine::gpu::UpscaleMode(mode), engine::gpu::UpscaleTechnique(technique)});
+        game->renderer().setUpscale({raysynapse::gpu::UpscaleMode(mode), raysynapse::gpu::UpscaleTechnique(technique)});
         return 1;
     } catch (const std::exception& error) {
         message = error.what();
@@ -163,7 +163,7 @@ EMSCRIPTEN_KEEPALIVE unsigned upscaleTechniques() {
     return game ? host::upscaling::techniqueMask(game->renderer().upscaleState().support) : 1;
 }
 EMSCRIPTEN_KEEPALIVE unsigned upscaleChoice(unsigned field) {
-    const auto request = game ? game->renderer().upscaleState().requested : engine::gpu::Upscale{};
+    const auto request = game ? game->renderer().upscaleState().requested : raysynapse::gpu::Upscale{};
     return field ? unsigned(request.technique) : unsigned(request.mode);
 }
 EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height) {
@@ -173,8 +173,8 @@ EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height
         if (listener->escaped() || listener->asked())
             (void)game->escape();
         for (const auto& event : host::devices->events())
-            taps += event.control.kind == engine::input::Kind::touch && event.value.x == 1 &&
-                    event.control.code <= unsigned(engine::input::Touch::button8);
+            taps += event.control.kind == raysynapse::input::Kind::touch && event.value.x == 1 &&
+                    event.control.code <= unsigned(raysynapse::input::Touch::button8);
         game->update(input, seconds);
         failurePhase = "Game::draw";
         game->draw(width, height);
@@ -260,7 +260,7 @@ EMSCRIPTEN_KEEPALIVE const char* stateGame() {
 // Runs the line in /console.txt in the console that the game started. Returns JSON.
 EMSCRIPTEN_KEEPALIVE const char* consoleGame() {
     static std::string answer;
-    auto* const console = engine::render::Console::active();
+    auto* const console = raysynapse::render::Console::active();
     if (!console)
         return "null";
     std::ifstream file("/console.txt");
@@ -272,7 +272,7 @@ EMSCRIPTEN_KEEPALIVE const char* consoleGame() {
 // Returns the lines of the game log as JSON.
 EMSCRIPTEN_KEEPALIVE const char* logGame() {
     static std::string lines;
-    const auto* const log = engine::render::Log::active();
+    const auto* const log = raysynapse::render::Log::active();
     lines = log ? log->json() : "null";
     return lines.c_str();
 }
@@ -284,7 +284,7 @@ EMSCRIPTEN_KEEPALIVE const char* profileGame(int kind) {
     text.clear();
     if (recording)
         write(*recording);
-    else if (const auto* const profiler = engine::render::Profiler::active())
+    else if (const auto* const profiler = raysynapse::render::Profiler::active())
         write(*profiler);
     return text.c_str();
 }

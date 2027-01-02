@@ -3,7 +3,7 @@
 // red, green, blue and alpha. Each is a 128 x 128 base colour, normal and ORM image this file
 // generates when the game starts, with a full mip chain. Nothing is loaded from disk.
 #pragma once
-#include <engine/render/terrain-layers.hpp>
+#include <raysynapse/render/terrain-layers.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +12,7 @@
 #include <vector>
 
 namespace ground {
-using namespace engine;
+using namespace raysynapse;
 constexpr std::uint32_t side = 128;
 
 inline float hash(std::uint32_t x, std::uint32_t y, std::uint32_t seed) {

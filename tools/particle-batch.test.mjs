@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {test} from 'node:test';
-import {createParticleBatch, packParticleCurve} from '../engine/device/webgpu/particles.mjs';
-import {createVisibility} from '../engine/device/webgpu/visibility.mjs';
+import {createParticleBatch, packParticleCurve} from '../raysynapse/device/webgpu/particles.mjs';
+import {createVisibility} from '../raysynapse/device/webgpu/visibility.mjs';
 
 test('particle lifetime curves pack bounded keys without changing caller data', () => {
   const empty = packParticleCurve();

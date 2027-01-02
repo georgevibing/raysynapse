@@ -22,19 +22,19 @@ assert(!pw || isAbsolute(pw), 'Set PLAYWRIGHT_PATH to an absolute Playwright mod
 const {chromium} = require(pw || 'playwright');
 const player = resolve(webBuild, 'sample/player');
 const native = resolve(nativeBuild, 'sample/player');
-const exe = join(native, process.platform === 'win32' ? 'engine-studio.exe' : 'engine-studio');
+const exe = join(native, process.platform === 'win32' ? 'raysynapse-studio.exe' : 'raysynapse-studio');
 const out = resolve(directory);
 const vk = join(out, 'vulkan'), web = join(out, 'webgpu');
 const groups = [
   ['frame', '', 9], ['version', '?versions', 5], ['light', '?advanced', 32],
   ['bend-control-light', '?bend&cpu', 9], ['bend-compute-light', '?bend', 9],
 ];
-const files = ['index.html', 'engine-studio.js', 'engine-studio.wasm', 'engine-studio.data'];
+const files = ['index.html', 'raysynapse-studio.js', 'raysynapse-studio.wasm', 'raysynapse-studio.data'];
 const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const cache = path => readFileSync(join(path, 'CMakeCache.txt'), 'utf8');
-assert.match(cache(nativeBuild), /^ENGINE_(?:EXPERIMENTAL_)?VULKAN:BOOL=ON\r?$/m, 'Build native studio with ENGINE_VULKAN=ON');
+assert.match(cache(nativeBuild), /^RAYSYNAPSE_(?:EXPERIMENTAL_)?VULKAN:BOOL=ON\r?$/m, 'Build native studio with RAYSYNAPSE_VULKAN=ON');
 assert.match(cache(webBuild), /^EMSCRIPTEN:INTERNAL=1\r?$/m);
-for (const path of [nativeBuild, webBuild]) assert.match(cache(path), /^ENGINE_MATERIAL_MAPS:BOOL=ON\r?$/m);
+for (const path of [nativeBuild, webBuild]) assert.match(cache(path), /^RAYSYNAPSE_MATERIAL_MAPS:BOOL=ON\r?$/m);
 
 function proof() {
   const hashes = Object.fromEntries(files.map(name => [name, digest(join(player, name))]));
@@ -113,13 +113,13 @@ async function captureWeb(page, base, gpu, [mode, query, count]) {
     const url = new URL(route.request().url());
     try {
       assert.equal(url.origin, base, 'Nonlocal resource ' + url.href);
-      if (url.pathname === '/engine-studio.js') {
+      if (url.pathname === '/raysynapse-studio.js') {
         const info = await page.evaluate(() => window.measureShift?.device === window.Module.preinitializedWebGPUDevice
           ? window.measureShift?.info : null);
         evidence.devices[mode] = confirmAdapter(gpu, info, hardware);
         ready = true;
       }
-      if (url.pathname.startsWith('/engine-studio.')) assert(ready, 'Payload requested before verified hardware');
+      if (url.pathname.startsWith('/raysynapse-studio.')) assert(ready, 'Payload requested before verified hardware');
       await route.continue();
     } catch (error) {
       evidence.errors.push([mode, error.message]);

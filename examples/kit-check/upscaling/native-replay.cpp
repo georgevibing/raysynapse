@@ -1,7 +1,7 @@
 // Isolated replay of the shared upscaler on D3D12. No Pipeline, scene bridge or window.
 #include "native-replay-protocol.hpp"
-#include "../../../engine/device/d3d12/effects.hpp"
-#include "../../../engine/device/passes/fsr31.hpp"
+#include "../../../raysynapse/device/d3d12/effects.hpp"
+#include "../../../raysynapse/device/passes/fsr31.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -18,8 +18,8 @@
 
 namespace {
 namespace fs = std::filesystem;
-namespace gpu = engine::gpu::d3d12;
-namespace fsr = engine::gpu::passes::reconstruction;
+namespace gpu = raysynapse::gpu::d3d12;
+namespace fsr = raysynapse::gpu::passes::reconstruction;
 using Effects = gpu::EffectContext;
 using Programs = fsr::Programs<Effects>;
 using namespace native_replay;
@@ -78,7 +78,7 @@ void write(const fs::path& path, std::span<const std::byte> bytes) {
 }
 void text(const fs::path& path, const std::string& value) { write(path, std::as_bytes(std::span(value))); }
 std::string jsonText(const std::string& value) {
-    std::string result; engine::render::detail::appendQuoted(result, value); return result;
+    std::string result; raysynapse::render::detail::appendQuoted(result, value); return result;
 }
 struct Sequence { std::string name; std::vector<fs::path> frames; };
 std::vector<Sequence> sequences(const Options& options) {
@@ -171,7 +171,7 @@ class Replay {
         readback = context.buffer(outputBytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Replay readback");
         const auto borrowed = context.memory().bytes;
         require(borrowed < memoryLimit, "512 MiB input allocation limit");
-        require(view.prepare(effects, programs, frame.renderSize, frame.outputSize) == engine::gpu::rhi::Fit::yes, "FSR memory refused");
+        require(view.prepare(effects, programs, frame.renderSize, frame.outputSize) == raysynapse::gpu::rhi::Fit::yes, "FSR memory refused");
         view.accept(effects);
         allocator = context.allocator(); list = context.commandList(*allocator.Get());
         gpu::check(list->Close(), "Close initial replay list");
@@ -256,8 +256,8 @@ int run(int argc, wchar_t** argv) {
     const auto selected = sequences(options);
     Watchdog watchdog;
     std::atomic<unsigned> messages = 0;
-    engine::render::Log log;
-    log.pass([&](const engine::render::LogLine& line) {
+    raysynapse::render::Log log;
+    log.pass([&](const raysynapse::render::LogLine& line) {
         if (line.topic == "gpu" && line.text.starts_with("D3D12 [")) ++messages;
         std::cerr << line.text << '\n';
     });
@@ -266,8 +266,8 @@ int run(int argc, wchar_t** argv) {
     std::cout << "ADAPTER " << context.name << " API Direct3D12\n";
     Effects effects(context, options.shaders);
     Programs programs;
-    programs.create(effects, engine::gpu::UpscaleFormatTier::narrow);
-    require(programs.state(effects) == engine::gpu::rhi::Compiled::ready, "FSR programs: " + programs.fault(effects));
+    programs.create(effects, raysynapse::gpu::UpscaleFormatTier::narrow);
+    require(programs.state(effects) == raysynapse::gpu::rhi::Compiled::ready, "FSR programs: " + programs.fault(effects));
     context.diagnostics(); require(messages == 0, "debug layer emitted messages during preparation");
     for (const auto& sequence : selected) {
         const auto began = std::chrono::steady_clock::now();

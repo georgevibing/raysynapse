@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop } from '../../tools/toolchain.mjs';
-import { fetchAllBasis, hasCachedBasis } from '../../engine/assets/basis.mjs';
+import { fetchAllBasis, hasCachedBasis } from '../../raysynapse/assets/basis.mjs';
 import {
   absoluteBasisMessage,
   acquireProjectLock,

@@ -3,7 +3,7 @@
 // assertions in tests. Node built-ins only: the portable golden test imports this without
 // installed packages, and the import matrix reuses it.
 import assert from 'node:assert/strict';
-import { COAT_TAG, COAT_VERSION, LOBE_TAG, LOBE_VERSION, neutralLobes, readCoatChunk, readLobeChunk, readWettingChunk, WETTING_TAG, WETTING_VERSION } from '../engine/assets/lobes.mjs';
+import { COAT_TAG, COAT_VERSION, LOBE_TAG, LOBE_VERSION, neutralLobes, readCoatChunk, readLobeChunk, readWettingChunk, WETTING_TAG, WETTING_VERSION } from '../raysynapse/assets/lobes.mjs';
 
 // Decode a SCENE002 (or SCENE001) binary pack into plain JS objects for exact value assertions.
 export function decodeScenePack(buf, startOffset = 0) {
@@ -289,7 +289,7 @@ export function decodeRigPack(buf) {
   const tags = [];
   let living = null;
   const many = (count, each) => Array.from({ length: count }, each);
-  // What livingChunk() in engine/animation/pack.mjs wrote.
+  // What livingChunk() in raysynapse/animation/pack.mjs wrote.
   const readLiving = (length) => {
     const end = pos + length;
     const expressions = many(u32(), () => ({ name: str(), shapes: many(u32(), () => [str(), f32()]), blink: f32(), gaze: f32(), speech: f32() }));

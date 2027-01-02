@@ -364,7 +364,7 @@ test('the page keeps its controls out of the way until play and loads nothing fr
   const shown = host.indexOf('box.hidden = false');
   assert(host.indexOf('return smoke(total)') < host.indexOf('\n  listen();') && shown > host.indexOf('function listen()'), 'controls appear after the smoke branch');
   assert(host.indexOf('await check(') < host.indexOf('suggest({') && host.indexOf('suggest({') < host.indexOf("import('./game.js')"), 'the preset is known before the download');
-  // The engine finds the controls by these names and follows the fingers. See engine/input/web/page.test.mjs.
+  // The engine finds the controls by these names and follows the fingers. See raysynapse/input/web/page.test.mjs.
   assert.match(page, /id="stick" data-input="Touch\.stick"/);
   assert.match(page, /id="space" data-input="Touch\.button1"/);
   for (const word of ["'blur'", "'pagehide'", "'visibilitychange'"]) assert(host.includes(word), word);

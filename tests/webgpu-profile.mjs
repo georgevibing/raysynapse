@@ -38,7 +38,7 @@ export async function drawProfile(folder, profile, output, option = '') {
   const {chromium} = createRequire(import.meta.url)(pw || 'playwright');
   const root = resolve(folder);
   for (const file of ['index.html', 'profiles.js', 'profiles.wasm', join(profile, 'shaders.json')])
-    assert(existsSync(join(root, file)), `Build the engine-web-profiles target. Missing ${join(root, file)}`);
+    assert(existsSync(join(root, file)), `Build the raysynapse-web-profiles target. Missing ${join(root, file)}`);
   mkdirSync(output, {recursive: true});
   const server = serve(root).listen(0, '127.0.0.1');
   let browser;

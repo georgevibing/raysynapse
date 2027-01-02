@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
+import { defaultBasisCacheDir } from '../../raysynapse/assets/basis.mjs';
 import { names } from '../../packaging/names.mjs';
 import { licences } from '../../packaging/release.mjs';
 import { writeGuides } from './docs.mjs';
@@ -73,12 +73,12 @@ function writeLicences(folder, native, { outputs }) {
   files.set('basis-universal-license.txt', apache);
   const readers = join(root, 'packages/readers/licenses');
   for (const file of readdirSync(readers)) files.set(file, readFileSync(join(readers, file)));
-  files.set('sound-readers-license.txt', readFileSync(join(root, 'engine/sound/third-party/LICENSE.txt')));
-  files.set('speech-credits.txt', readFileSync(join(root, 'engine/sound/third-party/speech.txt')));
-  files.set('navigation-license.txt', readFileSync(join(root, 'engine/navigation/recast/License.txt')));
+  files.set('sound-readers-license.txt', readFileSync(join(root, 'raysynapse/sound/third-party/LICENSE.txt')));
+  files.set('speech-credits.txt', readFileSync(join(root, 'raysynapse/sound/third-party/speech.txt')));
+  files.set('navigation-license.txt', readFileSync(join(root, 'raysynapse/navigation/recast/License.txt')));
   files.set('physics-license.txt', physicsLicence(native));
-  files.set('contact-shadows-license.txt', readFileSync(join(root, 'engine/device/third-party/LICENSE.txt')));
-  files.set('upscaling-license.txt', readFileSync(join(root, 'engine/device/upscaling/NOTICE.txt')));
+  files.set('contact-shadows-license.txt', readFileSync(join(root, 'raysynapse/device/third-party/LICENSE.txt')));
+  files.set('upscaling-license.txt', readFileSync(join(root, 'raysynapse/device/upscaling/NOTICE.txt')));
   const used = Object.values(outputs).flatMap((output) => Object.entries(output.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file);
   for (const file of new Set(used)) {
     const [, at, name] = file.match(/^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//) ?? [];
@@ -138,7 +138,7 @@ function writeCompiler(folder, built, base) {
   writeFileSync(join(folder, 'recipes.txt'), recipes);
   writeFileSync(join(folder, 'names.json'), names);
   writeFileSync(join(folder, 'about.json'), JSON.stringify({ version, id }) + '\n');
-  for (const file of ['tools/toolchain.mjs', 'engine/device/plain-loops.mjs', 'packages/raysynapse/pack-shaders.mjs']) cpSync(join(root, file), join(folder, file.split('/').at(-1)));
+  for (const file of ['tools/toolchain.mjs', 'raysynapse/device/plain-loops.mjs', 'packages/raysynapse/pack-shaders.mjs']) cpSync(join(root, file), join(folder, file.split('/').at(-1)));
 }
 
 const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input', 'raysynapse-save', 'raysynapse-navigation', 'raysynapse-physics', 'raysynapse-animation', 'raysynapse-particles'].flatMap((name) => [name + '.js', name + '.wasm']);
@@ -156,8 +156,8 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
   const bundled = await bundleImporter(dist);
   for (const file of ['raysynapse.d.ts', 'device-support.d.ts', 'gltf.d.ts', 'pictures.d.ts']) cpSync(join(here, 'src', file), join(dist, file));
   cpSync(join(root, 'examples/starter/template/host/web/support.js'), join(dist, 'device-support.js'));
-  if (!readFileSync(join(built, 'raysynapse.wasm')).includes('N6engine5stage4FullE\0'))
-    throw Error('engine::stage::Full has a new name. Change it in src/native.ts too, or a full scene no longer reports the code "budget"');
+  if (!readFileSync(join(built, 'raysynapse.wasm')).includes('N10raysynapse5stage4FullE\0'))
+    throw Error('raysynapse::stage::Full has a new name. Change it in src/native.ts too, or a full scene no longer reports the code "budget"');
   for (const file of [...modules, 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
   for (const file of ['README.md', 'NOTICES.md', 'AGENTS.md', 'cli', 'template']) cpSync(join(here, file), join(folder, file), { recursive: true });
   writeCompiler(join(folder, 'cli/slang'), built, join(dist, 'shaders/base.json'));

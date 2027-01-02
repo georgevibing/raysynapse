@@ -3,16 +3,16 @@
 // Cycles from Blender geometry. This side builds primitives without the importer.
 #pragma once
 
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <array>
 #include <chrono>
 #include <fstream>
 #include <iostream>
 
 namespace roomcheck {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec3;
 inline constexpr unsigned width = 320, height = 180;
 inline constexpr unsigned scaleTriangles = 106528;
@@ -160,7 +160,7 @@ struct Cost {
         q.sunCascades = 4;
         q.sunDistance = 80;
         q.pageSize = 1024;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         q.benchmark = true;
 #endif
         gpu::Config config{.width = 1920, .height = 1080, .shaderDirectory = shaders, .repeatable = true};
@@ -191,7 +191,7 @@ struct Cost {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 inline void cost(const std::filesystem::path& shaders, const std::filesystem::path& out) {
     using Clock = std::chrono::steady_clock;
     const auto elapsed = [](auto start) {

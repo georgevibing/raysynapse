@@ -2,13 +2,13 @@
 
 #include "picture.hpp"
 
-#include <engine/assets/pages.hpp>
+#include <raysynapse/assets/pages.hpp>
 
 #include <cmath>
 #include <stdexcept>
 
 namespace package {
-using namespace engine;
+using namespace raysynapse;
 using emscripten::val;
 
 namespace {

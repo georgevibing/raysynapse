@@ -14,8 +14,8 @@
 #include <stdexcept>
 
 namespace {
-using namespace engine::gpu;
-using namespace engine::gpu::upscaling;
+using namespace raysynapse::gpu;
+using namespace raysynapse::gpu::upscaling;
 using namespace upscale_reference;
 #include "half.hpp"
 #include "replay-fixtures.hpp"

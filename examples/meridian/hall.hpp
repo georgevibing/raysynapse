@@ -4,7 +4,7 @@
 #pragma once
 #include "scenery.hpp"
 
-#include <engine/materials/probes.hpp>
+#include <raysynapse/materials/probes.hpp>
 
 namespace meridian {
 struct HallLight {

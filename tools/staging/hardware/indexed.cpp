@@ -4,7 +4,7 @@
 
 #include <iostream>
 #ifdef __EMSCRIPTEN__
-#include "../../../engine/device/webgpu/depth-shaders.hpp"
+#include "../../../raysynapse/device/webgpu/depth-shaders.hpp"
 #include <emscripten/emscripten.h>
 #else
 #include "programs.hpp"
@@ -13,7 +13,7 @@
 #endif
 
 namespace {
-using namespace engine::gpu::rhi;
+using namespace raysynapse::gpu::rhi;
 using namespace hardware;
 
 constexpr std::array cases{
@@ -127,7 +127,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int hardware_step() {
 }
 // The programs that the library holds as text, one after another, and null behind the last.
 extern "C" EMSCRIPTEN_KEEPALIVE const char* hardware_text(int index) {
-    using namespace engine::webgpu::depthShaders;
+    using namespace raysynapse::webgpu::depthShaders;
     const char* texts[]{opaque.data(), cutouts<false>.data(), cutouts<true>.data(), nullptr};
     return texts[index];
 }

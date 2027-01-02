@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include <engine/device/device.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
@@ -12,7 +12,7 @@
 #include <windows.h>
 #endif
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 render::Scene triangle() {
     render::Scene scene;
@@ -34,7 +34,7 @@ struct App {
     // Both the renderer and the device borrow the scene. Destroy the scene last.
     render::Scene scene = triangle();
     render::Renderer<> renderer{scene};
-    engine::gpu::Device device;
+    raysynapse::gpu::Device device;
 
     explicit App(const std::filesystem::path& shaders)
         : device(scene, {.width = 960, .height = 540, .shaderDirectory = shaders}) {}
@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
         const char* output = argc > 1 ? argv[1] : "frame.png";
         app.draw();
         app.device.capture(output);
-#ifdef ENGINE_VULKAN
+#ifdef RAYSYNAPSE_VULKAN
         constexpr auto backend = "Vulkan";
 #else
         constexpr auto backend = "D3D12";

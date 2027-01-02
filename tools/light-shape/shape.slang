@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // What a surface gets from a light probe, beside the sum over all directions. See main.cpp.
-#include "engine/device/shaders/light-shape.slang"
+#include "raysynapse/device/shaders/light-shape.slang"
 RWStructuredBuffer<float4> results : register(u0);
 
 // The light from a direction: 0 even light, 1 half a sky, 2 a tilted opening, 3 sun-lit ground under a sky,

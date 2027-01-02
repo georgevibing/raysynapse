@@ -22,8 +22,8 @@ inline bool makeSkin(host::World& world, const host::Model& model, std::string_v
 }
 
 // The first such material of a running game needs its programs: start the renderer again, once.
-inline void showSkin(std::unique_ptr<engine::gpu::Pipeline>& pipeline, raster::Controls& controls, host::World& world,
-                     const engine::gpu::Config& config, const engine::materials::Environment& sky) {
+inline void showSkin(std::unique_ptr<raysynapse::gpu::Pipeline>& pipeline, raster::Controls& controls, host::World& world,
+                     const raysynapse::gpu::Config& config, const raysynapse::materials::Environment& sky) {
     if (raster::needsLobes(*pipeline, world.stage.scene())) controls.reload(pipeline, world, config, sky);
 }
 ```

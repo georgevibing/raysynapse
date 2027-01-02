@@ -7,7 +7,7 @@ import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
-import {names} from "./names.mjs";
+import {names, nextNames} from "./names.mjs";
 
 const root = resolve(import.meta.dirname, ".."), work = join(root, "out/package-test"), windows = process.platform === "win32";
 const version = JSON.parse(readFileSync(join(root, "ports/raysynapse/vcpkg.json"), "utf8"))["version-semver"];
@@ -39,7 +39,7 @@ cpSync(join(root, "ports"), at("ports"), {recursive: true});
 const sha = createHash("sha512").update(readFileSync(at("downloads", sdk))).digest("hex");
 const port = readFileSync(at("ports/raysynapse/portfile.cmake"), "utf8").replace(/(SHA512 )[a-f0-9]{128}/, "$1" + sha);
 if (!port.includes(sha)) throw new Error("ports/raysynapse/portfile.cmake has no SHA512 line to replace.");
-writeFileSync(at("ports/raysynapse/portfile.cmake"), port);
+writeFileSync(at("ports/raysynapse/portfile.cmake"), nextNames(port));
 console.log(`Candidate ${sdk} from ${execFileSync("git", ["rev-parse", "--short", "HEAD"], {cwd: root, encoding: "utf8"}).trim()}`);
 
 // vcpkg, outside any manifest, with the archive already in the downloads folder. No binary cache: every run builds.

@@ -3,16 +3,16 @@
 
 #include "rows.hpp"
 
-#include <engine/render/debug-draw.hpp>
+#include <raysynapse/render/debug-draw.hpp>
 
 #include <string>
 #include <vector>
 
 namespace package {
 class Sheet {
-    engine::render::DebugDraw draws;
-    std::vector<engine::render::DebugRecord> records;
-    std::vector<engine::render::DebugLabel> labels;
+    raysynapse::render::DebugDraw draws;
+    std::vector<raysynapse::render::DebugRecord> records;
+    std::vector<raysynapse::render::DebugLabel> labels;
     Row row;
 
   public:

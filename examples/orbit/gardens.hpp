@@ -4,14 +4,14 @@
 #pragma once
 
 #include "reef.hpp"
-#include <engine/render/stream.hpp>
+#include <raysynapse/render/stream.hpp>
 
 namespace tidal {
 class Gardens {
-    using Stream = engine::render::MeshStream;
-    using Geometry = engine::render::Geometry;
-    using Texture = engine::render::Texture;
-    using Material = engine::render::Material;
+    using Stream = raysynapse::render::MeshStream;
+    using Geometry = raysynapse::render::Geometry;
+    using Texture = raysynapse::render::Texture;
+    using Material = raysynapse::render::Material;
     static constexpr unsigned sectors = 24, beds = sectors / 2;
     static constexpr unsigned pageTriangles = 144, mapLimit = 16 * 1024;
     static constexpr double secondBloom = 6.5;
@@ -52,7 +52,7 @@ class Gardens {
     }
 
     static Texture stripes(unsigned phase) {
-        return art::paint("Petal stripes", 16, engine::render::Format::srgb8, [&](float u, float v) {
+        return art::paint("Petal stripes", 16, raysynapse::render::Format::srgb8, [&](float u, float v) {
             const float stria = .5f + .5f * std::cos((u * float(3 + phase % 5) + v * .5f) * 2 * pi);
             const float pearl = glm::smoothstep(.16f, .34f, v) * (1 - glm::smoothstep(.4f, .55f, v));
             return glm::vec4(.8f + .2f * pearl, .48f + .28f * stria + .24f * pearl, .73f + .27f * stria, 1);
@@ -86,9 +86,9 @@ class Gardens {
   public:
     static constexpr std::size_t budget = 64 * 1024;
     // shader is the Material::shader of the petals, or -1 for the stock surface.
-    explicit Gardens(engine::render::Scene& scene, Stream::Prefix prefix = {}, int shader = -1)
+    explicit Gardens(raysynapse::render::Scene& scene, Stream::Prefix prefix = {}, int shader = -1)
         : pages(scene, {beds, pageTriangles, mapLimit}, prefix), finish(shader) {}
-    void publishVertices(std::span<const engine::render::Vertex> wings) { pages.publishVertices(wings); }
+    void publishVertices(std::span<const raysynapse::render::Vertex> wings) { pages.publishVertices(wings); }
     auto policy(auto base) const { return pages.policy(std::move(base)); }
 
     // One resident half of the 24 sectors follows the current. Evictions

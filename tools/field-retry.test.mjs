@@ -7,9 +7,9 @@ const stored = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 
 // A camera wait or a missed canvas can still submit earlier work. The
 // caller retries the same simulation tick, including its snapshot tag.
-const path = new URL('../engine/device/webgpu/transport.cpp', import.meta.url);
+const path = new URL('../raysynapse/device/webgpu/transport.cpp', import.meta.url);
 const source = stored(path).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '');
-const publicCalls = stored(new URL('../engine/device/pipeline-calls.hpp', import.meta.url));
+const publicCalls = stored(new URL('../raysynapse/device/pipeline-calls.hpp', import.meta.url));
 const start = source.indexOf('bool record(const Packet&');
 const end = source.indexOf('MORE_COPIES', start); // The answers for pipeline-calls.hpp follow it.
 assert.ok(start >= 0 && end > start, 'Find the WebGPU pipeline recording');
@@ -28,7 +28,7 @@ function handsOver(text, ...lists) {
 }
 
 test('Direct3D 12 and a browser hand the effects of a view over in one list', () => {
-  const read = file => stored(new URL(`../engine/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
+  const read = file => stored(new URL(`../raysynapse/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
   const cut = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
   const adapters = {
     d3d12:[cut(read('d3d12/transport.cpp'), 'bool record(const Packet&', 'Pipeline::Pipeline('),
@@ -64,7 +64,7 @@ test('A present without a view gives its HUD a turn first and hands it over last
     ['webgpu/device.cpp', ['bool send(', 'ScenePass::submit(encoder)', 'accepted(++serial)', 'turns ^= 1u']],
   ];
   for (const [file, steps] of presents) {
-    const text = stored(new URL(`../engine/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
+    const text = stored(new URL(`../raysynapse/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
     const check = code => {
       let at = code.indexOf(steps[0]);
       for (const step of steps) {
@@ -83,7 +83,7 @@ test('A present without a view gives its HUD a turn first and hands it over last
 });
 
 test('D3D12 checks actual completion before it rewrites the uploads of a forward frame', () => {
-  const dx = stored(new URL('../engine/device/d3d12/device.cpp', import.meta.url));
+  const dx = stored(new URL('../raysynapse/device/d3d12/device.cpp', import.meta.url));
   function check(text) {
     const turn = text.slice(text.indexOf('bool turn('), text.indexOf('void open(EffectContext'));
     const prefix = turn.slice(0, turn.indexOf('ring.reset();'));
@@ -97,7 +97,7 @@ test('D3D12 checks actual completion before it rewrites the uploads of a forward
 });
 
 test('Vulkan waits for the last work of a camera before it changes what that reads', () => {
-  const vk = stored(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url));
+  const vk = stored(new URL('../raysynapse/device/vulkan/transport-passes.cpp', import.meta.url));
   function check(text) {
     const begin = text.slice(text.indexOf('TransportPasses::beginFlight('), text.indexOf('void TransportPasses::render('));
     assert.match(begin, /return drainedPlan\(\);\s*\}\s*p\.context\.waitSlot\(flight\);\s*p\.context\.wait\(camera\.lastSerial\);/);
@@ -106,13 +106,13 @@ test('Vulkan waits for the last work of a camera before it changes what that rea
   check(vk);
   assert.throws(() => check(vk.replace('p.context.wait(camera.lastSerial);', '')));
   assert.throws(() => check(vk.replace('camera.lastSerial = serial;', '')));
-  const frame = stored(new URL('../engine/device/vulkan/transport.cpp', import.meta.url));
+  const frame = stored(new URL('../raysynapse/device/vulkan/transport.cpp', import.meta.url));
   const view = frame.slice(frame.indexOf('passes::Submission Pipeline::encodeView('));
   assert.ok(view.indexOf('passes->beginFlight(') > 0 && view.indexOf('passes->beginFlight(') < view.indexOf('passes->render('));
 });
 
 test('Vulkan publishes camera resources only on queue acceptance, including presentation failure', () => {
-  const vk = stored(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url));
+  const vk = stored(new URL('../raysynapse/device/vulkan/transport-passes.cpp', import.meta.url));
   // The Vulkan diagnostic covers trackSubmission with success, rejection,
   // presentation failure and device loss. Check the real callback wiring.
   function check(text) {
@@ -153,8 +153,8 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
 });
 
 test('Vulkan capture and benchmark read only the last successful window submission', () => {
-  const pipeline = stored(new URL('../engine/device/vulkan/transport.cpp', import.meta.url));
-  const passes = stored(new URL('../engine/device/vulkan/transport-passes.cpp', import.meta.url));
+  const pipeline = stored(new URL('../raysynapse/device/vulkan/transport.cpp', import.meta.url));
+  const passes = stored(new URL('../raysynapse/device/vulkan/transport-passes.cpp', import.meta.url));
   function check(text, work) {
     assert.match(work, /displaySerial\(\) const noexcept \{\s*return state->window->lastSerial;/);
     assert.match(work, /submitChecked\(display\(\)\.image, window\.color\.extent,[^{]*\{\s*window\.lastSerial = serial;/);
@@ -317,7 +317,7 @@ test('WebGPU keeps the earlier render targets until it has the images of others,
 });
 
 test('A view that draws into a picture which the browser refuses loses the picture and not the pipeline', () => {
-  const part = file => stored(new URL(`../engine/device/webgpu/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
+  const part = file => stored(new URL(`../raysynapse/device/webgpu/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
   function check(text, window, submission) {
     const fit = window.slice(window.indexOf('bool fit('), window.indexOf('bool pending()', window.indexOf('bool fit(')));
     // A group of a refused image is an error too. Outside of the Grant it reaches the page.
@@ -352,7 +352,7 @@ test('A view that draws into a picture which the browser refuses loses the pictu
 });
 
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
-  const shared = file => stored(new URL('../engine/device/passes/' + file, import.meta.url));
+  const shared = file => stored(new URL('../raysynapse/device/passes/' + file, import.meta.url));
   // after() can end the walk behind a step, and the view then hands over what it has.
   const after = record.slice(record.indexOf('const auto after = '), record.indexOf('fo::Body body{'));
   const ends = [...after.matchAll(/case fo::(\w+):[^:]*?return !/g)].map(match => match[1]);
@@ -390,7 +390,7 @@ test('WebGPU rejects late media failures before mutating another view', () => {
   assert.match(record, /fieldSubmission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);
   assert.match(publicCalls, /Pipeline::requireHistory\(\) const \{\s*impl_->requireUsable\(\);/);
   assert.match(source, /void requireUsable\(\) const \{ checkEdits\(\); \}/);
-  const api = stored(new URL('../engine/device/transport.cpp', import.meta.url));
+  const api = stored(new URL('../raysynapse/device/transport.cpp', import.meta.url));
   assert.equal([...api.matchAll(/Pipeline::exposure\([^{}]*\) const \{[^{}]*requireHistory\(\);[^{}]*manualReading\(/g)].length, 2);
   assert.ok(record.indexOf('checkEdits();') >= 0 && record.indexOf('checkEdits();') < record.indexOf('queue.WriteBuffer('));
 });
@@ -406,7 +406,7 @@ test('WebGPU confirms the last submission and plans a field before new queue wri
 });
 
 test('Every adapter publishes a pose through the shared frame right after queue acceptance', () => {
-  const read = file => stored(new URL(`../engine/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
+  const read = file => stored(new URL(`../raysynapse/device/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
   const adapters = {
     d3d12:[['d3d12/transport.cpp'], /slot\.serial = context\.submit\(list\);[\s\S]{0,160}passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);/],
     webgpu:[['webgpu/transport.cpp'], /ScenePass::submit\(encoder\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, target != nullptr, skin, poseOwner\);/],

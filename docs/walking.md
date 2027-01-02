@@ -7,12 +7,12 @@ Your hero walks up stairs, along slopes, over edges and onto lifts, and never tr
 Add [physics](physics.md#use-it), then make a character and tell it what to do in each step:
 
 ```cpp
-#include <engine/physics/character.hpp>
+#include <raysynapse/physics/character.hpp>
 
-engine::physics::Character hero(world, {.at = start});
+raysynapse::physics::Character hero(world, {.at = start});
 
 world.update(seconds, [&](float tick) {
-    const auto& now = player.step(tick);            // The actions of engine::input.
+    const auto& now = player.step(tick);            // The actions of RaySynapse::input.
     hero.move(forward(now.stick(Do::move)) * 4.f);  // Metres a second, in the world.
     if (now.pressed(Do::jump)) hero.jump();
     if (now.released(Do::jump)) hero.cut();         // A short press jumps less high.

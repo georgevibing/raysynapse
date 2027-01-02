@@ -4,10 +4,10 @@
 // kit-check --lamps-cost, in a build with -DKIT_CHECK_COST=ON, times them as the three levels of the starter draw
 // them. In a browser ./dev lamps does, or index.html?lamps=cost. Each stage is one renderer. Its cases take turns, so
 // what else the computer does falls on all of them alike.
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
 #include "busy.hpp"
 #endif
 
@@ -22,7 +22,7 @@
 #include <vector>
 
 namespace lampcheck {
-using namespace engine;
+using namespace raysynapse;
 // examples/starter/template/raster.hpp, without bounce light, bloom and the exposure meter.
 enum class Level { low, medium, high };
 struct Stage {
@@ -105,7 +105,7 @@ struct Yard {
         q.pageSize = s.page;
         q.sunPoolMiB = level == Level::high ? render::shadows::SUN_POOL_MIB : 0;
         q.shadowPages = std::min(q.sunCascades + 12, render::shadows::capacity(s.page));
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         q.benchmark = timed;
 #else
         (void)timed;
@@ -186,7 +186,7 @@ inline std::string plan() {
         out += std::string(c ? "," : "") + "{\"name\":\"" + cases[c].name + "\",\"plain\":" + std::to_string(plain(c)) + "}";
     return out + "]}";
 }
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
 // Milliseconds of the graphics card, the middle of many frames: the whole frame, then what it takes more than the
 // same lamps without shadows, and of that the drawing of the pages.
 inline void cost(const std::filesystem::path& shaders) {

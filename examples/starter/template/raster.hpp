@@ -4,16 +4,16 @@
 #include "host/upscaling.hpp"
 #include "looks.hpp"
 
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
 #include <algorithm>
 
 namespace raster {
 // Set true to reserve both profiles at startup and switch with Enter.
 inline constexpr bool switchQuality = false;
-inline constexpr engine::gpu::RasterProfile performance{1, 512}, fine{4, 2048};
+inline constexpr raysynapse::gpu::RasterProfile performance{1, 512}, fine{4, 2048};
 // Bounce light, and less sky light in covered places, at Medium and High. Takes about 85 MB of graphics memory at Medium.
-// To save that and part of the download, set false here and remove engine_stage_diffuse_grid from
+// To save that and part of the download, set false here and remove raysynapse_stage_diffuse_grid from
 // CMakeLists.txt. switchQuality turns it off too. Read rendering.bounceLight after a scene draw. See
 // docs/indirect-light.md.
 inline constexpr bool bounceLight = true;
@@ -48,13 +48,13 @@ struct Level {
     bool reflections = false;
     // Ambient occlusion of sky and bounce light. Off by default to limit the frame time on small machines. To
     // enable it, end a level with {.enabled = true} (Medium) or {.enabled = true, .quality =
-    // engine::gpu::OcclusionQuality::high} (High). Off skips the pass and its buffers. Add
-    // engine_stage_ambient_occlusion(game) and OCCLUSION to each engine_stage_material in CMakeLists.txt. See
+    // raysynapse::gpu::OcclusionQuality::high} (High). Off skips the pass and its buffers. Add
+    // raysynapse_stage_ambient_occlusion(game) and OCCLUSION to each raysynapse_stage_material in CMakeLists.txt. See
     // docs/ambient-occlusion.md.
-    engine::gpu::AmbientOcclusion occlusion{};
+    raysynapse::gpu::AmbientOcclusion occlusion{};
     // What the temporal resolve keeps of earlier frames. It takes 16 bytes a pixel per view for output, and 80 for
     // automatic where that fits. Only the history of the active level is in memory. See docs/lighting-motion.md.
-    engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic;
+    raysynapse::gpu::TemporalHistory history = raysynapse::gpu::TemporalHistory::automatic;
     // Screen-space contact shadows of the sun, for detail below the resolution of the shadow map. Read
     // rendering.contactShadows after a scene draw. See docs/contact-shadows.md.
     bool contactShadows = false;
@@ -65,7 +65,7 @@ struct Level {
     // shadow maps and contact shadows above. Read rendering.rayShadows. See docs/ray-traced-shadows.md.
     bool rayShadows = false;
 };
-using History = engine::gpu::TemporalHistory;
+using History = raysynapse::gpu::TemporalHistory;
 // Low, medium and high. Write false after .01f in the last row to turn its reflections off. The last values are
 // contact shadows, the metres that sun shadows reach, and shadows from rays.
 inline constexpr Level levels[]{
@@ -77,7 +77,7 @@ inline const Level& level() {
 }
 inline bool cascades() { return level().cascades > 0; }
 inline unsigned sunPoolMiB() {
-    return host::preset == host::Preset::high && cascades() ? engine::render::shadows::SUN_POOL_MIB : 0;
+    return host::preset == host::Preset::high && cascades() ? raysynapse::render::shadows::SUN_POOL_MIB : 0;
 }
 
 // Resolution of the single sun map for levels without cascades.
@@ -89,11 +89,11 @@ inline unsigned sunMap() {
 }
 
 // For a game that uses only the chosen level, including the recipe examples.
-inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
-    engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
+inline raysynapse::gpu::Quality quality(const raysynapse::materials::Environment& sky) {
+    raysynapse::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
     q.outputPass = true; // Keep key 5 even without automatic exposure.
 #ifdef GAME_UPSCALING
-    q.upscale = engine::gpu::Upscale{}; // Prepared, off; the player's menu chooses the mode.
+    q.upscale = raysynapse::gpu::Upscale{}; // Prepared, off; the player's menu chooses the mode.
 #endif
     q.focusBlur = true;  // No cost until a camera sets lens.stop. See docs/game-optics.md.
     q.temporalScale = host::sceneScale;
@@ -116,18 +116,18 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 // Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is
 // one of them. switchQuality draws them as plain surfaces. A pipeline with lobes keeps a scene copy of
 // about 10.7 bytes a pixel per view. See docs/surfaces.md#glass-cloth-and-brushed-metal.
-inline bool wantsLobes(const engine::render::Scene& scene) {
+inline bool wantsLobes(const raysynapse::render::Scene& scene) {
     return !switchQuality &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
 }
 // True when a material in the scene has subsurface scattering, such as skin. Medium and High blur the scattered
 // light in screen space; Low softens the shadow edge instead. See docs/skin.md.
-inline bool wantsScatter(const engine::render::Scene& scene) {
+inline bool wantsScatter(const raysynapse::render::Scene& scene) {
     return wantsLobes(scene) &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.scatter > 0; });
 }
 // Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
-inline engine::gpu::Quality quality(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
+inline raysynapse::gpu::Quality quality(const raysynapse::materials::Environment& sky, const raysynapse::render::Scene& scene) {
     auto q = quality(sky);
     q.lobes = wantsLobes(scene);
     q.scatterBlur = wantsScatter(scene) && host::preset != host::Preset::low;
@@ -136,15 +136,15 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky, c
 // True when a model saved while the game runs brings the first lobed or scattering material. The renderer is
 // then recreated, as for a saved shader, so that the lobes draw. Removing them later keeps the scene copy until
 // the next restart. For a pipeline made with prepared(), which holds every level.
-inline bool needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
+inline bool needsLobes(const raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::Scene& scene) {
     return (!pipeline.hasLobes() && wantsLobes(scene)) || (!pipeline.hasScatterBlur() && wantsScatter(scene));
 }
 
 // True when a level asks for reflections and the scene has a surface glossy enough to show them.
 // A roughness map can hold glossy texels under any factor, so a mapped material counts.
 // switchQuality prepares four samples beside one, which reflections cannot share.
-inline bool wantsReflections(const engine::render::Scene& scene) {
-    const float cutoff = engine::gpu::ScreenReflections{}.maxRoughness;
+inline bool wantsReflections(const raysynapse::render::Scene& scene) {
+    const float cutoff = raysynapse::gpu::ScreenReflections{}.maxRoughness;
     return !switchQuality && std::ranges::any_of(levels, &Level::reflections) &&
            std::ranges::any_of(scene.materials, [&](const auto& m) {
                const bool coated = m.coat > 0 && m.lobes.coatRoughness >= 0 && m.lobes.coatRoughness < cutoff;
@@ -152,13 +152,13 @@ inline bool wantsReflections(const engine::render::Scene& scene) {
            });
 }
 // Like needsLobes, for a material that a save made glossy.
-inline bool needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
+inline bool needsReflections(const raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::Scene& scene) {
     return !pipeline.hasScreenReflections() && wantsReflections(scene);
 }
 
 // Prepare the programs of every level once. select() then keeps only the chosen level's images,
 // history and shadow pages in memory.
-inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false,
+inline raysynapse::gpu::Quality prepared(const raysynapse::materials::Environment& sky, bool lobes = false, bool reflections = false,
                                      bool scatter = false) {
     auto q = quality(sky);
     q.lobes = lobes;
@@ -166,13 +166,13 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
     q.screenReflections = reflections;
     q.shaders = looks::shaders;
     q.diffuseGrid = bounceLight && !switchQuality;
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
     q.benchmark = true;
 #endif
     if (q.temporalScale == host::Scale::off)
         q.temporalScale = host::preparedScale();
     for (const auto& entry : levels) {
-        q.shadowPages = std::max(q.shadowPages, entry.cascades + (entry.sunReach > 0 ? engine::render::shadows::WIDE_MAPS : 0u));
+        q.shadowPages = std::max(q.shadowPages, entry.cascades + (entry.sunReach > 0 ? raysynapse::render::shadows::WIDE_MAPS : 0u));
         q.pageSize = std::max(q.pageSize, entry.pageSize);
         q.bloomPyramid |= entry.bloom > 0;
         q.ambientOcclusion |= entry.occlusion.enabled;
@@ -187,18 +187,18 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
     return q;
 }
 
-inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
+inline raysynapse::gpu::Quality prepared(const raysynapse::materials::Environment& sky, const raysynapse::render::Scene& scene) {
     return prepared(sky, wantsLobes(scene), wantsReflections(scene), wantsScatter(scene));
 }
 
-inline void select(engine::gpu::Pipeline& pipeline) {
+inline void select(raysynapse::gpu::Pipeline& pipeline) {
     pipeline.selectViews({host::sceneScale, level().history, level().reflections && pipeline.hasScreenReflections()});
     pipeline.selectRaster(pipeline.rasterProfile(), level().cascades, level().sunDistance, level().pageSize,
                           level().sunReach, sunPoolMiB());
 }
 
-inline engine::gpu::Effects effects() {
-    engine::gpu::Effects fx;
+inline raysynapse::gpu::Effects effects() {
+    raysynapse::gpu::Effects fx;
     if (level().fogTile)
         fx.fog.extinction = level().fogExtinction;
     fx.reflections = level().reflections ? 1.f : 0.f;
@@ -213,22 +213,22 @@ inline engine::gpu::Effects effects() {
 // of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes
 // (docs/finish.md#bloom-pyramid). The local filter needs 2.5 times the strength for a similar glow.
 inline constexpr float localBloom = 2.5f;
-inline void bloom(engine::gpu::Effects& effects, bool motionFilter) {
+inline void bloom(raysynapse::gpu::Effects& effects, bool motionFilter) {
     effects.finish.coverageBloom = effects.guardHistory = motionFilter;
     effects.finish.bloom = motionFilter ? std::min(1.f, level().bloom * localBloom) : level().bloom;
     if (level().bloom > 0 && !motionFilter)
-        effects.finish.bloomFilter = engine::gpu::BloomFilter::pyramid;
+        effects.finish.bloomFilter = raysynapse::gpu::BloomFilter::pyramid;
 }
-inline engine::gpu::Lighting lighting(const host::World& world) {
-    engine::gpu::Lighting light;
+inline raysynapse::gpu::Lighting lighting(const host::World& world) {
+    raysynapse::gpu::Lighting light;
     light.clear = glm::vec4(world.sky, 1);
     light.direction = glm::normalize(world.sunToward);
     light.radiance = world.sunLight;
     return light;
 }
 
-inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output,
-                                  engine::gpu::Pipeline& pipeline) {
+inline raysynapse::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output,
+                                  raysynapse::gpu::Pipeline& pipeline) {
     auto fx = effects();
     fx.center = player;
     fx.extent = 12;
@@ -240,7 +240,7 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
     fx.indirect = fx.bounceRadius = 0;
     if (bounces()) {
         fx.indirect = 1;
-        fx.diffuseLight = engine::gpu::DiffuseLight::probes;
+        fx.diffuseLight = raysynapse::gpu::DiffuseLight::probes;
     }
     fx.samples = 1;
     fx.environmentScale = .6f;
@@ -253,12 +253,12 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
 }
 
 // Compatibility helper for games that still fit their own pages.
-inline void shadows(engine::gpu::Pipeline& pipeline) {
+inline void shadows(raysynapse::gpu::Pipeline& pipeline) {
     if (cascades())
         pipeline.setSunCascades(level().cascades, level().sunDistance, level().sunReach);
 }
 
-inline void toggle(engine::gpu::Pipeline& pipeline) {
+inline void toggle(raysynapse::gpu::Pipeline& pipeline) {
     const auto next = pipeline.rasterProfile() == performance ? fine : performance;
     // An unprepared request leaves the current profile active.
     (void)pipeline.selectRaster(next);
@@ -268,7 +268,7 @@ struct Controls {
     bool motionFilter = false;
     host::Preset active = host::preset;
 
-    void choose(engine::gpu::Pipeline& pipeline, std::string& problem) {
+    void choose(raysynapse::gpu::Pipeline& pipeline, std::string& problem) {
         try {
             select(pipeline);
             active = host::preset;
@@ -278,7 +278,7 @@ struct Controls {
             select(pipeline); // Roll back a partial change. The previous level keeps drawing.
         }
     }
-    void update(const host::Input& input, float seconds, engine::gpu::Pipeline& pipeline) {
+    void update(const host::Input& input, float seconds, raysynapse::gpu::Pipeline& pipeline) {
         if (switchQuality && input.pressed(host::Key::enter))
             toggle(pipeline);
         if (input.pressed(host::Key::digit4)) {
@@ -287,8 +287,8 @@ struct Controls {
         }
         output.update(input, seconds);
     }
-    void reload(std::unique_ptr<engine::gpu::Pipeline>& pipeline, host::World& world, const engine::gpu::Config& config,
-                const engine::materials::Environment& sky) {
+    void reload(std::unique_ptr<raysynapse::gpu::Pipeline>& pipeline, host::World& world, const raysynapse::gpu::Config& config,
+                const raysynapse::materials::Environment& sky) {
         const auto upscale = pipeline->upscaleState().requested;
         host::restartRenderer(pipeline, world, config, [&] {
             auto q = prepared(sky, world.stage.scene());
@@ -298,6 +298,6 @@ struct Controls {
         output.configured = nullptr;
         select(*pipeline);
     }
-    std::string status(const engine::gpu::Pipeline& pipeline) const { return output.status(pipeline, level().autoExposure); }
+    std::string status(const raysynapse::gpu::Pipeline& pipeline) const { return output.status(pipeline, level().autoExposure); }
 };
 } // namespace raster

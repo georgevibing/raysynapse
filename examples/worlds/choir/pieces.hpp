@@ -2,9 +2,9 @@
 // Puts the pieces of pieces.glb together. Copies that stand still are joined into one mesh for each
 // material and bay, so every corner can keep its own baked light. Copies that move share one mesh.
 #pragma once
-#include <engine/render/error-scale.hpp>
-#include <engine/render/renderer.hpp>
-#include <engine/render/scene.hpp>
+#include <raysynapse/render/error-scale.hpp>
+#include <raysynapse/render/renderer.hpp>
+#include <raysynapse/render/scene.hpp>
 
 #include <algorithm>
 #include <map>
@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace choir {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat3, glm::mat4;
 
 // Where a copy stands. seed varies its colour and its joints.

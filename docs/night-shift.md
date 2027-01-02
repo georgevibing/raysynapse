@@ -1,6 +1,6 @@
 # Play and change Night Shift
 
-Night Shift is a short first-person game at a railway ticket counter. Finish one shift, change a prop, then drive the game from your own program. The rules and drawing live in [`game.hpp`](../examples/game/game.hpp). A host supplies the window, input and a [Pipeline or Device](../engine/device/README.md).
+Night Shift is a short first-person game at a railway ticket counter. Finish one shift, change a prop, then drive the game from your own program. The rules and drawing live in [`game.hpp`](../examples/game/game.hpp). A host supplies the window, input and a [Pipeline or Device](../raysynapse/device/README.md).
 
 ## Keep the signal visible at a distance
 
@@ -118,7 +118,7 @@ The [camera counts](frame-stats.md#inspect-one-camera-in-pipeline) measure index
 2. Tap **N** several times and press **P** before the parcels settle. Fly toward the overlapping boxes. Compare the ties and wrappers with the open floor. Press **G** for draw counts, then **I** to check where the visible surfaces are.
 3. Before removing geometry, [measure the lit path](../examples/game/measure/README.md#inspect-camera-layers) with inspection disabled. Omit `--layers` or remove `&layers` from the address and restart.
 
-Each covered sample counts once per rasterized triangle surviving its material cutout. The test includes hidden surfaces and transparent layers before depth rejection. This can reveal stacked props behind a wall. It cannot tell you how many shader invocations ran or how many milliseconds you would save. [Use the API](../engine/device/README.md#inspect-raster-layers) with your own scene.
+Each covered sample counts once per rasterized triangle surviving its material cutout. The test includes hidden surfaces and transparent layers before depth rejection. This can reveal stacked props behind a wall. It cannot tell you how many shader invocations ran or how many milliseconds you would save. [Use the API](../raysynapse/device/README.md#inspect-raster-layers) with your own scene.
 
 ### Inspect printed ink
 
@@ -156,8 +156,8 @@ int main(int argc, char** argv) {
         for (const auto& note : game.notes())
             std::cerr << "Warning. " << note << '\n';
 
-        const engine::gpu::Config config{.width = 1280, .height = 720, .shaderDirectory = argv[2]};
-        engine::gpu::Device device(game.scene(), config);
+        const raysynapse::gpu::Config config{.width = 1280, .height = 720, .shaderDirectory = argv[2]};
+        raysynapse::gpu::Device device(game.scene(), config);
         for (int i = 0; i < 180; ++i) {
             game.step(game.autopilot(), 1.f / 60);
             game.draw(device, config.width, config.height);
@@ -177,7 +177,7 @@ Add the target inside the last `if(WIN32 AND NOT EMSCRIPTEN)` block of [`CMakeLi
 ```cmake
 add_executable(replay replay.cpp)
 target_link_libraries(replay PRIVATE
-    engine::render engine::animation engine::assets engine::device user32)
+    RaySynapse::render RaySynapse::animation RaySynapse::assets RaySynapse::device user32)
 target_compile_features(replay PRIVATE cxx_std_23)
 target_compile_definitions(replay PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 ```

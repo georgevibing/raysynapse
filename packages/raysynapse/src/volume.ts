@@ -1,4 +1,4 @@
-// Ways through air and water for a page: engine/navigation/volume.hpp and flock.hpp under the same names. They are part
+// Ways through air and water for a page: raysynapse/navigation/volume.hpp and flock.hpp under the same names. They are part
 // of 'raysynapse/navigation'.
 import type { Desk, DeskModule } from './desk.js';
 import { fail } from './errors.js';

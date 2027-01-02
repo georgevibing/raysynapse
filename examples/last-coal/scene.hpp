@@ -1,14 +1,14 @@
 #pragma once
 
 #include "fire.hpp"
-#include <engine/device/particles.hpp>
+#include <raysynapse/device/particles.hpp>
 #include "brazier.hpp"
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
 
 namespace coal {
-namespace particles = engine::device::particles;
+namespace particles = raysynapse::device::particles;
 using glm::vec3;
 using glm::vec4;
 

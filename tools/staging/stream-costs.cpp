@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Local CPU benchmark and allocation evidence helper for D3D12 PSO cache and sparse MeshStream.
 // From the repo root, with GLM on INCLUDE and out/ already present:
-// cl /std:c++latest /O2 /EHsc /I. /Iengine /Foout/stream-costs.obj /Feout/stream-costs.exe tools/staging/stream-costs.cpp
+// cl /std:c++latest /O2 /EHsc /I. /Iraysynapse /Foout/stream-costs.obj /Feout/stream-costs.exe tools/staging/stream-costs.cpp
 // out/stream-costs.exe out/new-cache-directory
 
-#include "engine/device/d3d12/cache.hpp"
-#include "engine/render/stream.hpp"
+#include "raysynapse/device/d3d12/cache.hpp"
+#include "raysynapse/render/stream.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -117,7 +117,7 @@ double elapsedMicros(Clock::time_point start, Clock::time_point end) noexcept {
 }
 
 void runPsoBench(const std::filesystem::path& directory) {
-    namespace cache = engine::gpu::d3d12::cache;
+    namespace cache = raysynapse::gpu::d3d12::cache;
 
     std::vector<std::byte> payload(kLargeAllocBytes);
     for (std::size_t i = 0; i < payload.size(); ++i)
@@ -174,7 +174,7 @@ void runPsoBench(const std::filesystem::path& directory) {
 struct MockMap {
     unsigned material = 0;
     unsigned channel = 0;
-    const engine::render::Texture* texture = nullptr;
+    const raysynapse::render::Texture* texture = nullptr;
 };
 
 struct MockDevice {
@@ -189,12 +189,12 @@ struct MockDevice {
     }
 };
 
-engine::render::Geometry makeQuad(float z) {
-    using engine::render::Vertex;
+raysynapse::render::Geometry makeQuad(float z) {
+    using raysynapse::render::Vertex;
     const glm::vec3 n{0.f, 1.f, 0.f};
     const glm::vec4 t{1.f, 0.f, 0.f, 1.f};
     const glm::vec4 c{1.f, 1.f, 1.f, 1.f};
-    engine::render::Geometry g;
+    raysynapse::render::Geometry g;
     g.vertices = {
         Vertex{{0.f, 0.f, z}, n, {0.f, 0.f}, t, c},
         Vertex{{1.f, 0.f, z}, n, {1.f, 0.f}, t, c},
@@ -206,19 +206,19 @@ engine::render::Geometry makeQuad(float z) {
     return g;
 }
 
-engine::render::Texture makeAlbedo(std::uint8_t tag) {
-    engine::render::Texture tex{};
+raysynapse::render::Texture makeAlbedo(std::uint8_t tag) {
+    raysynapse::render::Texture tex{};
     tex.name = "albedo";
     tex.width = 1;
     tex.height = 1;
     tex.levels = 1;
-    tex.format = engine::render::Format::srgb8;
+    tex.format = raysynapse::render::Format::srgb8;
     tex.bytes = {tag, static_cast<std::uint8_t>(tag ^ 0x55u), 200u, 255u};
     return tex;
 }
 
 void runMeshStreamBench() {
-    using namespace engine::render;
+    using namespace raysynapse::render;
 
     constexpr unsigned kSlots = 4096;
     constexpr unsigned kTriangles = 4;

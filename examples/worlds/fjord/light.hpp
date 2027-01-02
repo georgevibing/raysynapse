@@ -4,7 +4,7 @@
 // turns it into light.bin: the twelve tiles of a materials::Environment. A blurred tile needs few points, so each tile
 // has the smallest side that still looks the same. The missing points come back between the stored ones.
 #pragma once
-#include <engine/materials/environment.hpp>
+#include <raysynapse/materials/environment.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace meridian::baked {
-using namespace engine;
+using namespace raysynapse;
 inline constexpr unsigned side = 256, tiles = 12, table = 11;
 inline constexpr unsigned dropped = 3; // Dropped mantissa bits of a half float. The error is not visible.
 

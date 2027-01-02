@@ -7,9 +7,9 @@
 #include "host/state.hpp"
 #include "host/world.hpp"
 
-#include <engine/assets/stream.hpp>
-#include <engine/device/transcode.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/assets/stream.hpp>
+#include <raysynapse/device/transcode.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <algorithm>
 #include <array>
@@ -28,7 +28,7 @@
 #include <psapi.h>
 #endif
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 namespace {
@@ -466,7 +466,7 @@ class District final : public host::Game {
         // The output pass adapts the exposure of the street and the screen's camera separately.
         // The street's sun comes from its pages. Only the bounce light reads the single sun map.
         gpu::Quality quality{.shadowResolution = bounce ? 2048u : 512u, .photometric = true, .environment = &sky, .outputPass = true};
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         quality.benchmark = true;
 #endif
         quality.skinning = stage.skinning();

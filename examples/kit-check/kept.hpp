@@ -5,10 +5,10 @@
 // that changes nothing. The two pictures must be equal. kept.slang and kept-behind.slang are the shaders, and
 // baked.mjs compares the pairs.
 #include "baked.hpp"
-#include <engine/device/transport.hpp>
+#include <raysynapse/device/transport.hpp>
 
 namespace keptcheck {
-using namespace engine;
+using namespace raysynapse;
 
 enum Setup { stock, four, native, scale67, paged, pagedFour, reversed, fixed, probes, baked, foggy, reflect, mirrored, rich, richFour };
 enum Shader : int { none = -1, kept = 0, behind = 1, unkept = 2 }; // unkept is staged without LOBES.

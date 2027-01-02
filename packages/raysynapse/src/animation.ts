@@ -1,4 +1,4 @@
-// Animation graphs for characters, with states and blends: engine/animation/graph.hpp under the same names. Import it
+// Animation graphs for characters, with states and blends: raysynapse/animation/graph.hpp under the same names. Import it
 // from 'raysynapse/animation'. It downloads its own small module.
 import { structs, enums, type Description, type Sample, type State, type Layer } from './animation.gen.js';
 import { Desk, type DeskModule } from './desk.js';

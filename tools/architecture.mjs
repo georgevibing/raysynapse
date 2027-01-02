@@ -16,8 +16,8 @@ const passive = /\.(?:slang|md|txt|html|in|py)$/i;
 
 export function sources() {
   const files = new Map();
-  for (const raw of readdirSync(resolve(root, 'engine'), { recursive: true })) {
-    const file = 'engine/' + raw.replaceAll('\\', '/');
+  for (const raw of readdirSync(resolve(root, 'raysynapse'), { recursive: true })) {
+    const file = 'raysynapse/' + raw.replaceAll('\\', '/');
     if (scanned.test(file)) files.set(file, read(file));
     else if (!passive.test(file) && statSync(resolve(root, file)).isFile()) files.set(file, '');
   }
@@ -27,105 +27,105 @@ export function sources() {
 const backends = ['d3d12', 'vulkan', 'webgpu'];
 const layers = ['rhi', 'graph', 'passes'];
 const owners = new Map([
-  ['engine/device/passes/effect-set.hpp', 'The set of shared effects'],
-  ['engine/device/passes/effect-plan.hpp', 'The set of shared effects'],
-  ['engine/device/passes/focus.hpp', 'Focus blur'],
-  ['engine/device/passes/outside.hpp', 'What an effect takes from a frame'],
-  ['engine/device/passes/submission.hpp', 'Frame submission'],
-  ['engine/device/passes/field.hpp', 'Persistent fields'],
-  ['engine/device/passes/field-simulation.hpp', 'Persistent fields'],
-  ['engine/device/passes/particles.hpp', 'Host particles'],
-  ['engine/device/passes/field-order.hpp', 'Persistent fields'],
-  ['engine/device/passes/field.cpp', 'Persistent fields'],
-  ['engine/device/passes/forward.hpp', 'Forward views'],
-  ['engine/device/passes/forward-draw.hpp', 'Forward views'],
-  ['engine/device/passes/forward-device.hpp', 'Forward views'],
-  ['engine/device/passes/forward-calls.hpp', 'Forward views'],
-  ['engine/device/passes/cull.hpp', 'Forward views'],
-  ['engine/device/passes/frame-order.hpp', 'Order of the steps of a view'],
-  ['engine/device/passes/mixed.hpp', 'Camera depth and composition'],
-  ['engine/device/passes/scene-data.hpp', 'Geometry streaming'],
-  ['engine/device/passes/scene-data.cpp', 'Geometry streaming'],
-  ['engine/device/passes/stream.hpp', 'Geometry streaming'],
-  ['engine/device/passes/stream.cpp', 'Geometry streaming'],
-  ['engine/device/passes/deform.hpp', 'Geometry streaming'],
-  ['engine/device/passes/baked-light.hpp', 'Geometry streaming'],
-  ['engine/device/passes/skinning.hpp', 'Geometry streaming'],
-  ['engine/device/passes/bend.hpp', 'Geometry streaming'],
-  ['engine/device/passes/maps.hpp', 'Terrain layers'],
-  ['engine/device/passes/terrain-layers.hpp', 'Terrain layers'],
-  ['engine/device/passes/pictures.hpp', 'Painted pictures'],
-  ['engine/device/passes/visibility.hpp', 'Visibility and occlusion'],
-  ['engine/device/passes/depth-pyramid.hpp', 'Visibility and occlusion'],
-  ['engine/device/passes/hidden-objects.hpp', 'Visibility and occlusion'],
-  ['engine/device/passes/cluster-walk.hpp', 'Cluster selection'],
-  ['engine/device/passes/cluster-pool.hpp', 'Cluster selection'],
-  ['engine/device/passes/clusters.hpp', 'Cluster selection'],
-  ['engine/device/passes/sky.hpp', 'Sky and atmosphere'],
-  ['engine/device/passes/sky-picture.hpp', 'Sky and atmosphere'],
-  ['engine/device/passes/volume.hpp', 'Volume simulation'],
-  ['engine/device/passes/smoke.hpp', 'Volume simulation'],
-  ['engine/device/passes/smoke-layer.hpp', 'Volume simulation'],
-  ['engine/device/passes/pages.hpp', 'Shadow pages'],
-  ['engine/device/passes/page-steps.hpp', 'Shadow pages'],
-  ['engine/device/passes/lighting.hpp', 'Diffuse lighting'],
-  ['engine/device/passes/diffuse-light.hpp', 'Diffuse lighting'],
-  ['engine/device/passes/light-buffer.hpp', 'Diffuse lighting'],
-  ['engine/device/passes/occlusion.hpp', 'Ambient occlusion'],
-  ['engine/device/passes/rays.hpp', 'Ray tracing'],
-  ['engine/device/passes/ray-trees.hpp', 'Ray tracing'],
-  ['engine/device/passes/material.hpp', 'Camera materials'],
-  ['engine/device/passes/reflection.hpp', 'Screen and planar reflections'],
-  ['engine/device/passes/reflection-trace.hpp', 'Screen and planar reflections'],
-  ['engine/device/passes/capture-steps.hpp', 'Screen and planar reflections'],
-  ['engine/device/passes/transparency.hpp', 'Transparency'],
-  ['engine/device/passes/scene-copy.hpp', 'Transparency'],
-  ['engine/device/passes/scatter.hpp', 'Skin light'],
-  ['engine/device/passes/reconstruction.hpp', 'Reconstruction'],
-  ['engine/device/passes/fsr31.hpp', 'Reconstruction'],
-  ['engine/device/passes/temporal.hpp', 'Temporal history'],
-  ['engine/device/passes/resolve.hpp', 'Camera resolve'],
-  ['engine/device/passes/host-resolve.hpp', 'Camera resolve'],
-  ['engine/device/passes/upscale.hpp', 'Upscaling'],
-  ['engine/device/passes/upscale-view.hpp', 'Upscaling'],
-  ['engine/device/passes/view-constants.hpp', 'Camera constants'],
-  ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
-  ['engine/device/passes/view-images.hpp', 'Images of a view'],
-  ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
-  ['engine/device/passes/draw-order.hpp', 'Scene draws'],
-  ['engine/device/passes/scene-view.hpp', 'Scene draws'],
-  ['engine/device/passes/scene-steps.hpp', 'Scene draws'],
-  ['engine/device/passes/front-steps.hpp', 'Scene draws'],
-  ['engine/device/passes/depth-steps.hpp', 'Scene draws'],
-  ['engine/device/passes/world-steps.hpp', 'Scene draws'],
-  ['engine/device/passes/frame-steps.hpp', 'Scene draws'],
-  ['engine/device/passes/effect-steps.hpp', 'Scene draws'],
-  ['engine/device/passes/scene-programs.hpp', 'Programs of the scene'],
-  ['engine/device/passes/scene-table.hpp', 'Scene table'],
-  ['engine/device/passes/output.hpp', 'Output'],
-  ['engine/device/passes/display.hpp', 'Output'],
-  ['engine/device/passes/picture-steps.hpp', 'Output'],
-  ['engine/device/passes/hud.hpp', 'Output'],
-  ['engine/device/passes/bloom.hpp', 'Bloom'],
-  ['engine/device/passes/light-points.hpp', 'PointPass'],
-  ['engine/device/passes/contact-shadows.hpp', 'Contact shadows'],
-  ['engine/device/passes/outline.hpp', 'Outlines'],
-  ['engine/device/passes/debug-draw.hpp', 'Debug shapes'],
-  ['engine/device/passes/upscale-bridge.hpp', 'Upscaling inputs'],
-  ['engine/device/passes/fog.hpp', 'Fog'],
-  ['engine/device/passes/fog-volume.hpp', 'Fog'],
-  ['engine/device/passes/ambient-occlusion.hpp', 'Ambient occlusion'],
-  ['engine/device/passes/weather.hpp', 'Weather'],
-  ['engine/device/passes/air-volume.hpp', 'Weather'],
-  ['engine/device/passes/falling.hpp', 'Weather'],
-  ['engine/device/passes/sky-graph.hpp', 'Sky passes'],
-  ['engine/device/passes/open-sky.hpp', 'Sky passes'],
+  ['raysynapse/device/passes/effect-set.hpp', 'The set of shared effects'],
+  ['raysynapse/device/passes/effect-plan.hpp', 'The set of shared effects'],
+  ['raysynapse/device/passes/focus.hpp', 'Focus blur'],
+  ['raysynapse/device/passes/outside.hpp', 'What an effect takes from a frame'],
+  ['raysynapse/device/passes/submission.hpp', 'Frame submission'],
+  ['raysynapse/device/passes/field.hpp', 'Persistent fields'],
+  ['raysynapse/device/passes/field-simulation.hpp', 'Persistent fields'],
+  ['raysynapse/device/passes/particles.hpp', 'Host particles'],
+  ['raysynapse/device/passes/field-order.hpp', 'Persistent fields'],
+  ['raysynapse/device/passes/field.cpp', 'Persistent fields'],
+  ['raysynapse/device/passes/forward.hpp', 'Forward views'],
+  ['raysynapse/device/passes/forward-draw.hpp', 'Forward views'],
+  ['raysynapse/device/passes/forward-device.hpp', 'Forward views'],
+  ['raysynapse/device/passes/forward-calls.hpp', 'Forward views'],
+  ['raysynapse/device/passes/cull.hpp', 'Forward views'],
+  ['raysynapse/device/passes/frame-order.hpp', 'Order of the steps of a view'],
+  ['raysynapse/device/passes/mixed.hpp', 'Camera depth and composition'],
+  ['raysynapse/device/passes/scene-data.hpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/scene-data.cpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/stream.hpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/stream.cpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/deform.hpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/baked-light.hpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/skinning.hpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/bend.hpp', 'Geometry streaming'],
+  ['raysynapse/device/passes/maps.hpp', 'Terrain layers'],
+  ['raysynapse/device/passes/terrain-layers.hpp', 'Terrain layers'],
+  ['raysynapse/device/passes/pictures.hpp', 'Painted pictures'],
+  ['raysynapse/device/passes/visibility.hpp', 'Visibility and occlusion'],
+  ['raysynapse/device/passes/depth-pyramid.hpp', 'Visibility and occlusion'],
+  ['raysynapse/device/passes/hidden-objects.hpp', 'Visibility and occlusion'],
+  ['raysynapse/device/passes/cluster-walk.hpp', 'Cluster selection'],
+  ['raysynapse/device/passes/cluster-pool.hpp', 'Cluster selection'],
+  ['raysynapse/device/passes/clusters.hpp', 'Cluster selection'],
+  ['raysynapse/device/passes/sky.hpp', 'Sky and atmosphere'],
+  ['raysynapse/device/passes/sky-picture.hpp', 'Sky and atmosphere'],
+  ['raysynapse/device/passes/volume.hpp', 'Volume simulation'],
+  ['raysynapse/device/passes/smoke.hpp', 'Volume simulation'],
+  ['raysynapse/device/passes/smoke-layer.hpp', 'Volume simulation'],
+  ['raysynapse/device/passes/pages.hpp', 'Shadow pages'],
+  ['raysynapse/device/passes/page-steps.hpp', 'Shadow pages'],
+  ['raysynapse/device/passes/lighting.hpp', 'Diffuse lighting'],
+  ['raysynapse/device/passes/diffuse-light.hpp', 'Diffuse lighting'],
+  ['raysynapse/device/passes/light-buffer.hpp', 'Diffuse lighting'],
+  ['raysynapse/device/passes/occlusion.hpp', 'Ambient occlusion'],
+  ['raysynapse/device/passes/rays.hpp', 'Ray tracing'],
+  ['raysynapse/device/passes/ray-trees.hpp', 'Ray tracing'],
+  ['raysynapse/device/passes/material.hpp', 'Camera materials'],
+  ['raysynapse/device/passes/reflection.hpp', 'Screen and planar reflections'],
+  ['raysynapse/device/passes/reflection-trace.hpp', 'Screen and planar reflections'],
+  ['raysynapse/device/passes/capture-steps.hpp', 'Screen and planar reflections'],
+  ['raysynapse/device/passes/transparency.hpp', 'Transparency'],
+  ['raysynapse/device/passes/scene-copy.hpp', 'Transparency'],
+  ['raysynapse/device/passes/scatter.hpp', 'Skin light'],
+  ['raysynapse/device/passes/reconstruction.hpp', 'Reconstruction'],
+  ['raysynapse/device/passes/fsr31.hpp', 'Reconstruction'],
+  ['raysynapse/device/passes/temporal.hpp', 'Temporal history'],
+  ['raysynapse/device/passes/resolve.hpp', 'Camera resolve'],
+  ['raysynapse/device/passes/host-resolve.hpp', 'Camera resolve'],
+  ['raysynapse/device/passes/upscale.hpp', 'Upscaling'],
+  ['raysynapse/device/passes/upscale-view.hpp', 'Upscaling'],
+  ['raysynapse/device/passes/view-constants.hpp', 'Camera constants'],
+  ['raysynapse/device/passes/view-plan.hpp', 'Plan of a view'],
+  ['raysynapse/device/passes/view-images.hpp', 'Images of a view'],
+  ['raysynapse/device/passes/scene-draws.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/draw-order.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/scene-view.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/scene-steps.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/front-steps.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/depth-steps.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/world-steps.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/frame-steps.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/effect-steps.hpp', 'Scene draws'],
+  ['raysynapse/device/passes/scene-programs.hpp', 'Programs of the scene'],
+  ['raysynapse/device/passes/scene-table.hpp', 'Scene table'],
+  ['raysynapse/device/passes/output.hpp', 'Output'],
+  ['raysynapse/device/passes/display.hpp', 'Output'],
+  ['raysynapse/device/passes/picture-steps.hpp', 'Output'],
+  ['raysynapse/device/passes/hud.hpp', 'Output'],
+  ['raysynapse/device/passes/bloom.hpp', 'Bloom'],
+  ['raysynapse/device/passes/light-points.hpp', 'PointPass'],
+  ['raysynapse/device/passes/contact-shadows.hpp', 'Contact shadows'],
+  ['raysynapse/device/passes/outline.hpp', 'Outlines'],
+  ['raysynapse/device/passes/debug-draw.hpp', 'Debug shapes'],
+  ['raysynapse/device/passes/upscale-bridge.hpp', 'Upscaling inputs'],
+  ['raysynapse/device/passes/fog.hpp', 'Fog'],
+  ['raysynapse/device/passes/fog-volume.hpp', 'Fog'],
+  ['raysynapse/device/passes/ambient-occlusion.hpp', 'Ambient occlusion'],
+  ['raysynapse/device/passes/weather.hpp', 'Weather'],
+  ['raysynapse/device/passes/air-volume.hpp', 'Weather'],
+  ['raysynapse/device/passes/falling.hpp', 'Weather'],
+  ['raysynapse/device/passes/sky-graph.hpp', 'Sky passes'],
+  ['raysynapse/device/passes/open-sky.hpp', 'Sky passes'],
 ]);
-const device = 'engine/device/';
+const device = 'raysynapse/device/';
 const tests = /(?:^|\/)tests\/|(?:^|[./_-])tests?\.\w+$/;
 function layer(path) {
-  if (/^engine\/(render|world)\//.test(path)) return 'core';
-  if (path.startsWith('engine/materials/') || path === 'engine/assets/tool-revision.hpp') return 'materials';
+  if (/^raysynapse\/(render|world)\//.test(path)) return 'core';
+  if (path.startsWith('raysynapse/materials/') || path === 'raysynapse/assets/tool-revision.hpp') return 'materials';
   if (!path.startsWith(device)) return 'other';
   const [dir, child] = path.slice(device.length).split('/');
   if (!child || dir === 'upscaling') return 'policy';
@@ -165,7 +165,7 @@ const native = /\b(?:Vk[A-Z]\w*|VK_\w+|D3D12\w*|ID3D12\w+|(?:I?DXGI|WGPU)\w+|wgp
 const graphics = /\b(?:Vk[A-Z]\w*|vk(?:Cmd|Create|Destroy|Allocate|Free|Queue|Get|Map|Bind|Begin|End|Update|Reset|Wait)\w*|I?D3D12\w*|I?DXGI\w+|WGPU\w+|wgpu[A-Z]\w*)\b|\bnavigator\s*\.\s*gpu\b/;
 // Macros for the target of a build. Shared layers take a capability or an argument instead, so that one source serves all
 // three APIs.
-const platform = /\b(?:ENGINE_(?:EXPERIMENTAL_)?(?:VULKAN|D3D12|WEBGPU|WEB)(?:_\w+)?|__EMSCRIPTEN\w*__|_WIN(?:32|64)|__(?:ANDROID|linux|APPLE|unix)__)(?!\w)/;
+const platform = /\b(?:RAYSYNAPSE_(?:EXPERIMENTAL_)?(?:VULKAN|D3D12|WEBGPU|WEB)(?:_\w+)?|__EMSCRIPTEN\w*__|_WIN(?:32|64)|__(?:ANDROID|linux|APPLE|unix)__)(?!\w)/;
 // The only places where policy and CPU code may test these macros, each with its number of tests.
 export const platformPlaces = [
   ['the ending of a program file', { 'device/transport.hpp': 2 }],
@@ -177,7 +177,7 @@ export const platformPlaces = [
 ];
 const platformSwitches = code => code.split('\n').filter(line => platform.test(line.replace(/"(?:\\.|[^"\\\n])*"/g, '')));
 function platformLimit(file) {
-  return platformPlaces.reduce((sum, [, files]) => sum + (files[file.replace(/^engine\//, '')] ?? 0), 0);
+  return platformPlaces.reduce((sum, [, files]) => sum + (files[file.replace(/^raysynapse\//, '')] ?? 0), 0);
 }
 // The names of the APIs, and of groups of them, in frame-order.hpp, which defines the order of the steps. Other shared code
 // takes a trait or a hook instead. Read on demand, because CI loads this file without the engine sources.
@@ -218,10 +218,10 @@ let stock;
 function programsIn(code) {
   if (!stock) {
     const names = [...(read(device + 'CMakeLists.txt') + read(device + 'upscaling.cmake'))
-      .matchAll(/^[^#\n]*\bengine_shader\(\S+ (?:"[^"]*"|\S+) "?([a-z][\w-]*)/gm)].map(([, name]) => name);
+      .matchAll(/^[^#\n]*\braysynapse_shader\(\S+ (?:"[^"]*"|\S+) "?([a-z][\w-]*)/gm)].map(([, name]) => name);
     stock = { whole: new Set(names.filter(name => !name.includes('-'))), first: new Set(names.filter(name => name.includes('-')).map(name => name.split('-')[0])) };
     for (const name of ['bloom', 'cluster', 'fog', 'fsr31', 'reflect', 'upscale'])
-      if (!stock.first.has(name)) throw Error('Read the names of the programs in engine/device/CMakeLists.txt');
+      if (!stock.first.has(name)) throw Error('Read the names of the programs in raysynapse/device/CMakeLists.txt');
   }
   const found = new Set();
   for (const [, , text] of code.replace(/^\s*#\s*include\b.*$/gm, '').matchAll(/("|\x60|(?<!\w)')((?:(?!\1)[^\\\n]|\\.)*)\1/g)) {
@@ -231,7 +231,7 @@ function programsIn(code) {
   return found;
 }
 // Added to the report when shared code calls a native command.
-const sharedWay = ', or record it through engine/device/rhi/compute.hpp or rhi/effects.hpp';
+const sharedWay = ', or record it through raysynapse/device/rhi/compute.hpp or rhi/effects.hpp';
 // Files that may paste tokens. They form names of options, not of commands.
 const pasted = new Set([device + 'raster-options.hpp', device + 'raster-rules.hpp']);
 const sdk = /^(?:vulkan\/|webgpu\/|emscripten\/|d3d12|dxgi|windows\.h)/i;
@@ -405,11 +405,11 @@ function include(file, path, files) {
   const name = path.replaceAll('\\', '/');
   const local = posix.join(posix.dirname(file), name);
   if (files.has(local)) return local;
-  for (const root of ['engine/', device]) {
+  for (const root of ['raysynapse/', device]) {
     const target = posix.join(root, name);
     if (files.has(target)) return target;
   }
-  if (name.startsWith('engine/')) return posix.normalize(name);
+  if (name.startsWith('raysynapse/')) return posix.normalize(name);
   if (name.startsWith('.')) return local;
   return undefined;
 }
@@ -516,7 +516,7 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
       // An optional module. Its installed headers must not include a private one.
       const reached = new Set(installed(start) ? refs : []);
       for (const to of reached) {
-        if (to.startsWith('engine/') && !installed(to)) report('ARC-01', start, 'installed header depends on excluded SDK file ' + to);
+        if (to.startsWith('raysynapse/') && !installed(to)) report('ARC-01', start, 'installed header depends on excluded SDK file ' + to);
         else for (const next of edges.get(to) ?? []) reached.add(next);
       }
       continue;
@@ -533,7 +533,7 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
           report('ARC-05', start, 'remove the native dependency on ' + to + through + (helpers.has(to) ? ' (' + helpers.get(to) + ')' : ''));
           continue;
         }
-        if (exposed && to.startsWith('engine/') && !installed(to)) {
+        if (exposed && to.startsWith('raysynapse/') && !installed(to)) {
           report('ARC-01', start, 'installed header depends on excluded SDK file ' + to);
           continue;
         }
@@ -554,8 +554,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
 function buildEdges(files, report) {
   let exclusions;
   const limits = {
-    'engine-render': ['glm::glm'], 'engine-rhi': [], 'engine-graph': ['engine-rhi'],
-    'engine-passes': ['engine-render', 'engine-graph', 'engine-rhi'],
+    'raysynapse-render': ['glm::glm'], 'raysynapse-rhi': [], 'raysynapse-graph': ['raysynapse-rhi'],
+    'raysynapse-passes': ['raysynapse-render', 'raysynapse-graph', 'raysynapse-rhi'],
   };
   for (const [file, text] of files) {
     if (!/(?:\.cmake|CMakeLists\.txt)$/.test(file)) continue;
@@ -564,7 +564,7 @@ function buildEdges(files, report) {
       if (!Object.hasOwn(limits, name)) continue;
       for (const target of args.match(/\b[\w:-]+/g) ?? []) {
         if (/^(PUBLIC|PRIVATE|INTERFACE)$/.test(target)) continue;
-        if (!limits[name].includes(target.replace(/^engine::/, 'engine-')))
+        if (!limits[name].includes(target.replace(/^raysynapse::/, 'raysynapse-')))
           report('ARC-01', file, 'remove undeclared link ' + name + ' -> ' + target);
       }
     }
@@ -579,8 +579,8 @@ function buildEdges(files, report) {
       }
     }
   }
-  if (files.has('engine/cmake/install.cmake') && !exclusions)
-    report('ARC-01', 'engine/cmake/install.cmake', 'identify the SDK header installation and exclusions');
+  if (files.has('raysynapse/cmake/install.cmake') && !exclusions)
+    report('ARC-01', 'raysynapse/cmake/install.cmake', 'identify the SDK header installation and exclusions');
   // The SDK installs the directory tree with these literal exclusions. A
   // backend may use a private pass in its sources, but not in an installed header.
   return path => exclusions && /\.(?:hpp|inl|def)$/.test(path) && !exclusions.some(re => re.test(path));
@@ -588,7 +588,7 @@ function buildEdges(files, report) {
 
 // Every entry of the two lists above has to be in use, so that a removed place does not permit a new one.
 function usedLists(files, report) {
-  for (const file of new Set(platformPlaces.flatMap(([, places]) => Object.keys(places).map(name => 'engine/' + name)))) {
+  for (const file of new Set(platformPlaces.flatMap(([, places]) => Object.keys(places).map(name => 'raysynapse/' + name)))) {
     const found = platformSwitches(stripComments(files.get(file) ?? '')).length;
     if (found < platformLimit(file)) report('ARC-02', file, 'lower its number in platformPlaces to ' + found);
   }

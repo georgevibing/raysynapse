@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const source = fileURLToPath(new URL('../engine/device/webgpu/brief-tests.cpp', import.meta.url)), shell = process.platform === 'win32';
+const source = fileURLToPath(new URL('../raysynapse/device/webgpu/brief-tests.cpp', import.meta.url)), shell = process.platform === 'win32';
 const missing = spawnSync('em++', ['--version'], { shell }).status !== 0;
 const skip = missing && !process.env.RAYSYNAPSE_REQUIRE_EMSDK ? 'em++ is not in the path' : false;
 

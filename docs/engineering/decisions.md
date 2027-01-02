@@ -16,7 +16,7 @@ The maintainers' decisions for the whole project, newest first. Each is one shor
 
 ## Develop on all three backends
 
-**30 December 2026.** A renderer feature is developed, tested and documented for Direct3D 12, WebGPU and Vulkan in the same change, so that none of them falls behind. Vulkan is a separate build, chosen with `ENGINE_VULKAN`. Windows uses Direct3D 12 by default. A check that could not run is named, and a reviewer runs it before the merge. It stays open in the record only if no contributor has the hardware. [ARC-05](../../ARCHITECTURE.md#arc-05--portable-operations-and-exceptions) has the rule.
+**30 December 2026.** A renderer feature is developed, tested and documented for Direct3D 12, WebGPU and Vulkan in the same change, so that none of them falls behind. Vulkan is a separate build, chosen with `RAYSYNAPSE_VULKAN`. Windows uses Direct3D 12 by default. A check that could not run is named, and a reviewer runs it before the merge. It stays open in the record only if no contributor has the hardware. [ARC-05](../../ARCHITECTURE.md#arc-05--portable-operations-and-exceptions) has the rule.
 
 ## Input, sound and physics are optional modules
 

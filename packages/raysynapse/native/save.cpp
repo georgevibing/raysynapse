@@ -1,7 +1,7 @@
 // The save module as the npm package calls it. ../src/save.ts owns the public API, and ../src/values.ts turns the
-// values of a script into the bytes of engine/save/fields.hpp and back.
+// values of a script into the bytes of raysynapse/save/fields.hpp and back.
 
-#include <engine/save/save.hpp>
+#include <raysynapse/save/save.hpp>
 
 #include <emscripten/bind.h>
 
@@ -18,7 +18,7 @@ extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
 
 namespace {
 using namespace emscripten;
-using namespace engine::save;
+using namespace raysynapse::save;
 using Text = const std::string&;
 
 Bytes bytes(unsigned at, unsigned size) {

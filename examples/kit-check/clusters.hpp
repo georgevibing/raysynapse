@@ -5,12 +5,12 @@
 // while the camera moves. Where it cannot draw, the state says why and the detail levels do. clusters.mjs compares.
 #include "baked.hpp"
 
-#include <engine/assets/pages.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pages.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <fstream>
 
 namespace clustercheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 struct Check {

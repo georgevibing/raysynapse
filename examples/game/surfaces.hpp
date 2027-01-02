@@ -2,7 +2,7 @@
 // Night Shift's colour maps. Keep the pack's normal maps and physical finishes.
 #pragma once
 
-#include <engine/render/append.hpp>
+#include <raysynapse/render/append.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -12,7 +12,7 @@
 #include <vector>
 
 namespace shift::surfaces {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 #ifdef SHIFT_SURFACES
 enum Tile { marble, travertine, walnut, brass };

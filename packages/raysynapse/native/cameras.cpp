@@ -9,7 +9,7 @@
 #include <stdexcept>
 
 namespace package {
-using namespace engine;
+using namespace raysynapse;
 using emscripten::val;
 
 namespace {

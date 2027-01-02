@@ -4,15 +4,15 @@
 // carries known values in Scene::baked and DrawStyle::baked. Most shots read exposed linear
 // green (Measurement::exposed). describe() lists where to read each shot and the value to
 // expect, and baked.mjs compares them.
-#include <engine/assets/pack.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/append.hpp>
-#include <engine/render/atmosphere.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/skinning.hpp>
-#include <engine/render/thin.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/append.hpp>
+#include <raysynapse/render/atmosphere.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/skinning.hpp>
+#include <raysynapse/render/thin.hpp>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -26,7 +26,7 @@
 #include <vector>
 
 namespace bakedcheck {
-using namespace engine;
+using namespace raysynapse;
 inline constexpr unsigned width = 960, height = 540;
 inline constexpr float albedo = .5f, spacing = 1.2f, side = 1.f;
 inline constexpr glm::vec3 ambient{.6f, .5f, .4f};
@@ -756,7 +756,7 @@ struct Check {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Indicative GPU cost: kit-check --baked-cost in a build with -DKIT_CHECK_COST=ON. Ten meshes of
 // 100,489 vertices, small on screen, show the cost of the vertices. A wall that fills 1920 x 1080
 // under 32 lamps that all reach it shows the cost of the pixels, with every share open and closed.

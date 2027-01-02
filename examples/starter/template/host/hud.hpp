@@ -1,7 +1,7 @@
 #pragma once
 // The starter's text layout, including the feedback from ./dev.
 #include "world.hpp"
-#include <engine/text/hud.hpp>
+#include <raysynapse/text/hud.hpp>
 #include <array>
 #include <cstdio>
 #include <string>
@@ -12,7 +12,7 @@ namespace host {
 struct OutputSwitch {
     bool hdr = true, automatic = true;
     float seconds = 0, note = 0; // note: remaining seconds of the status message.
-    const engine::gpu::Pipeline* configured = nullptr; // The renderer with the current request.
+    const raysynapse::gpu::Pipeline* configured = nullptr; // The renderer with the current request.
 
     void update(const Input& input, float elapsed) {
         if (input.pressed(Key::digit5))
@@ -22,20 +22,20 @@ struct OutputSwitch {
         seconds = elapsed;
         note = std::max(0.f, note - elapsed);
     }
-    engine::gpu::Exposure exposure(bool allowed, float compensation) const {
+    raysynapse::gpu::Exposure exposure(bool allowed, float compensation) const {
         const bool metering = automatic && allowed;
-        return {.mode = metering ? engine::gpu::ExposureMode::automatic : engine::gpu::ExposureMode::manual,
+        return {.mode = metering ? raysynapse::gpu::ExposureMode::automatic : raysynapse::gpu::ExposureMode::manual,
                 .compensation = compensation,
                 .seconds = seconds};
     }
     // Repeats the request on a renderer that was recreated after a shader save.
-    void apply(engine::gpu::Pipeline& pipeline) {
+    void apply(raysynapse::gpu::Pipeline& pipeline) {
         if (configured != &pipeline)
-            pipeline.setOutput({.hdr = hdr ? engine::gpu::Hdr::available : engine::gpu::Hdr::off});
+            pipeline.setOutput({.hdr = hdr ? raysynapse::gpu::Hdr::available : raysynapse::gpu::Hdr::off});
         configured = &pipeline;
     }
     // Status message, shown briefly after key 5 or 6.
-    std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const {
+    std::string status(const raysynapse::gpu::Pipeline& pipeline, bool allowed) const {
         if (note <= 0)
             return {};
         const auto state = pipeline.output();
@@ -56,8 +56,8 @@ struct OutputSwitch {
 class Overlay {
   public:
     // Add fonts for more scripts and text::shaper() here. See docs/text.md in the RaySynapse repository.
-    engine::text::Fonts fonts;
-    engine::text::Fonts::Id font;
+    raysynapse::text::Fonts fonts;
+    raysynapse::text::Fonts::Id font;
 
   private:
     struct ExtraText {
@@ -69,20 +69,20 @@ class Overlay {
     struct ExtraRect {
         glm::vec4 box{};
         glm::vec4 colour{1};
-        engine::gpu::HudStyle style{};
+        raysynapse::gpu::HudStyle style{};
     };
     struct ExtraSprite {
         unsigned texture = 0;
         glm::vec4 box{};
         glm::vec4 uv{0, 0, 1, 1};
         glm::vec4 colour{1};
-        engine::gpu::HudStyle style{};
+        raysynapse::gpu::HudStyle style{};
     };
-    engine::gpu::Hud hud;
+    raysynapse::gpu::Hud hud;
     std::vector<ExtraText> extraText;
     std::vector<ExtraRect> extraRects;
     std::vector<ExtraSprite> extraSprites;
-    const engine::input::Actions* actions = nullptr;
+    const raysynapse::input::Actions* actions = nullptr;
 
     // "{copy} copy" becomes "Space copy", or "A copy" with a gamepad. Names resolve to the actions of the game first,
     // then to host::Key. Two spaces separate the hints; a hint for an unknown action is omitted.
@@ -120,24 +120,24 @@ class Overlay {
         fonts.fallback(font, fonts.add(readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
     // The actions whose names game.json text can use in braces.
-    void prompts(const engine::input::Actions& of) { actions = &of; }
+    void prompts(const raysynapse::input::Actions& of) { actions = &of; }
     // Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
     void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1)) {
         extraText.push_back({std::u8string(words.begin(), words.end()), at, size, colour});
     }
     // Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
     // The style turns, sweeps, rounds or adds light. See docs/display.md in the renderer.
-    void rect(glm::vec4 box, glm::vec4 colour, engine::gpu::HudStyle style = {}) { extraRects.push_back({box, colour, style}); }
+    void rect(glm::vec4 box, glm::vec4 colour, raysynapse::gpu::HudStyle style = {}) { extraRects.push_back({box, colour, style}); }
     // Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
     void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1),
-                engine::gpu::HudStyle style = {}) {
+                raysynapse::gpu::HudStyle style = {}) {
         extraSprites.push_back({texture, box, uv, colour, style});
     }
     // Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
-    void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines,
-                bool motionFilter, const engine::stage::UpdateReport& animation,
+    void append(raysynapse::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines,
+                bool motionFilter, const raysynapse::stage::UpdateReport& animation,
                 std::string_view problem, std::string_view output = {}) {
-        using namespace engine;
+        using namespace raysynapse;
         using glm::vec2, glm::vec4;
         (void)fonts.beginFrame();
         for (const auto& r : extraRects)
@@ -185,8 +185,8 @@ class Overlay {
         extraSprites.clear();
     }
     // Clear the owned Hud, build the full starter overlay plus queued extras, and return it for Pipeline::setHud.
-    const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines,
-                                 bool motionFilter, const engine::stage::UpdateReport& animation,
+    const raysynapse::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines,
+                                 bool motionFilter, const raysynapse::stage::UpdateReport& animation,
                                  std::string_view problem, std::string_view output = {}) {
         hud.clear();
         append(hud, width, height, time, lines, motionFilter, animation, problem, output);

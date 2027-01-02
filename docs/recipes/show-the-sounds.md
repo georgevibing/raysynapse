@@ -4,12 +4,12 @@ Write the name and level of each sound on screen, at the place it comes from, an
 
 ```cpp
 #include "host/hud.hpp"
-#include <engine/render/camera.hpp>
-#include <engine/sound/sound.hpp>
+#include <raysynapse/render/camera.hpp>
+#include <raysynapse/sound/sound.hpp>
 #include <cmath>
 #include <string>
 
-inline void showSounds(host::Overlay& hud, const engine::sound::Mixer& sounds, const engine::render::Perspective& camera) {
+inline void showSounds(host::Overlay& hud, const raysynapse::sound::Mixer& sounds, const raysynapse::render::Perspective& camera) {
     float line = host::Overlay::safeTop + 30;
     for (const auto& v : sounds.voices()) {
         const auto words = v.file + (v.heard ? "  " + std::to_string(int(std::lround(v.level))) + " dB" : "  " + v.why);

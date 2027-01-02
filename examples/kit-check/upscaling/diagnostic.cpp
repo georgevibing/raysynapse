@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Test host: starter-authored scene, caller-owned camera/loop, no public starter changes.
 #include "host/world.hpp"
-#include <engine/device/pipeline.hpp>
-#include <engine/render/profile.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/profile.hpp>
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #else
@@ -16,7 +16,7 @@
 #include "effects.hpp"
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 std::unique_ptr<host::World> world;
 std::unique_ptr<gpu::Pipeline> pipeline;
 std::unique_ptr<render::Profiler> profiler;

@@ -4,7 +4,7 @@ Load a model once, spawn as many copies as you like, and move, recolour, animate
 
 ## Use it
 
-`engine::stage::Stage`, in [engine/stage/stage.hpp](../engine/stage/stage.hpp), fills a `render::Scene` and tells the renderer what changed. You can [do the same by hand](../engine/device/README.md#edit-a-scene-under-its-pipeline) where you need other rules.
+`raysynapse::stage::Stage`, in [raysynapse/stage/stage.hpp](../raysynapse/stage/stage.hpp), fills a `render::Scene` and tells the renderer what changed. You can [do the same by hand](../raysynapse/device/README.md#edit-a-scene-under-its-pipeline) where you need other rules.
 
 Try it: `./dev new ../my-game`, then `./dev` in it. [The starter](../examples/starter/README.md) is built on the stage. Press Space to put a copy of the player behind it. The ninth copy removes the oldest. Save another `.glb` into `models/` while it runs and the model appears. Replacing the source of a copy retires that copy.
 
@@ -13,12 +13,12 @@ Try it: `./dev new ../my-game`, then `./dev` in it. [The starter](../examples/st
 Your host provides `gpu::Config config`, a `render::ViewInput view`, `gpu::Lighting light`, elapsed `seconds` and a height in metres, as in [the complete starter](../examples/starter/template/main.cpp). The stage takes any static `render::Scene`, for example one from [MeshBuilder](meshes.md).
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 
-using namespace engine;
+using namespace raysynapse;
 
 stage::Stage stage;
 gpu::Pipeline pipeline(stage.scene(), config, {.photometric = true}); // An empty stage is enough to start.
@@ -41,26 +41,26 @@ gpu::Effects effects;
 pipeline.draw(view, light, effects, stage.policy());   // The policy places and colours every copy.
 ```
 
-Link `engine::stage`. It brings the pack reader and the animation runtime.
+Link `RaySynapse::stage`. It brings the pack reader and the animation runtime.
 
 ```cmake
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-add_subdirectory(path/to/raysynapse/engine engine)
-target_link_libraries(my-game PRIVATE engine::device engine::stage)
-engine_stage_pipeline(my-game)
-engine_stage_photometric(my-game)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+add_subdirectory(path/to/raysynapse/raysynapse raysynapse)
+target_link_libraries(my-game PRIVATE RaySynapse::device RaySynapse::stage)
+raysynapse_stage_pipeline(my-game)
+raysynapse_stage_photometric(my-game)
 ```
 
-Create the pipeline with `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. [GPU skinning](#pose-crowds-on-the-gpu), shadow pages and [surface shaders](shaders.md) work, and either offscreen targets or a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile). Packed motion uses the vertex alpha channel, so keep authored vertex alpha opaque or use a [different skinning path](playback.md).
+Create the pipeline with `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. [GPU skinning](#pose-crowds-on-the-gpu), shadow pages and [surface shaders](shaders.md) work, and either offscreen targets or a [second raster profile](../raysynapse/device/README.md#prepare-a-second-raster-profile). Packed motion uses the vertex alpha channel, so keep authored vertex alpha opaque or use a [different skinning path](playback.md).
 
 ### Load a model file
 
-Compile a `.glb` at build time with the [shared import](../engine/animation/README.md#import-a-model-for-play) and hand the output's bytes to the stage. A skeleton or shape keys make it an animated model. The starter imports every file in `models/`.
+Compile a `.glb` at build time with the [shared import](../raysynapse/animation/README.md#import-a-model-for-play) and hand the output's bytes to the stage. A skeleton or shape keys make it an animated model. The starter imports every file in `models/`.
 
 ```sh
-node engine/animation/model.mjs robot.glb out/robot    # Writes out/robot.rig, or out/robot.pack for a still model.
+node raysynapse/animation/model.mjs robot.glb out/robot    # Writes out/robot.rig, or out/robot.pack for a still model.
 ```
 
 ```cpp
@@ -93,7 +93,7 @@ The bytes are not kept. Copies of a static model share one mesh and draw in one 
 | `play(object, clip, loop, fadeSeconds)` | Starts a clip on an animated copy |
 | `shareClips(model, library, travelScale)` | Lets a model play the clips of another one [with the same skeleton](playback.md#one-library-of-clips-for-many-characters) |
 | `fitBodyShade(model, most)`, `bodyShade(eye, distance)` | Wraps a model in capsules, then gives those of its visible copies for [shade under characters](body-shade.md) |
-| `player(object)` | The copy's `animation::Player`, for [layers, aiming and reaching](../engine/animation/README.md#control-playback) |
+| `player(object)` | The copy's `animation::Player`, for [layers, aiming and reaching](../raysynapse/animation/README.md#control-playback) |
 | `face(object)` | The copy's [face](faces.md): expressions, blinks, gaze and speech. Null without joints |
 | `swing(object, parts)` | Lets [hair, ears and straps](swinging-parts.md) of the copy swing |
 | `finish(object, work)` | Your own `animation::Finish`, which changes the pose after the clips and before the face and what swings. `nullptr` takes it away |
@@ -135,7 +135,7 @@ gpu::Pipeline pipeline(stage.scene(), config, quality);
 ```
 
 ```cmake
-engine_stage_skinning(my-game) # The compute shader, next to the other shaders.
+raysynapse_stage_skinning(my-game) # The compute shader, next to the other shaders.
 ```
 
 The other calls and the picture stay the same, and shape keys work. Give `stage.skinning()` to every pipeline that draws this stage.
@@ -199,7 +199,7 @@ if (loads.poll() == assets::LoadStatus::ready)
 ## Cost
 
 - **Moving copies.** Thousands of moving copies cost about a millisecond of main-thread time a frame.
-- **Small changes.** Native Vulkan can queue 4 MiB of edits in order across views. See the [device edit contract](../engine/device/README.md#edit-a-scene-under-its-pipeline).
+- **Small changes.** Native Vulkan can queue 4 MiB of edits in order across views. See the [device edit contract](../raysynapse/device/README.md#edit-a-scene-under-its-pipeline).
 - **Growing and replacements.** Old buffers stay alive until GPU work finishes. Vulkan waits on growth and binding changes. Large vertex buffers can use device-local memory with 16 MiB transfers.
 - **One sync per batch.** Many blocks in one frame take longer.
 - **GPU posing.** Each joint uses 48 bytes, or 96 with packed motion. GPU skinning lowers crowd CPU work and reserves GPU memory. Check `skinning` bytes after edits.

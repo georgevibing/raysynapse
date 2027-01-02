@@ -3,14 +3,14 @@
 // - Verifies every fixture in IMPORT_MATRIX against decoded SCENE002/SKIN0002 bytes.
 // - Derives both Game status and Browser viewer drop (pack-glb.mjs) status from the live runs.
 // - Verifies full report parity (refusals, clips, notes, dropped, frozen, leftOut) between the
-//   browser viewer ("In a game" via model-report.mjs) and the game importer (engine/animation/model.mjs).
+//   browser viewer ("In a game" via model-report.mjs) and the game importer (raysynapse/animation/model.mjs).
 // - Verifies docs/import-support.md matches the live-derived table verbatim (zero drift).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
-import { basisTestSkipReason } from '../engine/assets/basis.mjs';
+import { basisTestSkipReason } from '../raysynapse/assets/basis.mjs';
 import {
   IMPORT_MATRIX,
   renderSupportMarkdown,

@@ -60,13 +60,13 @@ function assertNoBlockingUpscaling(files) {
 
 test('no blocking create call remains for browser upscaling (with negative controls)', () => {
   const files = {
-    'fsr31.hpp': clean(read('engine/device/passes/fsr31.hpp')),
-    'effects.hpp': clean(read('engine/device/webgpu/effects.hpp')),
-    'upscale-part.cpp': clean(read('engine/device/webgpu/upscale-part.cpp')),
-    'upscale-load.cpp': clean(read('engine/device/webgpu/upscale-load.cpp')),
-    'scene-pass.cpp': clean(read('engine/device/webgpu/scene-pass.cpp')),
-    'transport.cpp': clean(read('engine/device/webgpu/transport.cpp')),
-    'upscale.hpp': clean(read('engine/device/passes/upscale.hpp')),
+    'fsr31.hpp': clean(read('raysynapse/device/passes/fsr31.hpp')),
+    'effects.hpp': clean(read('raysynapse/device/webgpu/effects.hpp')),
+    'upscale-part.cpp': clean(read('raysynapse/device/webgpu/upscale-part.cpp')),
+    'upscale-load.cpp': clean(read('raysynapse/device/webgpu/upscale-load.cpp')),
+    'scene-pass.cpp': clean(read('raysynapse/device/webgpu/scene-pass.cpp')),
+    'transport.cpp': clean(read('raysynapse/device/webgpu/transport.cpp')),
+    'upscale.hpp': clean(read('raysynapse/device/passes/upscale.hpp')),
   };
   assertNoBlockingUpscaling(files);
 
@@ -121,9 +121,9 @@ test('no blocking create call remains for browser upscaling (with negative contr
 });
 
 test('shared async queue limits concurrency to two and yields to first-picture shaders', () => {
-  const queue = clean(read('engine/device/webgpu/program-queue.hpp'));
-  const own = clean(read('engine/device/webgpu/own.hpp'));
-  const pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
+  const queue = clean(read('raysynapse/device/webgpu/program-queue.hpp'));
+  const own = clean(read('raysynapse/device/webgpu/own.hpp'));
+  const pass = clean(read('raysynapse/device/webgpu/scene-pass.cpp'));
   assert.match(queue, /!paused && running < 2/);
   assert.match(queue, /void pause\(\)/);
   assert.match(queue, /void resume\(\)/);
@@ -135,13 +135,13 @@ test('shared async queue limits concurrency to two and yields to first-picture s
 });
 
 test('browser starts FSR, bridge and scene camera preparation while off without allocating FSR images', () => {
-  const part = clean(read('engine/device/webgpu/upscale-part.cpp'));
-  const transport = clean(read('engine/device/webgpu/transport.cpp'));
-  const pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
+  const part = clean(read('raysynapse/device/webgpu/upscale-part.cpp'));
+  const transport = clean(read('raysynapse/device/webgpu/transport.cpp'));
+  const pass = clean(read('raysynapse/device/webgpu/scene-pass.cpp'));
 
   const init = body(part, 'void initialize()');
   assert.match(init, /prepareFsr\(\)/, 'BridgePrograms::initialize starts FSR programs too');
-  const progress = body(clean(read('engine/device/passes/upscale-view.hpp')), 'void progress(std::uint64_t room)');
+  const progress = body(clean(read('raysynapse/device/passes/upscale-view.hpp')), 'void progress(std::uint64_t room)');
   const first = progress.match(/if \(([^;]*)\)\s*return;/)[1];
   assert.match(first, /asked == Size\{\}/, 'prepared-off never allocates FSR images');
   assert.match(first, /!shared\.sharpens/, 'images wait until FSR programs are ready');
@@ -155,7 +155,7 @@ test('browser starts FSR, bridge and scene camera preparation while off without 
   assert.match(prepareUpscale, /if \(progress\) view\.part->progress\(budget\)/);
   assert.match(transport, /submission\.submitted\(\);\s*drawn = true;/, 'prepared Off starts after the first picture, a requested mode at once');
   assert.match(prepareUpscale, /status\.groupReady && !view\.policy\.refuses\(2\)\) \{\s*auto camera = p\.prepareUpscaleCamera\(\)/);
-  const policy = body(clean(read('engine/device/upscaling/policy.cpp')), 'Choice UpscalePolicy::prepare(');
+  const policy = body(clean(read('raysynapse/device/upscaling/policy.cpp')), 'Choice UpscalePolicy::prepare(');
   assert.match(policy, /if \(!tried\)\s*host\.background\(off, input\.availableBytes\);/, 'every view goes on preparing');
   assert.match(policy, /upscaling::choosePending\(/);
 
@@ -164,7 +164,7 @@ test('browser starts FSR, bridge and scene camera preparation while off without 
 });
 
 test('spatial output after live FSR uses the scene, even after both stock histories were released', () => {
-  const transport = clean(read('engine/device/webgpu/transport.cpp'));
+  const transport = clean(read('raysynapse/device/webgpu/transport.cpp'));
   const validate = source => {
     const feedback = source.match(/const auto \[feedback, feedbackTexture\]\s*=\s*mx::feedback\(([^]*?)\}\);/)?.[1];
     assert.match(feedback, /mx::resolve\(fsr, spatial\),/);
@@ -194,10 +194,10 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
     assert.match(view, /Recorder& next\([^)]*\) \{[^}]*marks\.SetViewport\(0, float\(below\.top\), float\(below\.part\.width\), float\(below\.part\.height\), 0, 1\);/);
     // What draws in front opens its places through the same view.
     assert.match(source, /fo::record<fo::webgpu>\(sceneView, body\)/);
-    assert.match(clean(read('engine/device/passes/frame-steps.hpp')), /scene::front\(view,/);
+    assert.match(clean(read('raysynapse/device/passes/frame-steps.hpp')), /scene::front\(view,/);
     assert.doesNotMatch(source.slice(source.indexOf('fo::Body body{'), source.indexOf('fo::record<fo::webgpu>(')), /beginPass|SetViewport/);
   };
-  const transport = clean(read('engine/device/webgpu/transport.cpp')), view = clean(read('engine/device/webgpu/scene-view.hpp'));
+  const transport = clean(read('raysynapse/device/webgpu/transport.cpp')), view = clean(read('raysynapse/device/webgpu/scene-view.hpp'));
   check(transport, view);
   assert.throws(() => check(transport.replace('|| fsr || spatial))', '|| fsr))'), view), assert.AssertionError);
   for (const viewport of ['marks.SetViewport(0, 0, float(size.width)', 'marks.SetViewport(0, float(below.top)'])
@@ -205,22 +205,22 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
 });
 
 test('refused browser upscaling programs name the program in their diagnostic', () => {
-  const part = clean(read('engine/device/webgpu/upscale-part.cpp'));
-  const pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
+  const part = clean(read('raysynapse/device/webgpu/upscale-part.cpp'));
+  const pass = clean(read('raysynapse/device/webgpu/scene-pass.cpp'));
   assert.match(body(part, 'bool arrived('), /why = \{Reason::evaluationFailed, std::string\(name\) \+ " program refused: " \+ programs\.fault\(effects\)\};/);
   assert.match(part, /arrived\(made\.around, \*programCheck, "Upscale bridge", made\.lost\)/);
   assert.match(part, /arrived\(made\.fsr, \*fsrCheck, "FSR", made\.refused\)/);
   for (const pass of ['upscale.hpp', 'fsr31.hpp'])
-    assert.match(clean(read('engine/device/passes/' + pass)), /== rhi::Compiled::refused\)\s*return gpu\.fault\(kernel\);/, pass);
+    assert.match(clean(read('raysynapse/device/passes/' + pass)), /== rhi::Compiled::refused\)\s*return gpu\.fault\(kernel\);/, pass);
   assert.match(pass, /if \(\(refused \|\| optional\) && !state->pipeline\)/);
   assert.match(pass, /"The graphics driver refused " \+ shader\.name/);
   assert.match(pass, /"The graphics driver refused " \+ name \+ ": "/);
 });
 
 test('Direct3D 12 creates FSR and bridge programs at Pipeline construction, never at a switch', () => {
-  const transport = clean(read('engine/device/d3d12/transport.cpp'));
-  const sharedTransport = clean(read('engine/device/transport.cpp'));
-  const part = clean(read('engine/device/d3d12/upscale-part.cpp'));
+  const transport = clean(read('raysynapse/device/d3d12/transport.cpp'));
+  const sharedTransport = clean(read('raysynapse/device/transport.cpp'));
+  const part = clean(read('raysynapse/device/d3d12/upscale-part.cpp'));
   assert.match(transport, /initializeUpscale\(quality/);
   assert.match(body(sharedTransport, 'void Pipeline::initializeUpscale('), /planUpscale\(UINT32_MAX/);
   assert.match(body(transport, 'upscaling::Choice Pipeline::prepareUpscale('), /p\.upscaleShared = d3d12::makeUpscale\(/);
@@ -228,7 +228,7 @@ test('Direct3D 12 creates FSR and bridge programs at Pipeline construction, neve
   assert.match(shared, /if \(!made\.refused\) made\.fsr\.create\(owner, UpscaleFormatTier::narrow\);/);
   assert.match(part, /UpscalePrograms made;/);
   assert.match(shared, /add\(made\.lost, \{up::finishes\}\);[\s\S]*add\(made\.steps, \{up::masks, up::gas, up::clouds\}\)/);
-  assert.doesNotMatch(body(part, 'class Bridge final') + body(clean(read('engine/device/passes/upscale-view.hpp')), 'class Upscaler {'), /\b(?:build|kernel|fsr\.create|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
+  assert.doesNotMatch(body(part, 'class Bridge final') + body(clean(read('raysynapse/device/passes/upscale-view.hpp')), 'class Upscaler {'), /\b(?:build|kernel|fsr\.create|CreateComputePipelineState|CreateGraphicsPipelineState)\s*\(/);
 });
 
 // Quality to Performance while FSR draws: the accepted size keeps its histories and inputs until the
@@ -246,26 +246,26 @@ function replacesTogether(fsr, view, part) {
   assert.match(part, /static constexpr bool overlaps = true;/, 'the old size draws until then');
 }
 test('a new size takes over with its images in one frame, and the old size draws until then', () => {
-  const fsr = clean(read('engine/device/passes/fsr31.hpp')), view = clean(read('engine/device/passes/upscale-view.hpp')), part = clean(read('engine/device/webgpu/upscale-part.cpp'));
+  const fsr = clean(read('raysynapse/device/passes/fsr31.hpp')), view = clean(read('raysynapse/device/passes/upscale-view.hpp')), part = clean(read('raysynapse/device/webgpu/upscale-part.cpp'));
   replacesTogether(fsr, view, part);
   assert.throws(() => replacesTogether(fsr, view.replace('here != rhi::Fit::yes || beside', 'beside'), part), /images around FSR/);
   assert.throws(() => replacesTogether(fsr.replace('const auto answer = next->memory.state();', 'const auto answer = next->memory.state(); leave(gpu);'), view, part), /before the caller accepts/);
 });
 
 test('a reflection snapshot leaves the fourth channel alone', () => {
-  const steps = clean(read('engine/device/passes/upscale.hpp')), pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
+  const steps = clean(read('raysynapse/device/passes/upscale.hpp')), pass = clean(read('raysynapse/device/webgpu/scene-pass.cpp'));
   assert.match(steps, /Step\{Program::remember,[^;]*?Resource::before, rhi::Format::rgba16f, rhi::Blend::light\}/);
-  assert.match(clean(read('engine/device/webgpu/effects.hpp')), /if \(desc\.blend == layer \|\| desc\.blend == light\)\s*first\.writes = Red \| Green \| Blue;/);
+  assert.match(clean(read('raysynapse/device/webgpu/effects.hpp')), /if \(desc\.blend == layer \|\| desc\.blend == light\)\s*first\.writes = Red \| Green \| Blue;/);
   assert.match(pass, /\.writeMask = target\.writes\}/);
 });
 
 test('Off leaves the ordinary history to the view until another technique gave it up', () => {
-  const web = clean(read('engine/device/webgpu/transport.cpp'));
-  const policy = clean(read('engine/device/upscaling/policy.cpp'));
+  const web = clean(read('raysynapse/device/webgpu/transport.cpp'));
+  const policy = clean(read('raysynapse/device/upscaling/policy.cpp'));
   // A history that does not fit, at 6K for example, must not hold back a picture that draws without it. New
   // pictures of a changed sample count do not mean that the finer history is there.
   assert.match(policy, /const bool detail = off \?[^;]*\(!live\.pictures \|\| gone \|\| live\.unmade\) &&\s*live\.share\.value_or\(detail::temporalBytes\([^;]*2 \* offer\.historyLimit\)\) != 0/);
-  const transport = clean(read('engine/device/d3d12/transport.cpp'));
+  const transport = clean(read('raysynapse/device/d3d12/transport.cpp'));
   const release = body(transport, 'bool releaseStock(unsigned slot) {');
   const noted = release.indexOf('policy.gaveUp()'), gone = release.indexOf('stockDetail(slot) = {}');
   assert.ok(noted > 0 && noted < gone, 'the view notes the history before it goes');

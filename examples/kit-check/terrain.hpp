@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// GPU check for heightfield terrain (engine/render/terrain.hpp). A two-hill fixture generated
+// GPU check for heightfield terrain (raysynapse/render/terrain.hpp). A two-hill fixture generated
 // here is drawn in four modes; terrain.mjs measures the frames:
 //   flight-NN  A low flight across level-of-detail borders. No clear colour may show through.
 //   ridge*     A ridge against the sky at the default error, at the finest level and at a
@@ -25,10 +25,10 @@
 // The layer frames run in the first three.
 #pragma once
 #include "layers.hpp"
-#include <engine/device/pipeline.hpp>
-#include <engine/device/transcode.hpp>
-#include <engine/render/terrain.hpp>
-#include <engine/stage/terrain.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/device/transcode.hpp>
+#include <raysynapse/render/terrain.hpp>
+#include <raysynapse/stage/terrain.hpp>
 
 #include <algorithm>
 #include <array>
@@ -45,7 +45,7 @@
 #include <vector>
 
 namespace terrain {
-using namespace engine;
+using namespace raysynapse;
 constexpr unsigned width = 960, height = 540;
 constexpr unsigned flights = 24, pathFrames = 12;
 constexpr float pixelError = 2, coarseError = 16;
@@ -350,7 +350,7 @@ struct Check {
             }
             refuses("UASTC layers without the transcoder",
                     [&] { (void)pipeline->setTerrainLayers(yardMaterial, universal, yardGround); },
-                    "rebuild with ENGINE_BASIS_TRANSCODER=ON");
+                    "rebuild with RAYSYNAPSE_BASIS_TRANSCODER=ON");
         }
         refuses("painting a material without layers", [&] { (void)pipeline->paintTerrainLayers(0, trail, 0, 0, 1, 1); },
                 "call setTerrainLayers first");
@@ -637,7 +637,7 @@ struct Check {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Indicative GPU time of the 1 km terrain at 1672 x 941 (kit-check --terrain-cost, built with
 // -DKIT_CHECK_COST=ON). Rough hills at 1 m with detail from 512 m down to 4 m, default settings,
 // four sun cascades. Each camera height draws with the terrain and with its chunks hidden; the

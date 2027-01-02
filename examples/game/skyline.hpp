@@ -36,7 +36,7 @@
 #include <vector>
 
 namespace shift::skyline {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 // The track runs along X. Keep |z - trackCentre| < trackClearance free below
 // trackHeadroom. A train is hidden once it is beyond |x| = tunnelMouth + 1.

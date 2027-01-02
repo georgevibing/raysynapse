@@ -4,7 +4,7 @@ Your game sets a few values each frame and the graph picks the clips. Idle blend
 
 ## Use it
 
-Include [graph.hpp](../engine/animation/graph.hpp) from `engine::animation`. It needs GLM only and costs nothing for a game that does not include it. Plain [clip playback](playback.md) keeps working.
+Include [graph.hpp](../raysynapse/animation/graph.hpp) from `RaySynapse::animation`. It needs GLM only and costs nothing for a game that does not include it. Plain [clip playback](playback.md) keeps working.
 
 ### Try it
 
@@ -15,9 +15,9 @@ Create a game with `./dev new ../my-game` and run `./dev` (`./dev.cmd` in PowerS
 Every name refers to a clip or joint of the rig or to something declared in the same description.
 
 ```cpp
-#include <engine/animation/graph.hpp>
-namespace anim = engine::animation;
-namespace g = engine::animation::graph;
+#include <raysynapse/animation/graph.hpp>
+namespace anim = raysynapse::animation;
+namespace g = raysynapse::animation::graph;
 
 // rig is the character's anim::Rig. With Stage use *stage.rig(model).
 g::Description moves;
@@ -123,7 +123,7 @@ Limbs solve first, then looks, in declaration order.
 4. `stage.update(seconds)` skins the pose on the CPU or GPU and keeps the previous pose for motion vectors. Leave `effects.packedMotion` unset.
 5. Place attachments from `stage.player(object)->joints()`.
 
-Stage does not resample a clip over a driven player. Player edits such as `rotate`, `aim`, `reach`, `layer` and `morph` last only until `stage.update`, so put IK in the graph. An exact repeat of a held pose skips the skin in a [`SkinCache`](../engine/animation/README.md#skip-a-held-pose). Without Stage, call `apply(player)` and skin it yourself, or read `locals()` and `weights()`.
+Stage does not resample a clip over a driven player. Player edits such as `rotate`, `aim`, `reach`, `layer` and `morph` last only until `stage.update`, so put IK in the graph. An exact repeat of a held pose skips the skin in a [`SkinCache`](../raysynapse/animation/README.md#skip-a-held-pose). Without Stage, call `apply(player)` and skin it yourself, or read `locals()` and `weights()`.
 
 ## Cost
 

@@ -50,9 +50,9 @@ On Vulkan, look for `Vulkan device-mapped vertices` and `Vulkan device-mapped in
 With a [console](console.md), one line adds the commands `memory`, `graphics`, `lose-device`, `layer` and `profiler`:
 
 ```cpp
-#include <engine/device/console-commands.hpp>
+#include <raysynapse/device/console-commands.hpp>
 
-engine::gpu::addCommands(console, {.pipeline = [&]() -> engine::gpu::Pipeline& { return *pipeline; },
+raysynapse::gpu::addCommands(console, {.pipeline = [&]() -> raysynapse::gpu::Pipeline& { return *pipeline; },
                                    .layer = &layer, .profiler = &profiler});
 ```
 

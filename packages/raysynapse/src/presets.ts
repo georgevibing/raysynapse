@@ -59,7 +59,7 @@ export const mostPixels = ((768 - 8) * 2 ** 20) / 54;
 
 export const sunMap = levels.low.shadowMap;
 
-/** Pages that `sunReach` takes. WIDE_MAPS in engine/render/shadow-pages.hpp. */
+/** Pages that `sunReach` takes. WIDE_MAPS in raysynapse/render/shadow-pages.hpp. */
 export const wideMaps = 2;
 
 /** What a pipeline reserves so that every level can be chosen without making another one. */

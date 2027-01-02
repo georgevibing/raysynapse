@@ -3,8 +3,8 @@
 // entry points directly, downloads a runtime, or changes the caller's DLLs.
 #include "host.hpp"
 #include "recorded.hpp"
-#include "engine/device/d3d12/upscale/amd.hpp"
-#include "engine/device/d3d12/upscale/dlss.hpp"
+#include "raysynapse/device/d3d12/upscale/amd.hpp"
+#include "raysynapse/device/d3d12/upscale/dlss.hpp"
 #include <psapi.h>
 #include <algorithm>
 #include <array>
@@ -23,7 +23,7 @@
 
 namespace upscale_reference {
 namespace fs = std::filesystem;
-namespace vendor = engine::gpu::d3d12::upscale::vendor;
+namespace vendor = raysynapse::gpu::d3d12::upscale::vendor;
 namespace {
 constexpr std::uint64_t inputLimit = 64ull * 1024 * 1024;
 constexpr std::uint64_t privateCommitLimit = 448ull * 1024 * 1024;

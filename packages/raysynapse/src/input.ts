@@ -1,4 +1,4 @@
-// Input for a page: the actions of engine/input/input.hpp under the same names. Import it from
+// Input for a page: the actions of raysynapse/input/input.hpp under the same names. Import it from
 // 'raysynapse/input'. It works without the renderer and downloads its own small module.
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';

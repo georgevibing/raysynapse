@@ -80,7 +80,7 @@ for (const [name, part] of parts) {
   console.log(name, part.index.length / 3, 'triangles', Object.values(maps).join(' '));
 }
 await new NodeIO().write(join(folder, 'bust.glb'), target);
-const made = spawnSync(process.execPath, [here('../../../engine/animation/model.mjs'), join(folder, 'bust.glb'), join(folder, 'bust.pack')], { encoding: 'utf8' });
+const made = spawnSync(process.execPath, [here('../../../raysynapse/animation/model.mjs'), join(folder, 'bust.glb'), join(folder, 'bust.pack')], { encoding: 'utf8' });
 if (made.status) throw Error(`The model compiler refused the bust:\n${made.stdout}${made.stderr}`);
 
 const FRAMES = 120, turn = Math.PI * 2, away = .9, moves = [];

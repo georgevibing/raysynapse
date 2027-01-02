@@ -6,23 +6,23 @@ Draw a live picture of another camera in the HUD. The window keeps drawing as be
 #include "host/hud.hpp"
 
 // Call after creating the Pipeline, or before every draw. The same list again does nothing.
-inline void setupMonitor(engine::gpu::Pipeline& pipeline) {
-    const engine::gpu::RenderTarget monitor{.width = 384, .height = 216};
+inline void setupMonitor(raysynapse::gpu::Pipeline& pipeline) {
+    const raysynapse::gpu::RenderTarget monitor{.width = 384, .height = 216};
     pipeline.setTargets({&monitor, 1});
 }
 
 // Call in MyGame::draw() in place of pipeline->setHud(...). Keep observed.draw(...) after it.
-inline void drawMonitor(engine::gpu::Pipeline& pipeline, host::World& world, host::Overlay& hud,
-                        const engine::render::Perspective& camera, const engine::gpu::Lighting& light,
-                        const engine::gpu::Effects& effects, unsigned width, unsigned height, float time,
-                        bool motionFilter, const engine::stage::UpdateReport& animation,
+inline void drawMonitor(raysynapse::gpu::Pipeline& pipeline, host::World& world, host::Overlay& hud,
+                        const raysynapse::render::Perspective& camera, const raysynapse::gpu::Lighting& light,
+                        const raysynapse::gpu::Effects& effects, unsigned width, unsigned height, float time,
+                        bool motionFilter, const raysynapse::stage::UpdateReport& animation,
                         std::string_view problem, std::string_view output) {
-    engine::gpu::Hud frameHud;
+    raysynapse::gpu::Hud frameHud;
     frameHud.rect({float(width) - 408.f, 16.f, 392.f, 224.f}, {.05f, .05f, .08f, .9f})
             .target(0, {float(width) - 404.f, 20.f, 384.f, 216.f});
     hud.append(frameHud, width, height, time, world.text, motionFilter, animation, problem, output);
     pipeline.setHud(frameHud); // Quads draw in this order, so text lies over the picture.
-    const engine::render::ViewInput view{camera, 384, 216, time, engine::render::Sampling::temporal};
+    const raysynapse::render::ViewInput view{camera, 384, 216, time, raysynapse::render::Sampling::temporal};
     pipeline.renderTo(0, view, light, effects, world.stage.policy());
 }
 ```

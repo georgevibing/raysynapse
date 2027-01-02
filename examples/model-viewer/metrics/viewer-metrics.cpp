@@ -82,7 +82,7 @@ std::string inspect() {
       << "{\"width\":" << v.width << ",\"height\":" << v.height << ",\"seconds\":" << v.time
       << ",\"samples\":" << q.sceneSamples << ",\"photometric\":" << q.photometric
       << ",\"shadowResolution\":" << q.shadowResolution
-      << ",\"temporal\":" << (v.sampling == engine::render::Sampling::temporal)
+      << ",\"temporal\":" << (v.sampling == raysynapse::render::Sampling::temporal)
       << ",\"recenter\":" << e.recenter
       << ",\"jitter\":" << v.jitter << ",\"feedback\":" << e.feedback
       << ",\"eye\":" << vec3(v.camera.eye) << ",\"forward\":" << vec3(v.camera.forward)
@@ -195,7 +195,7 @@ int main(int argc, char** argv) try {
 
     struct Result {
         double cpuMs, wallMs;
-        engine::gpu::BenchmarkSample gpu;
+        raysynapse::gpu::BenchmarkSample gpu;
         std::string frame;
     };
     std::vector<Result> results;
@@ -210,7 +210,7 @@ int main(int argc, char** argv) try {
         const auto submitted = Clock::now();
         viewer->metricsPipe().benchmarkWait();
         const auto completed = Clock::now();
-        const auto gpu = timing ? viewer->metricsPipe().benchmarkSample() : engine::gpu::BenchmarkSample{};
+        const auto gpu = timing ? viewer->metricsPipe().benchmarkSample() : raysynapse::gpu::BenchmarkSample{};
         if (path[i].capture)
             viewer->capture(out / (std::to_string(i) + ".png"));
         results.push_back({Ms(submitted - start).count(), Ms(completed - start).count(), gpu, inspect()});

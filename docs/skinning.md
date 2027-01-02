@@ -1,14 +1,14 @@
 # GPU skeletal skinning
 
-On Direct3D 12, WebGPU and [native Vulkan](../engine/device/README.md#try-vulkan) the graphics card poses characters before drawing, using rest vertices, joint influences and a palette per actor.
+On Direct3D 12, WebGPU and [native Vulkan](../raysynapse/device/README.md#try-vulkan) the graphics card poses characters before drawing, using rest vertices, joint influences and a palette per actor.
 
 ## Turn it on
 
-For Vulkan, follow the [deformation example](../engine/device/tests/pictures/deformation-tests.cpp). Check `Pipeline::directSkinning()` for direct writes.
+For Vulkan, follow the [deformation example](../raysynapse/device/tests/pictures/deformation-tests.cpp). Check `Pipeline::directSkinning()` for direct writes.
 
 [Stage](stage.md#pose-crowds-on-the-gpu) handles this setup for you. For smaller CPU uploads, see [skinned vertex ranges](skin-ranges.md).
 
-**CPU skinning is the default** because a missing palette or an incomplete deformation tail gives the wrong pose. A tier edit in `raster.hpp` cannot build a skeleton. In `prepared`, after supplying the setup below, set `q.skinning = &skinning;` and in CMake add `engine_stage_skinning(game)`. In your loop keep the setup alive, set `scene.poser = &skinning;` and update its palettes before drawing. There is no Effects switch. Remove both pointers to return to CPU poses. Do not combine with compute bend or explicit triangle order.
+**CPU skinning is the default** because a missing palette or an incomplete deformation tail gives the wrong pose. A tier edit in `raster.hpp` cannot build a skeleton. In `prepared`, after supplying the setup below, set `q.skinning = &skinning;` and in CMake add `raysynapse_stage_skinning(game)`. In your loop keep the setup alive, set `scene.poser = &skinning;` and update its palettes before drawing. There is no Effects switch. Remove both pointers to return to CPU poses. Do not combine with compute bend or explicit triangle order.
 
 ### What the caller supplies
 
@@ -16,25 +16,25 @@ For Vulkan, follow the [deformation example](../engine/device/tests/pictures/def
 - **One `render::SkinActor` per mesh** with rest vertices, `render::SkinWeights` (8 joints, 8 weights), palette size and its first scene vertex. Actors fill the tail contiguously, in order, up to the last vertex. `animation::skinActor` tags the actor with its `Rig` address, so keep the rig in place.
 - **One palette per actor**, written before every `Pipeline::draw`. A palette matrix maps bind space to the draw's local space: joint world × inverse bind, as `Player::writePalette` writes it.
 
-`render::Skinning` ([skinning.hpp](../engine/render/skinning.hpp)) needs GLM only.
+`render::Skinning` ([skinning.hpp](../raysynapse/render/skinning.hpp)) needs GLM only.
 
 ### Pose actors yourself
 
-Append actors after static content. Supply your `scene`, `config`, rig paths and clip index to this [adapter](../engine/animation/skinning.hpp).
+Append actors after static content. Supply your `scene`, `config`, rig paths and clip index to this [adapter](../raysynapse/animation/skinning.hpp).
 
 ```cpp
-#include "engine/animation/import.hpp"
-#include "engine/animation/skin-range.hpp" // CPU fallback below
-#include "engine/animation/skinning.hpp"
-#include "engine/device/pipeline.hpp"
-#include "engine/render/skinning.hpp"
+#include "raysynapse/animation/import.hpp"
+#include "raysynapse/animation/skin-range.hpp" // CPU fallback below
+#include "raysynapse/animation/skinning.hpp"
+#include "raysynapse/device/pipeline.hpp"
+#include "raysynapse/render/skinning.hpp"
 #include <array>
 #include <cstddef>
 #include <optional>
 #include <span>
 #include <stdexcept>
 
-using namespace engine;
+using namespace raysynapse;
 
 // Keep these objects in place. Players and the setup refer to the rigs by address.
 std::array actors{animation::appendActor(scene, walkerPath), animation::appendActor(scene, runnerPath)};
@@ -76,8 +76,8 @@ Call `poseGpu` once per frame after advancing the players and draw only when it 
 Stage the compute shader next to the stock shaders:
 
 ```cmake
-engine_stage_pipeline(my-game)
-engine_stage_skinning(my-game) # Stages all three weight layouts.
+raysynapse_stage_pipeline(my-game)
+raysynapse_stage_skinning(my-game) # Stages all three weight layouts.
 ```
 
 ### Share the scene's rest pose
@@ -95,10 +95,10 @@ Keep the scene in place and its tail unchanged while `skinning.borrowsRest()` is
 Request direct output independently of CPU rest ownership.
 
 ```cpp
-using Skin = engine::render::Skinning;
+using Skin = raysynapse::render::Skinning;
 Skin skinning(scene, setup, Skin::Rest::scene, Skin::Output::scene);
 quality.skinning = &skinning;
-engine::gpu::Pipeline pipeline(scene, config, quality);
+raysynapse::gpu::Pipeline pipeline(scene, config, quality);
 const bool direct = pipeline.directSkinning();
 ```
 
@@ -107,7 +107,7 @@ The shader writes into the device's scene buffer. CPU rest vertices remain avail
 ### Share weights
 
 ```cpp
-using Skin = engine::render::Skinning;
+using Skin = raysynapse::render::Skinning;
 Skin skinning(scene, setup, Skin::Rest::scene, Skin::Output::scene, Skin::Weights::compact);
 const auto d3d12Bytes = skinning.weightStride() * skinning.weightRows();
 const auto webgpuBytes = skinning.weightStride() * skinning.vertices();
@@ -117,11 +117,11 @@ const auto webgpuBytes = skinning.weightStride() * skinning.vertices();
 
 Matching spans and joint counts share CPU, Direct3D 12 and Vulkan rows. Choose `Weights::shared` for 64-byte weights. WebGPU expands at upload. Check `sharedWeights()`. Use `influence(i)` for one vertex. `influences()` retains a flat copy.
 
-Restage missing shaders with `engine_stage_skinning`. Check both layouts with the [probe](../examples/skin-probe/README.md#compact-weights), `--compact` and `--pairs`.
+Restage missing shaders with `raysynapse_stage_skinning`. Check both layouts with the [probe](../examples/skin-probe/README.md#compact-weights), `--compact` and `--pairs`.
 
 ### Add and remove actors while the game runs
 
-Start empty. Add or remove actors between frames with a [scene edit](../engine/device/README.md#edit-a-scene-under-its-pipeline). Declare the tail when the first actor arrives.
+Start empty. Add or remove actors between frames with a [scene edit](../raysynapse/device/README.md#edit-a-scene-under-its-pipeline). Declare the tail when the first actor arrives.
 
 ```cpp
 render::Skinning skinning(scene); // No actor yet.
@@ -167,7 +167,7 @@ An actor keeps its number and returns without motion.
 
 ### Behavior and compatibility
 
-- **Bounds.** The renderer culls with draw bounds. Update every draw of the actor from `Skinning::bounds(actor)` after writing its pose. For stable shadow and camera fits, use `animation::clipBounds(rig)` from [motion-bounds.hpp](../engine/animation/motion-bounds.hpp) and check the returned optional.
+- **Bounds.** The renderer culls with draw bounds. Update every draw of the actor from `Skinning::bounds(actor)` after writing its pose. For stable shadow and camera fits, use `animation::clipBounds(rig)` from [motion-bounds.hpp](../raysynapse/animation/motion-bounds.hpp) and check the returned optional.
 - **Colours per actor.** Actors share their rig's vertices. To dye one, change `scene.vertices` first and set `actor.rest = std::span(scene.vertices).subspan(actor.firstVertex, rig.vertices.size())`.
 - **The GPU owns the tail.** Do not change `Scene::deform.revision` while this pipeline exists. Change the tail layout only with a scene edit. The deformed vertices never return to `scene.vertices`.
 - **Works with** `Pipeline::edit`, `setTargets`, `renderTo`, `present`, `Quality::alternateRaster` and `selectRaster`. Poses and motion carry over an edit, also when the vertex buffer grows. The first view of a window frame poses the tail and the others share it. With `Quality::temporalScale`, a camera cut drops that view's history and keeps the shared pose.

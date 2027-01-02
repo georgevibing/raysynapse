@@ -11,7 +11,7 @@
 // replace the constant ambient term. The key and counter lights stay separate.
 #pragma once
 
-#include <engine/materials/probes.hpp>
+#include <raysynapse/materials/probes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -182,14 +182,14 @@ inline constexpr std::array lamps{
 } // namespace detail
 
 // A 256 x 192 RGBA16F atlas, 384 KiB. Polished brass shows lamps and windows in it.
-[[nodiscard]] inline engine::materials::Environment bake() {
-    return engine::materials::captureEnvironment(detail::centre, detail::radiance, 256, 128, 64, 48);
+[[nodiscard]] inline raysynapse::materials::Environment bake() {
+    return raysynapse::materials::captureEnvironment(detail::centre, detail::radiance, 256, 128, 64, 48);
 }
 
 // The fade ends at the outer face of the hall, before the open platform. The
 // irradiance positions stand clear of the counter and every lamp.
-[[nodiscard]] inline engine::materials::Probes volume() {
-    return engine::materials::bakeProbes(
+[[nodiscard]] inline raysynapse::materials::Probes volume() {
+    return raysynapse::materials::bakeProbes(
         {.lower = detail::lower, .upper = detail::upper, .center = detail::centre, .fade = .35f, .inset = .9f},
         detail::radiance, 2048);
 }

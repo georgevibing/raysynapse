@@ -13,7 +13,7 @@ W, H = 512, 256
 
 
 def directions(w, h):
-    """+Y up, +X in the middle of the picture, +Z at three quarters, as engine::materials::bakeEnvironment wants it."""
+    """+Y up, +X in the middle of the picture, +Z at three quarters, as raysynapse::materials::bakeEnvironment wants it."""
     a = 2 * np.pi * ((np.arange(w) + .5) / w - .5)
     b = np.pi * (np.arange(h) + .5) / h
     B, A = np.meshgrid(b, a, indexing='ij')

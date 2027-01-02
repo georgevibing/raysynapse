@@ -22,16 +22,16 @@ const nativeOnly = ['sprites'];
 const alike = ['pipeline', 'temporal', 'fog', 'material', 'terrain', 'clusters'], refusedAlike = ['lobes', 'volumes', 'weather'];
 const partAlike = ['clusters', 'weather'];
 // Fault injection programs. They have no images to compare. The same sources build for Direct3D 12.
-const faults = {workers: 'engine-vulkan-workers', memory: 'engine-vulkan-memory', calls: 'engine-fault-tests'};
+const faults = {workers: 'raysynapse-vulkan-workers', memory: 'raysynapse-vulkan-memory', calls: 'raysynapse-fault-tests'};
 const usage = `node tests/vulkan-run.mjs <vulkan-device-dir> <new-output-dir> [--d3d12 <device-dir>]
   [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--alike] [--faults] [--keep-going] [--json]
 Use --keep-going to finish independent checks after a failed profile.
 Setup errors stop immediately. Any failure exits nonzero. See results.json and the named logs.
 Profiles include ${profiles.join(', ')}.
 Use --only for the separate ray profiles ${rayProfiles.join(', ')}.
-Supply directories containing engine-vulkan-* and shaders/. Build the selected targets first.
+Supply directories containing raysynapse-vulkan-* and shaders/. Build the selected targets first.
 The window check needs Windows. The D3D12 reference is optional. No builds or downloads.
-Use --webgpu with the folder of the engine-web-profiles target to draw the same profiles in a browser
+Use --webgpu with the folder of the raysynapse-web-profiles target to draw the same profiles in a browser
 and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH. Native only are ${nativeOnly.join(', ')}.
 Use --alike to draw ${alike.join(', ')} again on Vulkan without the feature independentBlend and compare the
 images. ${refusedAlike.join(', ')} must refuse there and name the feature. ${partAlike.join(' and ')} draw the images that do not need it.
@@ -39,7 +39,7 @@ Use --faults alone or with --d3d12 to run ${Object.values(faults).join(', ')} an
 They close a device during use, exhaust its memory and let its calls fail. They need Windows and a GPU.
 Use --software for an offscreen Vulkan CPU diagnostic. Use --timing to check Vulkan profiler counters.`;
 const tool = file => join(import.meta.dirname, file);
-const target = name => faults[name] ?? 'engine-vulkan-' + name;
+const target = name => faults[name] ?? 'raysynapse-vulkan-' + name;
 const exe = (dir, name) => join(dir, target(name) + (process.platform === 'win32' ? '.exe' : ''));
 
 function run(output, id, command, args) {
@@ -85,7 +85,7 @@ function main() {
     throw new Error('Use --software for offscreen Vulkan checks without --window.');
   const adapter = values.software ? ['--software'] : [];
   if (values.timing && !existsSync(exe(device, 'timing')))
-    throw new Error('Build the missing engine-vulkan-timing target for Vulkan.');
+    throw new Error('Build the missing raysynapse-vulkan-timing target for Vulkan.');
   if (values.window && process.platform !== 'win32')
     throw new Error('The HWND and host callback check requires Windows.');
   for (const [api, dir] of builds) {
@@ -105,7 +105,7 @@ function main() {
   }
   const page = values.webgpu && resolve(values.webgpu);
   for (const file of page ? ['profiles.wasm', ...names.filter(name => !nativeOnly.includes(name)).map(name => join(name, 'shaders.json'))] : [])
-    if (!existsSync(join(page, file))) throw new Error(`Build the missing engine-web-profiles target. No ${join(page, file)}.`);
+    if (!existsSync(join(page, file))) throw new Error(`Build the missing raysynapse-web-profiles target. No ${join(page, file)}.`);
   if (existsSync(output)) throw new Error(`The capture folder ${output} already exists. Choose a new one.`);
   mkdirSync(dirname(output), {recursive: true});
   mkdirSync(output);

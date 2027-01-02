@@ -14,9 +14,9 @@ import test from 'node:test';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { KHRTextureBasisu } from '@gltf-transform/extensions';
 import { PNG } from 'pngjs';
-import { compileRig } from '../engine/animation/gltf.mjs';
-import { importModel } from '../engine/animation/model.mjs';
-import { formatTextureCosts, report as modelReport } from '../engine/animation/model-report.mjs';
+import { compileRig } from '../raysynapse/animation/gltf.mjs';
+import { importModel } from '../raysynapse/animation/model.mjs';
+import { formatTextureCosts, report as modelReport } from '../raysynapse/animation/model-report.mjs';
 import {
   basisTestSkipReason,
   defaultBasisCacheDir,
@@ -24,9 +24,9 @@ import {
   ensureBasisEncoder,
   ensureBasisTranscoder,
   inspectKtx2Header,
-} from '../engine/assets/basis.mjs';
-import { compileScene } from '../engine/assets/gltf.mjs';
-import { describeTextureCost, FORMAT, texture, validateTextureMode } from '../engine/assets/textures.mjs';
+} from '../raysynapse/assets/basis.mjs';
+import { compileScene } from '../raysynapse/assets/gltf.mjs';
+import { describeTextureCost, FORMAT, texture, validateTextureMode } from '../raysynapse/assets/textures.mjs';
 import { formatImportReportText, inspectGlb } from '../examples/model-viewer/web/import-report.mjs';
 import { packGlb } from '../examples/model-viewer/web/pack-glb.mjs';
 import { decodeAstc4x4Image, decodeAstcBlockMode, decodeBc7Image, decodeEtc2RgbaImage } from './block-decoders.mjs';

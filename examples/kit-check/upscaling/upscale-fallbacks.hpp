@@ -4,13 +4,13 @@
 // fall back with the right reason, draw cleanly, and leak no GPU resource.
 #pragma once
 #include "window-capture.hpp"
-#include <engine/device/d3d12/upscale/transport-owner.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/device/upscaling/plan.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/d3d12/upscale/transport-owner.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/device/upscaling/plan.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <d3d12sdklayers.h>
 #include <bcrypt.h>
@@ -36,7 +36,7 @@ namespace upscale_fallbacks {
 
 namespace detail {
 namespace fs = std::filesystem;
-namespace v = engine::gpu::d3d12::upscale::vendor;
+namespace v = raysynapse::gpu::d3d12::upscale::vendor;
 using Microsoft::WRL::ComPtr;
 
 constexpr unsigned viewWidth = 240, viewHeight = 144;
@@ -290,15 +290,15 @@ struct ResourceTracker {
 };
 
 struct DebugCounter {
-    engine::render::Log log;
+    raysynapse::render::Log log;
     std::atomic<unsigned> errors{0};
 
     DebugCounter() {
-        log.show(engine::render::LogLevel::detail);
-        log.pass([this](const engine::render::LogLine& line) {
-            if (line.text.starts_with("D3D12 [") && line.level >= engine::render::LogLevel::warning)
+        log.show(raysynapse::render::LogLevel::detail);
+        log.pass([this](const raysynapse::render::LogLine& line) {
+            if (line.text.starts_with("D3D12 [") && line.level >= raysynapse::render::LogLevel::warning)
                 ++errors;
-            if (line.level >= engine::render::LogLevel::warning)
+            if (line.level >= raysynapse::render::LogLevel::warning)
                 std::cerr << line.text << '\n';
         });
         log.start();
@@ -306,61 +306,61 @@ struct DebugCounter {
 };
 
 struct SimpleScene {
-    engine::materials::Environment light;
-    engine::stage::Stage place{engine::stage::Budget{}, engine::stage::Skin::cpu};
+    raysynapse::materials::Environment light;
+    raysynapse::stage::Stage place{raysynapse::stage::Budget{}, raysynapse::stage::Skin::cpu};
 
     SimpleScene()
-        : light(engine::materials::bakeEnvironment(
+        : light(raysynapse::materials::bakeEnvironment(
               64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64)) {
-        const auto add = [&](engine::render::Geometry shape, engine::render::Material material, glm::vec3 pos) {
+        const auto add = [&](raysynapse::render::Geometry shape, raysynapse::render::Material material, glm::vec3 pos) {
             const auto name = material.name;
-            engine::render::MeshBuilder builder;
+            raysynapse::render::MeshBuilder builder;
             const auto surface = builder.material(std::move(material));
             builder.mesh(std::move(shape), surface);
             (void)place.spawn(place.load(builder.finish(), name), glm::translate(glm::mat4(1), pos));
         };
-        add(engine::render::plane(8.f, 8.f),
+        add(raysynapse::render::plane(8.f, 8.f),
             {.name = "Floor", .base = {.32f, .36f, .42f, 1.f}, .roughness = .7f}, {0.f, 0.f, 0.f});
-        add(engine::render::box(.8f, 1.2f, .8f),
+        add(raysynapse::render::box(.8f, 1.2f, .8f),
             {.name = "Red pillar", .base = {.85f, .18f, .14f, 1.f}, .roughness = .45f}, {-.7f, .6f, 0.f});
-        add(engine::render::sphere(.55f, 20, 12),
+        add(raysynapse::render::sphere(.55f, 20, 12),
             {.name = "Blue sphere", .base = {.14f, .35f, .88f, 1.f}, .roughness = .35f}, {.7f, .55f, .2f});
     }
 };
 
-inline engine::gpu::UpscaleState drawSettled(engine::gpu::Pipeline& pipeline, SimpleScene& world, unsigned frameIndex,
+inline raysynapse::gpu::UpscaleState drawSettled(raysynapse::gpu::Pipeline& pipeline, SimpleScene& world, unsigned frameIndex,
                                              bool cut, upscale_host::WindowCapture* capture = nullptr,
                                              bool keepRefusalArmed = false, bool* sawMemoryRefused = nullptr,
                                              bool requireLiveDraw = false) {
     (void)world.place.update(1.f / 60.f);
     (void)world.place.sync(pipeline);
     const glm::vec3 eye(.4f, 1.5f, 3.8f), aim(0.f, .6f, 0.f);
-    engine::render::ViewInput view{
+    raysynapse::render::ViewInput view{
         .camera = {eye, glm::normalize(aim - eye), 1.f, float(viewWidth) / float(viewHeight), .05f, 100.f},
         .width = viewWidth, .height = viewHeight,
         .time = float(frameIndex) / 60.f,
-        .sampling = engine::render::Sampling::temporal,
+        .sampling = raysynapse::render::Sampling::temporal,
         .cut = cut};
-    engine::gpu::Lighting lighting;
+    raysynapse::gpu::Lighting lighting;
     lighting.direction = glm::normalize(glm::vec3(.45f, .68f, .38f));
     lighting.radiance = {3.4f, 3.1f, 2.7f};
     lighting.ambient = {0.f, 0.f, 0.f};
     lighting.clear = {.42f, .48f, .58f, 1.f};
-    engine::gpu::Effects effects;
+    raysynapse::gpu::Effects effects;
     effects.extent = 40.f;
     effects.indirect = effects.bounceRadius = 0.f;
     effects.samples = 1;
     effects.lastPass = capture;
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
-    engine::gpu::UpscaleState state{};
+    raysynapse::gpu::UpscaleState state{};
     for (unsigned poll = 0;; ++poll) {
         if (capture)
             capture->arm();
-        engine::gpu::FrameStats::Totals submitted{};
+        raysynapse::gpu::FrameStats::Totals submitted{};
         pipeline.draw(view, lighting, effects, world.place.policy(), nullptr, &submitted);
         state = pipeline.upscaleState();
-        if (sawMemoryRefused && state.reason == engine::gpu::UpscaleReason::memoryRefused)
+        if (sawMemoryRefused && state.reason == raysynapse::gpu::UpscaleReason::memoryRefused)
             *sawMemoryRefused = true;
         if (!keepRefusalArmed)
             ResourceTracker::refuseNextDefault.store(false);
@@ -374,7 +374,7 @@ inline engine::gpu::UpscaleState drawSettled(engine::gpu::Pipeline& pipeline, Si
     }
 }
 
-#ifdef ENGINE_UPSCALE_TESTING
+#ifdef RAYSYNAPSE_UPSCALE_TESTING
 // Minimal stub adapter for foreign-card (bind returns false / hardwareUnsupported)
 // and vendor memory refusal (prepare returns false / memoryRefused).
 struct RefusingAdapter final : v::Adapter {
@@ -389,14 +389,14 @@ struct RefusingAdapter final : v::Adapter {
 
     v::Support query(v::Size output) override {
         v::Support s;
-        s.provider = engine::gpu::UpscaleActive::dlss;
+        s.provider = raysynapse::gpu::UpscaleActive::dlss;
         s.providerVersion = "fallback-check";
         const bool available = refusal == v::Reason::memoryRefused;
         s.available = available;
         s.reason = available ? v::Reason::none : refusal;
         s.detail = available ? "" : message;
         for (unsigned i = 0; i < s.modes.size(); ++i) {
-            const auto render = engine::gpu::upscaling::renderSize(
+            const auto render = raysynapse::gpu::upscaling::renderSize(
                 {output.width, output.height}, static_cast<v::Mode>(i));
             s.modes[i] = {available, available ? v::Reason::none : refusal, render.width, render.height, 65536};
         }
@@ -428,9 +428,9 @@ struct RefusingAdapter final : v::Adapter {
 #endif
 
 inline void caseMissingFile(const fs::path& shaders, const fs::path& out, bool debug, bool software) {
-#if !defined(ENGINE_ENABLE_STREAMLINE) || !defined(ENGINE_ENABLE_FSR_SIGNED)
+#if !defined(RAYSYNAPSE_ENABLE_STREAMLINE) || !defined(RAYSYNAPSE_ENABLE_FSR_SIGNED)
     (void)shaders; (void)out; (void)debug; (void)software;
-    throw std::runtime_error("missing-file proof requires ENGINE_ENABLE_STREAMLINE=ON and ENGINE_ENABLE_FSR_SIGNED=ON");
+    throw std::runtime_error("missing-file proof requires RAYSYNAPSE_ENABLE_STREAMLINE=ON and RAYSYNAPSE_ENABLE_FSR_SIGNED=ON");
 #else
     DebugCounter messages;
     ResourceTracker::install(debug, software);
@@ -443,49 +443,49 @@ inline void caseMissingFile(const fs::path& shaders, const fs::path& out, bool d
         upscale_host::HiddenWindow window(viewWidth, viewHeight);
         upscale_host::WindowCapture capture;
         SimpleScene world;
-        engine::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
-        quality.temporalScale = engine::gpu::TemporalScale::native;
+        raysynapse::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
+        quality.temporalScale = raysynapse::gpu::TemporalScale::native;
         quality.sunCascades = 3;
         quality.pageSize = 512;
         quality.sunDistance = 40.f;
         quality.outputPass = true;
-        quality.upscale = engine::gpu::Upscale{.mode = engine::gpu::UpscaleMode::quality,
-                                               .technique = engine::gpu::UpscaleTechnique::dlss};
-        engine::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
+        quality.upscale = raysynapse::gpu::Upscale{.mode = raysynapse::gpu::UpscaleMode::quality,
+                                               .technique = raysynapse::gpu::UpscaleTechnique::dlss};
+        raysynapse::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
                                    .window = window.handle, .debug = debug, .trackMemory = true,
                                    .softwareAdapter = software, .repeatable = true};
         config.vendorUpscaling = {.projectId = testProjectId, .engineVersion = "1.0",
                                   .nvidiaRuntime = nvDir, .amdRuntime = amdDir};
-        engine::gpu::Pipeline pipeline(world.place.scene(), config, quality);
+        raysynapse::gpu::Pipeline pipeline(world.place.scene(), config, quality);
         std::cout << "ADAPTER " << pipeline.adapter() << '\n';
 
         auto state = drawSettled(pipeline, world, 0, true, &capture);
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "missing-file (dlss) did not fall back to built-in FSR");
-        require(state.reason == engine::gpu::UpscaleReason::filesMissing &&
-                state.support.dlss.reason == engine::gpu::UpscaleReason::filesMissing,
+        require(state.reason == raysynapse::gpu::UpscaleReason::filesMissing &&
+                state.support.dlss.reason == raysynapse::gpu::UpscaleReason::filesMissing,
                 "missing-file (dlss) did not report filesMissing: " + state.detail);
         require(state.support.dlss.detail.find("nvngx_dlss.dll") != std::string::npos,
                 "missing-file (dlss) detail did not name nvngx_dlss.dll: " + state.support.dlss.detail);
         upscale_host::requireNonBlankPicture(capture.save(out / "missing-dlss.png"), "missing-dlss");
 
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality,
-                             .technique = engine::gpu::UpscaleTechnique::fsrRuntime});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality,
+                             .technique = raysynapse::gpu::UpscaleTechnique::fsrRuntime});
         state = drawSettled(pipeline, world, 1, false, &capture);
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "missing-file (amd) did not fall back to built-in FSR");
-        require(state.reason == engine::gpu::UpscaleReason::filesMissing &&
-                state.support.fsrRuntime.reason == engine::gpu::UpscaleReason::filesMissing,
+        require(state.reason == raysynapse::gpu::UpscaleReason::filesMissing &&
+                state.support.fsrRuntime.reason == raysynapse::gpu::UpscaleReason::filesMissing,
                 "missing-file (amd) did not report filesMissing: " + state.detail);
         require(state.support.fsrRuntime.detail.find("amd_fidelityfx_upscaler_dx12.dll") != std::string::npos,
                 "missing-file (amd) detail did not name amd_fidelityfx_upscaler_dx12.dll: " +
                     state.support.fsrRuntime.detail);
         upscale_host::requireNonBlankPicture(capture.save(out / "missing-amd.png"), "missing-amd");
 
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality,
-                             .technique = engine::gpu::UpscaleTechnique::automatic});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality,
+                             .technique = raysynapse::gpu::UpscaleTechnique::automatic});
         state = drawSettled(pipeline, world, 2, false);
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "missing-file (automatic) did not fall back to built-in FSR");
         capture.stop();
     }
@@ -498,9 +498,9 @@ inline void caseMissingFile(const fs::path& shaders, const fs::path& out, bool d
 }
 
 inline void caseWrongFile(const fs::path& shaders, const fs::path& out, bool debug, bool software) {
-#if !defined(ENGINE_ENABLE_STREAMLINE) || !defined(ENGINE_ENABLE_FSR_SIGNED)
+#if !defined(RAYSYNAPSE_ENABLE_STREAMLINE) || !defined(RAYSYNAPSE_ENABLE_FSR_SIGNED)
     (void)shaders; (void)out; (void)debug; (void)software;
-    throw std::runtime_error("wrong-file proof requires ENGINE_ENABLE_STREAMLINE=ON and ENGINE_ENABLE_FSR_SIGNED=ON");
+    throw std::runtime_error("wrong-file proof requires RAYSYNAPSE_ENABLE_STREAMLINE=ON and RAYSYNAPSE_ENABLE_FSR_SIGNED=ON");
 #else
     DebugCounter messages;
     ResourceTracker::install(debug, software);
@@ -514,39 +514,39 @@ inline void caseWrongFile(const fs::path& shaders, const fs::path& out, bool deb
         upscale_host::HiddenWindow window(viewWidth, viewHeight);
         upscale_host::WindowCapture capture;
         SimpleScene world;
-        engine::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
-        quality.temporalScale = engine::gpu::TemporalScale::native;
+        raysynapse::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
+        quality.temporalScale = raysynapse::gpu::TemporalScale::native;
         quality.sunCascades = 3;
         quality.pageSize = 512;
         quality.sunDistance = 40.f;
         quality.outputPass = true;
-        quality.upscale = engine::gpu::Upscale{.mode = engine::gpu::UpscaleMode::quality,
-                                               .technique = engine::gpu::UpscaleTechnique::dlss};
-        engine::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
+        quality.upscale = raysynapse::gpu::Upscale{.mode = raysynapse::gpu::UpscaleMode::quality,
+                                               .technique = raysynapse::gpu::UpscaleTechnique::dlss};
+        raysynapse::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
                                    .window = window.handle, .debug = debug, .trackMemory = true,
                                    .softwareAdapter = software, .repeatable = true};
         config.vendorUpscaling = {.projectId = testProjectId, .engineVersion = "1.0",
                                   .nvidiaRuntime = nvDir, .amdRuntime = amdDir};
-        engine::gpu::Pipeline pipeline(world.place.scene(), config, quality);
+        raysynapse::gpu::Pipeline pipeline(world.place.scene(), config, quality);
         std::cout << "ADAPTER " << pipeline.adapter() << '\n';
 
         auto state = drawSettled(pipeline, world, 0, true, &capture);
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "wrong-file (dlss) did not fall back to built-in FSR");
-        require(state.reason == engine::gpu::UpscaleReason::signatureRejected &&
-                state.support.dlss.reason == engine::gpu::UpscaleReason::signatureRejected,
+        require(state.reason == raysynapse::gpu::UpscaleReason::signatureRejected &&
+                state.support.dlss.reason == raysynapse::gpu::UpscaleReason::signatureRejected,
                 "wrong-file (dlss) did not report signatureRejected: " + state.detail);
         require(state.support.dlss.detail.find("sl.interposer.dll") != std::string::npos,
                 "wrong-file (dlss) detail did not name sl.interposer.dll: " + state.support.dlss.detail);
         upscale_host::requireNonBlankPicture(capture.save(out / "wrong-dlss.png"), "wrong-dlss");
 
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality,
-                             .technique = engine::gpu::UpscaleTechnique::fsrRuntime});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality,
+                             .technique = raysynapse::gpu::UpscaleTechnique::fsrRuntime});
         state = drawSettled(pipeline, world, 1, false, &capture);
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "wrong-file (amd) did not fall back to built-in FSR");
-        require(state.reason == engine::gpu::UpscaleReason::signatureRejected &&
-                state.support.fsrRuntime.reason == engine::gpu::UpscaleReason::signatureRejected,
+        require(state.reason == raysynapse::gpu::UpscaleReason::signatureRejected &&
+                state.support.fsrRuntime.reason == raysynapse::gpu::UpscaleReason::signatureRejected,
                 "wrong-file (amd) did not report signatureRejected: " + state.detail);
         require(state.support.fsrRuntime.detail.find("amd_fidelityfx_loader_dx12.dll") != std::string::npos,
                 "wrong-file (amd) detail did not name amd_fidelityfx_loader_dx12.dll: " +
@@ -573,42 +573,42 @@ inline void caseSigned(const fs::path& shaders, const fs::path& out, bool nvidia
         upscale_host::HiddenWindow window(viewWidth, viewHeight);
         upscale_host::WindowCapture capture;
         SimpleScene world;
-        engine::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
-        quality.temporalScale = engine::gpu::TemporalScale::native;
+        raysynapse::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
+        quality.temporalScale = raysynapse::gpu::TemporalScale::native;
         quality.sunCascades = 3;
         quality.pageSize = 512;
         quality.sunDistance = 40.f;
         quality.outputPass = true;
-        const engine::gpu::Upscale signedRuntime{.mode = engine::gpu::UpscaleMode::quality,
-                                                 .technique = nvidia ? engine::gpu::UpscaleTechnique::dlss
-                                                                     : engine::gpu::UpscaleTechnique::fsrRuntime};
+        const raysynapse::gpu::Upscale signedRuntime{.mode = raysynapse::gpu::UpscaleMode::quality,
+                                                 .technique = nvidia ? raysynapse::gpu::UpscaleTechnique::dlss
+                                                                     : raysynapse::gpu::UpscaleTechnique::fsrRuntime};
         quality.upscale = signedRuntime;
-        engine::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
+        raysynapse::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
                                    .window = window.handle, .debug = debug, .trackMemory = true, .repeatable = true};
         if (nvidia)
             config.vendorUpscaling = {.projectId = testProjectId, .engineVersion = "1.0", .nvidiaRuntime = fs::absolute(runtime)};
         else
             config.vendorUpscaling.amdRuntime = fs::absolute(runtime);
-        engine::gpu::Pipeline pipeline(world.place.scene(), config, quality);
+        raysynapse::gpu::Pipeline pipeline(world.place.scene(), config, quality);
         std::cout << "ADAPTER " << pipeline.adapter() << '\n';
 
         const auto signedDraw = [&](unsigned frame, bool cut, const std::string& picture) {
             const auto state = drawSettled(pipeline, world, frame, cut, &capture);
             const auto& support = nvidia ? state.support.dlss : state.support.fsrRuntime;
-            require(nvidia ? state.active == engine::gpu::UpscaleActive::dlss
-                           : state.active == engine::gpu::UpscaleActive::fsr31Runtime || state.active == engine::gpu::UpscaleActive::fsr4,
+            require(nvidia ? state.active == raysynapse::gpu::UpscaleActive::dlss
+                           : state.active == raysynapse::gpu::UpscaleActive::fsr31Runtime || state.active == raysynapse::gpu::UpscaleActive::fsr4,
                     "The signed " + vendor + " runtime did not draw: " + support.detail);
             upscale_host::requireNonBlankPicture(capture.save(out / picture), picture.c_str());
             return state;
         };
         const auto first = signedDraw(0, true, "signed.png");
         std::cout << "SIGNED " << vendor << " active="
-                  << (nvidia ? "dlss" : first.active == engine::gpu::UpscaleActive::fsr4 ? "fsr4" : "fsr31Runtime") << " version="
+                  << (nvidia ? "dlss" : first.active == raysynapse::gpu::UpscaleActive::fsr4 ? "fsr4" : "fsr31Runtime") << " version="
                   << (nvidia ? first.support.dlss : first.support.fsrRuntime).providerVersion << " size=" << first.width << 'x'
                   << first.height << '\n';
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality, .technique = engine::gpu::UpscaleTechnique::fsr});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality, .technique = raysynapse::gpu::UpscaleTechnique::fsr});
         const auto off = drawSettled(pipeline, world, 1, false, &capture);
-        require(off.active == engine::gpu::UpscaleActive::fsr31, "The signed " + vendor + " runtime did not hand over to built-in FSR");
+        require(off.active == raysynapse::gpu::UpscaleActive::fsr31, "The signed " + vendor + " runtime did not hand over to built-in FSR");
         upscale_host::requireNonBlankPicture(capture.save(out / "built-in.png"), "built-in");
         pipeline.setUpscale(signedRuntime);
         (void)signedDraw(2, false, "signed-again.png");
@@ -621,9 +621,9 @@ inline void caseSigned(const fs::path& shaders, const fs::path& out, bool nvidia
 }
 
 inline void caseForeignCard(const fs::path& shaders, const fs::path& out, bool debug, bool software) {
-#ifndef ENGINE_UPSCALE_TESTING
+#ifndef RAYSYNAPSE_UPSCALE_TESTING
     (void)shaders; (void)out; (void)debug; (void)software;
-    throw std::runtime_error("foreign-card proof requires ENGINE_UPSCALE_TESTING=ON");
+    throw std::runtime_error("foreign-card proof requires RAYSYNAPSE_UPSCALE_TESTING=ON");
 #else
     DebugCounter messages;
     ResourceTracker::install(debug, software);
@@ -658,38 +658,38 @@ inline void caseForeignCard(const fs::path& shaders, const fs::path& out, bool d
         upscale_host::HiddenWindow window(viewWidth, viewHeight);
         upscale_host::WindowCapture capture;
         SimpleScene world;
-        engine::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
-        quality.temporalScale = engine::gpu::TemporalScale::native;
+        raysynapse::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
+        quality.temporalScale = raysynapse::gpu::TemporalScale::native;
         quality.sunCascades = 3;
         quality.pageSize = 512;
         quality.sunDistance = 40.f;
         quality.outputPass = true;
-        quality.upscale = engine::gpu::Upscale{.mode = engine::gpu::UpscaleMode::quality,
-                                               .technique = engine::gpu::UpscaleTechnique::dlss};
-        engine::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
+        quality.upscale = raysynapse::gpu::Upscale{.mode = raysynapse::gpu::UpscaleMode::quality,
+                                               .technique = raysynapse::gpu::UpscaleTechnique::dlss};
+        raysynapse::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
                                    .window = window.handle, .debug = debug, .trackMemory = true,
                                    .softwareAdapter = software, .repeatable = true};
         config.vendorUpscaling = {.projectId = testProjectId, .engineVersion = "1.0",
                                   .nvidiaRuntime = fs::absolute(out / "fixtures/foreign-nvidia")};
-        engine::gpu::Pipeline pipeline(world.place.scene(), config, quality);
+        raysynapse::gpu::Pipeline pipeline(world.place.scene(), config, quality);
         std::cout << "ADAPTER " << pipeline.adapter() << '\n';
 
         auto state = drawSettled(pipeline, world, 0, true, &capture);
         require(hookState.bindCalls == 1, "foreign-card did not invoke vendor device bind");
         require(hookState.attachCalls == 0, "foreign-card must not attach swap-chain proxy after bind refusal");
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "foreign-card (dlss) did not fall back to built-in FSR");
-        require(state.reason == engine::gpu::UpscaleReason::hardwareUnsupported &&
-                state.support.dlss.reason == engine::gpu::UpscaleReason::hardwareUnsupported,
+        require(state.reason == raysynapse::gpu::UpscaleReason::hardwareUnsupported &&
+                state.support.dlss.reason == raysynapse::gpu::UpscaleReason::hardwareUnsupported,
                 "foreign-card (dlss) did not report hardwareUnsupported: " + state.detail);
         upscale_host::requireNonBlankPicture(capture.save(out / "foreign-card.png"), "foreign-card");
 
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality,
-                             .technique = engine::gpu::UpscaleTechnique::automatic});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality,
+                             .technique = raysynapse::gpu::UpscaleTechnique::automatic});
         state = drawSettled(pipeline, world, 1, false);
-        require(state.active == engine::gpu::UpscaleActive::fsr31,
+        require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "foreign-card (automatic) did not fall back to built-in FSR");
-        require(state.support.dlss.reason == engine::gpu::UpscaleReason::hardwareUnsupported,
+        require(state.support.dlss.reason == raysynapse::gpu::UpscaleReason::hardwareUnsupported,
                 "foreign-card (automatic) lost support.dlss.reason");
         capture.stop();
     }
@@ -702,9 +702,9 @@ inline void caseForeignCard(const fs::path& shaders, const fs::path& out, bool d
 }
 
 inline void caseMemoryRefused(const fs::path& shaders, const fs::path& out, bool debug, bool software) {
-#ifndef ENGINE_UPSCALE_TESTING
+#ifndef RAYSYNAPSE_UPSCALE_TESTING
     (void)shaders; (void)out; (void)debug; (void)software;
-    throw std::runtime_error("memory-refused proof requires ENGINE_UPSCALE_TESTING=ON");
+    throw std::runtime_error("memory-refused proof requires RAYSYNAPSE_UPSCALE_TESTING=ON");
 #else
     DebugCounter messages;
     ResourceTracker::install(debug, software);
@@ -734,27 +734,27 @@ inline void caseMemoryRefused(const fs::path& shaders, const fs::path& out, bool
             upscale_host::HiddenWindow window(viewWidth, viewHeight);
             upscale_host::WindowCapture capture;
             SimpleScene world;
-            engine::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
-            quality.temporalScale = engine::gpu::TemporalScale::native;
+            raysynapse::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
+            quality.temporalScale = raysynapse::gpu::TemporalScale::native;
             quality.sunCascades = 3;
             quality.pageSize = 512;
             quality.sunDistance = 40.f;
             quality.outputPass = true;
-            quality.upscale = engine::gpu::Upscale{.mode = engine::gpu::UpscaleMode::quality,
-                                                   .technique = engine::gpu::UpscaleTechnique::dlss};
-            engine::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
+            quality.upscale = raysynapse::gpu::Upscale{.mode = raysynapse::gpu::UpscaleMode::quality,
+                                                   .technique = raysynapse::gpu::UpscaleTechnique::dlss};
+            raysynapse::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
                                        .window = window.handle, .debug = debug, .trackMemory = true,
                                        .softwareAdapter = software, .repeatable = true};
             config.vendorUpscaling = {.projectId = testProjectId, .engineVersion = "1.0",
                                       .nvidiaRuntime = fs::absolute(out / "fixtures/oom-nvidia")};
-            engine::gpu::Pipeline pipeline(world.place.scene(), config, quality);
+            raysynapse::gpu::Pipeline pipeline(world.place.scene(), config, quality);
             std::cout << "ADAPTER " << pipeline.adapter() << '\n';
 
             auto state = drawSettled(pipeline, world, 0, true, &capture);
-            require(state.active == engine::gpu::UpscaleActive::fsr31,
+            require(state.active == raysynapse::gpu::UpscaleActive::fsr31,
                     "memory-refused (vendor) did not fall back to built-in FSR");
-            require(state.reason == engine::gpu::UpscaleReason::memoryRefused &&
-                    state.support.dlss.reason == engine::gpu::UpscaleReason::memoryRefused,
+            require(state.reason == raysynapse::gpu::UpscaleReason::memoryRefused &&
+                    state.support.dlss.reason == raysynapse::gpu::UpscaleReason::memoryRefused,
                     "memory-refused (vendor) did not report memoryRefused: " + state.detail);
             upscale_host::requireNonBlankPicture(capture.save(out / "memory-refused-vendor.png"),
                                                  "memory-refused-vendor");
@@ -773,53 +773,53 @@ inline void caseMemoryRefused(const fs::path& shaders, const fs::path& out, bool
     ResourceTracker::begin();
     {
         SimpleScene world;
-        engine::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
-        quality.temporalScale = engine::gpu::TemporalScale::native;
+        raysynapse::gpu::Quality quality{.shadowResolution = 128, .photometric = true, .virtualGeometry = 0, .occlusionCulling = false, .environment = &world.light};
+        quality.temporalScale = raysynapse::gpu::TemporalScale::native;
         quality.sunCascades = 3;
         quality.pageSize = 512;
         quality.sunDistance = 40.f;
         quality.outputPass = true;
-        quality.upscale = engine::gpu::Upscale{.mode = engine::gpu::UpscaleMode::off,
-                                               .technique = engine::gpu::UpscaleTechnique::fsr};
-        engine::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
+        quality.upscale = raysynapse::gpu::Upscale{.mode = raysynapse::gpu::UpscaleMode::off,
+                                               .technique = raysynapse::gpu::UpscaleTechnique::fsr};
+        raysynapse::gpu::Config config{.width = viewWidth, .height = viewHeight, .shaderDirectory = shaders,
                                    .debug = debug, .trackMemory = true,
                                    .softwareAdapter = software, .repeatable = true};
-        engine::gpu::Pipeline pipeline(world.place.scene(), config, quality);
+        raysynapse::gpu::Pipeline pipeline(world.place.scene(), config, quality);
         std::cout << "ADAPTER " << pipeline.adapter() << '\n';
 
         (void)drawSettled(pipeline, world, 0, true);
         (void)drawSettled(pipeline, world, 1, false);
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality,
-                             .technique = engine::gpu::UpscaleTechnique::fsr});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality,
+                             .technique = raysynapse::gpu::UpscaleTechnique::fsr});
         ResourceTracker::refuseNextDefault.store(true, std::memory_order_release);
         bool sawMemoryRefused = false;
         auto state = drawSettled(pipeline, world, 2, false, nullptr, true, &sawMemoryRefused);
         ResourceTracker::refuseNextDefault.store(false, std::memory_order_release);
         require(ResourceTracker::refusedCount.load() == 1,
                 "memory-refused (fsr) E_OUTOFMEMORY did not reach a DEFAULT allocation");
-        require(sawMemoryRefused || state.reason == engine::gpu::UpscaleReason::memoryRefused,
+        require(sawMemoryRefused || state.reason == raysynapse::gpu::UpscaleReason::memoryRefused,
                 "memory-refused (fsr) did not report memoryRefused: " + state.detail);
         // Require a live non-held fallback draw and non-blank captured frame (not a frozen held picture).
         state = drawSettled(pipeline, world, 3, false, nullptr, false, &sawMemoryRefused, true);
         require(!state.heldLastPicture, "memory-refused (fsr) stayed stuck holding the previous frame");
-        require(state.reason == engine::gpu::UpscaleReason::memoryRefused,
+        require(state.reason == raysynapse::gpu::UpscaleReason::memoryRefused,
                 "memory-refused (fsr) live fallback lost memoryRefused reason: " + state.detail);
-        require(state.active == engine::gpu::UpscaleActive::temporal ||
-                state.active == engine::gpu::UpscaleActive::stock ||
-                state.active == engine::gpu::UpscaleActive::single,
+        require(state.active == raysynapse::gpu::UpscaleActive::temporal ||
+                state.active == raysynapse::gpu::UpscaleActive::stock ||
+                state.active == raysynapse::gpu::UpscaleActive::single,
                 "memory-refused (fsr) did not draw a live fallback technique");
         const auto refusedPng = out / "memory-refused-fsr.png";
         pipeline.capture(refusedPng);
         upscale_host::requireNonBlankPicture(upscale_host::readPngRgba(refusedPng), "memory-refused-fsr");
 
         // Off and back again retries the refusal cleanly.
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::off,
-                             .technique = engine::gpu::UpscaleTechnique::fsr});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::off,
+                             .technique = raysynapse::gpu::UpscaleTechnique::fsr});
         (void)drawSettled(pipeline, world, 4, true, nullptr, false, nullptr, true);
-        pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality,
-                             .technique = engine::gpu::UpscaleTechnique::fsr});
+        pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality,
+                             .technique = raysynapse::gpu::UpscaleTechnique::fsr});
         state = drawSettled(pipeline, world, 5, true, nullptr, false, nullptr, true);
-        require(!state.heldLastPicture && state.active == engine::gpu::UpscaleActive::fsr31,
+        require(!state.heldLastPicture && state.active == raysynapse::gpu::UpscaleActive::fsr31,
                 "memory-refused (fsr) did not recover to built-in FSR after Off -> Quality");
         const auto recoveredPng = out / "memory-recovered-fsr.png";
         pipeline.capture(recoveredPng);

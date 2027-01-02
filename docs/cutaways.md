@@ -11,7 +11,7 @@ Keep a character in sight when they walk under a roof or behind a wall. A soft r
 There is nothing to reserve and nothing to stage. Give the place that has to stay in sight in every frame.
 
 ```cpp
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.cutaways[0] = {.position = hero + glm::vec3(0, 1, 0), .radius = 2.5f}; // The middle of the body, in metres.
 ```
 

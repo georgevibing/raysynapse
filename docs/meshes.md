@@ -4,19 +4,19 @@ Build a surface from your own triangles, [a primitive](primitives.md) or [a path
 
 ## Use it
 
-[MeshBuilder](../engine/render/mesh.hpp) registers the geometry once, and each placement reuses it. This C++23 API is part of `engine::render` and needs only GLM.
+[MeshBuilder](../raysynapse/render/mesh.hpp) registers the geometry once, and each placement reuses it. This C++23 API is part of `RaySynapse::render` and needs only GLM.
 
 ### Make a two-tone kite
 
 Save this as `main.cpp`. The kite has two faces. Make one copper and the other blue. A second kite uses the same four vertices with one finish. Expect `4 vertices, 3 draws, picked copper` without opening a window.
 
 ```cpp
-#include <engine/render/mesh.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <array>
 #include <iostream>
 
-namespace r = engine::render;
+namespace r = raysynapse::render;
 
 int main() {
     r::MeshBuilder b;
@@ -42,14 +42,14 @@ int main() {
 }
 ```
 
-In a new application, copy [engine/](../engine/README.md) beside `main.cpp`. Save this as `CMakeLists.txt` in the same folder.
+In a new application, copy [raysynapse/](../raysynapse/README.md) beside `main.cpp`. Save this as `CMakeLists.txt` in the same folder.
 
 ```cmake
 cmake_minimum_required(VERSION 3.28)
 project(MeshDemo LANGUAGES CXX)
-add_subdirectory(engine)
+add_subdirectory(raysynapse)
 add_executable(kite main.cpp)
-target_link_libraries(kite PRIVATE engine::render)
+target_link_libraries(kite PRIVATE RaySynapse::render)
 ```
 
 With Ninja and a C++23 developer shell, run these commands. On Windows run `./build/kite.exe` in the final step. CMake downloads pinned GLM on first configure.
@@ -60,18 +60,18 @@ cmake --build build
 ./build/kite
 ```
 
-To draw the kite, pass the same finished scene to the [hardware device](../engine/device/README.md). The host supplies the window or canvas, camera and lighting. Keep the scene alive while the renderer and device use it. For a complete example on screen, explore [Pocket Cosmos](../examples/model-viewer/orrery.hpp).
+To draw the kite, pass the same finished scene to the [hardware device](../raysynapse/device/README.md). The host supplies the window or canvas, camera and lighting. Keep the scene alive while the renderer and device use it. For a complete example on screen, explore [Pocket Cosmos](../examples/model-viewer/orrery.hpp).
 
 ### Choose a surface
 
 - **Your own triangles.** `triangles(positions, indices, uv, colors)` copies spans. Wind faces counterclockwise as seen from outside. Without indices every three positions make a face. Give one UV and one linear RGBA colour per position, or omit either for zero UVs and white.
 - **Sharp edges.** Duplicate vertices at sharp edges, UV seams and mirrored UV islands. Call `recomputeFrames(geometry)` after editing positions or UVs. Use real UVs for normal mapping.
-- **Authored vertices.** `Geometry{vertices, indices}` with your own [Vertex](../engine/render/scene.hpp) data keeps authored normals and tangents. Use unit perpendicular vectors and tangent W of +1 or −1, matched to your baking tool for MikkTSpace maps.
+- **Authored vertices.** `Geometry{vertices, indices}` with your own [Vertex](../raysynapse/render/scene.hpp) data keeps authored normals and tangents. Use unit perpendicular vectors and tangent W of +1 or −1, matched to your baking tool for MikkTSpace maps.
 - **Sections.** Reuse the handle from `b.geometry(std::move(geometry))` for many placements. Its optional second argument lists consecutive **index counts**, each a multiple of three, that cover the buffer once. Give one material per section, or one for a single draw.
 
 ### Paint and texture
 
-Pass [Material](../engine/render/material.hpp) to `b.material`. For named presets or brushed finishes, see [material policies](../engine/materials/README.md).
+Pass [Material](../raysynapse/render/material.hpp) to `b.material`. For named presets or brushed finishes, see [material policies](../raysynapse/materials/README.md).
 
 | Field | Range | Meaning |
 |---|---|---|
@@ -95,7 +95,7 @@ b.mesh(kite, ink, glm::translate(glm::mat4(1), {-1.5f,0,0}));
 | Normal, ORM (occlusion, roughness, metallic) | Linear RGBA8, RGBA16F or BC7 |
 | Portable fallback for BC7 | RGBA8 |
 
-Supply tightly packed mips in descending size, one or more levels. The alpha of the ORM map scales the material's emission, so a glow can follow a pattern. Write 255 there for an even glow. A material without an ORM map glows evenly. See [asset preparation](../engine/assets/README.md) for image import.
+Supply tightly packed mips in descending size, one or more levels. The alpha of the ORM map scales the material's emission, so a glow can follow a pattern. Write 255 there for an even glow. A material without an ORM map glows evenly. See [asset preparation](../raysynapse/assets/README.md) for image import.
 
 An anisotropic filter of 16 samples keeps maps sharp on surfaces that recede from the camera. Lower `q.anisotropy` if texture reads slow a weak device down. `pipeline.textureStats().anisotropy` is the value in use, because a device can allow fewer.
 
@@ -105,13 +105,13 @@ Glass, velvet, brushed metal and car paint are fields of the same material. A mo
 
 ### Keep a wire visible
 
-Estimate [local widths](../engine/render/README.md#supply-the-width-of-a-thin-mesh) before creating the pipeline.
+Estimate [local widths](../raysynapse/render/README.md#supply-the-width-of-a-thin-mesh) before creating the pipeline.
 
 ```cpp
-#include <engine/render/thin.hpp>
+#include <raysynapse/render/thin.hpp>
 
-const auto marked = engine::render::deriveThinFeatures(scene);
-engine::render::validateThinFeatures(scene);
+const auto marked = raysynapse::render::deriveThinFeatures(scene);
+raysynapse::render::validateThinFeatures(scene);
 ```
 
 | Input | What to supply |
@@ -126,7 +126,7 @@ engine::render::validateThinFeatures(scene);
 
 ### Material map replacements
 
-**Live map overrides are off** because the starter needs scene edits and the renderer refuses overrides on that path. There is no tier entry in `raster.hpp`. Enable `ENGINE_MATERIAL_MAPS` at build time and set `q.materialMaps = true;` in `prepared`. Use `pipeline.setMaterialMaps(maps);` with your own fixed scene. There is no Effects field. Keep `engine_stage_photometric(game)`, use [one profile](choose.md#one-profile-without-material-hooks) and omit render targets and lobes. Use ordinary imports for a game that edits its scene.
+**Live map overrides are off** because the starter needs scene edits and the renderer refuses overrides on that path. There is no tier entry in `raster.hpp`. Enable `RAYSYNAPSE_MATERIAL_MAPS` at build time and set `q.materialMaps = true;` in `prepared`. Use `pipeline.setMaterialMaps(maps);` with your own fixed scene. There is no Effects field. Keep `raysynapse_stage_photometric(game)`, use [one profile](choose.md#one-profile-without-material-hooks) and omit render targets and lobes. Use ordinary imports for a game that edits its scene.
 
 A new set has to fit the [free GPU memory](memory.md#keep-memory-for-your-own-work) beside the old one. When it does not, `setMaterialMaps` throws with both sizes and the old maps stay.
 
@@ -135,9 +135,9 @@ A new set has to fit the [free GPU memory](memory.md#keep-memory-for-your-own-wo
 Mount one static scene, then reuse the returned range for more placements. Here `row` holds existing parent node indices. A parent of `-1` makes independent roots.
 
 ```cpp
-#include <engine/render/append.hpp>
+#include <raysynapse/render/append.hpp>
 
-namespace r = engine::render;
+namespace r = raysynapse::render;
 void addSeats(r::Scene& hall, r::Scene seat, std::span<const int> row) {
     if (row.empty())
         return;
@@ -184,6 +184,6 @@ Each copy has its own nodes and draws. Geometry, widths, baked light, materials 
 | A crisp edge shades as a streak | Duplicate vertices at sharp edges, UV seams and mirrored UV islands |
 | A hardware player has nothing to draw | A `Pipeline` may start with an empty scene and shows its clear colour or sky. Add the first mesh and list it in `Pipeline::edit`. Only `Tracing::required` needs geometry at the start |
 
-- **Check the builder.** Run `make core` and `ctest --test-dir out/core -R engine-mesh-tests -V`.
+- **Check the builder.** Run `make core` and `ctest --test-dir out/core -R raysynapse-mesh-tests -V`.
 
 [Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#meshes-154) · [How it works](engineering/how-it-works.md#meshes-and-materials)

@@ -1,5 +1,5 @@
 // Generate particles-cpu.hpp under out/ as documented in docs/gpu-particles.md.
-#include "../../../engine/device/particles.hpp"
+#include "../../../raysynapse/device/particles.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -9,7 +9,7 @@
 #include "particles-cpu.hpp"
 
 namespace {
-namespace px = engine::device::particles;
+namespace px = raysynapse::device::particles;
 using Cell = Vector<float, 4>;
 using Key = Vector<std::uint32_t, 2>;
 static_assert(sizeof(ParticleParams_0) == sizeof(px::Frame) && sizeof(Particle_0) == sizeof(px::Particle));

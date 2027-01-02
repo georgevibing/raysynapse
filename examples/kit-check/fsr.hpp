@@ -7,9 +7,9 @@
 #include <dx12/ffx_fsr2_dx12.h>
 
 namespace kit_fsr {
-namespace d3d = engine::gpu::d3d12;
-using Frame = engine::gpu::detail::Constants;
-using Camera = engine::render::Perspective;
+namespace d3d = raysynapse::gpu::d3d12;
+using Frame = raysynapse::gpu::detail::Constants;
+using Camera = raysynapse::render::Perspective;
 constexpr auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -154,7 +154,7 @@ class View {
 };
 
 struct Views {
-    std::array<std::unique_ptr<View>, 1 + engine::gpu::maxTargets> views;
+    std::array<std::unique_ptr<View>, 1 + raysynapse::gpu::maxTargets> views;
     const d3d::Resource& resolve(d3d::Context& context, d3d::List& list, unsigned index, size_t flight,
                                  const d3d::Resource& color, const d3d::Resource& velocity, const d3d::Resource& depth,
                                  const Frame& frame, const Camera& camera, bool reverse, bool reset, UINT width, UINT height) {

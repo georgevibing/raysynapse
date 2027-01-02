@@ -4,9 +4,9 @@
 #pragma once
 #include "host/world.hpp"
 
-#include <engine/assets/pack.hpp>
-#include <engine/render/terrain-layers.hpp>
-#include <engine/stage/terrain.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/terrain-layers.hpp>
+#include <raysynapse/stage/terrain.hpp>
 
 #include <cmath>
 #include <map>
@@ -14,7 +14,7 @@
 #include <random>
 
 namespace meridian {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 // The sky picture keeps snow and clouds below its white. All light in the game is darker by as

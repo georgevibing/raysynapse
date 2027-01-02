@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Night Shift. Take the luminous key, unlock the route lever and clear the
 // line for the 23:07. Gameplay, cameras and HUD live here. The host owns the
-// window, input devices and the engine::gpu::Device.
+// window, input devices and the raysynapse::gpu::Device.
 #pragma once
 
 #include "scene.hpp"
 #include "clerk.hpp"
 #include "grade.hpp"
 #include "probes.hpp"
-#include <engine/device/pipeline.hpp>
-#include <engine/device/debug.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/device/debug.hpp>
 #include <type_traits>
 
-#include <engine/animation/attachments.hpp>
-#include <engine/animation/skin-range.hpp>
-#include <engine/device/device.hpp>
-#include <engine/device/pacing.hpp>
-#include <engine/render/emitter.hpp>
-#include <engine/render/gameplay.hpp>
-#include <engine/render/renderer.hpp>
-#include <engine/text/fonts.hpp>
+#include <raysynapse/animation/attachments.hpp>
+#include <raysynapse/animation/skin-range.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/device/pacing.hpp>
+#include <raysynapse/render/emitter.hpp>
+#include <raysynapse/render/gameplay.hpp>
+#include <raysynapse/render/renderer.hpp>
+#include <raysynapse/text/fonts.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -40,8 +40,8 @@
 #include <vector>
 
 namespace shift {
-namespace game = engine::render::game;
-namespace anim = engine::animation;
+namespace game = raysynapse::render::game;
+namespace anim = raysynapse::animation;
 
 enum class Resolution { keep, low, native, high, startup };
 
@@ -159,17 +159,17 @@ class Game {
     // Size one nonempty viewport. Reserve the monitor before dividing the rest
     // between the two cameras. The HUD and camera lens use the original extent.
     template <class Display>
-    [[nodiscard]] static engine::gpu::RenderTarget viewImage(unsigned width, unsigned height, float scale,
+    [[nodiscard]] static raysynapse::gpu::RenderTarget viewImage(unsigned width, unsigned height, float scale,
                                                              bool split, bool simple = false) {
-        constexpr bool rebuilt = std::is_same_v<Display, engine::gpu::Pipeline>;
+        constexpr bool rebuilt = std::is_same_v<Display, raysynapse::gpu::Pipeline>;
         const auto budget = rebuilt ? imageBudget(simple) : forwardPixels - feedPixels;
         const auto share = split ? budget / 2 : budget;
         if (rebuilt)
             scale *= detail(split ? 2 * width : width, height, simple);
-        return engine::gpu::scaledTarget(width, height, scale, 8192, share).value();
+        return raysynapse::gpu::scaledTarget(width, height, scale, 8192, share).value();
     }
     // Reserve the monitor and both layouts only if they fit at full requested quality.
-    using SplitTargets = std::array<engine::gpu::RenderTarget, 4>;
+    using SplitTargets = std::array<raysynapse::gpu::RenderTarget, 4>;
     struct Scales {
         float full, split;
 
@@ -179,7 +179,7 @@ class Game {
                                                     bool simple = false) {
         if (width < 64 || !height)
             return {};
-        using engine::gpu::Pipeline;
+        using raysynapse::gpu::Pipeline;
         const SplitTargets views{{{feedWidth, feedHeight},
                                   viewImage<Pipeline>(width, height, scales.full, false, simple),
                                   viewImage<Pipeline>(width - width / 2, height, scales.split, true, simple),
@@ -196,7 +196,7 @@ class Game {
     // the same pages, so cameras reuse them and redraw only where casters differ.
     static constexpr unsigned shadowPages = 3, shadowPageSize = 512;
     // The hall floor. A device without the mirrored view traces the picture instead.
-    static constexpr std::array mirrors{engine::gpu::ReflectionPlane{
+    static constexpr std::array mirrors{raysynapse::gpu::ReflectionPlane{
         .center = {0, 0, 3.4f}, .halfExtent = {7.6f, 4.4f}, .maxRoughness = .42f}};
     void configureLighting(bool room, bool lens, bool layerInspection = false,
                            bool spotShadows = false, bool filter = true, bool mirror = false,
@@ -205,7 +205,7 @@ class Game {
         pipelineView = true; // Session selects Pipeline before the first input frame.
         lampDraw = filter ? SignalPolicy::findLamp(station) : UINT32_MAX;
         allowLayers = showLayers = layerInspection;
-        effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
+        effects.probes = room ? night_probe::volume() : raysynapse::materials::Probes{};
         effects.center = {0, 1.15f, 2.4f};
         effects.extent = 6.6f;
         effects.feedback = .9f;
@@ -220,9 +220,9 @@ class Game {
         effects.reflections = mirror ? 1.f : 0.f;
         if (mirror) // Reserved by Quality::screenReflections. Without it these stay at their defaults.
             effects.screenReflections = {.maxRoughness = .34f, .maxDistance = 14, .maxThickness = .25f,
-                                         .quality = engine::gpu::ReflectionQuality::high};
+                                         .quality = raysynapse::gpu::ReflectionQuality::high};
         hasShade = occlusion;
-        effects.ambientOcclusion = {.enabled = occlusion, .radius = .45f, .quality = engine::gpu::OcclusionQuality::high};
+        effects.ambientOcclusion = {.enabled = occlusion, .radius = .45f, .quality = raysynapse::gpu::OcclusionQuality::high};
         simplify(simpler);
         applyGrade();
         // The dust comes first in the moving tail. Only the clerk's cloth carries packed motion.
@@ -245,14 +245,14 @@ class Game {
     [[nodiscard]] bool simple() const { return simpler; }
     // What the views keep between frames. The lighter look needs no images for reflections. It
     // keeps the finer smoothing history, because the plain one shows steps on round outlines.
-    [[nodiscard]] engine::gpu::ViewProfile views() const {
-        return {.temporalScale = engine::gpu::TemporalScale::percent67, .screenReflections = hasMirror && !simpler};
+    [[nodiscard]] raysynapse::gpu::ViewProfile views() const {
+        return {.temporalScale = raysynapse::gpu::TemporalScale::percent67, .screenReflections = hasMirror && !simpler};
     }
     [[nodiscard]] const char* shade() const { return pipelineView && effects.ambientOcclusion.enabled ? "high" : "off"; }
     // What the floor showed in the last frame of the main view.
     [[nodiscard]] const char* floorTechnique() const { return shownFloor; }
     // How the last main view of the Pipeline smoothed its edges.
-    [[nodiscard]] const engine::gpu::TemporalState& smoothing() const { return shownSmoothing; }
+    [[nodiscard]] const raysynapse::gpu::TemporalState& smoothing() const { return shownSmoothing; }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
     [[nodiscard]] bool layersEnabled() const { return pipelineView && showLayers; }
     [[nodiscard]] bool emitterFilter() const { return lampDraw != UINT32_MAX; }
@@ -281,7 +281,7 @@ class Game {
     [[nodiscard]] bool counting() const { return showCounts; }
     // Main view, monitor and split camera, in that order. Only the current frame, or for the
     // monitor the frame of the picture that it still shows.
-    [[nodiscard]] const engine::gpu::FrameStats::Totals* counters(unsigned view) const {
+    [[nodiscard]] const raysynapse::gpu::FrameStats::Totals* counters(unsigned view) const {
         return showCounts && view < counts.size() && counts[view].views ? &counts[view] : nullptr;
     }
     [[nodiscard]] glm::vec3 eye() const { return pose.eye; }
@@ -416,7 +416,7 @@ class Game {
 
     Status status_;
     bool showCounts = false, reportKeep = false;
-    std::array<engine::gpu::FrameStats::Totals, 3> counts{};
+    std::array<raysynapse::gpu::FrameStats::Totals, 3> counts{};
     Pose pose, walkPose;
     // Keep the walk bookmark independent. A freeze can interrupt ordinary flight.
     struct ReturnView {
@@ -448,19 +448,19 @@ class Game {
     bool quiet = false;
     std::function<bool(bool)> weatherHook;
 
-    engine::gpu::Hud hud;
-    engine::text::Fonts fonts;
-    engine::text::Fonts::Id face = 0;
+    raysynapse::gpu::Hud hud;
+    raysynapse::text::Fonts fonts;
+    raysynapse::text::Fonts::Id face = 0;
     Step cardStep = Step::findKey; // The task on the card and when it appeared.
     float cardTime = 0;
     bool showKeys = false;
     bool volumes = false, localShadows = false;
     render::DebugLines outlines;
-    engine::gpu::Effects effects;
+    raysynapse::gpu::Effects effects;
     bool hasMirror = false, hasShade = false, simpler = false, shownSimple = false;
     unsigned feedWait = 0; // Frames until the monitor's next picture.
     const char* shownFloor = "off";
-    engine::gpu::TemporalState shownSmoothing;
+    raysynapse::gpu::TemporalState shownSmoothing;
     std::optional<Grade> selectedGrade;
     bool useGrade = false;
     bool allowLayers = false, showLayers = false;
@@ -475,7 +475,7 @@ class Game {
     }
     const void* display = nullptr;
     glm::vec3 lanternAnchor{};
-    void lightRoom(engine::gpu::Pipeline&, engine::gpu::Lighting&) const;
+    void lightRoom(raysynapse::gpu::Pipeline&, raysynapse::gpu::Lighting&) const;
     unsigned shownWidth = 0, shownHeight = 0;
     unsigned renderedWidth = 0, renderedHeight = 0;
     float shownScale = 0;
@@ -533,7 +533,7 @@ class Game {
     [[nodiscard]] render::Perspective playerCamera(unsigned width, unsigned height) const;
     [[nodiscard]] render::Perspective tallyCamera(unsigned width, unsigned height) const;
     [[nodiscard]] static render::Perspective feedCamera();
-    [[nodiscard]] engine::gpu::Lighting lighting() const;
+    [[nodiscard]] raysynapse::gpu::Lighting lighting() const;
     [[nodiscard]] bool dusty() const { return status_.weather && !weatherHook; }
 
     [[nodiscard]] static glm::vec3 direction(float yaw, float pitch) {
@@ -1607,8 +1607,8 @@ inline render::Perspective Game::feedCamera() {
     return {layout::camera + .17f * f, f, .64f, float(feedWidth) / float(feedHeight), .05f, farClip};
 }
 
-inline engine::gpu::Lighting Game::lighting() const {
-    engine::gpu::Lighting l;
+inline raysynapse::gpu::Lighting Game::lighting() const {
+    raysynapse::gpu::Lighting l;
     l.clear = {.022f, .055f, .150f, 1};
     l.ambient = {.18f, .20f, .26f};
     l.exposure = 1.15f;
@@ -1635,7 +1635,7 @@ inline engine::gpu::Lighting Game::lighting() const {
 
 // Keep the room lit while the flashlight is on. The emissive lenses and
 // their light sources use the same poses and the same route signal clock.
-inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighting& light) const {
+inline void Game::lightRoom(raysynapse::gpu::Pipeline& pipeline, raysynapse::gpu::Lighting& light) const {
     using render::lights::Light;
     std::array<Light, 24> bulbs;
     size_t count = 0;
@@ -1703,7 +1703,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         counts = {};
         return;
     }
-    constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
+    constexpr bool physical = std::is_same_v<Display, raysynapse::gpu::Pipeline>;
     if (physical && autoKeep)
         keepRequested = smallViews(width, height, renderScale);
     const bool retain = physical && keepRequested;
@@ -1711,7 +1711,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     const unsigned mainWidth = split ? width / 2 : width;
     const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split, simpler);
     const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true, simpler)
-                                 : engine::gpu::RenderTarget{};
+                                 : raysynapse::gpu::RenderTarget{};
     const bool resize = display != &device || pipelineView != physical || shownWidth != width ||
                         shownHeight != height || (physical && shownSimple != simpler);
     const bool viewChanged = resize || shownScale != renderScale || shownSplit != split;
@@ -1747,9 +1747,9 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         // Do not retry every frame, reset its history or reallocate on K off.
         if (!next && (viewChanged || keptScales)) {
             const std::array views{
-                engine::gpu::RenderTarget{feedWidth, feedHeight, station.props.feedMaterial, clear},
-                engine::gpu::RenderTarget{mainImage.width, mainImage.height, UINT32_MAX, clear},
-                engine::gpu::RenderTarget{sideImage.width, sideImage.height, UINT32_MAX, clear}};
+                raysynapse::gpu::RenderTarget{feedWidth, feedHeight, station.props.feedMaterial, clear},
+                raysynapse::gpu::RenderTarget{mainImage.width, mainImage.height, UINT32_MAX, clear},
+                raysynapse::gpu::RenderTarget{sideImage.width, sideImage.height, UINT32_MAX, clear}};
             device.setTargets(std::span(views).first(split ? 3u : 2u));
             ++changedLayouts;
         }
@@ -1822,7 +1822,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             view.sampling = target == feedTarget || inspect ? render::Sampling::single : render::Sampling::temporal;
             auto grading = effects;
             if (inspect)
-                grading.finish.debug = engine::gpu::Finish::layers;
+                grading.finish.debug = raysynapse::gpu::Finish::layers;
             if (target != playerTarget || inspect)
                 grading.finish.shutter = grading.finish.defocus = 0;
             if (target == feedTarget) // Too small on the monitor to see either.
@@ -1831,7 +1831,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                 grading.finish.focusDistance = focusDistance();
             device.renderTo(target, view, light, grading, policy, report);
             if (target == playerTarget) {
-                shownFloor = engine::gpu::reflectionName(device.reflectionState().technique);
+                shownFloor = raysynapse::gpu::reflectionName(device.reflectionState().technique);
                 shownSmoothing = device.temporalState();
             }
         } else {
@@ -1839,8 +1839,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             const auto& packet = renderer.prepare(view, {}, policy);
             device.renderTo(target, packet, light);
             if (report) {
-                engine::gpu::FrameStats stats;
-                if (stats.record(station.scene, packet) == engine::gpu::FrameStats::Status::accepted)
+                raysynapse::gpu::FrameStats stats;
+                if (stats.record(station.scene, packet) == raysynapse::gpu::FrameStats::Status::accepted)
                     *report = stats.totals();
             }
         }
@@ -1872,7 +1872,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                      {layout::counterHalfWidth, layout::counterTop, layout::counterDepth},
                      glm::mat4(1), {.1f, 1, .8f, .68f});
         outlines.axes(leverWorld(), .26f, 2);
-        engine::gpu::drawDebug(hud, outlines, lens, {0, 0, w, h}, {.maxQuads = 1500});
+        raysynapse::gpu::drawDebug(hud, outlines, lens, {0, 0, w, h}, {.maxQuads = 1500});
     }
     overlay(lens, w, h);
     device.present(hud, {0, 0, 0, 1});

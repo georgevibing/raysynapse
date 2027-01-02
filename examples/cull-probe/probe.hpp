@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <engine/device/cull.hpp>
-#include <engine/device/device.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/cull.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -28,7 +28,7 @@ class CullProbe {
     };
 
     // indirectDevice states whether the backend can run the GPU path on this device.
-    CullProbe(const engine::gpu::Config& config, bool instanceRuns, bool indirectDevice)
+    CullProbe(const raysynapse::gpu::Config& config, bool instanceRuns, bool indirectDevice)
         : scene(build(instanceRuns)), renderer(scene), device(scene, config), width(config.width),
           height(config.height), indirect(config.gpuCulling && indirectDevice) {
         if (config.gpuCulling && device.cullingReason().empty() != indirect)
@@ -38,13 +38,13 @@ class CullProbe {
     }
 
     // A game can turn the option on before it has any content. It then makes the device again with the first of it.
-    static void startEmpty(const engine::gpu::Config& config) {
-        engine::render::Scene nothing;
-        engine::render::Renderer<> renderer(nothing);
-        engine::gpu::Device device(nothing, config);
+    static void startEmpty(const raysynapse::gpu::Config& config) {
+        raysynapse::render::Scene nothing;
+        raysynapse::render::Renderer<> renderer(nothing);
+        raysynapse::gpu::Device device(nothing, config);
         if (device.cullingReason().empty())
             throw std::runtime_error("A device without draws gives no reason for the host path");
-        const engine::render::ViewInput input{
+        const raysynapse::render::ViewInput input{
             .camera = {{0, 1.2f, 0}, {0, 0, -1}, .9f, float(config.width) / float(config.height), .1f, 40.f},
             .width = config.width,
             .height = config.height,
@@ -53,12 +53,12 @@ class CullProbe {
         device.render(renderer.prepare(input));
     }
 
-    engine::gpu::Device& view() { return device; }
+    raysynapse::gpu::Device& view() { return device; }
 
     Report draw(bool hidden, bool gpuDriven, float time) {
         animate(time);
         const auto forward = glm::normalize(glm::vec3(0, -.08f, hidden ? 1.f : -1.f));
-        const engine::render::ViewInput input{
+        const raysynapse::render::ViewInput input{
             .camera = {{0, 1.2f, 0}, forward, .9f, float(width) / float(height), .1f, 40.f},
             .width = width,
             .height = height,
@@ -68,7 +68,7 @@ class CullProbe {
         Report report{packet.opaque.size(), packet.opaque.size(), Route::direct};
         if (packet.gpuDriven)
             report = reference(packet);
-        engine::gpu::Lighting light;
+        raysynapse::gpu::Lighting light;
         light.direction = {.4f, .8f, .5f};
         light.ambient = glm::vec3(.22f);
         device.render(packet, light);
@@ -78,22 +78,22 @@ class CullProbe {
   private:
     static constexpr unsigned FLOOR = 0, CLAY = 1, SLATE = 2, LEAF = 3, GLASS = 4;
 
-    engine::render::Scene scene;
-    engine::render::Renderer<> renderer;
-    engine::gpu::Device device;
+    raysynapse::render::Scene scene;
+    raysynapse::render::Renderer<> renderer;
+    raysynapse::gpu::Device device;
     unsigned width, height;
     bool indirect;
     unsigned blocks = 0;
     std::vector<glm::vec3> anchors;
     std::vector<unsigned> survivors;
-    std::vector<engine::gpu::cull::Bounds> bounds;
+    std::vector<raysynapse::gpu::cull::Bounds> bounds;
     std::vector<uint32_t> args;
-    engine::gpu::cull::Plan plan;
+    raysynapse::gpu::cull::Plan plan;
 
     // Repeat the device's route decision with the same capability and planner, then
     // run the matching CPU code. The device never reads its culling results back.
-    Report reference(const engine::render::FramePacket<>& packet) {
-        namespace cull = engine::gpu::cull;
+    Report reference(const raysynapse::render::FramePacket<>& packet) {
+        namespace cull = raysynapse::gpu::cull;
         cull::refresh(scene.draws, UINT32_MAX, bounds);
         if (!indirect || !plan.build(scene.draws, packet.opaque, scene.instanceRuns, scene.draws.size())) {
             cull::filter(packet.view.viewProjection, packet.instances, bounds, packet.opaque, survivors);
@@ -109,7 +109,7 @@ class CullProbe {
         return {packet.opaque.size(), expected, Route::gpu};
     }
 
-    static void face(engine::render::Scene& scene, glm::vec3 n, glm::vec3 t, float half, float offset) {
+    static void face(raysynapse::render::Scene& scene, glm::vec3 n, glm::vec3 t, float half, float offset) {
         const auto b = glm::cross(n, t);
         const auto first = uint32_t(scene.vertices.size());
         for (const auto corner : {glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(1, 1), glm::vec2(-1, 1)})
@@ -119,8 +119,8 @@ class CullProbe {
             scene.indices.push_back(first + i);
     }
 
-    static engine::render::Scene build(bool instanceRuns) {
-        engine::render::Scene scene;
+    static raysynapse::render::Scene build(bool instanceRuns) {
+        raysynapse::render::Scene scene;
         scene.instanceRuns = instanceRuns;
         scene.materials.resize(5);
         const auto paint = [&](unsigned id, const char* name, glm::vec4 base, float roughness) {

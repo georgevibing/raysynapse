@@ -10,7 +10,7 @@ import {NodeIO} from "@gltf-transform/core"
 import {ALL_EXTENSIONS} from "@gltf-transform/extensions"
 import {compressTexture} from "@gltf-transform/functions"
 import {MeshoptDecoder} from "meshoptimizer"
-import {decodePNG} from "../../engine/assets/textures.mjs"
+import {decodePNG} from "../../raysynapse/assets/textures.mjs"
 
 const [file, packFile, modelFile] = process.argv.slice(2)
 if (!file?.endsWith("orbit.data") || !modelFile) throw new Error("Usage: node compress.mjs orbit.data lagoon.pack lagoon.glb")

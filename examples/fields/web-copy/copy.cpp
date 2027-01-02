@@ -1,6 +1,6 @@
-#include <engine/device/passes/field-simulation.hpp>
-#include <engine/device/webgpu/effects.hpp>
-#include <engine/device/webgpu/submission-check.hpp>
+#include <raysynapse/device/passes/field-simulation.hpp>
+#include <raysynapse/device/webgpu/effects.hpp>
+#include <raysynapse/device/webgpu/submission-check.hpp>
 #include <emscripten/emscripten.h>
 #include <array>
 #include <memory>
@@ -8,34 +8,34 @@
 #include <string_view>
 
 // The device library has these. A field binds ranges of buffers, without their help.
-namespace engine::webgpu {
+namespace raysynapse::webgpu {
 wgpu::BindGroupEntry bind(unsigned, const wgpu::TextureView&) { throw std::logic_error("A field reads no image"); }
 wgpu::BindGroupEntry bind(unsigned, const wgpu::Buffer&) { throw std::logic_error("A field has no constants of a table"); }
 wgpu::BindGroupEntry bind(unsigned, const wgpu::Sampler&) { throw std::logic_error("A field has no sampler"); }
-} // namespace engine::webgpu
+} // namespace raysynapse::webgpu
 
 // The list of what a pipeline made, which own.hpp keeps in the page. This page frees nothing early.
 extern "C" {
-int engine_gpu_own_open() { return 1; }
-void engine_gpu_own_add(int, const void*) {}
-void engine_gpu_own_retire(const void*, const void*) {}
-void engine_gpu_own_close(int, const void*) {}
+int raysynapse_gpu_own_open() { return 1; }
+void raysynapse_gpu_own_add(int, const void*) {}
+void raysynapse_gpu_own_retire(const void*, const void*) {}
+void raysynapse_gpu_own_close(int, const void*) {}
 }
 
 namespace {
-using Context = engine::webgpu::EffectContext;
+using Context = raysynapse::webgpu::EffectContext;
 // The field of a pipeline, over the browser's own adapter. Only its shader does nothing.
 struct Owner {
-    engine::webgpu::Device device{wgpu::Device::Acquire(emscripten_webgpu_get_device())};
+    raysynapse::webgpu::Device device{wgpu::Device::Acquire(emscripten_webgpu_get_device())};
     Context context{device, [this](const char*) {
         const wgpu::ShaderModuleDescriptor desc{};
         return device.CreateShaderModule(&desc);
     }, {}};
-    engine::gpu::passes::field::Simulation<Context> field{context, {1, 257}};
+    raysynapse::gpu::passes::field::Simulation<Context> field{context, {1, 257}};
     unsigned turn = 0;
 };
 std::unique_ptr<Owner> owner;
-engine::webgpu::SubmissionCheck submission;
+raysynapse::webgpu::SubmissionCheck submission;
 enum Result { pending = 0, success = 1, invalid = -1, wrongData = -2, failed = -3 };
 
 Owner& open() {

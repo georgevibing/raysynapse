@@ -6,15 +6,15 @@
 // native/bridge.cpp: every public method of a class below is listed here with where TypeScript
 // has it, or why it does not. bindings.test.mjs fails for a field or method nobody decided on.
 
-const pipeline = 'engine/device/pipeline.hpp', stage = 'engine/stage/stage.hpp', lights = 'engine/render/lights.hpp';
-const openSky = 'engine/render/open-sky.hpp', highClouds = 'engine/render/sky-high-clouds.hpp', weather = 'engine/render/weather-state.hpp';
-const player = 'engine/animation/animation.hpp', faces = 'engine/animation/face.hpp', swings = 'engine/animation/swing.hpp';
-const rig = 'engine/render/camera-rig.hpp', shapesOver = 'engine/render/debug-draw.hpp', director = 'engine/render/camera-director.hpp', volume = 'engine/device/volume.hpp', terrain = 'engine/render/terrain.hpp', land = 'engine/stage/terrain.hpp', levels = 'engine/stage/level.hpp', shots = 'engine/render/camera-shots.hpp';
+const pipeline = 'raysynapse/device/pipeline.hpp', stage = 'raysynapse/stage/stage.hpp', lights = 'raysynapse/render/lights.hpp';
+const openSky = 'raysynapse/render/open-sky.hpp', highClouds = 'raysynapse/render/sky-high-clouds.hpp', weather = 'raysynapse/render/weather-state.hpp';
+const player = 'raysynapse/animation/animation.hpp', faces = 'raysynapse/animation/face.hpp', swings = 'raysynapse/animation/swing.hpp';
+const rig = 'raysynapse/render/camera-rig.hpp', shapesOver = 'raysynapse/render/debug-draw.hpp', director = 'raysynapse/render/camera-director.hpp', volume = 'raysynapse/device/volume.hpp', terrain = 'raysynapse/render/terrain.hpp', land = 'raysynapse/stage/terrain.hpp', levels = 'raysynapse/stage/level.hpp', shots = 'raysynapse/render/camera-shots.hpp';
 
 // Structs in the order of the generated table. `state` structs are read-only results.
 export const structs = [
   {
-    name: 'Quality', cpp: 'engine::gpu::Quality', file: pipeline,
+    name: 'Quality', cpp: 'raysynapse::gpu::Quality', file: pipeline,
     skip: {
       photometric: 'always on in the package',
       tracing: 'browsers have no ray tracing',
@@ -35,7 +35,7 @@ export const structs = [
     },
   },
   {
-    name: 'Effects', cpp: 'engine::gpu::Effects', file: pipeline,
+    name: 'Effects', cpp: 'raysynapse::gpu::Effects', file: pipeline,
     skip: {
       seaLevel: 'the atmosphere programs are not in the package',
       atmosphereSteps: 'the atmosphere programs are not in the package',
@@ -49,46 +49,46 @@ export const structs = [
     },
     lists: { outlines: true, cutaways: true }, // Always all of them.
   },
-  { name: 'Outline', cpp: 'engine::gpu::Outline', file: 'engine/device/outline.hpp' },
-  { name: 'Cutaway', cpp: 'engine::gpu::Cutaway', file: 'engine/device/cutaway.hpp' },
-  { name: 'Finish', cpp: 'engine::gpu::Finish', file: pipeline },
-  { name: 'Exposure', cpp: 'engine::gpu::Exposure', file: 'engine/device/output.hpp' },
-  { name: 'AmbientOcclusion', cpp: 'engine::gpu::AmbientOcclusion', file: 'engine/device/ambient-occlusion.hpp' },
-  { name: 'ContactShadows', cpp: 'engine::gpu::ContactShadows', file: 'engine/device/contact-shadows.hpp' },
-  { name: 'Fog', cpp: 'engine::gpu::Fog', file: 'engine/device/fog.hpp', lists: { volumes: 'volumeCount' } },
-  { name: 'FogVolume', cpp: 'engine::gpu::FogVolume', file: 'engine/device/fog.hpp' },
-  { name: 'OpenSky', cpp: 'engine::render::OpenSky', file: openSky, skip: { change: 'Renderer.blendSky writes it' } },
-  { name: 'SkyAir', cpp: 'engine::render::SkyAir', file: openSky },
-  { name: 'SkyClouds', cpp: 'engine::render::SkyClouds', file: openSky, lists: { storms: true } },
-  { name: 'SkyStorm', cpp: 'engine::render::SkyStorm', file: openSky },
-  { name: 'SkyHighClouds', cpp: 'engine::render::SkyHighClouds', file: highClouds, lists: { trails: true } },
-  { name: 'SkyTrail', cpp: 'engine::render::SkyTrail', file: highClouds },
-  { name: 'SkyLook', cpp: 'engine::render::SkyLook', file: 'engine/render/sky-look.hpp' },
-  { name: 'LightningLook', cpp: 'engine::render::LightningLook', file: 'engine/render/lightning-look.hpp' },
-  { name: 'Weather', cpp: 'engine::render::Weather', file: weather },
-  { name: 'GroundWater', cpp: 'engine::render::GroundWater', file: weather },
-  { name: 'WeatherLook', cpp: 'engine::gpu::WeatherLook', file: 'engine/device/weather.hpp' },
-  { name: 'ScreenReflections', cpp: 'engine::gpu::ScreenReflections', file: 'engine/device/reflections.hpp' },
-  { name: 'ReflectionPlane', cpp: 'engine::gpu::ReflectionPlane', file: 'engine/device/reflections.hpp' },
+  { name: 'Outline', cpp: 'raysynapse::gpu::Outline', file: 'raysynapse/device/outline.hpp' },
+  { name: 'Cutaway', cpp: 'raysynapse::gpu::Cutaway', file: 'raysynapse/device/cutaway.hpp' },
+  { name: 'Finish', cpp: 'raysynapse::gpu::Finish', file: pipeline },
+  { name: 'Exposure', cpp: 'raysynapse::gpu::Exposure', file: 'raysynapse/device/output.hpp' },
+  { name: 'AmbientOcclusion', cpp: 'raysynapse::gpu::AmbientOcclusion', file: 'raysynapse/device/ambient-occlusion.hpp' },
+  { name: 'ContactShadows', cpp: 'raysynapse::gpu::ContactShadows', file: 'raysynapse/device/contact-shadows.hpp' },
+  { name: 'Fog', cpp: 'raysynapse::gpu::Fog', file: 'raysynapse/device/fog.hpp', lists: { volumes: 'volumeCount' } },
+  { name: 'FogVolume', cpp: 'raysynapse::gpu::FogVolume', file: 'raysynapse/device/fog.hpp' },
+  { name: 'OpenSky', cpp: 'raysynapse::render::OpenSky', file: openSky, skip: { change: 'Renderer.blendSky writes it' } },
+  { name: 'SkyAir', cpp: 'raysynapse::render::SkyAir', file: openSky },
+  { name: 'SkyClouds', cpp: 'raysynapse::render::SkyClouds', file: openSky, lists: { storms: true } },
+  { name: 'SkyStorm', cpp: 'raysynapse::render::SkyStorm', file: openSky },
+  { name: 'SkyHighClouds', cpp: 'raysynapse::render::SkyHighClouds', file: highClouds, lists: { trails: true } },
+  { name: 'SkyTrail', cpp: 'raysynapse::render::SkyTrail', file: highClouds },
+  { name: 'SkyLook', cpp: 'raysynapse::render::SkyLook', file: 'raysynapse/render/sky-look.hpp' },
+  { name: 'LightningLook', cpp: 'raysynapse::render::LightningLook', file: 'raysynapse/render/lightning-look.hpp' },
+  { name: 'Weather', cpp: 'raysynapse::render::Weather', file: weather },
+  { name: 'GroundWater', cpp: 'raysynapse::render::GroundWater', file: weather },
+  { name: 'WeatherLook', cpp: 'raysynapse::gpu::WeatherLook', file: 'raysynapse/device/weather.hpp' },
+  { name: 'ScreenReflections', cpp: 'raysynapse::gpu::ScreenReflections', file: 'raysynapse/device/reflections.hpp' },
+  { name: 'ReflectionPlane', cpp: 'raysynapse::gpu::ReflectionPlane', file: 'raysynapse/device/reflections.hpp' },
   {
-    name: 'Lighting', cpp: 'engine::gpu::Lighting', file: 'engine/device/device.hpp',
+    name: 'Lighting', cpp: 'raysynapse::gpu::Lighting', file: 'raysynapse/device/device.hpp',
     skip: Object.fromEntries(['pointPosition', 'pointIntensity', 'spotDirection', 'spotInnerCos', 'spotOuterCos', 'fogColor', 'fogDensity']
       .map((name) => [name, 'only the forward Device reads it. Use addLight and effects.fog'])),
   },
   {
-    name: 'ViewSettings', cpp: 'engine::render::ViewInput', file: 'engine/render/frame.hpp',
+    name: 'ViewSettings', cpp: 'raysynapse::render::ViewInput', file: 'raysynapse/render/frame.hpp',
     skip: {
       camera: 'set with renderer.camera', width: 'follows the canvas', height: 'follows the canvas',
       time: 'counted by the renderer', cut: 'set with camera.cut()', shot: 'set with camera.cut()', gpuDriven: 'only the forward Device draws it',
     },
   },
-  { name: 'Output', cpp: 'engine::gpu::Output', file: 'engine/device/output.hpp' },
-  { name: 'BodyShade', cpp: 'engine::render::shade::Options', file: 'engine/render/body-shade.hpp' },
-  { name: 'LightGrid', cpp: 'engine::render::lights::Options', file: lights },
-  { name: 'LightSettings', cpp: 'engine::render::lights::Light', file: lights, skip: { bakedLamp: 'needs light worked out ahead of time in C++' } },
-  { name: 'IndirectSurface', cpp: 'engine::gpu::IndirectSurface', file: pipeline },
+  { name: 'Output', cpp: 'raysynapse::gpu::Output', file: 'raysynapse/device/output.hpp' },
+  { name: 'BodyShade', cpp: 'raysynapse::render::shade::Options', file: 'raysynapse/render/body-shade.hpp' },
+  { name: 'LightGrid', cpp: 'raysynapse::render::lights::Options', file: lights },
+  { name: 'LightSettings', cpp: 'raysynapse::render::lights::Light', file: lights, skip: { bakedLamp: 'needs light worked out ahead of time in C++' } },
+  { name: 'IndirectSurface', cpp: 'raysynapse::gpu::IndirectSurface', file: pipeline },
   {
-    name: 'Material', cpp: 'engine::render::Material', file: 'engine/render/material.hpp', readonly: ['name'],
+    name: 'Material', cpp: 'raysynapse::render::Material', file: 'raysynapse/render/material.hpp', readonly: ['name'],
     skip: {
       albedo: 'set with model.setTexture', normal: 'set with model.setTexture', orm: 'set with model.setTexture',
       wireframe: 'only the forward Device draws it',
@@ -96,73 +96,73 @@ export const structs = [
     named: { shader: 'Which of your surface shaders draws it, by the name of its file, or null for the usual surface. See the option `shaders` of createRenderer.' },
   },
   {
-    name: 'MaterialLobes', cpp: 'engine::render::MaterialLobes', file: 'engine/render/lobes.hpp',
+    name: 'MaterialLobes', cpp: 'raysynapse::render::MaterialLobes', file: 'raysynapse/render/lobes.hpp',
     skip: Object.fromEntries(['transmissionMap', 'sheenColourMap', 'sheenRoughnessMap', 'anisotropyMap', 'specularMap', 'specularColourMap', 'coatMap', 'coatRoughnessMap', 'coatNormalMap']
       .map((name) => [name, 'comes with the model file']).concat([['scatterMap', 'set with model.setTexture or model.bakeThickness']])),
   },
-  { name: 'Budget', cpp: 'engine::stage::Budget', file: stage },
-  { name: 'Lens', cpp: 'engine::camera::Lens', file: rig },
-  { name: 'CameraState', cpp: 'engine::camera::State', file: rig },
-  { name: 'Body', cpp: 'engine::camera::Body', file: rig },
+  { name: 'Budget', cpp: 'raysynapse::stage::Budget', file: stage },
+  { name: 'Lens', cpp: 'raysynapse::camera::Lens', file: rig },
+  { name: 'CameraState', cpp: 'raysynapse::camera::State', file: rig },
+  { name: 'Body', cpp: 'raysynapse::camera::Body', file: rig },
   {
-    name: 'Orbit', cpp: 'engine::camera::Orbit', file: rig,
+    name: 'Orbit', cpp: 'raysynapse::camera::Orbit', file: rig,
     skip: Object.fromEntries(['place', 'aside', 'back', 'goal', 'was', 'idle', 'seen', 'jumps'].map((name) => [name, 'kept from frame to frame by the camera itself'])),
   },
-  { name: 'Offer', cpp: 'engine::camera::Offer', file: director, skip: { name: 'the first argument of cameras.offer' } },
-  { name: 'Comfort', cpp: 'engine::camera::Comfort', file: director },
-  { name: 'Blinking', cpp: 'engine::animation::Blinking', file: faces },
-  { name: 'Gaze', cpp: 'engine::animation::Gaze', file: faces },
-  { name: 'GazeRange', cpp: 'engine::animation::GazeRange', file: player },
+  { name: 'Offer', cpp: 'raysynapse::camera::Offer', file: director, skip: { name: 'the first argument of cameras.offer' } },
+  { name: 'Comfort', cpp: 'raysynapse::camera::Comfort', file: director },
+  { name: 'Blinking', cpp: 'raysynapse::animation::Blinking', file: faces },
+  { name: 'Gaze', cpp: 'raysynapse::animation::Gaze', file: faces },
+  { name: 'GazeRange', cpp: 'raysynapse::animation::GazeRange', file: player },
   {
-    name: 'FaceSetup', cpp: 'engine::animation::FaceSetup', file: faces, lists: { range: true },
+    name: 'FaceSetup', cpp: 'raysynapse::animation::FaceSetup', file: faces, lists: { range: true },
     skip: Object.fromEntries(['expressions', 'head', 'neck', 'leftEye', 'rightEye', 'jaw', 'blinkLeft', 'blinkRight', 'lookLeft', 'lookRight', 'mouth'].map((name) => [name, 'by name in FaceOptions in src/living.ts'])),
   },
-  { name: 'SwingPart', cpp: 'engine::animation::SwingPart', file: swings },
-  { name: 'CameraKey', cpp: 'engine::camera::Key', file: shots },
-  { name: 'FilmShot', cpp: 'engine::camera::Shot', file: shots, skip: { keys: 'a list beside the other fields of a shot' } },
+  { name: 'SwingPart', cpp: 'raysynapse::animation::SwingPart', file: swings },
+  { name: 'CameraKey', cpp: 'raysynapse::camera::Key', file: shots },
+  { name: 'FilmShot', cpp: 'raysynapse::camera::Shot', file: shots, skip: { keys: 'a list beside the other fields of a shot' } },
   {
-    name: 'Volume', cpp: 'engine::gpu::Volume', file: volume,
+    name: 'Volume', cpp: 'raysynapse::gpu::Volume', file: volume,
     skip: { id: 'given by the renderer', sources: 'a list of Fire in src/scenery.ts', solids: 'a list of Fire in src/scenery.ts', movers: 'a list of Fire in src/scenery.ts', pattern: 'Fire.pattern in src/scenery.ts', lamps: 'the lights themselves in Fire.lamps' },
   },
-  { name: 'VolumeSource', cpp: 'engine::gpu::VolumeSource', file: volume },
-  { name: 'VolumeSolid', cpp: 'engine::gpu::VolumeSolid', file: volume },
-  { name: 'VolumeMover', cpp: 'engine::gpu::VolumeMover', file: volume },
-  { name: 'FlameLook', cpp: 'engine::gpu::FlameLook', file: volume },
-  { name: 'SmokeLook', cpp: 'engine::gpu::SmokeLook', file: volume },
-  { name: 'VolumeSparks', cpp: 'engine::gpu::VolumeSparks', file: volume },
-  { name: 'VolumeState', cpp: 'engine::gpu::VolumeState', file: volume, state: true, skip: { cells: 'for tests' } },
-  { name: 'Heights', cpp: 'engine::render::Heights', file: terrain, skip: Object.fromEntries(['columns', 'rows', 'metres', 'codes', 'weights'].map((name) => [name, 'arrays of TerrainOptions in src/scenery.ts'])) },
-  { name: 'TerrainSettings', cpp: 'engine::render::TerrainSettings', file: terrain },
-  { name: 'TerrainCost', cpp: 'engine::render::TerrainCost', file: terrain, state: true },
-  { name: 'DebugStyle', cpp: 'engine::render::DebugStyle', file: shapesOver, skip: { channel: 'a name in DebugOptions in src/debug.ts' } },
-  { name: 'DebugDrawStats', cpp: 'engine::render::DebugDrawStats', file: shapesOver, state: true },
-  { name: 'StageStats', cpp: 'engine::stage::Stats', file: stage, state: true },
-  { name: 'LightStats', cpp: 'engine::render::lights::Stats', file: lights, state: true },
-  { name: 'ShadowStats', cpp: 'engine::render::shadows::Stats', file: 'engine/render/shadow-pages.hpp', state: true },
-  { name: 'BodyShadeStats', cpp: 'engine::render::shade::Stats', file: 'engine/render/body-shade.hpp', state: true },
-  { name: 'TemporalState', cpp: 'engine::gpu::TemporalState', file: pipeline, state: true },
-  { name: 'Upscale', cpp: 'engine::gpu::Upscale', file: 'engine/device/upscaling.hpp' },
-  { name: 'UpscaleModeSupport', cpp: 'engine::gpu::UpscaleModeSupport', file: 'engine/device/upscaling.hpp', state: true },
-  { name: 'UpscaleAvailability', cpp: 'engine::gpu::UpscaleAvailability', file: 'engine/device/upscaling.hpp', state: true, lists: { modes: true } },
-  { name: 'UpscaleSupport', cpp: 'engine::gpu::UpscaleSupport', file: 'engine/device/upscaling.hpp', state: true },
-  { name: 'UpscaleState', cpp: 'engine::gpu::UpscaleState', file: 'engine/device/upscaling.hpp', state: true },
-  { name: 'ReflectionState', cpp: 'engine::gpu::ReflectionState', file: 'engine/device/reflections.hpp', state: true },
-  { name: 'OpenSkyState', cpp: 'engine::gpu::OpenSkyState', file: 'engine/device/open-sky.hpp', state: true, skip: { lightAge: 'frames, for tests' } },
-  { name: 'SkyLight', cpp: 'engine::render::SkyLight', file: openSky, state: true },
-  { name: 'WeatherState', cpp: 'engine::gpu::WeatherState', file: 'engine/device/weather.hpp', state: true },
-  { name: 'WeatherNumbers', cpp: 'engine::render::WeatherNumbers', file: weather, state: true },
-  { name: 'WeatherClouds', cpp: 'engine::render::WeatherClouds', file: weather, state: true },
-  { name: 'OutlineState', cpp: 'engine::gpu::OutlineState', file: 'engine/device/outline.hpp', state: true, skip: { area: 'pixels, for tests' } },
-  { name: 'GeometryState', cpp: 'engine::gpu::GeometryState', file: pipeline, state: true },
-  { name: 'CullingState', cpp: 'engine::gpu::CullingState', file: pipeline, state: true },
-  { name: 'ImageState', cpp: 'engine::stage::ImageState', file: 'engine/stage/images.hpp', state: true },
-  { name: 'LightPointState', cpp: 'engine::gpu::LightPointState', file: 'engine/device/light-points.hpp', state: true },
-  { name: 'OutputState', cpp: 'engine::gpu::OutputState', file: 'engine/device/output.hpp', state: true },
-  { name: 'ExposureReading', cpp: 'engine::gpu::ExposureReading', file: 'engine/device/output.hpp', state: true },
-  { name: 'RasterStorage', cpp: 'engine::gpu::RasterStorage', file: pipeline, state: true },
-  { name: 'ProgramState', cpp: 'engine::gpu::ProgramState', file: 'engine/device/device.hpp', state: true },
+  { name: 'VolumeSource', cpp: 'raysynapse::gpu::VolumeSource', file: volume },
+  { name: 'VolumeSolid', cpp: 'raysynapse::gpu::VolumeSolid', file: volume },
+  { name: 'VolumeMover', cpp: 'raysynapse::gpu::VolumeMover', file: volume },
+  { name: 'FlameLook', cpp: 'raysynapse::gpu::FlameLook', file: volume },
+  { name: 'SmokeLook', cpp: 'raysynapse::gpu::SmokeLook', file: volume },
+  { name: 'VolumeSparks', cpp: 'raysynapse::gpu::VolumeSparks', file: volume },
+  { name: 'VolumeState', cpp: 'raysynapse::gpu::VolumeState', file: volume, state: true, skip: { cells: 'for tests' } },
+  { name: 'Heights', cpp: 'raysynapse::render::Heights', file: terrain, skip: Object.fromEntries(['columns', 'rows', 'metres', 'codes', 'weights'].map((name) => [name, 'arrays of TerrainOptions in src/scenery.ts'])) },
+  { name: 'TerrainSettings', cpp: 'raysynapse::render::TerrainSettings', file: terrain },
+  { name: 'TerrainCost', cpp: 'raysynapse::render::TerrainCost', file: terrain, state: true },
+  { name: 'DebugStyle', cpp: 'raysynapse::render::DebugStyle', file: shapesOver, skip: { channel: 'a name in DebugOptions in src/debug.ts' } },
+  { name: 'DebugDrawStats', cpp: 'raysynapse::render::DebugDrawStats', file: shapesOver, state: true },
+  { name: 'StageStats', cpp: 'raysynapse::stage::Stats', file: stage, state: true },
+  { name: 'LightStats', cpp: 'raysynapse::render::lights::Stats', file: lights, state: true },
+  { name: 'ShadowStats', cpp: 'raysynapse::render::shadows::Stats', file: 'raysynapse/render/shadow-pages.hpp', state: true },
+  { name: 'BodyShadeStats', cpp: 'raysynapse::render::shade::Stats', file: 'raysynapse/render/body-shade.hpp', state: true },
+  { name: 'TemporalState', cpp: 'raysynapse::gpu::TemporalState', file: pipeline, state: true },
+  { name: 'Upscale', cpp: 'raysynapse::gpu::Upscale', file: 'raysynapse/device/upscaling.hpp' },
+  { name: 'UpscaleModeSupport', cpp: 'raysynapse::gpu::UpscaleModeSupport', file: 'raysynapse/device/upscaling.hpp', state: true },
+  { name: 'UpscaleAvailability', cpp: 'raysynapse::gpu::UpscaleAvailability', file: 'raysynapse/device/upscaling.hpp', state: true, lists: { modes: true } },
+  { name: 'UpscaleSupport', cpp: 'raysynapse::gpu::UpscaleSupport', file: 'raysynapse/device/upscaling.hpp', state: true },
+  { name: 'UpscaleState', cpp: 'raysynapse::gpu::UpscaleState', file: 'raysynapse/device/upscaling.hpp', state: true },
+  { name: 'ReflectionState', cpp: 'raysynapse::gpu::ReflectionState', file: 'raysynapse/device/reflections.hpp', state: true },
+  { name: 'OpenSkyState', cpp: 'raysynapse::gpu::OpenSkyState', file: 'raysynapse/device/open-sky.hpp', state: true, skip: { lightAge: 'frames, for tests' } },
+  { name: 'SkyLight', cpp: 'raysynapse::render::SkyLight', file: openSky, state: true },
+  { name: 'WeatherState', cpp: 'raysynapse::gpu::WeatherState', file: 'raysynapse/device/weather.hpp', state: true },
+  { name: 'WeatherNumbers', cpp: 'raysynapse::render::WeatherNumbers', file: weather, state: true },
+  { name: 'WeatherClouds', cpp: 'raysynapse::render::WeatherClouds', file: weather, state: true },
+  { name: 'OutlineState', cpp: 'raysynapse::gpu::OutlineState', file: 'raysynapse/device/outline.hpp', state: true, skip: { area: 'pixels, for tests' } },
+  { name: 'GeometryState', cpp: 'raysynapse::gpu::GeometryState', file: pipeline, state: true },
+  { name: 'CullingState', cpp: 'raysynapse::gpu::CullingState', file: pipeline, state: true },
+  { name: 'ImageState', cpp: 'raysynapse::stage::ImageState', file: 'raysynapse/stage/images.hpp', state: true },
+  { name: 'LightPointState', cpp: 'raysynapse::gpu::LightPointState', file: 'raysynapse/device/light-points.hpp', state: true },
+  { name: 'OutputState', cpp: 'raysynapse::gpu::OutputState', file: 'raysynapse/device/output.hpp', state: true },
+  { name: 'ExposureReading', cpp: 'raysynapse::gpu::ExposureReading', file: 'raysynapse/device/output.hpp', state: true },
+  { name: 'RasterStorage', cpp: 'raysynapse::gpu::RasterStorage', file: pipeline, state: true },
+  { name: 'ProgramState', cpp: 'raysynapse::gpu::ProgramState', file: 'raysynapse/device/device.hpp', state: true },
   {
-    name: 'TextureStats', cpp: 'engine::gpu::TextureStats', file: 'engine/device/device.hpp', state: true,
+    name: 'TextureStats', cpp: 'raysynapse::gpu::TextureStats', file: 'raysynapse/device/device.hpp', state: true,
     skip: { uploadedMask: 'a bit mask. count and preferredFormat say the same', support: 'the adapter reports it' },
   },
 ];
@@ -186,10 +186,10 @@ export const otherStructs = {
     LevelProperty: 'a plain value in LevelNode.properties', LevelNode: 'LevelNode in src/scenery.ts', LevelSun: 'Level.sun in src/scenery.ts',
   },
   [shapesOver]: { DebugRecord: 'one line or triangle of DebugTarget.put', DebugLabel: 'DebugWords in src/sheet.ts' },
-  'engine/device/field.hpp': {
+  'raysynapse/device/field.hpp': {
     FieldProgram: 'field programs', FieldRange: 'field programs', FieldNode: 'field programs', FieldCopy: 'field programs', FieldFrame: 'field programs',
   },
-  'engine/device/resolve.hpp': { ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve' },
+  'raysynapse/device/resolve.hpp': { ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve' },
   [pipeline]: {
     RasterProfile: 'inside setQuality', ViewProfile: 'inside setQuality', InferredFlag: 'a plain boolean in TypeScript',
     SceneStorage: 'returned by sync, which the frame loop calls', DeviceLimits: 'the page asks for them, up to 1 GB', MaterialMapVersion: 'material maps',
@@ -206,7 +206,7 @@ const slang = skipped('needs the Slang compiler'), targets = skipped('one view a
 // Every public method by class. A string says where TypeScript has it. `overloads` counts them when there is more than one.
 export const classes = [
   {
-    cpp: 'engine::stage::Stage', file: stage,
+    cpp: 'raysynapse::stage::Stage', file: stage,
     methods: {
       Stage: 'createRenderer', scene: { skip: 'the renderer owns it', overloads: 2 }, policy: skipped('inside the frame loop'),
       detail: { to: 'Renderer.detail', overloads: 2 }, skinning: skipped('inside createRenderer'),
@@ -225,7 +225,7 @@ export const classes = [
     },
   },
   {
-    cpp: 'engine::gpu::Pipeline', file: pipeline,
+    cpp: 'raysynapse::gpu::Pipeline', file: pipeline,
     methods: {
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
       directSkinning: skipped('the browser package owns an editable Stage with separate skinning output'),
@@ -249,37 +249,37 @@ export const classes = [
     },
   },
   {
-    cpp: 'engine::render::Terrain', file: terrain,
+    cpp: 'raysynapse::render::Terrain', file: terrain,
     methods: {
       Terrain: 'Renderer.createTerrain', empty: skipped('createTerrain refuses it'), columns: 'Terrain.columns', rows: 'Terrain.rows', spacing: 'Terrain.spacing', origin: 'Terrain.origin', settings: skipped('the page has what it passed'),
       levels: skipped('inside update'), heights: 'Terrain.heights', height: 'Terrain.height', normal: 'Terrain.normal', raycast: 'Terrain.raycast', edit: 'Terrain.edit', paint: 'Terrain.paint', update: skipped('inside the frame loop'),
       ...Object.fromEntries(['weightBytes', 'attach', 'detach', 'weighted', 'weight', 'chunkVertices', 'chunkIndices', 'chunkTriangles', 'slots', 'vertexBytes', 'indexBytes', 'cpuBytes', 'indices', 'shown', 'pending', 'written', 'chunk', 'position', 'error', 'levelHeight', 'triangle'].map((name) => [name, skipped('for TerrainModel')])), write: { skip: 'for TerrainModel', overloads: 2 },
     },
   },
-  { cpp: 'engine::stage::TerrainModel', file: land, methods: { TerrainModel: 'Renderer.createTerrain', model: 'Terrain.model', object: 'Terrain.object', update: skipped('inside the frame loop'), edit: 'Terrain.edit', paint: 'Terrain.paint' } },
+  { cpp: 'raysynapse::stage::TerrainModel', file: land, methods: { TerrainModel: 'Renderer.createTerrain', model: 'Terrain.model', object: 'Terrain.object', update: skipped('inside the frame loop'), edit: 'Terrain.edit', paint: 'Terrain.paint' } },
   {
-    cpp: 'engine::stage::Level', file: levels,
+    cpp: 'raysynapse::stage::Level', file: levels,
     methods: {
       Level: { to: 'Renderer.loadLevel', overloads: 2 }, build: 'Renderer.loadLevel', built: skipped('loadLevel waits for it'), clear: 'Level.remove', file: skipped('Level.nodes has what it holds'), nodes: 'Level.nodes', lights: 'Level.lights', lightNode: 'LevelNode.light', sun: 'Level.sun',
       cameras: 'Level.cameras', cameraNode: 'Level.cameras', camera: 'Level.view', shots: 'Level.shots', film: 'Level.film', find: 'Level.find', having: 'Level.having', object: 'LevelNode.object', nodeOf: 'Level.nodeOf', models: 'Level.models', placements: skipped('count the nodes with an object'),
     },
   },
   {
-    cpp: 'engine::camera::Director', file: director,
+    cpp: 'raysynapse::camera::Director', file: director,
     methods: {
       offer: 'Cameras.offer', step: 'Cameras.step', frame: skipped('inside step'), shown: 'Cameras.shown', shake: 'Cameras.shake', live: 'Cameras.live',
       progress: 'Cameras.progress', changed: 'Cameras.changed', pulled: 'Cameras.pulled', room: 'Cameras.room', cut: 'Cameras.cut', why: 'Cameras.why',
     },
   },
   {
-    cpp: 'engine::camera::Film', file: shots,
+    cpp: 'raysynapse::camera::Film', file: shots,
     methods: {
       Film: { to: 'Cameras.film', overloads: 2 }, length: 'Film.length', time: 'Film.time', shot: 'Film.shot', playing: 'Film.playing',
       play: 'Film.play', stop: 'Film.stop', update: 'Film.update', passed: 'Film.passed', state: 'Film.state',
     },
   },
   {
-    cpp: 'engine::render::DebugDraw', file: shapesOver,
+    cpp: 'raysynapse::render::DebugDraw', file: shapesOver,
     methods: {
       frame: skipped('inside the frame loop'), step: 'Debug.step', freeze: 'Debug.frozen', frozen: 'Debug.frozen', enable: 'Debug.enabled', enabled: 'Debug.enabled', clear: 'Debug.clear',
       channel: 'the channel of DebugOptions', show: 'Debug.show', shown: 'Debug.shown', channels: 'Debug.channels',
@@ -289,9 +289,9 @@ export const classes = [
       take: skipped('inside native/sheet.hpp'), put: 'Debug.put', size: skipped('Debug.stats counts what was drawn'), labelCount: skipped('Debug.stats counts what was drawn'), empty: skipped('Debug.stats counts what was drawn'), build: skipped('inside the frame loop'),
     },
   },
-  { cpp: 'engine::camera::Rail', file: shots, methods: { Rail: 'Cameras.rail', length: 'Rail.length', at: 'Rail.at of Cameras.rail', nearest: 'Rail.nearest' } },
+  { cpp: 'raysynapse::camera::Rail', file: shots, methods: { Rail: 'Cameras.rail', length: 'Rail.length', at: 'Rail.at of Cameras.rail', nearest: 'Rail.nearest' } },
   {
-    cpp: 'engine::animation::Player', file: 'engine/animation/animation.hpp',
+    cpp: 'raysynapse::animation::Player', file: 'raysynapse/animation/animation.hpp',
     methods: {
       bind: skipped('inside spawn'), bound: skipped('inside spawn'), boundTo: skipped('inside spawn'), play: 'SceneObject.play', resumeFrom: skipped('for reloading assets in C++'),
       bindPose: skipped('C++ palette playback, the browser scene owns skinning'),
@@ -306,56 +306,56 @@ export const classes = [
     },
   },
   {
-    cpp: 'engine::animation::Face', file: faces,
+    cpp: 'raysynapse::animation::Face', file: faces,
     methods: {
       Face: { to: 'SceneObject.face', overloads: 2 }, set: 'Face.set, by name', clear: 'Face.clear', amount: 'Face.amount', has: 'Face.has, by name', names: 'Face.names', look: 'Face.look', lookAhead: 'Face.lookAhead', looking: 'Face.looking',
       blink: 'Face.blink', mouth: 'Face.mouth', blinking: 'Face.blinking', gaze: 'Face.gaze', speech: { to: 'Face.speech', overloads: 2 }, apply: skipped('inside the frame loop'),
     },
   },
   {
-    cpp: 'engine::animation::Swing', file: swings,
+    cpp: 'raysynapse::animation::Swing', file: swings,
     methods: { Swing: { to: 'SceneObject.swing', overloads: 2 }, wind: { to: 'Swing.wind', overloads: 2 }, air: { to: 'Swing.air', overloads: 2 }, rest: 'Swing.rest', chains: 'Swing.chains', apply: skipped('inside the frame loop') },
   },
 ];
 
 // The sound module, a WebAssembly module of its own. See src/sound.ts and native/sound.cpp.
-const sound = 'engine/sound/sound.hpp';
+const sound = 'raysynapse/sound/sound.hpp';
 const sounds = {
-  enumFiles: ['engine/sound/backend.hpp'],
+  enumFiles: ['raysynapse/sound/backend.hpp'],
   constants: [{ name: 'groups', of: 'Group', file: sound }],
   structs: [
-    { name: 'Voice', cpp: 'engine::sound::Voice', file: sound, state: true },
-    { name: 'Group', cpp: 'engine::sound::Group', file: sound },
-    { name: 'Cone', cpp: 'engine::sound::Cone', file: sound },
+    { name: 'Voice', cpp: 'raysynapse::sound::Voice', file: sound, state: true },
+    { name: 'Group', cpp: 'raysynapse::sound::Group', file: sound },
+    { name: 'Cone', cpp: 'raysynapse::sound::Cone', file: sound },
     {
-      name: 'Space', cpp: 'engine::sound::Space', file: sound,
-      choices: { curve: { name: 'Falloff', of: 'engine::sound::curves', values: ['natural', 'linear', 'flat'], comment: 'How the volume falls with the distance: half as loud at twice the distance, in a straight line, or not at all up to `reach`.' } },
+      name: 'Space', cpp: 'raysynapse::sound::Space', file: sound,
+      choices: { curve: { name: 'Falloff', of: 'raysynapse::sound::curves', values: ['natural', 'linear', 'flat'], comment: 'How the volume falls with the distance: half as loud at twice the distance, in a straight line, or not at all up to `reach`.' } },
     },
-    { name: 'Room', cpp: 'engine::sound::Room', file: sound },
-    { name: 'Zone', cpp: 'engine::sound::Zone', file: sound, listed: true },
-    { name: 'Barrier', cpp: 'engine::sound::Barrier', file: sound },
-    { name: 'Muffle', cpp: 'engine::sound::Muffle', file: sound },
-    { name: 'Duck', cpp: 'engine::sound::Duck', file: sound },
-    { name: 'Part', cpp: 'engine::sound::Part', file: sound, listed: true },
-    { name: 'Limit', cpp: 'engine::sound::Limit', file: sound },
-    { name: 'Play', cpp: 'engine::sound::Play', file: sound },
-    { name: 'Vary', cpp: 'engine::sound::Vary', file: sound },
-    { name: 'Curve', cpp: 'engine::sound::Curve', file: sound },
-    { name: 'Loop', cpp: 'engine::sound::Loop', file: sound, listed: true },
-    { name: 'Layer', cpp: 'engine::sound::Layer', file: sound },
-    { name: 'Music', cpp: 'engine::sound::Music', file: sound },
-    { name: 'Change', cpp: 'engine::sound::Change', file: sound },
-    { name: 'Listener', cpp: 'engine::sound::Listener', file: sound },
-    { name: 'Config', cpp: 'engine::sound::Config', file: sound, skip: { output: 'a mixer without speakers is for C++ tests' } },
-    { name: 'Info', cpp: 'engine::sound::Info', file: sound, state: true },
-    { name: 'State', cpp: 'engine::sound::State', file: sound, state: true },
-    { name: 'Heard', cpp: 'engine::sound::Heard', file: sound, state: true },
-    { name: 'Problem', cpp: 'engine::sound::Problem', file: sound, state: true },
+    { name: 'Room', cpp: 'raysynapse::sound::Room', file: sound },
+    { name: 'Zone', cpp: 'raysynapse::sound::Zone', file: sound, listed: true },
+    { name: 'Barrier', cpp: 'raysynapse::sound::Barrier', file: sound },
+    { name: 'Muffle', cpp: 'raysynapse::sound::Muffle', file: sound },
+    { name: 'Duck', cpp: 'raysynapse::sound::Duck', file: sound },
+    { name: 'Part', cpp: 'raysynapse::sound::Part', file: sound, listed: true },
+    { name: 'Limit', cpp: 'raysynapse::sound::Limit', file: sound },
+    { name: 'Play', cpp: 'raysynapse::sound::Play', file: sound },
+    { name: 'Vary', cpp: 'raysynapse::sound::Vary', file: sound },
+    { name: 'Curve', cpp: 'raysynapse::sound::Curve', file: sound },
+    { name: 'Loop', cpp: 'raysynapse::sound::Loop', file: sound, listed: true },
+    { name: 'Layer', cpp: 'raysynapse::sound::Layer', file: sound },
+    { name: 'Music', cpp: 'raysynapse::sound::Music', file: sound },
+    { name: 'Change', cpp: 'raysynapse::sound::Change', file: sound },
+    { name: 'Listener', cpp: 'raysynapse::sound::Listener', file: sound },
+    { name: 'Config', cpp: 'raysynapse::sound::Config', file: sound, skip: { output: 'a mixer without speakers is for C++ tests' } },
+    { name: 'Info', cpp: 'raysynapse::sound::Info', file: sound, state: true },
+    { name: 'State', cpp: 'raysynapse::sound::State', file: sound, state: true },
+    { name: 'Heard', cpp: 'raysynapse::sound::Heard', file: sound, state: true },
+    { name: 'Problem', cpp: 'raysynapse::sound::Problem', file: sound, state: true },
   ],
   otherStructs: { [sound]: { Sound: 'TypeScript plays by name' } },
   classes: [
     {
-      cpp: 'engine::sound::Mixer', file: sound,
+      cpp: 'raysynapse::sound::Mixer', file: sound,
       methods: {
         Mixer: { to: 'createSounds', overloads: 2 }, load: { to: 'Sounds.load', overloads: 2 }, unload: 'Sounds.unload', reload: skipped('a page has no folder. Load the name again'),
         info: 'Sounds.info', ready: 'Sounds.ready', play: { to: 'Sounds.play', overloads: 2 }, vary: 'Sounds.vary', drive: { to: 'Sounds.drive', overloads: 2 },
@@ -372,23 +372,23 @@ const sounds = {
 };
 
 // The input module, one more of its own. See src/input.ts and native/input.cpp.
-const input = 'engine/input/input.hpp', shape = 'engine/input/shape.hpp', controls = 'engine/input/controls.cpp';
+const input = 'raysynapse/input/input.hpp', shape = 'raysynapse/input/shape.hpp', controls = 'raysynapse/input/controls.cpp';
 const inputs = {
   given: true, // Structs for the options of a call, though none has a list.
   alsoEnums: ['Type', 'Source'],
   names: [
-    { name: 'Key', comment: 'A key by its place, as `KeyboardEvent.code` names it. `KeyW` is above `KeyS` on every layout.', file: 'engine/input/keys.hpp', find: /auto keys = std::to_array<KeyInfo>\(\{([\s\S]*?)\n\}\);/, each: /\{Key::\w+, "(\w+)"/g },
+    { name: 'Key', comment: 'A key by its place, as `KeyboardEvent.code` names it. `KeyW` is above `KeyS` on every layout.', file: 'raysynapse/input/keys.hpp', find: /auto keys = std::to_array<KeyInfo>\(\{([\s\S]*?)\n\}\);/, each: /\{Key::\w+, "(\w+)"/g },
     { name: 'MouseControl', comment: 'Buttons, the wheel, and how far the mouse moved: `move` while the game holds it and `drag` with a button down.', file: controls, find: /mouseNames\[\]\{([^}]*)\}/, prefix: 'Mouse.' },
     { name: 'PadControl', comment: 'The parts of a gamepad by their place, because makers print different letters on them. `south` is A, Cross or B.', file: controls, find: /padNames\[\]\{([^}]*)\}/, prefix: 'Pad.' },
     { name: 'TouchControl', comment: 'A tap of the picture, a finger that drags it, and what the page draws: an element with `data-input="Touch.stick"` is a stick.', file: controls, find: /touchNames\[\]\{([^}]*)\}/, prefix: 'Touch.' },
   ],
   structs: [
-    { name: 'DeviceInfo', cpp: 'engine::input::DeviceInfo', file: input, state: true, skip: { id: 'a number in TypeScript. See src/input.ts' } },
-    { name: 'Contact', cpp: 'engine::input::Contact', file: input, state: true },
-    { name: 'Rumble', cpp: 'engine::input::Rumble', file: input },
-    { name: 'StickShape', cpp: 'engine::input::StickShape', file: shape },
-    { name: 'PressPoints', cpp: 'engine::input::PressPoints', file: shape },
-    { name: 'Settings', cpp: 'engine::input::Settings', file: input },
+    { name: 'DeviceInfo', cpp: 'raysynapse::input::DeviceInfo', file: input, state: true, skip: { id: 'a number in TypeScript. See src/input.ts' } },
+    { name: 'Contact', cpp: 'raysynapse::input::Contact', file: input, state: true },
+    { name: 'Rumble', cpp: 'raysynapse::input::Rumble', file: input },
+    { name: 'StickShape', cpp: 'raysynapse::input::StickShape', file: shape },
+    { name: 'PressPoints', cpp: 'raysynapse::input::PressPoints', file: shape },
+    { name: 'Settings', cpp: 'raysynapse::input::Settings', file: input },
   ],
   otherStructs: {
     [input]: {
@@ -398,7 +398,7 @@ const inputs = {
   },
   classes: [
     {
-      cpp: 'engine::input::Devices', file: input,
+      cpp: 'raysynapse::input::Devices', file: input,
       methods: {
         Devices: { to: 'createDevices', overloads: 2 }, poll: 'Devices.poll', advance: 'Devices.advance', now: 'Devices.now', events: 'Devices.events', list: 'Devices.list', find: 'Devices.find',
         keyboard: 'Devices.keyboard', mouse: 'Devices.mouse', touch: 'Devices.touch', connect: 'Devices.connect', disconnect: 'Devices.disconnect', post: { to: 'Devices.post', overloads: 2 },
@@ -408,14 +408,14 @@ const inputs = {
       },
     },
     {
-      cpp: 'engine::input::State', file: input,
+      cpp: 'raysynapse::input::State', file: input,
       methods: {
         pressed: 'State.pressed', presses: 'State.presses', down: 'State.down', released: 'State.released', cancelled: 'State.cancelled', heldFor: 'State.heldFor', longPressed: 'State.longPressed', longPress: 'State.longPress',
         tapped: 'State.tapped', doubleTapped: 'State.doubleTapped', repeated: 'State.repeated', take: 'State.take', axis: 'State.axis', stick: 'State.stick', look: 'State.look', change: 'State.change', navigate: 'State.navigate', now: 'State.now',
       },
     },
     {
-      cpp: 'engine::input::Actions', file: input,
+      cpp: 'raysynapse::input::Actions', file: input,
       methods: {
         Actions: 'Devices.actions', update: 'Actions.update', step: 'Actions.step', enable: 'Actions.enable', disable: 'Actions.disable', enabled: 'Actions.enabled', list: 'Actions.list',
         settings: { to: 'Actions.settings', overloads: 2 }, action: skipped('names are the actions in TypeScript'), toggle: 'Actions.toggle', problems: 'Actions.problems', source: 'Actions.source',
@@ -427,7 +427,7 @@ const inputs = {
 };
 
 // The save module. Its few options are written by hand in src/save.ts, because values cross as bytes there.
-const store = 'engine/save/store.hpp', choices = 'engine/save/settings.hpp', byHand = 'in src/save.ts';
+const store = 'raysynapse/save/store.hpp', choices = 'raysynapse/save/settings.hpp', byHand = 'in src/save.ts';
 const saves = {
   structs: [],
   otherStructs: {
@@ -436,11 +436,11 @@ const saves = {
   },
   classes: [
     {
-      cpp: 'engine::save::Parts', file: store,
+      cpp: 'raysynapse::save::Parts', file: store,
       methods: { put: 'Parts.put', get: 'Parts.get', packed: { ...skipped('bytes of your own are a Uint8Array in put'), overloads: 2 }, has: 'Parts.has', remove: 'Parts.remove', names: 'Parts.names', empty: skipped('names.length tells it'), clear: skipped('make new ones with Saves.parts') },
     },
     {
-      cpp: 'engine::save::Store', file: store,
+      cpp: 'raysynapse::save::Store', file: store,
       methods: {
         Store: { to: 'openSaves', overloads: 1 }, save: 'Saves.save', autosave: 'Saves.autosave', load: 'Saves.load', list: 'Saves.list', remove: 'Saves.remove', restore: 'Saves.restore', removeAll: 'Saves.removeAll',
         take: 'Saves.take', give: 'Saves.give', update: skipped('Saves calls it while something is under way'), finish: skipped('a page cannot wait, and Saves goes on by itself'), leave: skipped('the page calls it when it is hidden'),
@@ -448,7 +448,7 @@ const saves = {
       },
     },
     {
-      cpp: 'engine::save::Settings', file: choices,
+      cpp: 'raysynapse::save::Settings', file: choices,
       methods: {
         Settings: 'openSettings', get: { to: 'Settings.get', overloads: 3 }, set: 'Settings.set', has: 'Settings.has', remove: 'Settings.remove', clear: 'Settings.clear', names: 'Settings.names',
         update: skipped('Settings writes by itself after a change'), write: 'Settings.write', json: { to: 'Settings.json and Settings.replace', overloads: 2 }, problems: 'Settings.problems',
@@ -458,27 +458,27 @@ const saves = {
 };
 
 // The navigation module. See src/navigation.ts and native/navigation.cpp.
-const navigation = 'engine/navigation/navigation.hpp', crowd = 'engine/navigation/crowd.hpp', inScript = 'in src/navigation.ts';
-const space = 'engine/navigation/volume.hpp', flocks = 'engine/navigation/flock.hpp'; // See src/volume.ts.
+const navigation = 'raysynapse/navigation/navigation.hpp', crowd = 'raysynapse/navigation/crowd.hpp', inScript = 'in src/navigation.ts';
+const space = 'raysynapse/navigation/volume.hpp', flocks = 'raysynapse/navigation/flock.hpp'; // See src/volume.ts.
 const ground = {
   given: true,
   alsoEnums: ['Is', 'Doing', 'Why'],
   structs: [
-    { name: 'Body', cpp: 'engine::navigation::Body', file: navigation },
-    { name: 'Settings', cpp: 'engine::navigation::Settings', file: navigation, skip: { threads: 'a browser has none, and update() builds the ground' } },
-    { name: 'Who', cpp: 'engine::navigation::Who', file: navigation, skip: { price: 'a list of any length in src/navigation.ts' } },
-    { name: 'Reach', cpp: 'engine::navigation::Reach', file: navigation },
-    { name: 'LinkSettings', cpp: 'engine::navigation::LinkSettings', file: navigation, skip: { fromOn: 'LinkOptions in src/navigation.ts has it', toOn: 'LinkOptions in src/navigation.ts has it' } },
-    { name: 'Stats', cpp: 'engine::navigation::Stats', file: navigation, state: true },
-    { name: 'AgentSettings', cpp: 'engine::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it', on: 'AgentOptions in src/navigation.ts has it' } },
-    { name: 'Go', cpp: 'engine::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
-    { name: 'CrowdSettings', cpp: 'engine::navigation::CrowdSettings', file: crowd },
-    { name: 'Picture', cpp: 'engine::navigation::Picture', file: navigation },
-    { name: 'Room', cpp: 'engine::navigation::Room', file: space },
-    { name: 'VolumeSettings', cpp: 'engine::navigation::VolumeSettings', file: space },
-    { name: 'VolumeStats', cpp: 'engine::navigation::VolumeStats', file: space, state: true },
-    { name: 'FlyerSettings', cpp: 'engine::navigation::FlyerSettings', file: flocks },
-    { name: 'FlockSettings', cpp: 'engine::navigation::FlockSettings', file: flocks },
+    { name: 'Body', cpp: 'raysynapse::navigation::Body', file: navigation },
+    { name: 'Settings', cpp: 'raysynapse::navigation::Settings', file: navigation, skip: { threads: 'a browser has none, and update() builds the ground' } },
+    { name: 'Who', cpp: 'raysynapse::navigation::Who', file: navigation, skip: { price: 'a list of any length in src/navigation.ts' } },
+    { name: 'Reach', cpp: 'raysynapse::navigation::Reach', file: navigation },
+    { name: 'LinkSettings', cpp: 'raysynapse::navigation::LinkSettings', file: navigation, skip: { fromOn: 'LinkOptions in src/navigation.ts has it', toOn: 'LinkOptions in src/navigation.ts has it' } },
+    { name: 'Stats', cpp: 'raysynapse::navigation::Stats', file: navigation, state: true },
+    { name: 'AgentSettings', cpp: 'raysynapse::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it', on: 'AgentOptions in src/navigation.ts has it' } },
+    { name: 'Go', cpp: 'raysynapse::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
+    { name: 'CrowdSettings', cpp: 'raysynapse::navigation::CrowdSettings', file: crowd },
+    { name: 'Picture', cpp: 'raysynapse::navigation::Picture', file: navigation },
+    { name: 'Room', cpp: 'raysynapse::navigation::Room', file: space },
+    { name: 'VolumeSettings', cpp: 'raysynapse::navigation::VolumeSettings', file: space },
+    { name: 'VolumeStats', cpp: 'raysynapse::navigation::VolumeStats', file: space, state: true },
+    { name: 'FlyerSettings', cpp: 'raysynapse::navigation::FlyerSettings', file: flocks },
+    { name: 'FlockSettings', cpp: 'raysynapse::navigation::FlockSettings', file: flocks },
   ],
   otherStructs: {
     [navigation]: {
@@ -490,7 +490,7 @@ const ground = {
   },
   classes: [
     {
-      cpp: 'engine::navigation::Map', file: navigation,
+      cpp: 'raysynapse::navigation::Map', file: navigation,
       methods: {
         Map: { to: 'createMap', overloads: 2 }, add: 'NavigationMap.add', remove: { to: 'NavigationMap.remove', overloads: 6 }, update: 'NavigationMap.update', finish: 'NavigationMap.finish', bake: 'NavigationMap.bake', load: 'NavigationMap.load',
         stream: 'NavigationMap.stream', unload: 'NavigationMap.unload', loaded: 'NavigationMap.loaded', bakeOverview: 'NavigationMap.bakeOverview', loadOverview: 'NavigationMap.loadOverview',
@@ -502,7 +502,7 @@ const ground = {
       },
     },
     {
-      cpp: 'engine::navigation::Crowd', file: crowd,
+      cpp: 'raysynapse::navigation::Crowd', file: crowd,
       methods: {
         Crowd: { to: 'NavigationMap.crowd', overloads: 2 }, add: 'Crowd.add', remove: 'Agent.remove', change: 'Agent.change', go: { to: 'Agent.go and Crowd.go', overloads: 2 }, follow: 'Agent.follow', stop: 'Agent.stop', place: 'Agent.place',
         update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', waiting: 'Crowd.waiting', finish: 'Agent.finish', abort: 'Agent.abort',
@@ -510,14 +510,14 @@ const ground = {
       },
     },
     {
-      cpp: 'engine::navigation::Volume', file: space,
+      cpp: 'raysynapse::navigation::Volume', file: space,
       methods: {
         Volume: { to: 'NavigationMap.volume', overloads: 2 }, path: 'Volume.path', find: 'Volume.find', take: 'Volume.find', forget: skipped('an answer that nobody waits for costs one search'), fresh: 'Volume.fresh', reaches: 'Volume.reaches', nearest: 'Volume.nearest',
         line: 'Volume.line', slide: 'Volume.slide', random: 'Volume.random', bake: 'Volume.bake', load: 'Volume.load', stream: 'Volume.stream', unload: 'Volume.unload', settings: skipped('the page gave them'), id: skipped('only tickets need it'), stats: 'Volume.stats', draw: 'Volume.draw',
       },
     },
     {
-      cpp: 'engine::navigation::Flock', file: flocks,
+      cpp: 'raysynapse::navigation::Flock', file: flocks,
       methods: {
         Flock: { to: 'Volume.flock', overloads: 2 }, add: 'Flock.add', remove: 'Flyer.remove', change: 'Flyer.change', go: { to: 'Flyer.go and Flock.go', overloads: 2 }, follow: 'Flyer.follow', stop: 'Flyer.stop', place: 'Flyer.place',
         update: 'Flock.update', moved: 'Flyer.moved', flyers: 'Flock.flyers', state: 'the fields of Flyer', draw: 'Flock.draw', save: 'Flock.save', restore: 'Flock.restore', id: skipped('Flock.flyer takes the number alone'),
@@ -527,36 +527,36 @@ const ground = {
 };
 
 // The physics module. See src/physics.ts and native/physics.cpp.
-const bodies = 'engine/physics/physics.hpp', shapes = 'engine/physics/shapes.hpp', walker = 'engine/physics/character.hpp', wheeled = 'engine/physics/vehicle.hpp', breaking = 'engine/physics/breakable.hpp', wet = 'engine/physics/water.hpp', doll = 'engine/physics/ragdoll.hpp';
+const bodies = 'raysynapse/physics/physics.hpp', shapes = 'raysynapse/physics/shapes.hpp', walker = 'raysynapse/physics/character.hpp', wheeled = 'raysynapse/physics/vehicle.hpp', breaking = 'raysynapse/physics/breakable.hpp', wet = 'raysynapse/physics/water.hpp', doll = 'raysynapse/physics/ragdoll.hpp';
 const here = 'in src/physics.ts', moves = skipped('a script does not move objects');
 const physics = {
   given: true,
   alsoEnums: ['Motion', 'State'],
-  enumFiles: ['engine/render/debug-draw.hpp'],
+  enumFiles: ['raysynapse/render/debug-draw.hpp'],
   rename: { Type: 'VehicleType', State: 'RagdollState' },
   numbered: { Id: 'id', 'std::optional<Id>': 'maybe', Layers: 'layers' }, // Materials and layers have names in TypeScript.
   structs: [
-    { name: 'Material', cpp: 'engine::physics::Material', file: bodies, listed: true, skip: { id: 'its place in the list, or MaterialOptions in src/physics.ts' } },
-    { name: 'Layer', cpp: 'engine::physics::Layer', file: bodies, listed: true, skip: { id: 'its place in the list, or LayerOptions in src/physics.ts', ignores: 'names in LayerOptions in src/physics.ts' } },
-    { name: 'Settings', cpp: 'engine::physics::Settings', file: bodies, skip: { materials: 'WorldOptions in src/physics.ts has them', layers: 'WorldOptions in src/physics.ts has them', threads: 'the package runs in one thread' } },
-    { name: 'BodySettings', cpp: 'engine::physics::BodySettings', file: bodies, skip: { at: 'position in BodyOptions in src/physics.ts', turn: 'rotation in BodyOptions in src/physics.ts' } },
-    { name: 'Filter', cpp: 'engine::physics::Filter', file: bodies, skip: { ignore: 'Question in src/physics.ts has it' } },
-    { name: 'Spring', cpp: 'engine::physics::Spring', file: bodies },
-    { name: 'JointSettings', cpp: 'engine::physics::JointSettings', file: bodies },
-    { name: 'Pin', cpp: 'engine::physics::Pin', file: bodies },
-    { name: 'Hinge', cpp: 'engine::physics::Hinge', file: bodies },
-    { name: 'Slider', cpp: 'engine::physics::Slider', file: bodies },
-    { name: 'Rope', cpp: 'engine::physics::Rope', file: bodies },
-    { name: 'Limb', cpp: 'engine::physics::Limb', file: bodies },
-    { name: 'Stats', cpp: 'engine::physics::Stats', file: bodies, state: true },
-    { name: 'Picture', cpp: 'engine::physics::Picture', file: bodies, skip: { chosen: 'PictureOptions in src/physics.ts has it', channel: 'a name in PictureOptions in src/physics.ts' } },
-    { name: 'CharacterSettings', cpp: 'engine::physics::CharacterSettings', file: walker, skip: { at: 'position in CharacterOptions in src/physics.ts' } },
-    { name: 'Wheel', cpp: 'engine::physics::Wheel', file: wheeled },
-    { name: 'VehicleSettings', cpp: 'engine::physics::VehicleSettings', file: wheeled },
-    { name: 'BreakSettings', cpp: 'engine::physics::BreakSettings', file: breaking },
-    { name: 'WaterSettings', cpp: 'engine::physics::WaterSettings', file: wet, skip: { waves: 'a function in WaterOptions in src/physics.ts' } },
-    { name: 'RagdollPart', cpp: 'engine::physics::RagdollPart', file: doll, listed: true },
-    { name: 'RagdollSettings', cpp: 'engine::physics::RagdollSettings', file: doll, skip: { owner: 'RagdollOptions in src/physics.ts has it' } },
+    { name: 'Material', cpp: 'raysynapse::physics::Material', file: bodies, listed: true, skip: { id: 'its place in the list, or MaterialOptions in src/physics.ts' } },
+    { name: 'Layer', cpp: 'raysynapse::physics::Layer', file: bodies, listed: true, skip: { id: 'its place in the list, or LayerOptions in src/physics.ts', ignores: 'names in LayerOptions in src/physics.ts' } },
+    { name: 'Settings', cpp: 'raysynapse::physics::Settings', file: bodies, skip: { materials: 'WorldOptions in src/physics.ts has them', layers: 'WorldOptions in src/physics.ts has them', threads: 'the package runs in one thread' } },
+    { name: 'BodySettings', cpp: 'raysynapse::physics::BodySettings', file: bodies, skip: { at: 'position in BodyOptions in src/physics.ts', turn: 'rotation in BodyOptions in src/physics.ts' } },
+    { name: 'Filter', cpp: 'raysynapse::physics::Filter', file: bodies, skip: { ignore: 'Question in src/physics.ts has it' } },
+    { name: 'Spring', cpp: 'raysynapse::physics::Spring', file: bodies },
+    { name: 'JointSettings', cpp: 'raysynapse::physics::JointSettings', file: bodies },
+    { name: 'Pin', cpp: 'raysynapse::physics::Pin', file: bodies },
+    { name: 'Hinge', cpp: 'raysynapse::physics::Hinge', file: bodies },
+    { name: 'Slider', cpp: 'raysynapse::physics::Slider', file: bodies },
+    { name: 'Rope', cpp: 'raysynapse::physics::Rope', file: bodies },
+    { name: 'Limb', cpp: 'raysynapse::physics::Limb', file: bodies },
+    { name: 'Stats', cpp: 'raysynapse::physics::Stats', file: bodies, state: true },
+    { name: 'Picture', cpp: 'raysynapse::physics::Picture', file: bodies, skip: { chosen: 'PictureOptions in src/physics.ts has it', channel: 'a name in PictureOptions in src/physics.ts' } },
+    { name: 'CharacterSettings', cpp: 'raysynapse::physics::CharacterSettings', file: walker, skip: { at: 'position in CharacterOptions in src/physics.ts' } },
+    { name: 'Wheel', cpp: 'raysynapse::physics::Wheel', file: wheeled },
+    { name: 'VehicleSettings', cpp: 'raysynapse::physics::VehicleSettings', file: wheeled },
+    { name: 'BreakSettings', cpp: 'raysynapse::physics::BreakSettings', file: breaking },
+    { name: 'WaterSettings', cpp: 'raysynapse::physics::WaterSettings', file: wet, skip: { waves: 'a function in WaterOptions in src/physics.ts' } },
+    { name: 'RagdollPart', cpp: 'raysynapse::physics::RagdollPart', file: doll, listed: true },
+    { name: 'RagdollSettings', cpp: 'raysynapse::physics::RagdollSettings', file: doll, skip: { owner: 'RagdollOptions in src/physics.ts has it' } },
   ],
   otherStructs: {
     [bodies]: {
@@ -571,15 +571,15 @@ const physics = {
   },
   classes: [
     {
-      cpp: 'engine::physics::Shape', file: shapes,
+      cpp: 'raysynapse::physics::Shape', file: shapes,
       methods: { Shape: 'World.shape', solid: 'Shape.solid', volume: 'Shape.volume', minimum: 'Shape.minimum', maximum: 'Shape.maximum', triangles: 'Shape.triangles', scaled: 'Shape.scaled', moved: 'Shape.moved', balanced: 'Shape.balanced', 'operator bool': skipped('a Shape in TypeScript is never empty') },
     },
     {
-      cpp: 'engine::physics::Save', file: bodies,
+      cpp: 'raysynapse::physics::Save', file: bodies,
       methods: { Save: { to: 'World.save and World.load', overloads: 2 }, bytes: 'Save.bytes', 'operator bool': skipped('a Save in TypeScript is never empty') },
     },
     {
-      cpp: 'engine::physics::World', file: bodies,
+      cpp: 'raysynapse::physics::World', file: bodies,
       methods: {
         World: { to: 'createWorld', overloads: 2 }, add: { to: 'World.add and World.addAll', overloads: 2 }, remove: { to: 'Body.remove, World.removeAll and Joint.remove', overloads: 3 }, alive: { to: 'Body.alive and Joint.alive', overloads: 2 },
         tag: { to: 'Body.tag and Joint.tag', overloads: 2 }, shape: { to: 'Body.shape', overloads: 2 }, motion: { to: 'Body.motion', overloads: 2 }, mass: 'Body.mass', where: 'Body.position and Body.rotation', exact: 'Body.exact',
@@ -592,7 +592,7 @@ const physics = {
       },
     },
     {
-      cpp: 'engine::physics::Character', file: walker,
+      cpp: 'raysynapse::physics::Character', file: walker,
       methods: {
         Character: { to: 'World.character', overloads: 2 }, move: 'Character.move', jump: 'Character.jump', cut: 'Character.cut', crouch: 'Character.crouch', fly: 'Character.fly', push: 'Character.push', place: 'Character.place', settings: { to: 'Character.change', overloads: 2 },
         where: 'Character.position', exact: 'Character.exact', velocity: 'Character.velocity', walking: 'Character.walking', grounded: 'Character.grounded', ground: 'Character.ground', airborne: 'Character.airborne', jumped: 'Character.jumped', landed: 'Character.landed',
@@ -600,26 +600,26 @@ const physics = {
       },
     },
     {
-      cpp: 'engine::physics::Vehicle', file: wheeled,
+      cpp: 'raysynapse::physics::Vehicle', file: wheeled,
       methods: {
         Vehicle: { to: 'World.vehicle', overloads: 2 }, drive: 'Vehicle.drive', gear: { to: 'Vehicle.shift and Vehicle.gear', overloads: 2 }, wheels: 'Vehicle.wheels', wheel: 'Vehicle.wheels', speed: 'Vehicle.speed', turns: 'Vehicle.turns', throttle: 'Vehicle.throttle', grounded: 'Vehicle.grounded',
         toppled: 'Vehicle.toppled', right: 'Vehicle.right', body: 'Vehicle.body', settings: { to: 'Vehicle.change', overloads: 2 }, draw: 'Vehicle.draw',
       },
     },
-    { cpp: 'engine::physics::Cracks', file: breaking, methods: { Cracks: { to: 'World.cracks', overloads: 3 }, pieces: 'Cracks.pieces', bonds: 'Cracks.bonds', whole: 'Cracks.whole', 'operator bool': skipped('Cracks in TypeScript are never empty') } },
+    { cpp: 'raysynapse::physics::Cracks', file: breaking, methods: { Cracks: { to: 'World.cracks', overloads: 3 }, pieces: 'Cracks.pieces', bonds: 'Cracks.bonds', whole: 'Cracks.whole', 'operator bool': skipped('Cracks in TypeScript are never empty') } },
     {
-      cpp: 'engine::physics::Breakables', file: breaking,
+      cpp: 'raysynapse::physics::Breakables', file: breaking,
       methods: {
         Breakables: { to: 'World.breakables', overloads: 2 }, add: 'Breakables.add', remove: 'Thing.remove', update: 'Breakables.update', hit: 'Breakables.hit', blast: 'Breakables.blast', broke: 'Breakables.broke', alive: 'Thing.alive', whole: 'Thing.whole', body: 'Thing.body', where: 'Thing.place',
         size: 'Thing.size', part: 'Breakables.part', loose: 'Breakables.loose', world: skipped('the page made it with that world'), draw: 'Breakables.draw', save: 'Breakables.save', load: 'Breakables.load', know: 'Breakables.know',
       },
     },
     {
-      cpp: 'engine::physics::Water', file: wet,
+      cpp: 'raysynapse::physics::Water', file: wet,
       methods: { Water: { to: 'World.water', overloads: 2 }, level: 'Water.level', flow: 'Water.flow', surface: 'Water.surface', depth: 'Water.depth', seconds: 'Water.seconds', splashes: 'Water.splashes', inside: 'Water.inside', settings: skipped('the page gave them'), draw: 'Water.draw' },
     },
     {
-      cpp: 'engine::physics::Ragdoll', file: doll,
+      cpp: 'raysynapse::physics::Ragdoll', file: doll,
       methods: {
         Ragdoll: { to: 'World.ragdoll', overloads: 2 }, 'operator=': moves, animation: 'Ragdoll.play and Ragdoll.pose', place: { to: 'Ragdoll.place', overloads: 2 }, limp: 'Ragdoll.limp', muscles: 'Ragdoll.muscles', hit: 'Ragdoll.hit', push: 'Ragdoll.push', rested: 'Ragdoll.rested', faceUp: 'Ragdoll.faceUp',
         rise: 'Ragdoll.rise', update: 'Ragdoll.update', locals: 'Ragdoll.show', weights: 'Ragdoll.show', where: 'Ragdoll.position and Ragdoll.rotation', show: 'Ragdoll.show', save: 'Ragdoll.save', load: 'Ragdoll.load', state: 'Ragdoll.state', parts: 'Ragdoll.parts', body: 'Ragdoll.bodies',
@@ -630,19 +630,19 @@ const physics = {
 };
 
 // The animation module. See src/animation.ts and native/animation.cpp.
-const graph = 'engine/animation/graph.hpp';
+const graph = 'raysynapse/animation/graph.hpp';
 const animations = {
   given: true,
   rename: { Kind: 'ParameterKind', Is: 'Test' },
-  structs: ['Parameter', 'Sample', 'State', 'Condition', 'Transition', 'Mask', 'Layer', 'Marker', 'Limb', 'Look', 'Description'].map((name) => ({ name, cpp: `engine::animation::graph::${name}`, file: graph })),
+  structs: ['Parameter', 'Sample', 'State', 'Condition', 'Transition', 'Mask', 'Layer', 'Marker', 'Limb', 'Look', 'Description'].map((name) => ({ name, cpp: `raysynapse::animation::graph::${name}`, file: graph })),
   otherStructs: { [graph]: { Event: 'AnimationEvent in src/animation.ts', RootMotion: 'in src/animation.ts' } },
   classes: [
     {
-      cpp: 'engine::animation::Graph', file: graph,
+      cpp: 'raysynapse::animation::Graph', file: graph,
       methods: { Graph: 'createGraph', rig: 'Graph.model', parameter: 'Animator.set takes the name', layer: 'Graph.layers', state: 'Animator.state', limb: 'Animator.reach takes the name', look: 'Animator.look takes the name', layers: 'Graph.layers', limbs: skipped('the page gave them'), looks: skipped('the page gave them'), stateName: 'Animator.state', weights: 'Graph.weights' },
     },
     {
-      cpp: 'engine::animation::Animator', file: graph,
+      cpp: 'raysynapse::animation::Animator', file: graph,
       methods: {
         Animator: 'Graph.animator', bind: 'Animator.bind', graph: 'Animator.graph', set: { to: 'Animator.set', overloads: 8 }, trigger: { to: 'Animator.trigger', overloads: 2 }, reset: { to: 'Animator.reset', overloads: 2 }, get: 'Animator.get',
         reverseEvents: 'Animator.reverseEvents', reach: 'Animator.reach', look: 'Animator.look', update: 'Animator.update', solve: 'Animator.solve', apply: 'Animator.apply', locals: 'Animator.joints', weights: 'Animator.weights',
@@ -653,25 +653,25 @@ const animations = {
 };
 
 // The particles module. See src/particles.ts and native/particles.cpp.
-const air = 'engine/render/weather.hpp', world = 'engine/render/fx-runtime.hpp', curves = 'engine/render/fx-curves.hpp', marks = 'engine/render/fx.hpp', ribbon = 'engine/render/trail.hpp', contact = 'engine/render/fx-contact.hpp';
+const air = 'raysynapse/render/weather.hpp', world = 'raysynapse/render/fx-runtime.hpp', curves = 'raysynapse/render/fx-curves.hpp', marks = 'raysynapse/render/fx.hpp', ribbon = 'raysynapse/render/trail.hpp', contact = 'raysynapse/render/fx-contact.hpp';
 const ownDraw = 'the module has its own draw', byGame = 'the page has a World of its own for each effect';
 const dots = {
   given: true,
   alsoEnums: ['Trigger'],
   structs: [
-    { name: 'Atlas', cpp: 'engine::render::weather::Atlas', file: air },
-    { name: 'Fade', cpp: 'engine::render::weather::Fade', file: air },
-    { name: 'PlumeKey', cpp: 'engine::render::weather::Key', file: air },
-    { name: 'Shelter', cpp: 'engine::render::weather::Box', file: air, listed: true },
-    { name: 'FieldSettings', cpp: 'engine::render::weather::Field', file: air },
-    { name: 'PlumeSettings', cpp: 'engine::render::weather::Plume', file: air, lists: { keys: 'keyCount' } },
-    { name: 'ParticleSpec', cpp: 'engine::render::fx::ParticleSpec', file: world },
-    { name: 'EmitterSettings', cpp: 'engine::render::fx::Emitter', file: world },
-    { name: 'Child', cpp: 'engine::render::fx::Child', file: world, listed: true },
-    { name: 'LifetimeKey', cpp: 'engine::render::fx::LifetimeKey', file: curves, listed: true },
+    { name: 'Atlas', cpp: 'raysynapse::render::weather::Atlas', file: air },
+    { name: 'Fade', cpp: 'raysynapse::render::weather::Fade', file: air },
+    { name: 'PlumeKey', cpp: 'raysynapse::render::weather::Key', file: air },
+    { name: 'Shelter', cpp: 'raysynapse::render::weather::Box', file: air, listed: true },
+    { name: 'FieldSettings', cpp: 'raysynapse::render::weather::Field', file: air },
+    { name: 'PlumeSettings', cpp: 'raysynapse::render::weather::Plume', file: air, lists: { keys: 'keyCount' } },
+    { name: 'ParticleSpec', cpp: 'raysynapse::render::fx::ParticleSpec', file: world },
+    { name: 'EmitterSettings', cpp: 'raysynapse::render::fx::Emitter', file: world },
+    { name: 'Child', cpp: 'raysynapse::render::fx::Child', file: world, listed: true },
+    { name: 'LifetimeKey', cpp: 'raysynapse::render::fx::LifetimeKey', file: curves, listed: true },
     { name: 'Look', cpp: 'package::Look', file: 'packages/raysynapse/native/look.hpp' },
-    { name: 'TrailSettings', cpp: 'engine::render::fx::TrailView', file: ribbon, skip: { eye: 'the camera of the renderer', seconds: 'Particles.time', node: ownDraw, material: ownDraw } },
-    { name: 'DecalSpec', cpp: 'engine::render::fx::DecalSpec', file: marks, skip: { box: 'DecalOptions in src/particles.ts has it', material: ownDraw, node: ownDraw } },
+    { name: 'TrailSettings', cpp: 'raysynapse::render::fx::TrailView', file: ribbon, skip: { eye: 'the camera of the renderer', seconds: 'Particles.time', node: ownDraw, material: ownDraw } },
+    { name: 'DecalSpec', cpp: 'raysynapse::render::fx::DecalSpec', file: marks, skip: { box: 'DecalOptions in src/particles.ts has it', material: ownDraw, node: ownDraw } },
   ],
   otherStructs: {
     [air]: {
@@ -685,7 +685,7 @@ const dots = {
   },
   classes: [
     {
-      cpp: 'engine::render::fx::World', file: world,
+      cpp: 'raysynapse::render::fx::World', file: world,
       methods: {
         requiredBytes: 'Effect.stats', World: { to: 'Particles.effect', overloads: 3 }, play: 'Effect.play', alive: 'Emitter.alive', inspect: 'the fields of Emitter', setWind: 'Emitter.wind', setCollider: 'Effect.collide',
         setMovingCollider: skipped('Effect.collide each time what moves stands still'), setSampledCollider: { ...skipped('Effect.collide each time what moves stands still'), overloads: 2 }, setCurve: 'the curve of Particles.effect', appearance: 'inside the module', setChain: 'the chain of Particles.effect',
@@ -694,11 +694,11 @@ const dots = {
       },
     },
     {
-      cpp: 'engine::render::fx::Trail', file: ribbon,
+      cpp: 'raysynapse::render::fx::Trail', file: ribbon,
       methods: { Trail: 'Particles.trail', clear: 'Trail.clear', size: 'Trail.length', capacity: 'the capacity of Particles.trail', push: 'Trail.push', build: 'Particles.update' },
     },
   ],
 };
 
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics, animation: animations, particles: dots };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['raysynapse/render/texture-format.hpp', 'raysynapse/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics, animation: animations, particles: dots };

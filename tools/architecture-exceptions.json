@@ -1,13 +1,13 @@
 [
   {
     "rule": "ARC-05",
-    "file": "engine/device/last-pass.hpp",
+    "file": "raysynapse/device/last-pass.hpp",
     "symbol": "LastPass::Frame",
     "operation": "borrowed callback handles",
     "owner": "Device interop",
     "reason": "The public host callback receives a native recording scope.",
     "safety": "Borrow for draw only. Leave the pass open. The renderer owns submission.",
-    "test": "engine/device/tests/pictures/output-tests.cpp",
+    "test": "raysynapse/device/tests/pictures/output-tests.cpp",
     "trigger": "Review on any change to the frame fields or recording state."
   }
 ]

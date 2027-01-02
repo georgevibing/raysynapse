@@ -29,11 +29,11 @@ edit('raster.hpp', source => {
   const setup = [
     'q.temporalScale = host::sceneScale;',
     'q.sceneSamples = ' + (four ? 4 : 1) + ';',
-    'static const engine::gpu::ReflectionPlane paving[]{{.center = {0, 0, 0}, .normal = {0, 1, 0},',
+    'static const raysynapse::gpu::ReflectionPlane paving[]{{.center = {0, 0, 0}, .normal = {0, 1, 0},',
     '                                                   .tangent = {1, 0, 0}, .halfExtent = {14, 14},',
     '                                                   .maxRoughness = .35f}};',
     'q.reflectionPlanes = paving;',
-    'q.reflectionTechnique = engine::gpu::ReflectionTechnique::' + (screen ? 'screen' : 'automatic') + ';',
+    'q.reflectionTechnique = raysynapse::gpu::ReflectionTechnique::' + (screen ? 'screen' : 'automatic') + ';',
   ];
   const row = '80, 8, .01f, true, {.enabled = true}}};';
   return fogged.replace(/80, 8, \.01f[^;]*\}\};/, row).replace('q.temporalScale = host::sceneScale;', setup.join('\n    '));
@@ -41,8 +41,8 @@ edit('raster.hpp', source => {
 if (compose) {
   if (!native) edit('host/resolution.hpp', source => source.replace('{Preset::high, Scale::native,', '{Preset::high, Scale::percent67,'));
   edit('CMakeLists.txt', source => source
-    .replace('engine_stage_fog(game)', 'engine_stage_fog(game)\nengine_stage_ambient_occlusion(game)')
-    .replaceAll(/engine_stage_material\(game [^)]*\)/g, call => call.slice(0, -1) + ' OCCLUSION)'));
+    .replace('raysynapse_stage_fog(game)', 'raysynapse_stage_fog(game)\nraysynapse_stage_ambient_occlusion(game)')
+    .replaceAll(/raysynapse_stage_material\(game [^)]*\)/g, call => call.slice(0, -1) + ' OCCLUSION)'));
   // Change the real yard materials before prepared() decides whether to reserve glass.
   edit('main.cpp', source => source.replace('return raster::prepared(sky, world->stage.scene());', [
     'auto& materials = world->stage.scene().materials;',

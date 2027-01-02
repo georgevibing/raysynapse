@@ -4,11 +4,11 @@
 #pragma once
 #include "occlusion.hpp"
 #include "indirect-room.hpp"
-#include <engine/device/raster-options.hpp>
-#include <engine/render/skinning.hpp>
+#include <raysynapse/device/raster-options.hpp>
+#include <raysynapse/render/skinning.hpp>
 
 namespace optioncheck {
-using namespace engine;
+using namespace raysynapse;
 #ifdef KIT_CHECK_TEMPORAL_EFFECTS
 // Both the measurement and its one-effect-off controls use the same scene viewport.
 inline void requireTemporal(const gpu::Pipeline& pipeline, const render::ViewInput& view,

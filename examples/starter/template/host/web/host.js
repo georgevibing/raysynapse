@@ -473,7 +473,7 @@ async function boot() {
   // ./dev --web injects a script that replaces saved files in the running game through this property.
   Object.defineProperty(status, 'runtime', { value: runtime });
   // For the browser console and for scripts: game.console('help'), game.log(), game.profile(). Each returns null
-  // until the game starts its engine::render::Console, Log or Profiler. game.profile('csv') has one row per frame
+  // until the game starts its raysynapse::render::Console, Log or Profiler. game.profile('csv') has one row per frame
   // and game.profile('trace') is a Perfetto trace.
   const told = (call) => JSON.parse(runtime.UTF8ToString(call()));
   Object.defineProperties(status, {

@@ -13,14 +13,14 @@ sounds.play("jump"); // sounds/jump.wav, .ogg or .mp3
 An older game or your own host links the module and makes one `Mixer`:
 
 ```cmake
-set(ENGINE_BUILD_SOUND ON)          # Before adding the engine
-target_link_libraries(my_player PRIVATE engine::sound)
+set(RAYSYNAPSE_BUILD_SOUND ON)          # Before adding the engine
+target_link_libraries(my_player PRIVATE RaySynapse::sound)
 ```
 
 ```cpp
-#include <engine/sound/sound.hpp>
+#include <raysynapse/sound/sound.hpp>
 
-engine::sound::Mixer sounds(content / "sounds");
+raysynapse::sound::Mixer sounds(content / "sounds");
 
 sounds.play("jump");
 sounds.update(seconds); // Once a frame.

@@ -1,4 +1,4 @@
-#include "engine/device/shaders/particle-curve.slang"
+#include "raysynapse/device/shaders/particle-curve.slang"
 
 StructuredBuffer<ParticleCurve> inputs : register(t0);
 RWStructuredBuffer<float4> outputs : register(u1);

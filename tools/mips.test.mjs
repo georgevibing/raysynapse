@@ -3,11 +3,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { basisTestSkipReason } from '../engine/assets/basis.mjs';
-import { PAGES_WORDS, checksum } from '../engine/assets/cluster-pack.mjs';
-import { LEAST, MIPS_TAG, TAIL, levelsAway, mipSection, streamImage } from '../engine/assets/mips.mjs';
-import { compressMipsToUastc, encoder, pngMips } from '../engine/assets/textures.mjs';
-import { importModel } from '../engine/animation/model.mjs';
+import { basisTestSkipReason } from '../raysynapse/assets/basis.mjs';
+import { PAGES_WORDS, checksum } from '../raysynapse/assets/cluster-pack.mjs';
+import { LEAST, MIPS_TAG, TAIL, levelsAway, mipSection, streamImage } from '../raysynapse/assets/mips.mjs';
+import { compressMipsToUastc, encoder, pngMips } from '../raysynapse/assets/textures.mjs';
+import { importModel } from '../raysynapse/animation/model.mjs';
 import { glb, paint } from '../examples/kit-check/reference/mesh.mjs';
 
 const chain = (width, height) => {

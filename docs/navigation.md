@@ -7,16 +7,16 @@ Give the module your level and it finds the shortest way between any two places.
 Link the module in the `CMakeLists.txt` of your game:
 
 ```cmake
-set(ENGINE_BUILD_NAVIGATION ON)          # Before adding the engine
-target_link_libraries(game PRIVATE engine::navigation)
+set(RAYSYNAPSE_BUILD_NAVIGATION ON)          # Before adding the engine
+target_link_libraries(game PRIVATE RaySynapse::navigation)
 ```
 
 Make a map from what you draw, add people and tell them where to go:
 
 ```cpp
-#include <engine/navigation/crowd.hpp>
-#include <engine/navigation/scene.hpp>
-using namespace engine::navigation;
+#include <raysynapse/navigation/crowd.hpp>
+#include <raysynapse/navigation/scene.hpp>
+using namespace raysynapse::navigation;
 
 Map map({.body = {.radius = .3f, .height = 1.8f, .step = .4f}});
 map.add(meshOf(stage, town));       // A model on your stage, or your own triangles.
@@ -98,14 +98,14 @@ Ways lead over a link wherever the ship is. People cross only while both ends ar
 ### Read a level from Blender
 
 ```cpp
-#include <engine/navigation/level.hpp>
+#include <raysynapse/navigation/level.hpp>
 
 LevelGround ground(world.level->file(), map, {.kinds = {"ground", "mud"}});
 map.finish();
 map.open(ground.door("Gate"), true);
 ```
 
-Custom properties of the nodes say the rest: `ground` is a kind, `wall` or `none`. An empty with `door` or `link` becomes one. [level.hpp](../engine/navigation/level.hpp) lists them all.
+Custom properties of the nodes say the rest: `ground` is a kind, `wall` or `none`. An empty with `door` or `link` becomes one. [level.hpp](../raysynapse/navigation/level.hpp) lists them all.
 
 ### Send a group, or follow somebody
 
@@ -122,9 +122,9 @@ The player, and people with a [physics character](walking.md), belong in the cro
 ### See what they see
 
 ```cpp
-engine::render::DebugLines lines;
+raysynapse::render::DebugLines lines;
 map.draw(lines, {.eye = eye}), crowd.draw(lines, eye);
-engine::gpu::drawDebug(hud, lines, camera, {0, 0, width, height});
+raysynapse::gpu::drawDebug(hud, lines, camera, {0, 0, width, height});
 ```
 
 The edge of the ground is bright, obstacles are grey, ways are green, jumps are light blue and what is shut is red.

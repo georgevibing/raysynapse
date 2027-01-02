@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Clear coat with a surface of its own (MaterialLobes::coatRoughness) on hardware. A row of
-// coated spheres against the CPU model in engine/render/lobes.hpp: coats that follow the base,
+// coated spheres against the CPU model in raysynapse/render/lobes.hpp: coats that follow the base,
 // smooth coats over rough, bumpy, brushed, cloth and glass bases, and coats with maps.
 //   coat, coat-4x, coat-pages, coat-cascades   one sun, a constant ambient
 //   coat-lamp       the sun as a lamp far away, which takes the path of local lights
@@ -22,7 +22,7 @@
 #pragma once
 #include "lobes.hpp"
 
-#include <engine/render/lights.hpp>
+#include <raysynapse/render/lights.hpp>
 
 namespace lobecheck {
 enum CoatFlag : unsigned {

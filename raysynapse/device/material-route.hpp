@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "../render/scene.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace raysynapse::gpu::detail {
+// Which program draws a material. -1 is the stock one and a host shader has its index in Quality::shaders. With
+// Quality::lobes, `stock` is the program of lobed stock materials, behind all of those. The host shaders of
+// `hosts`, see lobedShaders, have one each for their lobed materials after it, in the same order.
+struct LobeRoute {
+    int stock = -1;
+    std::span<const uint8_t> hosts;
+    LobeRoute(int stockProgram = -1, std::span<const uint8_t> lobedHosts = {}) : stock(stockProgram), hosts(lobedHosts) {}
+    // Whether the lobes of a material with this shader can draw at all.
+    [[nodiscard]] bool keeps(int shader) const {
+        return shader < 0 || (stock >= 0 && size_t(shader) < hosts.size() && hosts[size_t(shader)]);
+    }
+    [[nodiscard]] int program(const render::Material& m) const {
+        return stock >= 0 && keeps(m.shader) && m.lobes.active() ? stock + 1 + m.shader : m.shader;
+    }
+    [[nodiscard]] bool lobed(int program) const { return stock >= 0 && program >= stock; }
+    // The host shader behind a program, or -1.
+    [[nodiscard]] int host(int program) const { return lobed(program) ? program - stock - 1 : program; }
+};
+
+inline bool transmissive(const render::Material& m, const LobeRoute& route = {}) {
+    return m.lobes.transmission > 0 && route.keeps(m.shader);
+}
+inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& scene, const LobeRoute& route = {}) {
+    return std::ranges::any_of(ids, [&](unsigned id) { return transmissive(scene.materials[scene.draws.at(id).material], route); });
+}
+inline bool seesBehind(std::span<const uint8_t> seeing, int shader) {
+    return shader >= 0 && size_t(shader) < seeing.size() && seeing[size_t(shader)];
+}
+// `seeing` is that of seeingShaders.
+inline bool anySeeing(std::span<const unsigned> ids, const render::Scene& scene, std::span<const uint8_t> seeing) {
+    return !seeing.empty() && std::ranges::any_of(ids, [&](unsigned id) {
+        return seesBehind(seeing, scene.materials[scene.draws.at(id).material].shader);
+    });
+}
+
+// Within a lobe run, emit the surfaces of the opaque pass and keep those of a later one, in their
+// original order: the transmissive ones for after the scene-colour copy, and the scattering ones for
+// the pass that keeps their light apart. Null keeps none.
+template <class Emit>
+void holdLobes(std::span<const unsigned> ids, const render::Scene& scene, std::vector<unsigned>* glass,
+               std::vector<unsigned>* skin, Emit&& emit) {
+    size_t first = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const auto& lobes = scene.materials[scene.draws.at(ids[i]).material].lobes;
+        auto* const later = lobes.transmission > 0 ? glass : lobes.scatter > 0 ? skin : nullptr;
+        if (!later)
+            continue;
+        if (i > first)
+            emit(ids.subspan(first, i - first));
+        later->push_back(ids[i]);
+        first = i + 1;
+    }
+    if (first < ids.size())
+        emit(ids.subspan(first));
+}
+
+// Split the blended draws where a filtered emitter (filterEmissiveSphere) starts or ends. Its light is
+// integrated over the pixel in every frame, so it must not enter the history of the surface behind it.
+template <class Instance, class Emit>
+void splitEmitters(std::span<const unsigned> ids, std::span<const Instance> instances, Emit&& emit) {
+    size_t first = 0;
+    for (size_t i = 1; i <= ids.size(); ++i) {
+        const bool emitter = instances[ids[first]].detail.w == 2;
+        if (i < ids.size() && (instances[ids[i]].detail.w == 2) == emitter)
+            continue;
+        emit(ids.subspan(first, i - first), emitter);
+        first = i;
+    }
+}
+
+// Split an ordered pass where the program changes. Instanced runs share a material, so a split never divides one.
+// Emit receives the program of LobeRoute.
+template <class Emit>
+void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, const LobeRoute& route, Emit&& emit) {
+    if (ids.empty())
+        return;
+    if (!custom) {
+        emit(ids, -1);
+        return;
+    }
+    const auto shader = [&](unsigned id) { return route.program(scene.materials.at(scene.draws.at(id).material)); };
+    size_t first = 0;
+    int active = shader(ids.front());
+    for (size_t i = 1; i < ids.size(); ++i) {
+        const int next = shader(ids[i]);
+        if (next != active) {
+            emit(ids.subspan(first, i - first), active);
+            first = i;
+            active = next;
+        }
+    }
+    emit(ids.subspan(first), active);
+}
+template <class Emit>
+void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, Emit&& emit) {
+    splitShaders(ids, scene, custom, -1, std::forward<Emit>(emit));
+}
+// Within a lobe run, separate the transmissive draws from the others, in order. Surfaces behind glass
+// stay visible, so glass never writes its depth first.
+template <class Emit>
+void splitGlass(std::span<const unsigned> ids, const render::Scene& scene, Emit&& emit) {
+    const auto glass = [&](unsigned id) { return scene.materials.at(scene.draws.at(id).material).lobes.transmission > 0; };
+    for (size_t first = 0, i = 0; first < ids.size(); first = i) {
+        const bool clear = glass(ids[first]);
+        while (i < ids.size() && glass(ids[i]) == clear)
+            ++i;
+        emit(ids.subspan(first, i - first), clear);
+    }
+}
+// Splits a list, in its order, into the draws that test their coverage, which get `cut`, and the others. It asks the
+// instances of this frame, and before consecutive draws of one material go into one call.
+template <class Of, class Emit>
+void splitCoverage(std::span<const unsigned> ids, const auto& masked, const Of& solid, const std::type_identity_t<Of>& cut, Emit&& emit) {
+    if (ids.empty())
+        return;
+    size_t first = 0;
+    bool active = masked(ids.front());
+    for (size_t i = 1; i < ids.size(); ++i) {
+        const bool next = masked(ids[i]);
+        if (next != active) {
+            emit(ids.subspan(first, i - first), active ? cut : solid);
+            first = i;
+            active = next;
+        }
+    }
+    emit(ids.subspan(first), active ? cut : solid);
+}
+
+// Whether a depth prepass of the opaque surfaces costs less than it saves: it transforms their
+// triangles twice and avoids shading hidden pixels. Break-even was measured at about one triangle a
+// pixel with D3D12. It is higher in a browser, where the camera program has no early depth test
+// otherwise.
+inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Draw> draws, size_t width, size_t height,
+                      float perPixel = .75f) {
+    size_t triangles = 0;
+    for (const auto id : ids)
+        triangles += draws[id].indexCount / 3;
+    return float(triangles) < perPixel * float(width * height);
+}
+
+// The same threshold for the reflection pass, whose shorter program makes the prepass pay at more
+// triangles a pixel.
+constexpr float SURFACE_PAYS = 2;
+
+// How the reflection pass draws the opaque surfaces. `ahead` marks those with a depth-only program. Of
+// these `depth` has the ones without reflections, and `behind` the ones that can reflect: they shade
+// behind their own depth or write it while they shade. `whole` has the rest, including surfaces without
+// reflections, because their program writes the depth that occludes a reflection.
+struct ReceiverDraws {
+    std::vector<std::uint8_t> ahead; // By draw.
+    std::vector<unsigned> whole, depth, behind;
+    // `receivers` is in the order of `opaque`.
+    void split(std::span<const unsigned> opaque, std::span<const unsigned> receivers) {
+        whole.clear();
+        depth.clear();
+        behind.clear();
+        auto next = receivers.begin();
+        for (const auto id : opaque) {
+            const bool receives = next != receivers.end() && *next == id;
+            if (receives)
+                ++next;
+            (!ahead[id] ? whole : receives ? behind : depth).push_back(id);
+        }
+    }
+};
+} // namespace raysynapse::gpu::detail

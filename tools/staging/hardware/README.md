@@ -1,6 +1,6 @@
 # Check an indexed draw without a renderer
 
-The [offscreen example](indexed.cpp) draws through the private [interface of the effects](../../../engine/device/rhi/effects.hpp), as the renderer does. It uses the same C++ code for D3D12, Vulkan and Chromium WebGPU. It doesn't load a scene, call the public renderer, create a window or present a frame. For applications, use the [public device target](../../../engine/device/README.md).
+The [offscreen example](indexed.cpp) draws through the private [interface of the effects](../../../raysynapse/device/rhi/effects.hpp), as the renderer does. It uses the same C++ code for D3D12, Vulkan and Chromium WebGPU. It doesn't load a scene, call the public renderer, create a window or present a frame. For applications, use the [public device target](../../../raysynapse/device/README.md).
 
 ## Run the CPU checks
 
@@ -8,13 +8,13 @@ Use a C++23 compiler, Ninja and CMake 3.28 or newer in a source checkout. The ro
 
 ```sh
 cmake -G Ninja -S . -B out/contracts -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build out/contracts --target engine-rhi-storage-tests engine-rhi-offscreen-tests engine-render-graph-tests
-ctest --test-dir out/contracts -R "engine-(rhi|render-graph)-" --output-on-failure
+cmake --build out/contracts --target raysynapse-rhi-storage-tests raysynapse-rhi-offscreen-tests raysynapse-render-graph-tests
+ctest --test-dir out/contracts -R "raysynapse-(rhi|render-graph)-" --output-on-failure
 ```
 
-[Storage](../../../engine/device/tests/rhi/storage-tests.cpp) exercises replacement, foreign references, pinned views and delayed completion. [Offscreen](offscreen-tests.cpp) runs the [handles and the frame](offscreen.cpp) of the example on a stand-in for the graphics card. Invalid arguments reach no native object and leave room for a corrected frame. An error while a frame is recorded gives that frame up. A failure during submission holds the resources until the queue is drained or destroyed, and so does a handle that is released while its frame is on its way.
+[Storage](../../../raysynapse/device/tests/rhi/storage-tests.cpp) exercises replacement, foreign references, pinned views and delayed completion. [Offscreen](offscreen-tests.cpp) runs the [handles and the frame](offscreen.cpp) of the example on a stand-in for the graphics card. Invalid arguments reach no native object and leave room for a corrected frame. An error while a frame is recorded gives that frame up. A failure during submission holds the resources until the queue is drained or destroyed, and so does a handle that is released while its frame is on its way.
 
-The [graph tests](../../../engine/device/tests/graph/tests.cpp) inspect the actual dependency edges, versions and physical ranges. A bad batch must produce zero calls to the spy encoder. The [odd-size workload](../../../engine/device/tests/graph/focus.cpp) compares a graph and an explicit schedule using logical allocation sizes. Its separate scene and output images are test inputs. GPU heap alignment and residency need hardware measurements.
+The [graph tests](../../../raysynapse/device/tests/graph/tests.cpp) inspect the actual dependency edges, versions and physical ranges. A bad batch must produce zero calls to the spy encoder. The [odd-size workload](../../../raysynapse/device/tests/graph/focus.cpp) compares a graph and an explicit schedule using logical allocation sizes. Its separate scene and output images are test inputs. GPU heap alignment and residency need hardware measurements.
 
 ## Run the three-API comparison
 
@@ -22,7 +22,7 @@ The contributor check below targets a Windows RTX 4090, a Visual Studio x64 deve
 
 ```sh
 cmake -G Ninja -S tools/staging/hardware -B out/tri-dx -DCMAKE_BUILD_TYPE=Release
-cmake -G Ninja -S tools/staging/hardware -B out/tri-vk -DCMAKE_BUILD_TYPE=Release -DENGINE_VULKAN=ON
+cmake -G Ninja -S tools/staging/hardware -B out/tri-vk -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_VULKAN=ON
 emcmake cmake -G Ninja -S tools/staging/hardware -B out/tri-web -DCMAKE_BUILD_TYPE=Release
 cmake --build out/tri-dx
 cmake --build out/tri-vk
@@ -39,7 +39,7 @@ Chromium must identify the same hardware before loading the module. A missing or
 
 ## Run one mode at a time
 
-The same program has eighteen modes. Nine exercise a device: compute, indirect draws and dispatches, timestamps, expired and foreign handles, unsupported requests, presentation, device loss and a held queue. Nine lower a [render graph](../../../engine/device/graph/plan.hpp) and print the plan beside what the native API was asked to do. [modes.mjs](modes.mjs) lists them and says what each one has to show.
+The same program has eighteen modes. Nine exercise a device: compute, indirect draws and dispatches, timestamps, expired and foreign handles, unsupported requests, presentation, device loss and a held queue. Nine lower a [render graph](../../../raysynapse/device/graph/plan.hpp) and print the plan beside what the native API was asked to do. [modes.mjs](modes.mjs) lists them and says what each one has to show.
 
 ```sh
 node tools/staging/hardware/check-native.mjs --modes all --out out/tri-modes out/tri-dx out/tri-vk
@@ -58,4 +58,4 @@ node tools/staging/hardware/check-programs.mjs --api vulkan --program out/tri-vk
 node tools/staging/hardware/check-programs.mjs --api webgpu --program out/tri-web --staged out/web/device/shaders --recipe out/web/build.ninja --out out/programs-web
 ```
 
-A Vulkan driver does not compare a program with its layout, so the missing binding is left to the validation layer there. The [program tests](../../../engine/device/tests/programs/check.mjs) draw with replaced, missing and exchanged programs through the renderer, and the [fault tests](../../../engine/device/tests/faults/faults.cpp) refuse, delay or lose one native call at a time.
+A Vulkan driver does not compare a program with its layout, so the missing binding is left to the validation layer there. The [program tests](../../../raysynapse/device/tests/programs/check.mjs) draw with replaced, missing and exchanged programs through the renderer, and the [fault tests](../../../raysynapse/device/tests/faults/faults.cpp) refuse, delay or lose one native call at a time.

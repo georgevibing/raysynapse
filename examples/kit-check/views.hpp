@@ -9,14 +9,14 @@
 // views.mjs compares the pictures. "alone" and "beside" must agree to the last bit outside the box.
 #include "baked.hpp"
 
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <chrono>
 #include <fstream>
 
 namespace viewcheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 using gpu::Hud;
 
@@ -180,7 +180,7 @@ struct Session {
         : world(rig), setup(which) {
         gpu::Config c{.width = w, .height = h, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .repeatable = true};
         auto q = quality(which, world);
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
         q.benchmark = timed;
 #else
         (void)timed;
@@ -386,7 +386,7 @@ struct Cost {
         ++next;
     }
 };
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
 inline void cost(const std::filesystem::path& shaders, const std::filesystem::path& robot, unsigned rounds = 3) {
     const auto rig = readFile(robot);
     std::cout << std::fixed << std::setprecision(3) << "1920 x 1080 window, 480 x 720 target. GPU ms of a frame: the fastest tenth, which other programs disturb least, and the median\n";

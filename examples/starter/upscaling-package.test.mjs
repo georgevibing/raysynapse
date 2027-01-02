@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { copyUpscalingShaders, packageWeb } from './package.mjs';
 import { cutProgram, sameAfterPacking, shortNames, unpackGroup } from '../../packages/raysynapse/pack-shaders.mjs';
-import { core } from '../../engine/device/pack-upscaling.mjs';
+import { core } from '../../raysynapse/device/pack-upscaling.mjs';
 
 const temporary = (t) => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'upscaling-package-')));
@@ -120,7 +120,7 @@ test('packing works from the source layout restored beside a standalone game', a
   const f = portable(t), renderer = join(f.project, '.raysynapse/renderer-test'), root = resolve(import.meta.dirname, '../..');
   // template/dev.mjs restores the complete pinned source archive, then imports
   // examples/starter/run.mjs there. Its tools retain this repository layout.
-  for (const file of ['examples/starter/package.mjs', 'examples/starter/archive.mjs', 'examples/starter/upscale-runtime.mjs', 'examples/starter/errors.mjs', 'packages/raysynapse/pack-shaders.mjs', 'engine/device/pack-upscaling.mjs', 'LICENSE']) {
+  for (const file of ['examples/starter/package.mjs', 'examples/starter/archive.mjs', 'examples/starter/upscale-runtime.mjs', 'examples/starter/errors.mjs', 'packages/raysynapse/pack-shaders.mjs', 'raysynapse/device/pack-upscaling.mjs', 'LICENSE']) {
     mkdirSync(dirname(join(renderer, file)), { recursive: true });
     cpSync(join(root, file), join(renderer, file));
   }

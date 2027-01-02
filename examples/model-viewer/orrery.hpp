@@ -1,13 +1,13 @@
 #pragma once
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <numbers>
 
 namespace model_viewer {
 // Position-based colour keeps the longitude seam continuous.
-inline engine::render::Geometry enamel(engine::render::Geometry globe) {
+inline raysynapse::render::Geometry enamel(raysynapse::render::Geometry globe) {
     for (auto& vertex : globe.vertices) {
         const auto n = vertex.normal;
         const float u = n.y + .08f * std::sin(5 * n.x + 3 * n.z + std::sin(8 * n.y)) +
@@ -20,8 +20,8 @@ inline engine::render::Geometry enamel(engine::render::Geometry globe) {
     return globe;
 }
 
-inline engine::render::Scene orrery(bool batch = true) {
-    using namespace engine::render;
+inline raysynapse::render::Scene orrery(bool batch = true) {
+    using namespace raysynapse::render;
     MeshBuilder b;
     auto jade = b.material({.name = "Jade", .base = {.17f, .83f, .76f, 1}, .roughness = .24f});
     auto gold =

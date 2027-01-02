@@ -1,4 +1,4 @@
-// Sound for a page: the mixer of engine/sound/sound.hpp under the same names. Import it from
+// Sound for a page: the mixer of raysynapse/sound/sound.hpp under the same names. Import it from
 // 'raysynapse/sound'. It works without the renderer and downloads its own small module.
 import { fail } from './errors.js';
 import { components } from './math.js';

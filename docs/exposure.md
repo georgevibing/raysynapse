@@ -4,10 +4,10 @@ The renderer meters each view on the GPU and adapts its exposure like an eye. Wa
 
 ## Turn it on
 
-The [starter](../examples/starter/template/main.cpp) uses it on Medium and High. Press **6** to switch it off and on. In your own loop, link `engine::device` and stage the shaders with `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_output(game)` in CMake.
+The [starter](../examples/starter/template/main.cpp) uses it on Medium and High. Press **6** to switch it off and on. In your own loop, link `RaySynapse::device` and stage the shaders with `raysynapse_stage_pipeline(game)`, `raysynapse_stage_photometric(game)` and `raysynapse_stage_output(game)` in CMake.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
 gpu::Quality quality{.photometric = true};
 quality.outputPass = true; // Reserves the output pass. Nothing runs until a frame asks for it.

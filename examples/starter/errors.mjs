@@ -277,7 +277,7 @@ export const CODES = Object.freeze({
     category: 'Build',
     summary: 'Basis Universal compressed-texture cache is missing',
     cause: 'Compressed texture packing (./dev package or GAME_TEXTURES=compressed) requires the pinned Basis Universal Wasm and C++ transcoder cache.',
-    fix: 'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder.',
+    fix: 'Run "node raysynapse/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder.',
   },
   'RS-BUILD-FAILED': {
     category: 'Build',

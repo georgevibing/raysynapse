@@ -16,7 +16,7 @@ struct ProbeParams {
 [[vk::binding(5,0)]] RWStructuredBuffer<uint4> outFinished : register(u2);
 [[vk::binding(6,0)]] RWStructuredBuffer<float4> outBloom : register(u3);
 
-#include "engine/device/shaders/display.slang"
+#include "raysynapse/device/shaders/display.slang"
 #include "resolve-probe.generated.slang"
 
 uint3 encodeUnorm8(float3 rgb) {

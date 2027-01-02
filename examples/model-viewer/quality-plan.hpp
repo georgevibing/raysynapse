@@ -85,7 +85,7 @@ enum class QualityFallback : std::uint8_t {
                   : hasFile("physical-scene-ps.dxil"));
 }
 
-// The staged program for gpu::Quality::lobes (engine_stage_lobes).
+// The staged program for gpu::Quality::lobes (raysynapse_stage_lobes).
 [[nodiscard]] inline const char* lobeProgramName() {
 #ifdef __EMSCRIPTEN__
     return "lobes-scene-ps.wgsl";

@@ -3,25 +3,25 @@
 Play footsteps from the walk of a character, different each time, and an engine that follows its revs.
 
 ```cpp
-#include <engine/animation/graph.hpp>
-#include <engine/sound/sound.hpp>
+#include <raysynapse/animation/graph.hpp>
+#include <raysynapse/sound/sound.hpp>
 
 // The files are sounds/step1, step2 and step3, and sounds/engine, each as .wav, .ogg or .mp3.
 struct LivelySounds {
-    const engine::sound::Driven engine{{.file = "engine", .volume = {{{800, .5f}, {6000, 1}}}, .pitch = {{{800, .7f}, {6000, 2}}}}};
-    engine::sound::Voice car;
+    const raysynapse::sound::Driven engine{{.file = "engine", .volume = {{{800, .5f}, {6000, 1}}}, .pitch = {{{800, .7f}, {6000, 2}}}}};
+    raysynapse::sound::Voice car;
 
-    explicit LivelySounds(engine::sound::Mixer& sounds) {
+    explicit LivelySounds(raysynapse::sound::Mixer& sounds) {
         sounds.vary("step");
         car = sounds.drive(engine, 800);
     }
     // After hero.update(). The graph has markers named "step".
-    void walk(engine::sound::Mixer& sounds, const engine::animation::Animator& hero, glm::vec3 feet) const {
+    void walk(raysynapse::sound::Mixer& sounds, const raysynapse::animation::Animator& hero, glm::vec3 feet) const {
         for (const auto& event : hero.events())
             if (event.name == "step" && event.weight > .1f)
                 sounds.play("step", {.volume = event.weight, .at = feet});
     }
-    void drive(engine::sound::Mixer& sounds, float revs, glm::vec3 place) const {
+    void drive(raysynapse::sound::Mixer& sounds, float revs, glm::vec3 place) const {
         sounds.drive(car, revs);
         sounds.move(car, place);
     }

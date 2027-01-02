@@ -3,24 +3,24 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <engine/animation/skin-cache.hpp>
+#include <raysynapse/animation/skin-cache.hpp>
 #include <stdexcept>
 
 // Allocate in its final location. Player borrows actor.rig, Pipeline borrows
 // scene.
 struct Instrument {
-    engine::render::Scene scene;
-    engine::animation::Actor actor;
-    engine::animation::Player player;
+    raysynapse::render::Scene scene;
+    raysynapse::animation::Actor actor;
+    raysynapse::animation::Player player;
     std::array<int, 2> clips;
     int pivot, moving, fixed;
     int selected = 0;
     bool paused = false;
     bool reuse = true;
-    engine::animation::SkinCache<engine::animation::Rig> cache{scene, actor, player};
+    raysynapse::animation::SkinCache<raysynapse::animation::Rig> cache{scene, actor, player};
 
     explicit Instrument(const std::filesystem::path& path)
-        : actor(engine::animation::appendActor(scene, path, {.coordinateLimit = 10})),
+        : actor(raysynapse::animation::appendActor(scene, path, {.coordinateLimit = 10})),
           clips{actor.rig.clip("Call"), actor.rig.clip("Reply")}, pivot(actor.rig.bone("Armature bar")),
           moving(actor.rig.bone("Moving tip")), fixed(actor.rig.bone("Fixed tip")) {
         if (moving < 0 || fixed < 0 || pivot < 0 || clips[0] < 0 || clips[1] < 0 || !player.bind(actor.rig))

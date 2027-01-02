@@ -1,7 +1,7 @@
 #pragma once
 
 #include "optics.hpp"
-#include <engine/render/camera.hpp>
+#include <raysynapse/render/camera.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -26,7 +26,7 @@ struct ShutterSettings {
 
 struct LensReferenceConfig {
     // Pose and clip planes only. Optics and output dimensions set FOV and aspect.
-    engine::render::Perspective baseCamera{{0, 0, 0},    {0, 0, -1}, kDefaultPhysicalFovY,
+    raysynapse::render::Perspective baseCamera{{0, 0, 0},    {0, 0, -1}, kDefaultPhysicalFovY,
                                            1672.f / 941, .05f,       100};
     OpticsSettings optics{};
     float focusDistanceMeters = 2;
@@ -87,7 +87,7 @@ inline double alignmentOffset(ShutterAlignment alignment) {
 
 // Derive the frame from directions, never (eye + forward) - eye. The latter
 // rounds differently at each aperture offset, especially for close focus.
-inline void pose(LensSample& s, const engine::render::Perspective& camera) {
+inline void pose(LensSample& s, const raysynapse::render::Perspective& camera) {
     const glm::dvec3 forward(camera.forward), up(camera.up);
     const auto side = glm::cross(forward, up);
     if (!finite(camera.eye) || !finite(forward) || !finite(up) || !(glm::dot(side, side) > 0) ||

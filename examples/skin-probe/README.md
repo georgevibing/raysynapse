@@ -1,6 +1,6 @@
 # Skinning probe
 
-A noninteractive test host that compares GPU skinning (`gpu::Quality::skinning`) with the CPU reference (`animation::skinRange`) on the same pipeline settings. It is a standalone CMake consumer of `engine/`, and it uses no assets. `main.cpp` generates two tapered columns, their bone chains, weights and clips.
+A noninteractive test host that compares GPU skinning (`gpu::Quality::skinning`) with the CPU reference (`animation::skinRange`) on the same pipeline settings. It is a standalone CMake consumer of `raysynapse/`, and it uses no assets. `main.cpp` generates two tapered columns, their bone chains, weights and clips.
 
 - 640×360, single sampling, no jitter, no indirect or temporal feedback, raster shadows.
 - Static ground prefix, then a deformation tail of 158 + 92 vertices by default. The last workgroup is partial.

@@ -80,14 +80,14 @@ inline double mostPixels(std::optional<std::uint64_t> headroom) {
 }
 // Share of each side of the window that the picture of a step takes. A renderer without a temporal scale has no smaller
 // scene, so its picture gets smaller instead.
-inline float pictureShare(const Step& step, const engine::gpu::Pipeline& renderer) {
+inline float pictureShare(const Step& step, const raysynapse::gpu::Pipeline& renderer) {
     return step.picture * (renderer.viewProfile().temporalScale == Scale::off ? float(percent(step.scene)) / 100 : 1.f);
 }
 // True while an upscaler draws. It sets the size of the scene itself, so another one from here would change nothing. A
 // renderer without a temporal scale still gets a smaller picture.
-inline bool upscales(const engine::gpu::Pipeline& renderer) {
+inline bool upscales(const raysynapse::gpu::Pipeline& renderer) {
     return renderer.viewProfile().temporalScale != Scale::off &&
-           renderer.upscaleState().active != engine::gpu::UpscaleActive::off;
+           renderer.upscaleState().active != raysynapse::gpu::UpscaleActive::off;
 }
 // Pixels of the picture in a window. share is pictureShare() and most is mostPixels().
 inline auto renderSize(unsigned width, unsigned height, float share = 1, double most = 1e9) {

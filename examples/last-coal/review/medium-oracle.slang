@@ -1,5 +1,5 @@
-#include "engine/device/shaders/medium.slang"
-#include "engine/device/shaders/dielectric.slang"
+#include "raysynapse/device/shaders/medium.slang"
+#include "raysynapse/device/shaders/dielectric.slang"
 
 [[vk::binding(0,0)]] StructuredBuffer<float4> inputs : register(t0);
 [[vk::binding(1,0)]] RWStructuredBuffer<float4> results : register(u1);

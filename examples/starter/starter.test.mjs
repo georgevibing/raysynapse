@@ -17,7 +17,7 @@ import { describeScene, gameList, publishModels, modelsOf, refreshModels, requir
 import { importLevelForGame } from './import.mjs';
 import { buildYard } from './yard.mjs';
 import { check, largeLimits, suggest } from './template/host/web/support.js';
-import { basisTestSkipReason } from '../../engine/assets/basis.mjs';
+import { basisTestSkipReason } from '../../raysynapse/assets/basis.mjs';
 import { bundledTools, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
 const template = join(import.meta.dirname, 'template');
@@ -38,9 +38,9 @@ test('the light room stages one diffuse grid with occlusion for every material',
   const folder = join(temporary(t), 'light-room');
   execFileSync(process.execPath, [join(import.meta.dirname, '../light-room/create.mjs'), folder]);
   const build = readFileSync(join(folder, 'CMakeLists.txt'), 'utf8');
-  assert.equal(build.match(/\bengine_stage_diffuse_grid\b/g)?.length, 1);
-  assert.match(build, /engine_stage_ambient_occlusion\(game\)/);
-  const materials = build.match(/^engine_stage_material\(game .+$/gm);
+  assert.equal(build.match(/\braysynapse_stage_diffuse_grid\b/g)?.length, 1);
+  assert.match(build, /raysynapse_stage_ambient_occlusion\(game\)/);
+  const materials = build.match(/^raysynapse_stage_material\(game .+$/gm);
   assert(materials?.length && materials.every(line => line.includes(' OCCLUSION)')));
 });
 
@@ -430,8 +430,8 @@ test('every package carries the licences of what is built into it', (t) => {
   const emscripten = join(project, 'emsdk/upstream/emscripten');
   for (const [file, text] of [['out/web/_deps/glm-src/copying.txt', 'The MIT License, GLM'], ['out/windows/_deps/glm-src/copying.txt', 'The MIT License, GLM'],
     ['out/web/_deps/stb_truetype-src/stb_truetype.h', 'int code;\n/*\n---\nThis software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n*/\n'],
-    ['out/web/engine/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
-    ['out/windows/engine/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
+    ['out/web/raysynapse/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
+    ['out/windows/raysynapse/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
     ['emsdk/upstream/emscripten/LICENSE', 'Emscripten is available under 2 licenses'], ['emsdk/upstream/emscripten/cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/LICENSE', 'Copyright The Dawn Authors'],
     ['out/web/CMakeCache.txt', `CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_TOOLCHAIN_FILE:UNINITIALIZED=${join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake').replaceAll('\\', '/')}\n`]]) {
     mkdirSync(join(project, file, '..'), { recursive: true });
@@ -470,7 +470,7 @@ test('every package carries the licences of what is built into it', (t) => {
   writeFileSync(join(away, 'CMakeCache.txt'), `FETCHCONTENT_SOURCE_DIR_GLM:PATH=\nFETCHCONTENT_SOURCE_DIR_STB_TRUETYPE:PATH=${shared.replaceAll('\\', '/')}\n`);
   assert.deepEqual(writeNotices(join(project, 'hosted'), { project, title: 'x', web: false, build: away }), ['Basis Universal']);
   // A build with the texture transcoder off has no Basis Universal code, so none is listed.
-  writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'ENGINE_BASIS_TRANSCODER:BOOL=OFF\n');
+  writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'RAYSYNAPSE_BASIS_TRANSCODER:BOOL=OFF\n');
   assert.deepEqual(writeNotices(join(project, 'plain'), { project, title: 'x', web: false, build: away }), []);
   assert.equal(existsSync(join(project, 'plain/licenses/BasisUniversal.txt')), false);
   assert.doesNotMatch(readFileSync(join(project, 'plain/licenses/NOTICES.txt'), 'utf8'), /Basis/);
@@ -482,7 +482,7 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.equal(existsSync(join(project, 'plain/licenses/JoltPhysics.txt')), false);
   const saved = readFileSync(join(away, 'CMakeCache.txt'), 'utf8');
   const source = join(away, '_deps/jolt-src').replaceAll('\\', '/');
-  writeFileSync(join(away, 'CMakeCache.txt'), saved + `ENGINE_BUILD_PHYSICS:BOOL=OFF\nFETCHCONTENT_SOURCE_DIR_JOLT:PATH=${source}\n`);
+  writeFileSync(join(away, 'CMakeCache.txt'), saved + `RAYSYNAPSE_BUILD_PHYSICS:BOOL=OFF\nFETCHCONTENT_SOURCE_DIR_JOLT:PATH=${source}\n`);
   writeFileSync(join(project, 'solid/licenses/project.txt'), 'Project terms');
   assert.deepEqual(writeNotices(join(project, 'solid'), { project, title: 'x', web: false, build: away }), []);
   assert.equal(existsSync(join(project, 'solid/licenses/JoltPhysics.txt')), false);
@@ -497,8 +497,13 @@ test('every package carries the licences of what is built into it', (t) => {
   mkdirSync(join(away, 'renderer/navigation'), { recursive: true });
   assert.deepEqual(writeNotices(join(project, 'paths'), { project, title: 'x', web: false, build: away }), []);
   assert.match(readFileSync(join(project, 'paths/licenses/Recast.txt'), 'utf8'), /Mikko Mononen/);
+  // A game can have the library in a folder engine of its build, as before January 2027.
+  mkdirSync(join(away, 'engine/sound'), { recursive: true });
+  assert.deepEqual(writeNotices(join(project, 'loud'), { project, title: 'x', web: false, build: away }), []);
+  for (const file of ['stb_vorbis.txt', 'dr_mp3.txt', 'SADIE-II.txt', 'speech.txt']) assert.ok(existsSync(join(project, 'loud/licenses', file)), file);
+  assert.equal(existsSync(join(project, 'paths/licenses/dr_mp3.txt')), false);
   // The same for a build without text.
-  writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'ENGINE_BUILD_TEXT:BOOL=OFF\n');
+  writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'RAYSYNAPSE_BUILD_TEXT:BOOL=OFF\n');
   assert.deepEqual(writeNotices(join(project, 'mute'), { project, title: 'x', web: false, build: away }), []);
   assert.doesNotMatch(readFileSync(join(project, 'mute/licenses/NOTICES.txt'), 'utf8'), /stb_truetype/);
   assert.equal(readFileSync(join(project, 'hosted/licenses/GLM.txt'), 'utf8'), 'GLM away');
@@ -613,7 +618,7 @@ test('Escape asks the game once a press and closes the window only when it is no
   const read = (file) => readFileSync(join(template, 'host', file), 'utf8');
   assert.match(read('game.hpp'), /virtual bool escape\(\) \{ return false; \}/, 'a game without an override closes as before');
   const windows = read('windows.cpp');
-  // The start button asks too, but only Escape closes. engine/input counts the presses.
+  // The start button asks too, but only Escape closes. raysynapse/input counts the presses.
   assert.match(windows, /if \(\(listener\.escaped\(\) \|\| listener\.asked\(\)\) && !game->escape\(\) && listener\.escaped\(\)\)\s*window\.closing = true;/);
   assert.match(windows, /case WM_CLOSE:[^\n]*\n\s*w->closing = true;/, 'Alt+F4 and the close button ask nobody');
 });
@@ -1775,24 +1780,24 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
   const work = temporary(t);
   // Minimal stub renderer so the real template CMakeLists.txt configures offline with zero FetchContent.
   const fakeRenderer = join(work, 'renderer');
-  mkdirSync(join(fakeRenderer, 'engine'), { recursive: true });
+  mkdirSync(join(fakeRenderer, 'raysynapse'), { recursive: true });
   mkdirSync(join(fakeRenderer, 'examples/starter'), { recursive: true });
-  writeFileSync(join(fakeRenderer, 'engine/CMakeLists.txt'), [
-    'option(ENGINE_BASIS_TRANSCODER "transcoder" OFF)',
-    'add_library(engine_device INTERFACE)',
-    'add_library(engine::device ALIAS engine_device)',
-    'add_library(engine_stage INTERFACE)',
-    'add_library(engine::stage ALIAS engine_stage)',
-    'add_library(engine_text INTERFACE)',
-    'add_library(engine::text ALIAS engine_text)',
-    'add_library(engine_sound INTERFACE)',
-    'add_library(engine::sound ALIAS engine_sound)',
-    'add_library(engine_input INTERFACE)',
-    'add_library(engine::input ALIAS engine_input)',
-    'add_library(engine_save INTERFACE)',
-    'add_library(engine::save ALIAS engine_save)',
+  writeFileSync(join(fakeRenderer, 'raysynapse/CMakeLists.txt'), [
+    'option(RAYSYNAPSE_BASIS_TRANSCODER "transcoder" OFF)',
+    'add_library(raysynapse_device INTERFACE)',
+    'add_library(RaySynapse::device ALIAS raysynapse_device)',
+    'add_library(raysynapse_stage INTERFACE)',
+    'add_library(RaySynapse::stage ALIAS raysynapse_stage)',
+    'add_library(raysynapse_text INTERFACE)',
+    'add_library(RaySynapse::text ALIAS raysynapse_text)',
+    'add_library(raysynapse_sound INTERFACE)',
+    'add_library(RaySynapse::sound ALIAS raysynapse_sound)',
+    'add_library(raysynapse_input INTERFACE)',
+    'add_library(RaySynapse::input ALIAS raysynapse_input)',
+    'add_library(raysynapse_save INTERFACE)',
+    'add_library(RaySynapse::save ALIAS raysynapse_save)',
     // Every staging function the template calls, so a new one cannot break this stub.
-    ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\bengine_stage_\w+/g))]
+    ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\braysynapse_stage_\w+/g))]
       .map((name) => `function(${name} target)\nendfunction()`),
   ].join('\n'));
   writeFileSync(join(fakeRenderer, 'examples/starter/import.mjs'), '');
@@ -1830,39 +1835,39 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
 
   // Order 1: fast (empty cache -> OFF), then compressed (full cache -> ON) in the same folder.
   const b1 = join(work, 'build-fast-then-comp');
-  let r = configure(b1, ['-DGAME_TEXTURES=fast', '-DENGINE_BASIS_CACHE_DIR='], emptyCache);
+  let r = configure(b1, ['-DGAME_TEXTURES=fast', '-DRAYSYNAPSE_BASIS_CACHE_DIR='], emptyCache);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.equal(cacheValue(b1, 'GAME_TEXTURES'), 'fast');
-  assert.equal(cacheValue(b1, 'ENGINE_BASIS_TRANSCODER'), 'OFF');
+  assert.equal(cacheValue(b1, 'RAYSYNAPSE_BASIS_TRANSCODER'), 'OFF');
 
-  r = configure(b1, ['-DGAME_TEXTURES=compressed', `-DENGINE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
+  r = configure(b1, ['-DGAME_TEXTURES=compressed', `-DRAYSYNAPSE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.equal(cacheValue(b1, 'GAME_TEXTURES'), 'compressed');
-  assert.equal(cacheValue(b1, 'ENGINE_BASIS_TRANSCODER'), 'ON');
+  assert.equal(cacheValue(b1, 'RAYSYNAPSE_BASIS_TRANSCODER'), 'ON');
 
   // Order 2: compressed (full cache -> ON), then fast (empty cache -> OFF) in the same folder.
   const b2 = join(work, 'build-comp-then-fast');
-  r = configure(b2, ['-DGAME_TEXTURES=compressed', `-DENGINE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
+  r = configure(b2, ['-DGAME_TEXTURES=compressed', `-DRAYSYNAPSE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.equal(cacheValue(b2, 'GAME_TEXTURES'), 'compressed');
-  assert.equal(cacheValue(b2, 'ENGINE_BASIS_TRANSCODER'), 'ON');
+  assert.equal(cacheValue(b2, 'RAYSYNAPSE_BASIS_TRANSCODER'), 'ON');
 
-  r = configure(b2, ['-DGAME_TEXTURES=fast', '-DENGINE_BASIS_CACHE_DIR='], emptyCache);
+  r = configure(b2, ['-DGAME_TEXTURES=fast', '-DRAYSYNAPSE_BASIS_CACHE_DIR='], emptyCache);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.equal(cacheValue(b2, 'GAME_TEXTURES'), 'fast');
-  assert.equal(cacheValue(b2, 'ENGINE_BASIS_TRANSCODER'), 'OFF');
+  assert.equal(cacheValue(b2, 'RAYSYNAPSE_BASIS_TRANSCODER'), 'OFF');
 
-  // Explicit mismatch (GAME_TEXTURES=compressed with ENGINE_BASIS_TRANSCODER=OFF) must fail configure.
+  // Explicit mismatch (GAME_TEXTURES=compressed with RAYSYNAPSE_BASIS_TRANSCODER=OFF) must fail configure.
   const b3 = join(work, 'build-mismatch');
-  r = configure(b3, ['-DGAME_TEXTURES=compressed', '-DENGINE_BASIS_TRANSCODER=OFF'], fullCache);
-  assert.notEqual(r.status, 0, 'CMake must reject GAME_TEXTURES=compressed when ENGINE_BASIS_TRANSCODER=OFF');
-  assert.match(r.stderr + r.stdout, /GAME_TEXTURES=compressed requires ENGINE_BASIS_TRANSCODER=ON/);
+  r = configure(b3, ['-DGAME_TEXTURES=compressed', '-DRAYSYNAPSE_BASIS_TRANSCODER=OFF'], fullCache);
+  assert.notEqual(r.status, 0, 'CMake must reject GAME_TEXTURES=compressed when RAYSYNAPSE_BASIS_TRANSCODER=OFF');
+  assert.match(r.stderr + r.stdout, /GAME_TEXTURES=compressed requires RAYSYNAPSE_BASIS_TRANSCODER=ON/);
 
   // Packager belt-and-suspenders guard refuses to package a mismatched cache.
   const badPkgProj = join(work, 'bad-pkg');
   mkdirSync(join(badPkgProj, 'out/windows/player'), { recursive: true });
-  writeFileSync(join(badPkgProj, 'out/windows/CMakeCache.txt'), 'GAME_TEXTURES:STRING=compressed\nENGINE_BASIS_TRANSCODER:BOOL=OFF\n');
-  assert.throws(() => packageWindows(badPkgProj, 'BadPkg'), /GAME_TEXTURES=compressed but ENGINE_BASIS_TRANSCODER is OFF/);
+  writeFileSync(join(badPkgProj, 'out/windows/CMakeCache.txt'), 'GAME_TEXTURES:STRING=compressed\nRAYSYNAPSE_BASIS_TRANSCODER:BOOL=OFF\n');
+  assert.throws(() => packageWindows(badPkgProj, 'BadPkg'), /GAME_TEXTURES=compressed but RAYSYNAPSE_BASIS_TRANSCODER is OFF/);
 
   // Inspect actual packs produced by fast vs compressed mode on a textured GLB.
   const doc = new gltf.Document(), buf = doc.createBuffer();

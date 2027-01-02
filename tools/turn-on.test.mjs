@@ -21,10 +21,10 @@ for (const [system, ending] of [['a Mac and Linux', '\n'], ['Windows', '\r\n']])
       cpSync(template, folder, { recursive: true });
       for (const file of ['CMakeLists.txt', 'raster.hpp']) writeFileSync(join(folder, file), text(join(template, file), ending));
       turnOn(folder, ['open-sky', 'rain-and-snow']);
-      assert.deepEqual(added(folder, 'CMakeLists.txt', ending), ['engine_stage_open_sky(game)', 'engine_stage_weather(game)']);
-      assert.deepEqual(added(folder, 'raster.hpp', ending).map((line) => line.trim()), ['#include <engine/render/weather-sky.hpp>', 'q.weather = true;',
-        'q.openSky = true;', 'fx.openSky.tier = engine::render::SkyTier::low;', 'fx.weather.precipitation = 10;', 'fx.groundWater.wetness = 1;',
-        'fx.openSky = engine::render::weatherSky(fx.openSky, fx.weather, fx.groundWater);']);
+      assert.deepEqual(added(folder, 'CMakeLists.txt', ending), ['raysynapse_stage_open_sky(game)', 'raysynapse_stage_weather(game)']);
+      assert.deepEqual(added(folder, 'raster.hpp', ending).map((line) => line.trim()), ['#include <raysynapse/render/weather-sky.hpp>', 'q.weather = true;',
+        'q.openSky = true;', 'fx.openSky.tier = raysynapse::render::SkyTier::low;', 'fx.weather.precipitation = 10;', 'fx.groundWater.wetness = 1;',
+        'fx.openSky = raysynapse::render::weatherSky(fx.openSky, fx.weather, fx.groundWater);']);
       assert.doesNotMatch(readFileSync(join(folder, 'raster.hpp'), 'utf8').replaceAll(ending, ''), /[\r\n]/, 'every line ends the same way');
     } finally {
       rmSync(folder, { recursive: true, force: true });

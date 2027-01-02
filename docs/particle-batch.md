@@ -9,27 +9,27 @@ Give the batch particles or a point source, a camera and your render pipeline. I
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-Stage the [Vulkan batch](../engine/device/vulkan/particles.hpp) with `engine_stage_particles(game)`. Add `INTERACTIONS` for contacts. Keep its context alive through submission.
+Stage the [Vulkan batch](../raysynapse/device/vulkan/particles.hpp) with `raysynapse_stage_particles(game)`. Add `INTERACTIONS` for contacts. Keep its context alive through submission.
 
 ```cpp
-#include <engine/device/vulkan/particles.hpp>
+#include <raysynapse/device/vulkan/particles.hpp>
 
-// context is an engine::gpu::vk::Context, shaders the staged directory.
-engine::gpu::vk::ParticleBatch batch(context, shaders, 1024);
-engine::gpu::vk::ParticleInput step;
+// context is an raysynapse::gpu::vk::Context, shaders the staged directory.
+raysynapse::gpu::vk::ParticleBatch batch(context, shaders, 1024);
+raysynapse::gpu::vk::ParticleInput step;
 step.rate = 120;
 batch.run(step);
 ```
 
-| Step | [Working example](../engine/device/vulkan/particle-tests.cpp) |
+| Step | [Working example](../raysynapse/device/vulkan/particle-tests.cpp) |
 | --- | --- |
 | Simulate | Submit up to eight fixed steps outside a render pass. Zero steps updates only the order. |
-| Draw | Call `bind` with an idle descriptor set and two storage buffer bindings. Bind your material and set, call `draw` inside the render pass and submit on the same context. See the [vertex shader](../engine/device/tests/pictures/particle-test.slang). |
+| Draw | Call `bind` with an idle descriptor set and two storage buffer bindings. Bind your material and set, call `draw` inside the render pass and submit on the same context. See the [vertex shader](../raysynapse/device/tests/pictures/particle-test.slang). |
 | Diagnose | Use `readback` for blocking checks. Check compute and storage limits or use [CPU simulation](fx-runtime.md). |
 
 ### WebGPU
 
-Run `make particle-lab-web`. Serve `particles.mjs` and the six `particle*.wgsl` files together over HTTPS or localhost. See the [module](../engine/device/webgpu/particles.mjs) and [host example](../examples/particle-lab/gpu.mjs).
+Run `make particle-lab-web`. Serve `particles.mjs` and the six `particle*.wgsl` files together over HTTPS or localhost. See the [module](../raysynapse/device/webgpu/particles.mjs) and [host example](../examples/particle-lab/gpu.mjs).
 
 ```js
 import {createParticleBatch} from './particles.mjs';
@@ -87,11 +87,11 @@ Expect particles to rise and bounce. `run` submits to the queue, so submit your 
 
 ### Direct3D 12
 
-Include the [batch header](../engine/device/d3d12/particles.hpp) and link the [device](../engine/device/d3d12/README.md). Pass the six [particle kernels](gpu-particles.md) as DXIL byte spans in `ParticleBatch::entries` order. The constructor consumes them at once.
+Include the [batch header](../raysynapse/device/d3d12/particles.hpp) and link the [device](../raysynapse/device/d3d12/README.md). Pass the six [particle kernels](gpu-particles.md) as DXIL byte spans in `ParticleBatch::entries` order. The constructor consumes them at once.
 
 ```cpp
-#include <engine/device/d3d12/particles.hpp>
-using namespace engine::gpu::d3d12;
+#include <raysynapse/device/d3d12/particles.hpp>
+using namespace raysynapse::gpu::d3d12;
 
 ParticleBatch batch(context, shaders, 1024, 1.f / 60.f);
 batch.load(myParticles);
@@ -102,7 +102,7 @@ batch.draw(list);
 const auto fence = context.submit(list);
 ```
 
-`myParticles` is a span of `engine::device::particles::Particle`. The two root indices hold the pool and sorted keys. See the [probe shader](../tools/particle-batch/probe.slang) and [complete host](../tools/particle-batch/main.cpp).
+`myParticles` is a span of `raysynapse::device::particles::Particle`. The two root indices hold the pool and sorted keys. See the [probe shader](../tools/particle-batch/probe.slang) and [complete host](../tools/particle-batch/main.cpp).
 
 - **Emit.** Set `ParticleInput::source` and `motion` to the [point and motion values](gpu-particles.md#try-a-point-source), and `floorContact` to use the floor. A velocity field is a `ParticleFlow` with a readable buffer on the same device.
 - **Order.** Use one thread and the context's direct queue. `run` submits simulation and sorting and returns a fence value, or zero for no work. Submit the draw before the next update. After load or reset `ready()` is false and `draw` skips until a new sort.
@@ -112,7 +112,7 @@ const auto fence = context.submit(list);
 
 Give your draw shader a curve. Edit the keys to restyle live particles while paused. Collision radius, records, sort order and clock stay unchanged.
 
-On WebGPU upload the result of `packParticleCurve` from [particles.mjs](../engine/device/webgpu/particles.mjs) to a uniform buffer your draw pass owns.
+On WebGPU upload the result of `packParticleCurve` from [particles.mjs](../raysynapse/device/webgpu/particles.mjs) to a uniform buffer your draw pass owns.
 
 ```js
 import {packParticleCurve} from './particles.mjs';
@@ -127,17 +127,17 @@ const material = device.createBuffer({
 device.queue.writeBuffer(material, 0, curve);
 ```
 
-In C++ [pack](../engine/device/particle-curve.hpp) the same [LifetimeKey](../engine/render/fx-curves.hpp) values as the CPU pool and upload them to your own constant buffer, as the [D3D12 test](../tools/particle-batch/main.cpp) does.
+In C++ [pack](../raysynapse/device/particle-curve.hpp) the same [LifetimeKey](../raysynapse/render/fx-curves.hpp) values as the CPU pool and upload them to your own constant buffer, as the [D3D12 test](../tools/particle-batch/main.cpp) does.
 
 ```cpp
-#include <engine/device/particle-curve.hpp>
-const auto curve = engine::device::particles::packParticleCurve(myLifetimeKeys);
+#include <raysynapse/device/particle-curve.hpp>
+const auto curve = raysynapse::device::particles::packParticleCurve(myLifetimeKeys);
 ```
 
-Include [particle-curve.slang](../engine/device/shaders/particle-curve.slang) in your shader on a free binding. Here the pool and sorted indices use bindings 0 and 1.
+Include [particle-curve.slang](../raysynapse/device/shaders/particle-curve.slang) in your shader on a free binding. Here the pool and sorted indices use bindings 0 and 1.
 
 ```hlsl
-#include "engine/device/shaders/particle-curve.slang"
+#include "raysynapse/device/shaders/particle-curve.slang"
 [[vk::binding(2,0)]] ConstantBuffer<ParticleCurve> material : register(b2);
 
 ParticleAppearance appearance(float age, float lifetime, float radius) {
@@ -159,7 +159,7 @@ Use the returned `radius` for the sprite and `color` for linear RGB with straigh
 
 ### Mesh contact and child particles
 
-Compile the extra `particleInteract` entry in [particle-interactions.slang](../engine/device/shaders/particle-interactions.slang), as [Particle Lab](../examples/particle-lab/gpu.mjs) does. Pass three XYZ positions per triangle in world metres, as a flat list. An empty list removes the mesh.
+Compile the extra `particleInteract` entry in [particle-interactions.slang](../raysynapse/device/shaders/particle-interactions.slang), as [Particle Lab](../examples/particle-lab/gpu.mjs) does. Pass three XYZ positions per triangle in world metres, as a flat list. An empty list removes the mesh.
 
 ```js
 const batch = await createParticleBatch(device, {capacity: 4096, interactions: true});
@@ -177,10 +177,10 @@ batch.run({eye, forward, restitution: 0.5});
 
 A first inward hit at 0.35 m/s or faster spawns two children, and each emits one more on expiry. Children draw at once and move from the next tick. Death triggers need no mesh. A floor given to `run` also triggers children.
 
-On D3D12 pass the seventh DXIL blob separately. Use the same triangle and rule values in the [C++ records](../engine/device/particle-interactions.hpp).
+On D3D12 pass the seventh DXIL blob separately. Use the same triangle and rule values in the [C++ records](../raysynapse/device/particle-interactions.hpp).
 
 ```cpp
-using namespace engine::gpu::d3d12;
+using namespace raysynapse::gpu::d3d12;
 ParticleBatch batch(context, shaders, 4096, 1.f / 60.f, interactionDxil);
 std::array chain{
     particle::Child{.trigger = particle::Trigger::impact, .count = 2, .seed = 11,
@@ -286,7 +286,7 @@ ctest --test-dir out/particle-batch -V
 
 - **The device is lost.** On WebGPU the batch disposes itself and later calls throw `Particle batch disposed or device lost`. Stop the loop, get a new device and recreate your draw pipeline and batch. On D3D12 recreate the context and the batch.
 - **Creation throws.** `Cannot fetch <name>.wgsl` names a missing shader. `Particle buffers exceed device limits. Reduce capacity, maxTriangles or disable interactions` says what to change. Otherwise check the input ranges before retrying.
-- **The linker misses `ParticleBatch`.** Link `engine::device`.
+- **The linker misses `ParticleBatch`.** Link `RaySynapse::device`.
 - **Packing a curve throws.** Keep the previous buffer and fix the reported key.
 - **A mesh or rule change is rejected.** The previous simulation stays intact. If the optional shader fails, construct a plain six-kernel batch or switch to the CPU, and report the change to the user.
 - **A contact reports −2, or fast particles stick in tight corners.** Shorten the step or use a simpler shape.

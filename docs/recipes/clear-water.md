@@ -2,7 +2,7 @@
 
 Lay a lake over your level that shows its ground, gets darker with depth and foams at the shore. See [the scene behind the surface](../shaders.md#look-behind-the-surface).
 
-Save as `shaders/water.slang`, add "water" to `Quality::shaders`, and `engine_stage_material(game NAME water SOURCE shaders/water.slang VERTEX)` to `CMakeLists.txt`:
+Save as `shaders/water.slang`, add "water" to `Quality::shaders`, and `raysynapse_stage_material(game NAME water SOURCE shaders/water.slang VERTEX)` to `CMakeLists.txt`:
 
 ```slang
 // parameters: x = seconds, y = metres that light gets through the water
@@ -35,18 +35,18 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
 Add to `main.cpp`:
 
 ```cpp
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 // `shader` is the place of "water" in Quality::shaders. Call flow() every frame.
 struct LakeSurface {
-    engine::stage::Model model;
-    LakeSurface(engine::stage::Stage& stage, int shader, float level, float side = 60) {
-        engine::render::MeshBuilder b;
+    raysynapse::stage::Model model;
+    LakeSurface(raysynapse::stage::Stage& stage, int shader, float level, float side = 60) {
+        raysynapse::render::MeshBuilder b;
         const auto water = b.material({.name = "Water", .base = {0, 0, 0, 1}, .blend = true, .shader = shader, .displacement = .2f});
-        b.mesh(b.geometry(engine::render::plane(side, side, 200, 200)), water, glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0}));
+        b.mesh(b.geometry(raysynapse::render::plane(side, side, 200, 200)), water, glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0}));
         (void)stage.spawn(model = stage.load(b.finish(), "Lake"), glm::translate(glm::mat4(1), {0, level, 0}));
     }
-    void flow(engine::stage::Stage& stage, float seconds, float clear = 2.5f) { stage.materials(model)[0].parameters = {seconds, clear, 0, 0}; }
+    void flow(raysynapse::stage::Stage& stage, float seconds, float clear = 2.5f) { stage.materials(model)[0].parameters = {seconds, clear, 0, 0}; }
 };
 ```
 

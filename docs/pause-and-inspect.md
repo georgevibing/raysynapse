@@ -9,9 +9,9 @@ Stop the game, move it on by one frame at a time or play it in slow motion, and 
 Give a `TimeControl` the real seconds of each frame, and move your game by what comes back:
 
 ```cpp
-#include <engine/render/time-control.hpp>
+#include <raysynapse/render/time-control.hpp>
 
-engine::render::TimeControl clock;
+raysynapse::render::TimeControl clock;
 
 // In each frame:
 const float gameSeconds = clock.advance(realSeconds);
@@ -24,19 +24,19 @@ camera.update(realSeconds);   // Still moves while the game stands still.
 With the [input module](input.md), one line gives it two keys, **P** to pause and **N** for the next frame:
 
 ```cpp
-#include <engine/input/time-keys.hpp>
+#include <raysynapse/input/time-keys.hpp>
 
-engine::input::drive(clock, devices);
+raysynapse::input::drive(clock, devices);
 ```
 
 ### Ask what a thing is
 
 ```cpp
-#include <engine/stage/inspect.hpp>
+#include <raysynapse/stage/inspect.hpp>
 
 if (const auto ray = camera.ray(.5f, .5f))          // The middle of the picture.
     if (const auto hit = stage.pick(*ray))
-        engine::stage::draw(shapes, stage, *hit);   // Your DebugDraw.
+        raysynapse::stage::draw(shapes, stage, *hit);   // Your DebugDraw.
 ```
 
 A box appears around the object, and the words stand in a corner:
@@ -58,8 +58,8 @@ Colour image 256 x 256, srgb8
 With a [console](console.md), these add the commands `pause`, `step`, `speed` and `what`:
 
 ```cpp
-engine::render::addCommands(console, clock);
-engine::stage::addCommands(console, stage, [&] { return camera.ray(.5f, .5f); });
+raysynapse::render::addCommands(console, clock);
+raysynapse::stage::addCommands(console, stage, [&] { return camera.ray(.5f, .5f); });
 ```
 
 Try all of it in [Physics Yard](../examples/physics-yard/README.md) with **P**, **N** and **I**. The backtick key starts the free camera.

@@ -3,13 +3,13 @@
 Play a file from `sounds/` once, and keep one that repeats and follows a value of your game.
 
 ```cpp
-#include <engine/sound/sound.hpp>
+#include <raysynapse/sound/sound.hpp>
 
 // Call once a frame. Files are sounds/jump.wav and sounds/wind.wav, or .ogg or .mp3.
 struct GameSounds {
-    engine::sound::Voice wind;
+    raysynapse::sound::Voice wind;
 
-    void update(engine::sound::Mixer& sounds, bool jumped, float speed) {
+    void update(raysynapse::sound::Mixer& sounds, bool jumped, float speed) {
         if (jumped)
             sounds.play("jump", {.volume = .8f});
         if (!sounds.playing(wind)) // The first time.

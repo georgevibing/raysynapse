@@ -1,11 +1,11 @@
 // Schema-3 hardware probe of the bloom pyramid (Finish::bloomFilter pyramid). Uploads each
 // case of buildPyramidSuite() as the output pass's RGBA16F linear image, runs the production
-// shaders (engine/device/shaders/bloom.slang and output.slang's bloomGlow) and writes the
+// shaders (raysynapse/device/shaders/bloom.slang and output.slang's bloomGlow) and writes the
 // normalized blur for finish-oracle.mjs --eval. See README.md#bloom-pyramid.
 //   node pyramid.mjs --native <pyramid-probe.exe> --out <new.json> [--debug] [--eval]
 //   node pyramid.mjs --web --out <new.json> [--slangc <path>] [--playwright <spec>] [--eval]
-// D3D12 runs engine/device/passes/bloom.hpp itself (pyramid/native.cpp). The browser runs
-// the same WGSL with the bindings of engine/device/webgpu/effects.hpp, set up below.
+// D3D12 runs raysynapse/device/passes/bloom.hpp itself (pyramid/native.cpp). The browser runs
+// the same WGSL with the bindings of raysynapse/device/webgpu/effects.hpp, set up below.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { REPO_ROOT } from './compile.mjs';
 
 const MAGIC = 0x33525950; // "PYR3"
 export const PYRAMID_SHADERS = Object.freeze([
-  'engine/device/shaders/bloom.slang', 'engine/device/shaders/output.slang', 'engine/device/shaders/display.slang',
+  'raysynapse/device/shaders/bloom.slang', 'raysynapse/device/shaders/output.slang', 'raysynapse/device/shaders/display.slang',
   'examples/model-viewer/finish-probe/pyramid/glow.slang',
 ]);
 
@@ -88,7 +88,7 @@ function compileWgsl(slangc, source, entry, stage = 'compute') {
     '-target', 'wgsl', '-matrix-layout-column-major', '-O2', '-DWEB=1'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-// Runs in the page. Mirrors engine/device/webgpu/effects.hpp: one uniform slice per pass,
+// Runs in the page. Mirrors raysynapse/device/webgpu/effects.hpp: one uniform slice per pass,
 // mirrored linear sampling, rgba16float levels, then bloomGlow into a storage buffer.
 async function runPyramidInPage({ down, up, glow, fields, width, height, levels }) {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -194,8 +194,8 @@ async function runPyramidInPage({ down, up, glow, fields, width, height, levels 
 async function runWeb(options, cases, fields, suite) {
   const width = suite.dimensions.width, height = suite.dimensions.height;
   const code = {
-    down: compileWgsl(options.slangc, 'engine/device/shaders/bloom.slang', 'bloomDown'),
-    up: compileWgsl(options.slangc, 'engine/device/shaders/bloom.slang', 'bloomUp'),
+    down: compileWgsl(options.slangc, 'raysynapse/device/shaders/bloom.slang', 'bloomDown'),
+    up: compileWgsl(options.slangc, 'raysynapse/device/shaders/bloom.slang', 'bloomUp'),
     glow: compileWgsl(options.slangc, 'examples/model-viewer/finish-probe/pyramid/glow.slang', 'csGlow'),
   };
   const chromium = await loadPlaywright(options.playwright);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Import one GLB for a game. The model import itself is the renderer's, shared with the
-// viewer. See engine/animation/model.mjs. This file adds the game's own rules.
+// viewer. See raysynapse/animation/model.mjs. This file adds the game's own rules.
 //   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply .usdz .usd
-//   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
+//   node import.mjs --level levels/yard.glb yard.level     a level, see raysynapse/animation/level.mjs
 //   node import.mjs --player-key project player-key.sha256  content-stable player/actions stamp
 // Detailed models get the clusters of docs/virtual-geometry.md. --virtual-geometry makes them for every
 // model and --no-virtual-geometry for none. --stream leaves their detail in a .pages file beside them.
@@ -12,14 +12,14 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ImportError, failure, importModel, report } from '../../engine/animation/model.mjs';
-import { importLevel, levelArguments, levelFailure, levelReport } from '../../engine/animation/level.mjs';
-import { pagesBeside } from '../../engine/assets/cluster-pack.mjs';
+import { ImportError, failure, importModel, report } from '../../raysynapse/animation/model.mjs';
+import { importLevel, levelArguments, levelFailure, levelReport } from '../../raysynapse/animation/level.mjs';
+import { pagesBeside } from '../../raysynapse/assets/cluster-pack.mjs';
 import { coded } from './errors.mjs';
 import { GAME_RULES } from './game-schema.mjs';
 
-export * from '../../engine/animation/model.mjs';
-export { levelReport } from '../../engine/animation/level.mjs';
+export * from '../../raysynapse/animation/model.mjs';
+export { levelReport } from '../../raysynapse/animation/level.mjs';
 export { pagesBeside };
 
 // game.json describes the game without code. Everything but the player is optional.

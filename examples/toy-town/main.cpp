@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: MIT
 // Toy Town: two hundred people with something to do. They walk around each other, over a bridge and up the stairs, and
 // find another way when you put a crate in front of them. town.hpp has the measures and the models, and the window,
-// keyboard and web page are the starter's (host/). Who walks where is engine::navigation: docs/navigation.md.
+// keyboard and web page are the starter's (host/). Who walks where is RaySynapse::navigation: docs/navigation.md.
 #include "host/game.hpp"
 #include "host/state.hpp"
 #include "host/world.hpp"
 #include "raster.hpp"
 #include "town.hpp"
 
-#include <engine/device/debug.hpp>
-#include <engine/navigation/crowd.hpp>
-#include <engine/navigation/flock.hpp>
-#include <engine/navigation/scene.hpp>
-#include <engine/render/camera-director.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/device/debug.hpp>
+#include <raysynapse/navigation/crowd.hpp>
+#include <raysynapse/navigation/flock.hpp>
+#include <raysynapse/navigation/scene.hpp>
+#include <raysynapse/render/camera-director.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <chrono>
 #include <cstdio>
 #include <optional>
 #include <string>
 
-using namespace engine;
+using namespace raysynapse;
 using namespace town;
 
 namespace {

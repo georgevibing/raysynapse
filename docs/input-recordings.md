@@ -57,4 +57,4 @@ Up to 500 kB a minute for a gamepad with both sticks in motion, and about 2 MB f
 - **The replay drifts away from the original.** A frame took another time, or the game started from another state. Use `advance` and fixed steps.
 - **Nothing happens.** The actions have other controls than during the recording. Load the same [saved controls](own-controls.md) first.
 
-[Compiled test](../engine/input/tests.cpp) · [How this was measured](progress.md#choose-controls-and-record-input) · [How it works](engineering/how-it-works.md#input)
+[Compiled test](../raysynapse/input/tests.cpp) · [How this was measured](progress.md#choose-controls-and-record-input) · [How it works](engineering/how-it-works.md#input)

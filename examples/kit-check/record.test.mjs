@@ -68,7 +68,7 @@ test('reject malformed sample counts, escaped output paths and a viewport beyond
   assert.throws(() => decodeHeader(other));
 });
 
-const engine = resolve(import.meta.dirname, '../../engine');
+const engine = resolve(import.meta.dirname, '../../raysynapse');
 const source = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const short = file => relative(join(engine, 'device'), file).replaceAll('\\', '/');
 const everywhere = ['d3d12/transport.cpp', 'passes/picture-steps.hpp', 'passes/resolve.hpp', 'shaders/resolve.slang', 'webgpu/transport.cpp'];

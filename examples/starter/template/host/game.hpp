@@ -1,9 +1,9 @@
 #pragma once
 // Interface between the game and the platform files.
 
-#include <engine/device/pipeline.hpp>
-#include <engine/input/input.hpp>
-#include <engine/save/save.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/input/input.hpp>
+#include <raysynapse/save/save.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -29,11 +29,11 @@ enum class Preset : unsigned { low, medium, high };
 inline Preset preset = Preset::high;
 // Size of the scene in the picture, from the table in resolution.hpp. Automatic quality changes it between frames.
 // Create the renderer with this Quality::temporalScale, as raster.hpp does, so that text keeps every pixel.
-using Scale = engine::gpu::TemporalScale;
+using Scale = raysynapse::gpu::TemporalScale;
 inline Scale sceneScale = Scale::native;
 // Draws the scene at sceneScale from the next frame on. For a renderer made without a temporal scale the host makes the
 // whole picture smaller instead. See pictureShare() in resolution.hpp.
-inline void resizeScene(engine::gpu::Pipeline& pipeline) {
+inline void resizeScene(raysynapse::gpu::Pipeline& pipeline) {
     auto views = pipeline.requestedViews(); // A browser can still be waiting for the images of the last change.
     if (views.temporalScale == Scale::off || views.temporalScale == sceneScale)
         return;
@@ -45,9 +45,9 @@ inline std::string locale = "en-US";
 // True in automated runs, which are silent. The platform file sets it before createGame.
 inline bool quiet = false;
 // Keyboard, mouse, gamepads and touch. The platform file opens them before createGame and polls them before
-// every Game::update. Make your engine::input::Actions from them.
-inline engine::input::Devices* devices = nullptr;
-inline const engine::input::Actions* keys = nullptr; // The actions behind Input, for prompts.
+// every Game::update. Make your raysynapse::input::Actions from them.
+inline raysynapse::input::Devices* devices = nullptr;
+inline const raysynapse::input::Actions* keys = nullptr; // The actions behind Input, for prompts.
 
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.
@@ -76,12 +76,12 @@ enum class Saved {
 
 // Player settings that persist between runs: controls, volume, language. Written shortly after each change.
 // Scripted runs neither load nor store settings or saves, so tests are reproducible.
-[[nodiscard]] engine::save::Settings& settings();
-// Options for the saved games: engine::save::Store saves{host::saveOptions()};
-[[nodiscard]] engine::save::Store::Options saveOptions();
+[[nodiscard]] raysynapse::save::Settings& settings();
+// Options for the saved games: raysynapse::save::Store saves{host::saveOptions()};
+[[nodiscard]] raysynapse::save::Store::Options saveOptions();
 // Small copy of what the player sees, cropped to this size, for a list of saves. Call it at the end of
 // Game::draw. Empty in scripted runs.
-[[nodiscard]] engine::save::Picture picture(unsigned width = 320, unsigned height = 180);
+[[nodiscard]] raysynapse::save::Picture picture(unsigned width = 320, unsigned height = 180);
 
 inline Input scripted(unsigned frame);
 
@@ -116,9 +116,9 @@ inline HudReport& observedHud() noexcept {
 struct Observed {
     bool active = false;
     bool hasCamera = false;
-    engine::render::Perspective camera{};
-    engine::gpu::Lighting lighting{};
-    engine::gpu::FrameStats::Totals stats{};
+    raysynapse::render::Perspective camera{};
+    raysynapse::gpu::Lighting lighting{};
+    raysynapse::gpu::FrameStats::Totals stats{};
     std::uint32_t localLights = 0;
     unsigned cascades = 0;
     bool autoExposure = false;
@@ -127,14 +127,14 @@ struct Observed {
     bool fog = false;
 
     // Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
-    [[nodiscard]] engine::gpu::FrameStats::Totals* statsPtr() noexcept {
+    [[nodiscard]] raysynapse::gpu::FrameStats::Totals* statsPtr() noexcept {
         if (!active)
             return nullptr;
         stats = {};
         return &stats;
     }
     // Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
-    void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light,
+    void record(const raysynapse::render::Perspective& cam, const raysynapse::gpu::Lighting& light,
                 unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept {
         if (!active)
             return;
@@ -147,11 +147,11 @@ struct Observed {
     }
     // Draw to the window and record camera, frame stats and active local light count when capturing.
     template <class Policy>
-    void draw(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view,
-              const engine::gpu::Lighting& light, const engine::gpu::Effects& effects, const Policy& policy,
+    void draw(raysynapse::gpu::Pipeline& pipeline, const raysynapse::render::ViewInput& view,
+              const raysynapse::gpu::Lighting& light, const raysynapse::gpu::Effects& effects, const Policy& policy,
               unsigned sunCascades = 0) {
         pipeline.draw(view, light, effects, policy, nullptr, statsPtr());
-        record(view.camera, light, sunCascades, effects.exposure.mode == engine::gpu::ExposureMode::automatic,
+        record(view.camera, light, sunCascades, effects.exposure.mode == raysynapse::gpu::ExposureMode::automatic,
                pipeline.lightStats().lights);
         if (active) {
             ambientOcclusion = effects.ambientOcclusion.enabled;
@@ -169,7 +169,7 @@ class Game {
     virtual ~Game() = default;
     virtual void update(const Input& input, float seconds) = 0;
     virtual void draw(unsigned width, unsigned height) = 0;
-    virtual engine::gpu::Pipeline& renderer() = 0;
+    virtual raysynapse::gpu::Pipeline& renderer() = 0;
     // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser. Override it to replay a
     // game deterministically in a test.
     virtual Input script(unsigned frame);
@@ -217,7 +217,7 @@ inline void settle(Game& game, const Input& input, unsigned width, unsigned heig
 }
 
 // Defined in main.cpp. content holds fonts/ and the imported models/.
-std::unique_ptr<Game> createGame(const engine::gpu::Config& config, const std::filesystem::path& content);
+std::unique_ptr<Game> createGame(const raysynapse::gpu::Config& config, const std::filesystem::path& content);
 
 constexpr unsigned minimumSize = 16, maximumSize = 8192;
 

@@ -8,7 +8,7 @@ import {join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 
 const usage = `node tests/shader-use.mjs <device-dir> <new-output-dir> [--only <profile,...>]
-Supply a Windows build directory with engine-vulkan-*.exe and shaders/, of Vulkan or Direct3D 12.
+Supply a Windows build directory with raysynapse-vulkan-*.exe and shaders/, of Vulkan or Direct3D 12.
 Writes programs.json: the hash of each staged program and the profiles that read it.`;
 const old = new Date('2001-01-01T00:00:00Z');
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -21,11 +21,11 @@ try {
   const [device, output] = positionals.map(path => resolve(path));
   if (existsSync(output)) throw new Error(`The output folder ${output} already exists. Choose a new one.`);
   // Leave out the checks that use no staged programs or need a window.
-  const profiles = values.only?.split(',') ?? readdirSync(device).map(file => /^engine-vulkan-(.+)\.exe$/.exec(file)?.[1])
+  const profiles = values.only?.split(',') ?? readdirSync(device).map(file => /^raysynapse-vulkan-(.+)\.exe$/.exec(file)?.[1])
     .filter(name => name && !/-tests$|^(window|fsr-formats)$/.test(name));
-  const executable = name => join(device, `engine-vulkan-${name}.exe`);
+  const executable = name => join(device, `raysynapse-vulkan-${name}.exe`);
   for (const name of profiles)
-    if (!existsSync(executable(name))) throw new Error(`Build the missing engine-vulkan-${name} target in ${device}.`);
+    if (!existsSync(executable(name))) throw new Error(`Build the missing raysynapse-vulkan-${name} target in ${device}.`);
   const shaders = join(output, 'shaders'), captures = join(output, 'captures');
   cpSync(join(device, 'shaders'), shaders, {recursive: true}); // A private copy, so that no other process reads it.
   const files = readdirSync(shaders, {recursive: true}).filter(file => /\.(spv|dxil)$/.test(file));

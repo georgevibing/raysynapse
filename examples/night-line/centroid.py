@@ -80,7 +80,7 @@ def measure(image, view, period, radius):
         actual.append([((xx + 0.5) * weights).sum() / mass, ((yy + 0.5) * weights).sum() / mass])
     residual = np.median(np.array(actual) - ideal, axis=0)
     phase = (view["temporalSample"] - 1) % period + 1
-    # See engine/render/renderer.hpp for the sign of the display displacement.
+    # See raysynapse/render/renderer.hpp for the sign of the display displacement.
     offset = [-halton(phase, 2), halton(phase, 3)]
     return np.array([*residual, *offset, *ideal[7], *actual[7]])
 

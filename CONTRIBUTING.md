@@ -24,7 +24,7 @@ Develop each renderer feature for [all three backends](docs/engineering/decision
 Fork the repository, create a branch from `main` and keep the change focused. A small documentation fix can go straight to a pull request.
 
 1. For a behavior change, update the affected [guide](docs/engineering/documentation.md#guides), runnable example and test together. Explain how to try it, what to expect, limits and how to undo it. Add a line under **Unreleased** in the [changelog](CHANGELOG.md) for what somebody who updates would notice: a new feature, a repaired fault, or a changed call, default, file format or picture. Name the replacement for anything that breaks. Work on the inside, tests and tools needs no line.
-2. Keep `engine/` usable on its own with GLM as the only dependency of `engine::render`. Keep optional modules off by default. Put application logic in the host or example. Training scripts and motion models go to the [authoring repository](https://github.com/georgevibing/raysynapse-authoring).
+2. Keep `raysynapse/` usable on its own with GLM as the only dependency of `RaySynapse::render`. Keep optional modules off by default. Put application logic in the host or example. Training scripts and motion models go to the [authoring repository](https://github.com/georgevibing/raysynapse-authoring).
 3. Keep builds under `out/`. Remove credentials and private data from logs and captures. Share only material you can publish. Pin new dependencies by hash and record third-party dependencies and assets in [NOTICES.md](NOTICES.md).
 4. Open the pull request against `main`. Link any related issue, describe the result and list checks you ran or could not run. Contributions use the [MIT license](LICENSE).
 
@@ -59,28 +59,28 @@ Change the source, then run the command. The tests fail when a file is old. Neve
 | File | Made from | Command |
 | --- | --- | --- |
 | The tables in [docs/features.md](docs/features.md) | The rows in [features.mjs](tools/features.mjs) and the public options | `node tools/features.mjs --write` |
-| The settings that need or exclude each other in the [game API](docs/game-api.md) | [raster-options.def](engine/device/raster-options.def) | `node tools/raster-options.mjs --write` |
+| The settings that need or exclude each other in the [game API](docs/game-api.md) | [raster-options.def](raysynapse/device/raster-options.def) | `node tools/raster-options.mjs --write` |
 | [docs/api](docs/api/index.md) | The public headers | `node tools/digest.mjs` |
 | The options of the TypeScript package and [their page](docs/typescript-api.md) | The same headers | `node packages/raysynapse/generate.mjs`, then `node packages/raysynapse/build.mjs --api`, which needs the [packages](#check-your-change) |
 
 ### Compare pictures between the APIs
 
-An image profile is a small program that draws one feature. The same source builds for Direct3D 12, Vulkan and a browser. The targets are called `engine-vulkan-<name>` in every build. This needs a graphics card, the packages above, CMake, Ninja, a Vulkan SDK and [slangc](https://github.com/shader-slang/slang/releases) on your PATH. On Windows use a Visual Studio developer shell.
+An image profile is a small program that draws one feature. The same source builds for Direct3D 12, Vulkan and a browser. The targets are called `raysynapse-vulkan-<name>` in every build. This needs a graphics card, the packages above, CMake, Ninja, a Vulkan SDK and [slangc](https://github.com/shader-slang/slang/releases) on your PATH. On Windows use a Visual Studio developer shell.
 
 1. **Build the profile twice.** `output` is the example here. Use a separate folder for each API.
 
    ```sh
-   cmake -S engine -B out/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DENGINE_MATERIAL_MAPS=ON -DENGINE_VULKAN=ON
-   cmake -S engine -B out/dx -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DENGINE_MATERIAL_MAPS=ON -DENGINE_BUILD_DEVICE=ON
-   cmake --build out/vk --target engine-vulkan-output
-   cmake --build out/dx --target engine-vulkan-output
+   cmake -S raysynapse -B out/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DRAYSYNAPSE_MATERIAL_MAPS=ON -DRAYSYNAPSE_VULKAN=ON
+   cmake -S raysynapse -B out/dx -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DRAYSYNAPSE_MATERIAL_MAPS=ON -DRAYSYNAPSE_BUILD_DEVICE=ON
+   cmake --build out/vk --target raysynapse-vulkan-output
+   cmake --build out/dx --target raysynapse-vulkan-output
    ```
 
 2. **Build the browser page.** It holds all profiles, so it takes longer.
 
    ```sh
-   emcmake cmake -S engine -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DENGINE_MATERIAL_MAPS=ON -DENGINE_BUILD_DEVICE=ON -DENGINE_WEB_PROFILES=ON -DENGINE_WEB_EXCEPTIONS=-fwasm-exceptions
-   cmake --build out/web --target engine-web-profiles
+   emcmake cmake -S raysynapse -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DRAYSYNAPSE_MATERIAL_MAPS=ON -DRAYSYNAPSE_BUILD_DEVICE=ON -DRAYSYNAPSE_WEB_PROFILES=ON -DRAYSYNAPSE_WEB_EXCEPTIONS=-fwasm-exceptions
+   cmake --build out/web --target raysynapse-web-profiles
    ```
 
 3. **Draw and compare.** Name a new folder for each run. The browser needs [Playwright](https://playwright.dev/). Set `PLAYWRIGHT_PATH` to its absolute path when it is not installed here.
@@ -93,15 +93,15 @@ Expect one line for each comparison with the largest difference. The folder keep
 
 ### Check refused calls
 
-CI compiles the Vulkan device and all of its test programs, but it has no graphics card to run them on. Three of them compare no pictures. They close a device while its threads work, fill the memory of the card, and refuse, delay or lose one call at a time. Run them on Windows after a change to an adapter in `engine/device`, to memory or to the order of work. Use the folders from above.
+CI compiles the Vulkan device and all of its test programs, but it has no graphics card to run them on. Three of them compare no pictures. They close a device while its threads work, fill the memory of the card, and refuse, delay or lose one call at a time. Run them on Windows after a change to an adapter in `raysynapse/device`, to memory or to the order of work. Use the folders from above.
 
 ```sh
-cmake --build out/vk --target engine-vulkan-workers engine-vulkan-memory engine-fault-tests
-cmake --build out/dx --target engine-vulkan-workers engine-vulkan-memory engine-fault-tests
+cmake --build out/vk --target raysynapse-vulkan-workers raysynapse-vulkan-memory raysynapse-fault-tests
+cmake --build out/dx --target raysynapse-vulkan-workers raysynapse-vulkan-memory raysynapse-fault-tests
 node tests/vulkan-run.mjs out/vk/device out/faults --faults --d3d12 out/dx/device
 ```
 
-Expect one line for each program and API. A failure names its log. To build every program that needs a card, name the target `engine-hardware-tests`.
+Expect one line for each program and API. A failure names its log. To build every program that needs a card, name the target `raysynapse-hardware-tests`.
 
 For visual changes, compare the same view in motion before and after the change. Use actual captures and identify custom shaders. For each backend, include the GPU, settings, active technique and [fallback](ARCHITECTURE.md#arc-05--portable-operations-and-exceptions). List what you could not run, with the commands for the reviewer.
 

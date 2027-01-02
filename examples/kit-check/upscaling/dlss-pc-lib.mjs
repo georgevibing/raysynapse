@@ -22,7 +22,7 @@ export const MIN_STREAMLINE_VERSION = [2, 14, 0, 0];
 export const MIN_DLSS_VERSION = [3, 1, 0, 0];
 export const MAX_REPORT_LINES = 60;
 
-// Exact Streamline 2.14.16 MIT interface pins mirrored from engine/device/d3d12/upscale/streamline.cmake.
+// Exact Streamline 2.14.16 MIT interface pins mirrored from raysynapse/device/d3d12/upscale/streamline.cmake.
 export const STREAMLINE_HEADER_PINS = [
   ['include/sl_appidentity.h', '1337385ac9867d66fa6beb34c750e79aaf25a74a156a47e83f24937299dade87'],
   ['include/sl_consts.h', '17de74afda2cb96204ff380464bed926f660d92015fe0304dff4e329509c88b9'],

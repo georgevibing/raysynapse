@@ -134,7 +134,7 @@ The project keeps the starter code and asset credits in `RAYSYNAPSE.md`. Every p
 
 A package is written only when it is complete. The web package needs every file its page loads, which is `host.js`, `support.js`, `game.js`, `game.wasm` and `game.data` for the template. If one is missing, the command names it and the file that loads it, and `dist/` keeps the last package, folder and zip together. To recover, build the player again and package once more.
 
-For optional signed runtime files in a finished Windows game, follow [the packaging instructions](../../docs/upscaling.md#package-a-finished-windows-game); `./dev package --windows --upscale-runtime DIR` copies verified files into `vendor/<provider>/` and creates their lock automatically. The starter template does not wire vendor runtimes by default: enable `ENGINE_ENABLE_STREAMLINE` or `ENGINE_ENABLE_FSR_SIGNED` in a source build's `CMakeLists.txt` and pass those folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`).
+For optional signed runtime files in a finished Windows game, follow [the packaging instructions](../../docs/upscaling.md#package-a-finished-windows-game); `./dev package --windows --upscale-runtime DIR` copies verified files into `vendor/<provider>/` and creates their lock automatically. The starter template does not wire vendor runtimes by default: enable `RAYSYNAPSE_ENABLE_STREAMLINE` or `RAYSYNAPSE_ENABLE_FSR_SIGNED` in a source build's `CMakeLists.txt` and pass those folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`).
 
 ### Compressed textures
 
@@ -143,7 +143,7 @@ You do nothing by default:
 - **During development (`./dev` and `./dev --web`)**, the importer uses `--textures fast` (uncompressed RGBA8/sRGB8) so model and texture saves stay under 2 s and default builds run offline.
 - **When packaging (`./dev package`)**, the starter builds with `--textures compressed`, storing universal UASTC 4×4 textures (about 25% of uncompressed GPU bytes for 4×4-aligned maps). Every device transcodes once to its native format: BC7 on Windows D3D12 and desktop WebGPU, ASTC 4×4 on Apple Silicon and mobile WebGPU, or RGBA8 fallback on ETC2-only devices (because 4 bpp ETC2 misses mip-1+ quality gates) and adapters without block compression.
 - **Inspect or override.** In the browser, read `window.game.textures` (`uploaded`, `preferred`, `fallbackReason`, `gpuBytes`, `sourceBytes`, `compressedCount`, `transcodedCount`, `forcedUncompressed` — check `compressedCount > 0` and `gpuBytes` to verify compression). On Windows, `--smoke` prints the same summary line (`textures uploaded=... preferred=... gpuBytes=... compressed=...`). To force uncompressed RGBA8 for comparison or troubleshooting, pass `--uncompressed-textures` on Windows or append `?textures=uncompressed` to the browser URL.
-- **KTX2 models.** GLBs that use or require `KHR_texture_basisu` (Basis ETC1S or UASTC) import out of the box with no extra flags, and both the build and the browser viewer print matching per-texture source format, stored format and BC/ASTC/uncompressed GPU byte totals. See [Compressed textures for every WebGPU device](../../engine/assets/README.md#compressed-textures-for-every-webgpu-device) for quality guarantees and limits.
+- **KTX2 models.** GLBs that use or require `KHR_texture_basisu` (Basis ETC1S or UASTC) import out of the box with no extra flags, and both the build and the browser viewer print matching per-texture source format, stored format and BC/ASTC/uncompressed GPU byte totals. See [Compressed textures for every WebGPU device](../../raysynapse/assets/README.md#compressed-textures-for-every-webgpu-device) for quality guarantees and limits.
 
 ```sh
 ./dev build --web          # Add --clean if the file stays missing
@@ -227,7 +227,7 @@ The player's clips are chosen by the graph in [moves.hpp](template/moves.hpp). A
 world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the action changes.
 ```
 
-`world->stage.player(model.object)` is an [engine::animation::Player](../../engine/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
+`world->stage.player(model.object)` is an [raysynapse::animation::Player](../../raysynapse/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
 
 ## Use your own level
 
@@ -332,7 +332,7 @@ Run one build at a time per output directory. `./dev` does this for you while it
 
 The starter normally builds the pinned renderer from source. For a direct CMake build with an installed SDK, enable `RAYSYNAPSE_USE_PACKAGE` in a separate build directory. This leaves `./dev` and `./dev package` on their usual settings. For a standalone application with no checkout or asset tools, see [the first draw](../installed/README.md).
 
-Install the SDK with `device`, `stage` and `text`. Building the SDK from source for this example requires `ENGINE_BUILD_DEVICE`, `ENGINE_BUILD_ASSETS`, `ENGINE_BUILD_ANIMATION` and `ENGINE_BUILD_TEXT` enabled. Keep the matching renderer checkout for the model importer and publisher. Run `pnpm install --frozen-lockfile` there and put `slangc` on PATH for the game's custom materials. Stock shaders come from the SDK.
+Install the SDK with `device`, `stage` and `text`. Building the SDK from source for this example requires `RAYSYNAPSE_BUILD_DEVICE`, `RAYSYNAPSE_BUILD_ASSETS`, `RAYSYNAPSE_BUILD_ANIMATION` and `RAYSYNAPSE_BUILD_TEXT` enabled. Keep the matching renderer checkout for the model importer and publisher. Run `pnpm install --frozen-lockfile` there and put `slangc` on PATH for the game's custom materials. Stock shaders come from the SDK.
 
 Run from the generated game in a developer PowerShell with Ninja. Set `$tools` to the checkout reported by `./dev.cmd doctor --json` and `$sdk` to the Windows installation. If dependencies are in a different prefix, append it to the path list with a semicolon.
 
@@ -355,7 +355,7 @@ cmake --build out/sdk-web
 python -m http.server 8080 --bind 127.0.0.1 --directory out/sdk-web/player
 ```
 
-Open [the local game](http://127.0.0.1:8080/) in a WebGPU browser. Both commands use fast textures. To use `-DGAME_TEXTURES=compressed`, run `node engine/assets/basis.mjs --fetch` in the renderer checkout and install an SDK built with `ENGINE_BASIS_TRANSCODER=ON`. The game checks the installed device at configure time. If support is missing, install that SDK or reconfigure with `-DGAME_TEXTURES=fast`.
+Open [the local game](http://127.0.0.1:8080/) in a WebGPU browser. Both commands use fast textures. To use `-DGAME_TEXTURES=compressed`, run `node raysynapse/assets/basis.mjs --fetch` in the renderer checkout and install an SDK built with `RAYSYNAPSE_BASIS_TRANSCODER=ON`. The game checks the installed device at configure time. If support is missing, install that SDK or reconfigure with `-DGAME_TEXTURES=fast`.
 
 ## Files
 

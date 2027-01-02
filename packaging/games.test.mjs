@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync, readFileSync, statSync} from "node:fs";
-import {defaultBasisCacheDir} from "../engine/assets/basis.mjs";
+import {defaultBasisCacheDir} from "../raysynapse/assets/basis.mjs";
 import {unpack} from "../examples/worlds/unpack.mjs";
 
 const output = "out/games/";
@@ -69,7 +69,7 @@ test("the starter game, District, Sound Walk, Physics Yard, Toy Town and First W
     const notices=readFileSync(output+game+"/licenses/NOTICES.txt","utf8");
     assert.doesNotMatch(notices,/was not found/);
     // The texture transcoder is optional. Its licence ships exactly when the build has it.
-    const transcoder=!/^ENGINE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(readFileSync("out/"+game+"-web/CMakeCache.txt","utf8"));
+    const transcoder=!/^RAYSYNAPSE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(readFileSync("out/"+game+"-web/CMakeCache.txt","utf8"));
     assert.equal(existsSync(output+game+"/licenses/BasisUniversal.txt"),transcoder,game+" Basis Universal licence");
     assert.equal(/Basis Universal/.test(notices),transcoder);
   }

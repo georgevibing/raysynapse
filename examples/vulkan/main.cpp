@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The forward smoke test and an optional raster viewer share window and asset handling.
 #include "../model-viewer/orrery.hpp"
-#include <engine/device/device.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <charconv>
 #include <cstdio>
 #include <filesystem>
@@ -11,7 +11,7 @@
 #include <string_view>
 
 #ifndef VULKAN_OFFSCREEN
-#include <engine/device/vulkan/surface.hpp>
+#include <raysynapse/device/vulkan/surface.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
@@ -26,8 +26,8 @@
 #endif
 
 namespace {
-namespace gpu = engine::gpu;
-namespace render = engine::render;
+namespace gpu = raysynapse::gpu;
+namespace render = raysynapse::render;
 namespace fs = std::filesystem;
 
 #ifndef VULKAN_OFFSCREEN

@@ -22,8 +22,8 @@ test('Meridian owns content and one optional material hook', () => {
 test('quality() of the starter reserves every part of the sun shadows that shadows() asks for', () => {
   const starter = read(resolve(import.meta.dirname, 'template/raster.hpp'));
   const body = name => starter.slice(starter.indexOf(name)).split('\n}\n')[0];
-  const reserved = body('inline engine::gpu::Quality quality(const engine::materials::Environment& sky)');
-  const asked = body('inline void shadows(engine::gpu::Pipeline& pipeline)').match(/setSunCascades\(([^;]+)\);/)[1];
+  const reserved = body('inline raysynapse::gpu::Quality quality(const raysynapse::materials::Environment& sky)');
+  const asked = body('inline void shadows(raysynapse::gpu::Pipeline& pipeline)').match(/setSunCascades\(([^;]+)\);/)[1];
   const fields = { cascades: 'sunCascades', sunDistance: 'sunDistance', sunReach: 'sunReach' };
   const names = [...asked.matchAll(/level\(\)\.(\w+)/g)].map(m => m[1]);
   assert.deepEqual(names, Object.keys(fields));
@@ -46,19 +46,19 @@ test('Generate each lighting choice into an existing marked project without Blen
     assert.equal(table.includes('glass = true'), name !== 'off');
     assert.equal(table.includes('flags = true'), name !== 'off');
     assert.equal(read(join(dir, 'looks.hpp')).includes('"silk"'), name !== 'off');
-    assert(build.includes('engine_stage_lobes(game)'));
-    assert.equal(build.includes('engine_stage_reflections(game)'), ['mirror','return'].includes(name));
+    assert(build.includes('raysynapse_stage_lobes(game)'));
+    assert.equal(build.includes('raysynapse_stage_reflections(game)'), ['mirror','return'].includes(name));
     assert.equal(table.includes('4,1024,94,0,0,true,'), ['mirror','return'].includes(name));
-    assert.equal(build.includes('engine_stage_ambient_occlusion(game)'), ['mist','return'].includes(name));
-    assert.equal(build.includes('engine_stage_indirect_light(game)'), name === 'return');
+    assert.equal(build.includes('raysynapse_stage_ambient_occlusion(game)'), ['mist','return'].includes(name));
+    assert.equal(build.includes('raysynapse_stage_indirect_light(game)'), name === 'return');
     assert.equal(table.includes('fx.indirect = 1; fx.bounceRadius = 8;'), name === 'return');
-    assert.equal(build.includes('engine_stage_material(game NAME silk'), name !== 'off');
+    assert.equal(build.includes('raysynapse_stage_material(game NAME silk'), name !== 'off');
     assert.equal(build.includes('silk.slang VERTEX OCCLUSION)'), ['mist','return'].includes(name));
     assert.equal(table.includes('16,.006f'), name === 'mist');
     assert.equal(table.includes('output.hdr = false'), name === 'off');
     // Smooth edges and contact shadows: Medium and High keep what the starter sets last, whatever it adds there.
-    assert(build.includes('engine_stage_contact_shadows(game)'));
-    assert(build.includes('engine_stage_ray_shadows(game)'));
+    assert(build.includes('raysynapse_stage_contact_shadows(game)'));
+    assert(build.includes('raysynapse_stage_ray_shadows(game)'));
     const last = source => [...source.matchAll(/^    \{.*?(\w+::\w+,.*)\}/gm)].map(row => row[1].replaceAll(' ', ''));
     assert.deepEqual(last(table), name === 'off' ? [] : last(starter));
     assert.match(read(join(dir,'host/hud.hpp')), /for \(const auto& line : lines\)/);

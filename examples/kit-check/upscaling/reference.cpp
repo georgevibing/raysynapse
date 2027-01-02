@@ -24,7 +24,7 @@
 
 namespace upscale_reference {
 namespace fs = std::filesystem;
-using engine::gpu::upscaling::Extent;
+using raysynapse::gpu::upscaling::Extent;
 namespace {
 void require(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
 void ffxCheck(ffxReturnCode_t value, const char* operation) {

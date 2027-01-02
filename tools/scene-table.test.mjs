@@ -5,7 +5,7 @@ import test from 'node:test';
 // passes/scene-table.hpp says where the programs of the scene find what they read. The compiler of the shaders and that of the
 // engine do not see each other, and a table with a wrong image of the right kind draws without a complaint. So the names are
 // compared here: those of the list with the shaders, and what each adapter binds with the names of the list.
-const read = path => readFileSync(new URL(`../engine/device/${path}`, import.meta.url), 'utf8').replaceAll('\r', '');
+const read = path => readFileSync(new URL(`../raysynapse/device/${path}`, import.meta.url), 'utf8').replaceAll('\r', '');
 const code = path => read(path).replace(/\/\/.*/g, '');
 
 function rowsOf(text) {

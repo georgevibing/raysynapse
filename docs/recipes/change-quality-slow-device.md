@@ -5,7 +5,7 @@ Create the starter pipeline with `raster::prepared(sky)`. Call the helper below 
 ```cpp
 #include "raster.hpp"
 
-inline void applyQualityPreset(engine::gpu::Pipeline& pipeline, raster::Controls& controls,
+inline void applyQualityPreset(raysynapse::gpu::Pipeline& pipeline, raster::Controls& controls,
                                std::string& problem) {
     controls.choose(pipeline, problem);
 }

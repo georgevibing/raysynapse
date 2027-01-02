@@ -64,12 +64,12 @@ function brokenLinks(text, page) {
   });
 }
 
-const cmake = ['CMakeLists.txt', 'engine/CMakeLists.txt', 'engine/cmake/vulkan.cmake', 'engine/device/CMakeLists.txt', 'engine/device/webgpu/profiles/profiles.cmake']
+const cmake = ['CMakeLists.txt', 'raysynapse/CMakeLists.txt', 'raysynapse/cmake/vulkan.cmake', 'raysynapse/device/CMakeLists.txt', 'raysynapse/device/webgpu/profiles/profiles.cmake']
   .map(read).join('\n');
 const targets = new Set([
   ...[...cmake.matchAll(/\badd_(?:executable|library|custom_target)\(([\w-]+)[\s)]/g)].map(match => match[1]),
-  ...[...cmake.matchAll(/\b_engine_compare_pipeline\(([\w-]+) /g)].map(match => 'engine-vulkan-' + match[1]),
-  ...[...cmake.matchAll(/foreach\(family IN ITEMS ([^)]+)\)/g)].flatMap(match => match[1].trim().split(/\s+/)).map(name => `engine-${name}-schedule-tests`),
+  ...[...cmake.matchAll(/\b_raysynapse_compare_pipeline\(([\w-]+) /g)].map(match => 'raysynapse-vulkan-' + match[1]),
+  ...[...cmake.matchAll(/foreach\(family IN ITEMS ([^)]+)\)/g)].flatMap(match => match[1].trim().split(/\s+/)).map(name => `raysynapse-${name}-schedule-tests`),
 ]);
 const known = name => /^(?:CMAKE_BUILD_TYPE|BUILD_TESTING)$/.test(name) || new RegExp(String.raw`\b(?:option|set)\(${name}\b`).test(cmake);
 
@@ -124,7 +124,7 @@ test('AGENTS.md states what holds, not what happened', () => {
 test('no other file gives rules to every agent', t => {
   for (const [file, most] of Object.entries(guidance)) assert.ok(words(read(file)) <= most, `${file} has ${words(read(file))} words and may have ${most}`);
   for (const file of Object.keys(guidance).filter(file => file.endsWith('CLAUDE.md'))) assert.equal(read(file).trim(), '@AGENTS.md', file);
-  assert.deepEqual(['GEMINI.md', 'engine/AGENTS.override.md', '.claude/rules/style.md', '.cursor/rules/style.mdc', '.github/copilot-instructions.md', 'docs/agents.md', 'docs/agent-json.md']
+  assert.deepEqual(['GEMINI.md', 'raysynapse/AGENTS.override.md', '.claude/rules/style.md', '.cursor/rules/style.mdc', '.github/copilot-instructions.md', 'docs/agents.md', 'docs/agent-json.md']
     .filter(file => !loaded(file)), ['docs/agents.md', 'docs/agent-json.md']);
   let files;
   try {
@@ -159,7 +159,7 @@ test('the commands of AGENTS.md exist, and the page that explains them has the s
   const pages = ['CONTRIBUTING.md', 'ARCHITECTURE.md'].map(read).join('\n');
   assert.deepEqual(commands.filter(line => !pages.includes(line)), []);
   for (const [line, name] of [['pnpm gone', 'gone'], ['make gone', 'gone'], ['node --test tools/gone.test.mjs', 'tools/gone.test.mjs'], ['cmake -S gone -B out/x', 'gone'],
-    ['cmake --build out/x --target engine-gone', 'engine-gone'], ['emcmake cmake -S engine -B out/x -DENGINE_GONE=ON', 'ENGINE_GONE'], ['gone', 'gone']])
+    ['cmake --build out/x --target raysynapse-gone', 'raysynapse-gone'], ['emcmake cmake -S raysynapse -B out/x -DRAYSYNAPSE_GONE=ON', 'RAYSYNAPSE_GONE'], ['gone', 'gone']])
     assert.deepEqual(missing(line), [name], line);
 });
 

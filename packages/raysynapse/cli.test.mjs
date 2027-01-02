@@ -102,14 +102,14 @@ test('a surface shader is read as the C++ build reads it', async () => {
   // An include counts, one that is not there could do anything, and a file without materialSurface is only for including.
   shader('shared/hole.slang', 'void hole() { discard; }');
   const hole = shader('hole.slang', `#include "shared/hole.slang"\n${both}`);
-  assert.deepEqual([gather(hole).files.length, abilities(gather(hole)).discards, abilities(gather(shader('odd.slang', `#include "engine/x.slang"\n${both}`))).discards], [2, true, true]);
+  assert.deepEqual([gather(hole).files.length, abilities(gather(hole)).discards, abilities(gather(shader('odd.slang', `#include "raysynapse/x.slang"\n${both}`))).discards], [2, true, true]);
   const { all, others } = surfaces([join(folder, 'src')]);
   assert.deepEqual([all.map(({ name }) => name), others.length], [['hole', 'odd'], 1]);
   assert.throws(() => surfaces([shader('NightSky.slang', both)]), (error) => /cannot name/.test(error.message) && /night_sky\.slang/.test(error.fix));
   assert.throws(() => surfaces([shader('half.slang', both.split('\n')[0])]), /half\.slang has no materialColor/);
   assert.throws(() => surfaces([join(folder, 'src/shared/hole.slang')]), /has no materialSurface/), assert.throws(() => surfaces(['nowhere']), /does not exist/);
   // Only the place in the file of the game helps.
-  const said = `error[E30015]: undefined identifier\n --> ${hole}:2:35\n  |\n2 | x\n  | ^^^^^ undefined identifier 'scale'.\n--'\nerror[E1]: later\n --> engine/device/shaders/material.slang:72:5\n  |\n--'\n`, [first, ...rest] = complaints(said, [hole]);
+  const said = `error[E30015]: undefined identifier\n --> ${hole}:2:35\n  |\n2 | x\n  | ^^^^^ undefined identifier 'scale'.\n--'\nerror[E1]: later\n --> raysynapse/device/shaders/material.slang:72:5\n  |\n--'\n`, [first, ...rest] = complaints(said, [hole]);
   assert.match(first, /hole\.slang:2:35: undefined identifier 'scale'$/), assert.equal(rest.length, 0), assert.match(complaints(said, [])[1], /material\.slang:72: later/);
   assert.deepEqual(readRecipes('|a.wgsl|x.slang|psScene|fragment|-DA=1 -I <own>\n|b.txt|A note\n').get(''), [{ file: 'a.wgsl', source: 'x.slang', entry: 'psScene', stage: 'fragment', options: ['-DA=1', '-I', '<own>'] }, { file: 'b.txt', mark: 'A note' }]);
   assert.equal(outputOf(folder), join(folder, 'public/shaders.json')), writeFileSync(join(folder, 'index.html'), ''), assert.equal(outputOf(folder), join(folder, 'shaders.json'));

@@ -1,15 +1,15 @@
 #pragma once
 // Small variations of the same world isolate the air from surfaces and camera finishing.
-#include <engine/materials/sky.hpp>
-#include <engine/render/atmosphere.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/materials/sky.hpp>
+#include <raysynapse/render/atmosphere.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <array>
 #include <cmath>
 #include <numbers>
 
 namespace upscaling_air {
-inline void fogGrid(engine::gpu::Quality& q) {
+inline void fogGrid(raysynapse::gpu::Quality& q) {
     q.fogTile = 16;
     q.fogSlices = 32;
 }
@@ -26,8 +26,8 @@ inline void turnSky(EffectFrame& f) {
 }
 
 struct SkyPicture {
-    engine::materials::Environment light;
-    engine::materials::SkyPicture picture;
+    raysynapse::materials::Environment light;
+    raysynapse::materials::SkyPicture picture;
 
     SkyPicture() {
         constexpr unsigned width = 128, height = 64;
@@ -42,22 +42,22 @@ struct SkyPicture {
                                                glm::smoothstep(-.08f, .06f, up));
             }
         }
-        light = engine::materials::bakeEnvironment(width, height, pixels, 32, 64);
-        picture = engine::materials::makeSkyPicture(width, height, pixels);
+        light = raysynapse::materials::bakeEnvironment(width, height, pixels, 32, 64);
+        picture = raysynapse::materials::makeSkyPicture(width, height, pixels);
     }
 };
 
-inline void picture(engine::gpu::Quality& q) {
+inline void picture(raysynapse::gpu::Quality& q) {
     static const SkyPicture sky;
     q.environment = &sky.light;
     q.sky = &sky.picture;
 }
 
-inline void openSkyQuality(engine::gpu::Quality& q) { q.openSky = true; }
+inline void openSkyQuality(raysynapse::gpu::Quality& q) { q.openSky = true; }
 inline void openSky(EffectFrame& f) {
     turnSky(f);
     auto& sky = f.effects.openSky;
-    sky.tier = engine::render::SkyTier::low;
+    sky.tier = raysynapse::render::SkyTier::low;
     sky.sunlight = 4;
     sky.sun = glm::normalize(glm::vec3(.4f, .65f, .35f));
     sky.time = 20 + double(f.frame) / 60;
@@ -87,14 +87,14 @@ inline void clouds(EffectFrame& f, bool high, float turnStep = 0, double speed =
     }
 }
 
-inline std::array<engine::stage::Object, 2> roof;
+inline std::array<raysynapse::stage::Object, 2> roof;
 inline glm::mat4 roofPlace(unsigned side, float shift) {
     return glm::translate(glm::mat4(1), glm::vec3((side ? 2.25f : -2.25f) + shift, 3.2f, 0));
 }
 inline void makeShafts(host::World& world) {
-    engine::render::MeshBuilder mesh;
+    raysynapse::render::MeshBuilder mesh;
     const auto material = mesh.material({.name = "Roof", .base = {.20f, .21f, .22f, 1}, .roughness = .9f});
-    mesh.mesh(mesh.geometry(engine::render::box(4, .2f, 8)), material);
+    mesh.mesh(mesh.geometry(raysynapse::render::box(4, .2f, 8)), material);
     const auto model = world.stage.load(mesh.finish(), "shaft-roof");
     for (unsigned i = 0; i < roof.size(); ++i)
         roof[i] = world.stage.spawn(model, roofPlace(i, 0));
@@ -114,7 +114,7 @@ inline void shafts(EffectFrame& f) {
             throw std::runtime_error("The light-shaft roof is no longer in the scene");
 }
 
-inline void weatherQuality(engine::gpu::Quality& q) { q.weather = q.outputPass = true; }
+inline void weatherQuality(raysynapse::gpu::Quality& q) { q.weather = q.outputPass = true; }
 inline void precipitation(EffectFrame& f, bool snow) {
     auto& weather = f.effects.weather;
     weather.temperature = snow ? -5.f : 12.f;
@@ -130,9 +130,9 @@ inline void precipitation(EffectFrame& f, bool snow) {
     f.effects.continuousLighting = true;
 }
 
-inline void atmosphere(engine::gpu::Quality& q) {
+inline void atmosphere(raysynapse::gpu::Quality& q) {
     // Bake once when this scene is selected, never inside a frame.
-    static const auto air = engine::render::atmosphere::bake();
+    static const auto air = raysynapse::render::atmosphere::bake();
     q.atmosphere = &air;
 }
 } // namespace upscaling_air

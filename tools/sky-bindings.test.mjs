@@ -4,7 +4,7 @@ import test from 'node:test';
 
 // A browser counts every texture that a pipeline's layouts name, used or not, and gives a stage 16. open-sky-tests.cpp counts the
 // passes that make the clouds. These draw them into the scene, with the scene's own group beside theirs.
-const read = (name, folder = 'webgpu') => readFileSync(new URL(`../engine/device/${folder}/${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n').replace(/\/\/.*/g, '');
+const read = (name, folder = 'webgpu') => readFileSync(new URL(`../raysynapse/device/${folder}/${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n').replace(/\/\/.*/g, '');
 const count = (code) => (code.match(/\bsampled\(|\bpicture\(|\bexact\(|\.texture = \{/g) ?? []).length;
 const list = (code, name) => {
   const found = code.match(new RegExp(String.raw`std::array ${name}\{([\s\S]*?)\};\n`))?.[1];

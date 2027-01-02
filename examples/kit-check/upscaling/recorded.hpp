@@ -1,6 +1,6 @@
 #pragma once
 // Canonical, graphics-API-independent input for an isolated upscaler replay. No authored content.
-#include "../../../engine/device/upscaling/plan.hpp"
+#include "../../../raysynapse/device/upscaling/plan.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace upscale_reference {
-using engine::gpu::upscaling::Extent;
+using raysynapse::gpu::upscaling::Extent;
 
 // One image before tone mapping. Pixels are tightly packed, top-left first. Motion xy is
 // current-to-previous UV without jitter; zw is retained physical axial depth. Depth,

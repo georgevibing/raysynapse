@@ -1,6 +1,6 @@
 // Bounded browser-native glTF 2.0 binary (.glb) to RaySynapse SCENE001 packer.
-// Zero external dependencies, zero network access, matches engine/assets/pack.cpp
-// and engine/assets/pack.mjs wire layout.
+// Zero external dependencies, zero network access, matches raysynapse/assets/pack.cpp
+// and raysynapse/assets/pack.mjs wire layout.
 
 import {
   buildImportReportFromError,
@@ -18,7 +18,7 @@ import {
   validateGltfCamera,
 } from './import-report.mjs';
 import { extractCamera } from './glb-camera.mjs';
-// A byte copy of engine/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
+// A byte copy of raysynapse/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
 import { coatSection, gltfLobes, gltfWetting, LOBE_EXTENSIONS, lobeSection, lobeTextures, wettingSection } from './lobes.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
@@ -75,7 +75,7 @@ const MODE_TRIANGLE_FAN = 6;
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 const textEncoder = new TextEncoder();
 
-// Precomputed sRGB <-> linear lookup tables matching engine/assets/textures.mjs.
+// Precomputed sRGB <-> linear lookup tables matching raysynapse/assets/textures.mjs.
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
   const x = i / 255;
   return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
@@ -1032,7 +1032,7 @@ async function loadDefaultKtx2Decoder() {
         return mod;
       }
       // Node.js path (tests & offline tools): use the pinned Basis transcoder helper.
-      const { ensureBasisTranscoder } = await import('../../../engine/assets/basis.mjs');
+      const { ensureBasisTranscoder } = await import('../../../raysynapse/assets/basis.mjs');
       return ensureBasisTranscoder();
     })();
     cachedBrowserBasisPromise.catch(() => {
@@ -1142,7 +1142,7 @@ async function decodeImagePixels(imageSpec, decodeKtx2) {
   }
 }
 
-// Area-average mip reduction matching engine/assets/textures.mjs.
+// Area-average mip reduction matching raysynapse/assets/textures.mjs.
 function reduceMip(src, width, height) {
   const w = Math.max(1, width >> 1);
   const h = Math.max(1, height >> 1);
@@ -2418,7 +2418,7 @@ function serializeScene001({
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
   totalBytes += vertexCount * 64;
   totalBytes += indexCount * 4;
-  // The optional LOBE, COAT and WETS chunks of the extension table, as in engine/assets/pack.mjs.
+  // The optional LOBE, COAT and WETS chunks of the extension table, as in raysynapse/assets/pack.mjs.
   const chunks = [lobeSection(materials), coatSection(materials), wettingSection(materials)].filter(Boolean);
   for (const chunk of chunks) totalBytes += 16 + chunk.bytes.byteLength;
   for (let i = 0; i < textures.length; i++) {

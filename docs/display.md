@@ -1,41 +1,41 @@
 # Draw several cameras and a HUD
 
-Show a map in the HUD, put a camera feed on a monitor or split the window between players. The experimental forward [Device](../engine/device/device.hpp) and HDR [Pipeline](../engine/device/pipeline.hpp) reuse one uploaded scene across views.
+Show a map in the HUD, put a camera feed on a monitor or split the window between players. The experimental forward [Device](../raysynapse/device/device.hpp) and HDR [Pipeline](../raysynapse/device/pipeline.hpp) reuse one uploaded scene across views.
 
 ## Use it
 
-For a game that draws its window with `Pipeline::draw`, go to [a live view in the HUD](#show-a-live-view-in-the-hud). To split the window between cameras, go to [several HDR views](#draw-several-hdr-views). Or start with the [forward Device](../engine/device/README.md#integrate-a-player). In [Night Shift](../examples/game/README.md) **V** toggles a split view, and its [draw function](../examples/game/game.hpp) drives either renderer.
+For a game that draws its window with `Pipeline::draw`, go to [a live view in the HUD](#show-a-live-view-in-the-hud). To split the window between cameras, go to [several HDR views](#draw-several-hdr-views). Or start with the [forward Device](../raysynapse/device/README.md#integrate-a-player). In [Night Shift](../examples/game/README.md) **V** toggles a split view, and its [draw function](../examples/game/game.hpp) drives either renderer.
 
 ### Compose a frame
 
 Keep each target alive through presentation. Correct a refused HUD and retry without stepping the simulation.
 
-`engine_stage_forward(my_player)` also stages the two HUD shaders. This example uses your scene, a screen mesh and a font atlas in `scene.textures`. Assign the ID from `addScreenMaterial` to the screen mesh before constructing the renderer and device.
+`raysynapse_stage_forward(my_player)` also stages the two HUD shaders. This example uses your scene, a screen mesh and a font atlas in `scene.textures`. Assign the ID from `addScreenMaterial` to the screen mesh before constructing the renderer and device.
 
 ```cpp
-#include <engine/device/device.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <array>
 
 enum View : unsigned { security, player, guest };
 
 // White, opaque and unlit. Returns an index into scene.materials.
-unsigned addScreenMaterial(engine::render::Scene& scene) {
+unsigned addScreenMaterial(raysynapse::render::Scene& scene) {
     scene.materials.push_back({.name = "monitor", .base = glm::vec4(1), .blend = false, .unlit = true});
     return static_cast<unsigned>(scene.materials.size() - 1);
 }
 
-void configure(engine::gpu::Device& device, unsigned screenMaterial) {
+void configure(raysynapse::gpu::Device& device, unsigned screenMaterial) {
     const std::array targets{
-        engine::gpu::RenderTarget{320, 180, screenMaterial}, // Appears on that material in other views.
-        engine::gpu::RenderTarget{960, 1080},
-        engine::gpu::RenderTarget{480, 540}}; // Half resolution, stretched by the HUD.
+        raysynapse::gpu::RenderTarget{320, 180, screenMaterial}, // Appears on that material in other views.
+        raysynapse::gpu::RenderTarget{960, 1080},
+        raysynapse::gpu::RenderTarget{480, 540}}; // Half resolution, stretched by the HUD.
     device.setTargets(targets);
 }
 
-void frame(engine::gpu::Device& device, engine::render::Renderer<>& renderer,
-           const std::array<engine::render::ViewInput, 3>& views, const engine::gpu::Lighting& light,
-           engine::gpu::Hud& hud, unsigned font, float health) {
+void frame(raysynapse::gpu::Device& device, raysynapse::render::Renderer<>& renderer,
+           const std::array<raysynapse::render::ViewInput, 3>& views, const raysynapse::gpu::Lighting& light,
+           raysynapse::gpu::Hud& hud, unsigned font, float health) {
     // Each input matches its target size and camera aspect, with Sampling::single and gpuDriven off.
     // Keep health in [0, 1].
     for (const unsigned id : {security, player, guest})
@@ -109,7 +109,7 @@ These boxes have smooth edges at any position and size. `clip` cuts them along i
 
 ### HUD over the HDR pipeline
 
-Use `setHud` with the single-view `Pipeline::draw`. Stage the shaders with `engine_stage_hud(my_player)` after `engine_stage_pipeline`. A host that also calls `engine_stage_forward` already has them.
+Use `setHud` with the single-view `Pipeline::draw`. Stage the shaders with `raysynapse_stage_hud(my_player)` after `raysynapse_stage_pipeline`. A host that also calls `raysynapse_stage_forward` already has them.
 
 ```cpp
 hud.clear();
@@ -126,7 +126,7 @@ Editing the HUD never resets history. Captures include it. `present` uses only t
 A character in an inventory, a portrait, a map or a rear mirror is a camera with a render target, shown by a `Hud::target` quad. The window keeps drawing with `draw`. Declare the target once, while the game loads. Stage the shaders [as below](#draw-several-hdr-views).
 
 ```cpp
-const engine::gpu::RenderTarget portrait{480, 720};
+const raysynapse::gpu::RenderTarget portrait{480, 720};
 pipeline.setTargets({&portrait, 1});
 ```
 
@@ -162,19 +162,19 @@ Expect a live picture inside the panel. The window looks and costs the same as w
 A photometric raster `Pipeline` takes the same targets and `Hud`. Stage three sets of shaders.
 
 ```cmake
-engine_stage_pipeline(my_player)
-engine_stage_photometric(my_player)
-engine_stage_hud(my_player)
+raysynapse_stage_pipeline(my_player)
+raysynapse_stage_photometric(my_player)
+raysynapse_stage_hud(my_player)
 ```
 
 This example draws a monitor feed, a player with a torch and a top-down map, each with fog and a sun shadow. Create the pipeline once with `Quality{.photometric = true}`.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <array>
 
-namespace gpu = engine::gpu;
-namespace render = engine::render;
+namespace gpu = raysynapse::gpu;
+namespace render = raysynapse::render;
 
 enum HdrView : unsigned { feed, eye, map };
 
@@ -242,7 +242,7 @@ Set `ViewInput::cut` for a jump in a camera. These restart temporal history:
 Reserve a page pool when you create the pipeline, then choose lights by their position in the list passed to `setLights`:
 
 ```cpp
-engine::gpu::Quality quality{.photometric = true, .shadowPages = 8, .pageSize = 512};
+raysynapse::gpu::Quality quality{.photometric = true, .shadowPages = 8, .pageSize = 512};
 // After setLights and before the first renderTo of the frame:
 pipeline.setShadowPages({.lights = {0}, .divisions = 1});
 ```
@@ -257,18 +257,18 @@ pipeline.setShadowPages({.lights = {0}, .divisions = 1});
 | `Quality::pageFilter` | Edges | Needs |
 |---|---|---|
 | `soft` (default) | Soft, looks best | Nothing more |
-| `compact` | Soft, with fewer samples | `engine_stage_page_filters(my_player)` |
-| `hard` | Sharp, slightly stepped, cheapest | `engine_stage_page_filters(my_player)` |
+| `compact` | Soft, with fewer samples | `raysynapse_stage_page_filters(my_player)` |
+| `hard` | Sharp, slightly stepped, cheapest | `raysynapse_stage_page_filters(my_player)` |
 
 ## Cost
 
 A host that never calls these functions keeps the original path and never loads the HUD shaders.
 
 - **Idle views** cost memory only. Allocate closed menus during loading.
-- **Every `renderTo`** repeats directional lighting, scene rendering and resolve. A [480 × 720 character view](progress.md#show-a-live-view-in-the-hud) costs little. [FramePacer and scaledTarget](../engine/device/pacing.hpp) help size larger views. Refresh them less often if needed.
+- **Every `renderTo`** repeats directional lighting, scene rendering and resolve. A [480 × 720 character view](progress.md#show-a-live-view-in-the-hud) costs little. [FramePacer and scaledTarget](../raysynapse/device/pacing.hpp) help size larger views. Refresh them less often if needed.
 - **First use.** Call `setTargets` during loading to allocate images and load the HUD program. Changing targets on Windows waits for the GPU.
 - **HUD.** Consecutive calls sharing a source use one draw. Each quad uploads 96 bytes per frame. Check `displayStats()` after drawing.
-- **Output pass shaders.** Stage the four linear atmosphere resolves with both `engine_stage_output` and `engine_stage_atmosphere`, in either order. Package from fresh folders to exclude stale native programs.
+- **Output pass shaders.** Stage the four linear atmosphere resolves with both `raysynapse_stage_output` and `raysynapse_stage_atmosphere`, in either order. Package from fresh folders to exclude stale native programs.
 - **Spotlight shadows.** Each 512 px depth page costs 1 MiB. Reserving pages enlarges every view's surface shader even without selected lights. Keep `shadowPages` at zero unless needed. On Direct3D 12 [pages can save time](progress.md#what-the-shadows-of-lamps-cost).
 
 <a id="memory-and-speed"></a>
@@ -320,11 +320,11 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 | `setLights` says that `Quality::shadowPages` is smaller than the pages needed | The lamps you chose with `setShadowPages` stay chosen, by their place in the list, and the new ones need more pages. The old lamps stay and the next frame draws them. Where spots become point lights, call `setShadowPages({})`, then `setLights`, then choose again. Or reserve more pages |
 | `present` without a view asks for photometric raster | A frame with only the HUD needs the same pipeline as render targets. Otherwise draw a view with `setHud` |
 | `Device::render` or `Device::setTargets` asks you to present | Finish the recorded views with `present` |
-| A `hud-vs` or `hud-ps` file is missing | Add `engine_stage_hud(my_player)` and rebuild |
+| A `hud-vs` or `hud-ps` file is missing | Add `raysynapse_stage_hud(my_player)` and rebuild |
 | "Recreate the pipeline after a failed submission" | Direct3D 12 or the browser stopped partway through a frame. In a browser the rest of the message says what it refused. Destroy the pipeline and build a new one |
 
 - **The monitor stays black.** Check that the security view is drawn and that the mesh uses the chosen material.
-- **A device error.** After a late WebGPU rejection or failed D3D12 fence signal, recreate the device and targets. See [lifetime and inputs](../engine/device/README.md#lifetime-and-inputs) and the [browser recovery rules](../engine/device/webgpu/README.md#browser-startup-and-lifetime).
+- **A device error.** After a late WebGPU rejection or failed D3D12 fence signal, recreate the device and targets. See [lifetime and inputs](../raysynapse/device/README.md#lifetime-and-inputs) and the [browser recovery rules](../raysynapse/device/webgpu/README.md#browser-startup-and-lifetime).
 - **In the browser.** A missing surface image skips that frame: draw again in the next one.
 - **Turn it off.** `setTargets({})` releases the targets. Set a HUD without them too. `setShadowPages({})` removes the spotlight shadows. `pipeline.setHud({})` removes the HUD.
 

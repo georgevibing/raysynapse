@@ -7,11 +7,11 @@
 // twice: with animated copies posed on the CPU, and with their skeletons posed on the GPU.
 // With --play the same steps run in a window, one every 45 frames, and the longest frame
 // after each step is printed beside the usual one.
-#include <engine/device/pipeline.hpp>
-#include <engine/render/append.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/append.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <array>
 #include <chrono>
@@ -35,7 +35,7 @@
 #endif
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 constexpr int steps = 10;

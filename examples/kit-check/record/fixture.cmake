@@ -18,4 +18,4 @@ elseif(KIT_CHECK_THIN_GEOMETRY)
 endif()
 execute_process(COMMAND "${KIT_CHECK_NODE}" "${local}/prepare.mjs" "${kitEngine}" "${recordRoot}" "${observation}"
                 "${layer}" COMMAND_ERROR_IS_FATAL ANY)
-set(kitEngine "${recordRoot}/engine")
+set(kitEngine "${recordRoot}/raysynapse")

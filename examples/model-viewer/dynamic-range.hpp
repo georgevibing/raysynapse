@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/render/scene.hpp>
+#include <raysynapse/render/scene.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <span>
@@ -12,7 +12,7 @@ namespace model_viewer {
 // Topology is fixed at attachment. Keep the draw-to-vertex mapping, never pointers
 // into the vectors that move when the next producer appends its geometry.
 class DynamicRange {
-    using Scene = engine::render::Scene;
+    using Scene = raysynapse::render::Scene;
     struct Part {
         std::uint32_t node, material, firstIndex, indexCount;
         bool blend;

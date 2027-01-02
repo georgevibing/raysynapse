@@ -11,7 +11,7 @@ const read = file => readFileSync(resolve(import.meta.dirname, '..', file), 'utf
 const files = sources();
 const guard = (pairs, entries = [], owners = [], native = {}) =>
   violations(new Map(pairs), entries, new Map(owners), native, null);
-const owner = ['engine/device/passes/light.cpp', 'Lighting'];
+const owner = ['raysynapse/device/passes/light.cpp', 'Lighting'];
 
 test('ARC-08: contributors find one contract and the checks for all eight rules', () => {
   for (const file of ['AGENTS.md', 'CONTRIBUTING.md']) {
@@ -25,26 +25,26 @@ test('ARC-08: contributors find one contract and the checks for all eight rules'
 });
 
 test('ARC-01/02/05: renderer dependencies and native operations have declared owners', () => {
-  for (const path of ['engine/CMakeLists.txt', 'engine/render/renderer.hpp', 'engine/device/device.hpp',
-    'engine/cmake/install.cmake', 'engine/device/raster-options.def']) assert.ok(files.has(path), 'Missing source input ' + path);
+  for (const path of ['raysynapse/CMakeLists.txt', 'raysynapse/render/renderer.hpp', 'raysynapse/device/device.hpp',
+    'raysynapse/cmake/install.cmake', 'raysynapse/device/raster-options.def']) assert.ok(files.has(path), 'Missing source input ' + path);
   assert.deepEqual(violations(files), []);
 });
 
 test('ARC-01: installed adapter headers keep their complete include chain', () => {
   const sources = [
-    ['engine/cmake/install.cmake', read('engine/cmake/install.cmake')],
-    ['engine/device/vulkan/light-points.hpp', '#include "helper.hpp"'],
-    ['engine/device/vulkan/helper.hpp', '#include "../passes/lighting.hpp"'],
-    ['engine/device/vulkan/depth-pass.hpp', '#include "../passes/lighting.hpp"'],
-    ['engine/device/passes/lighting.hpp', '#pragma once'],
-    ['engine/device/vulkan/light-points.cpp', '#include "depth-pass.hpp"'],
+    ['raysynapse/cmake/install.cmake', read('raysynapse/cmake/install.cmake')],
+    ['raysynapse/device/vulkan/light-points.hpp', '#include "helper.hpp"'],
+    ['raysynapse/device/vulkan/helper.hpp', '#include "../passes/lighting.hpp"'],
+    ['raysynapse/device/vulkan/depth-pass.hpp', '#include "../passes/lighting.hpp"'],
+    ['raysynapse/device/passes/lighting.hpp', '#pragma once'],
+    ['raysynapse/device/vulkan/light-points.cpp', '#include "depth-pass.hpp"'],
   ];
-  const inspect = () => guard(sources, [], [['engine/device/passes/lighting.hpp', 'Lighting']]);
+  const inspect = () => guard(sources, [], [['raysynapse/device/passes/lighting.hpp', 'Lighting']]);
   const errors = inspect();
   assert.ok(errors.some(line => /helper\.hpp: .*passes\/lighting\.hpp/.test(line)), errors.join('\n'));
   assert.ok(errors.some(line => /light-points\.hpp: .*passes\/lighting\.hpp/.test(line)), errors.join('\n'));
   assert.ok(!errors.some(line => /depth-pass\.hpp:|light-points\.cpp:/.test(line)));
-  sources.push(['engine/input/backend.hpp', '#pragma once']);
+  sources.push(['raysynapse/input/backend.hpp', '#pragma once']);
   sources[2][1] = '#include "../../input/backend.hpp"';
   assert.ok(inspect().some(line => /light-points\.hpp: .*input\/backend\.hpp/.test(line)));
   sources[2][1] = '#pragma once';
@@ -75,15 +75,15 @@ test('ARC-01: offline machine learning is found where it is used, and not where 
     ['package.json', '{"dependencies": {"torch": "1.0.0"}}', 'depends on torch'],
     ['ports/raysynapse/vcpkg.json', '{"dependencies": ["glm", "libtorch"]}', 'depends on torch'],
     ['packaging/conan/conanfile.py', 'self.requires("libtorch/2.4.0")', 'depends on torch'],
-    ['engine/CMakeLists.txt', 'find_package(Torch REQUIRED)', 'depends on Torch'],
+    ['raysynapse/CMakeLists.txt', 'find_package(Torch REQUIRED)', 'depends on Torch'],
     ['.github/workflows/ci.yml', '      - run: pip install --quiet numpy torch==2.16.0', 'installs torch'],
     ['.github/workflows/ci.yml', '          pip install \\\n            numpy torch', 'installs torch'],
     ['tools/setup.mjs', "run('python', ['-m', 'pip', 'install', 'torch']);", 'installs torch'],
     ['tools/setup.sh', 'hf download someone/model --local-dir out', 'fetches with or from hf download'],
-    ['engine/cmake/model.cmake', 'file(DOWNLOAD https://example.com/a/net.safetensors net)', 'fetches with or from https://example.com/a/net.safetensors'],
+    ['raysynapse/cmake/model.cmake', 'file(DOWNLOAD https://example.com/a/net.safetensors net)', 'fetches with or from https://example.com/a/net.safetensors'],
     ['tools/fetch.mjs', "get('https://www.example.pt/a/net.pt?download=true')", 'fetches with or from https://www.example.pt/a/net.pt'],
-    ['engine/CMakeLists.txt', 'find_package(TensorFlow REQUIRED)', 'depends on TensorFlow'],
-    ['engine/sound/mouth.pt', '', 'is a checkpoint'],
+    ['raysynapse/CMakeLists.txt', 'find_package(TensorFlow REQUIRED)', 'depends on TensorFlow'],
+    ['raysynapse/sound/mouth.pt', '', 'is a checkpoint'],
     ['.gitmodules', '\turl = https://github.com/georgevibing/raysynapse-authoring.git', 'fetches with or from raysynapse-authoring'],
     ['package.json', '{"dependencies": {"authoring": "github:georgevibing/raysynapse-authoring"}}', 'fetches with or from raysynapse-authoring'],
     ['CMakeLists.txt', 'GIT_REPOSITORY https://github.com/georgevibing/raysynapse-authoring)', 'fetches with or from raysynapse-authoring'],
@@ -99,10 +99,10 @@ test('ARC-01: offline machine learning is found where it is used, and not where 
     ['examples/first-words/sources.json', '{"address": "https://huggingface.co/datasets/someone/voices"}'], // A recording that a scene plays.
     ['examples/new/sources.json', '{"address": "https://www.example.pt/rain.ogg"}'], // A server in Portugal.
     ['tools/fetch.sh', 'curl -O https://www.example.pt/sons/chuva.ogg https://example.pt'],
-    ['engine/sound/headphones.py', '"""pip install numpy scipy pyfive"""\nimport numpy as np'],
-    ['engine/sound/CMakeLists.txt', 'add_library(engine-sound mouth.cpp) # Runs a network that was trained with torch.'],
+    ['raysynapse/sound/headphones.py', '"""pip install numpy scipy pyfive"""\nimport numpy as np'],
+    ['raysynapse/sound/CMakeLists.txt', 'add_library(raysynapse-sound mouth.cpp) # Runs a network that was trained with torch.'],
     ['ports/raysynapse/vcpkg.json', '{"dependencies": ["onnxruntime", "tensorflow-lite"]}'], // They only run finished networks.
-    ['engine/CMakeLists.txt', 'find_package(TensorFlowLite REQUIRED)\nfind_package(tensorflow-lite)\nfind_package(tensorflow_lite)'],
+    ['raysynapse/CMakeLists.txt', 'find_package(TensorFlowLite REQUIRED)\nfind_package(tensorflow-lite)\nfind_package(tensorflow_lite)'],
     ['docs/map.mjs', "const link = 'https://github.com/georgevibing/raysynapse-authoring/blob/0123/speech/README.md';"],
     ['docs/map.mjs', "const row = ['Authoring', 'https://github.com/georgevibing/raysynapse-authoring'];"],
     ['examples/new/links.json', '{"url": "https://github.com/georgevibing/raysynapse-authoring"}'],
@@ -112,9 +112,9 @@ test('ARC-01: offline machine learning is found where it is used, and not where 
 });
 
 test('ARC-01: an optional module keeps its private headers out of the installed ones', () => {
-  const install = ['engine/cmake/install.cmake', read('engine/cmake/install.cmake')];
+  const install = ['raysynapse/cmake/install.cmake', read('raysynapse/cmake/install.cmake')];
   for (const [header, kept] of [['input/input.hpp', 'backend.hpp'], ['navigation/navigation.hpp', 'map.hpp'], ['save/save.hpp', 'pack.hpp']]) {
-    const file = 'engine/' + header, inner = file.replace(/[^/]+$/, kept);
+    const file = 'raysynapse/' + header, inner = file.replace(/[^/]+$/, kept);
     const check = (...more) => guard([install, [inner, '#pragma once'], ...more]).join('\n');
     assert.match(check([file, `#include "${kept}"`]), new RegExp('ARC-01 ' + file + ': installed header depends on .*' + kept));
     // Also through another installed header.
@@ -126,30 +126,30 @@ test('ARC-01: an optional module keeps its private headers out of the installed 
 
 test('ARC-01: protect CPU preparation, hardware primitives, graph and installed headers', () => {
   const edges = guard([
-    ['engine/render/view.hpp', '#include "helper.hpp"'],
-    ['engine/render/helper.hpp', '#include "../device/device.hpp"'],
-    ['engine/device/rhi/resource.hpp', '#include <engine/render/scene.hpp>'],
-    ['engine/device/graph/order.cpp', '#include "../passes/light.hpp"'],
-    ['engine/device/device.hpp', '#include "rhi/resource.hpp"'],
-    ['engine/device/x.def', '#include "graph/hidden.hpp"'],
-    ['engine/device/graph/hidden.hpp', '#pragma once'],
-    ['engine/CMakeLists.txt', 'target_link_libraries(engine-render INTERFACE glm::glm engine::device)'],
-    ['engine/cmake/install.cmake', 'install(FILES device/graph/order.hpp DESTINATION include/engine)'],
+    ['raysynapse/render/view.hpp', '#include "helper.hpp"'],
+    ['raysynapse/render/helper.hpp', '#include "../device/device.hpp"'],
+    ['raysynapse/device/rhi/resource.hpp', '#include <raysynapse/render/scene.hpp>'],
+    ['raysynapse/device/graph/order.cpp', '#include "../passes/light.hpp"'],
+    ['raysynapse/device/device.hpp', '#include "rhi/resource.hpp"'],
+    ['raysynapse/device/x.def', '#include "graph/hidden.hpp"'],
+    ['raysynapse/device/graph/hidden.hpp', '#pragma once'],
+    ['raysynapse/CMakeLists.txt', 'target_link_libraries(raysynapse-render INTERFACE glm::glm RaySynapse::device)'],
+    ['raysynapse/cmake/install.cmake', 'install(FILES device/graph/order.hpp DESTINATION include/raysynapse)'],
   ]).join('\n');
   for (const rejection of [/view\.hpp: .*device\/device\.hpp/, /resource\.hpp: .*render\/scene\.hpp/,
-    /order\.cpp: .*passes\/light\.hpp/, /device\.hpp: .*rhi\/resource\.hpp/, /engine-render -> engine::device/,
+    /order\.cpp: .*passes\/light\.hpp/, /device\.hpp: .*rhi\/resource\.hpp/, /raysynapse-render -> RaySynapse::device/,
     /x\.def: .*graph\/hidden\.hpp/,
     /remove private implementation headers/]) assert.match(edges, rejection);
 });
 
 test('ARC-02/05: reject unknown owners, indirect escapes and cross-adapter calls', () => {
   const edges = guard([
-    ['engine/device/passes/fog.cpp', 'void fog() {}'],
-    ['engine/device/rogue/filter.cpp', 'void filter() {}'],
+    ['raysynapse/device/passes/fog.cpp', 'void fog() {}'],
+    ['raysynapse/device/rogue/filter.cpp', 'void filter() {}'],
     [owner[0], '#include "../helper.hpp"\nvoid draw() { renamed(); }'],
-    ['engine/device/helper.hpp', 'void renamed() { vkCmdDraw(cmd, 3, 1, 0, 0); }'],
-    ['engine/device/webgpu/filter.cpp', '#include "../d3d12/pipeline.hpp"'],
-    ['engine/device/graph/immediate.cpp', 'void kick() { list->Dispatch(1,1,1); }'],
+    ['raysynapse/device/helper.hpp', 'void renamed() { vkCmdDraw(cmd, 3, 1, 0, 0); }'],
+    ['raysynapse/device/webgpu/filter.cpp', '#include "../d3d12/pipeline.hpp"'],
+    ['raysynapse/device/graph/immediate.cpp', 'void kick() { list->Dispatch(1,1,1); }'],
   ], [], [owner]).join('\n');
   for (const rejection of [/fog\.cpp: .*owner/, /rogue\/filter\.cpp: .*layer/, /helper\.hpp: .*vkCmdDraw/,
     /webgpu\/filter\.cpp: .*d3d12/, /immediate\.cpp: .*Dispatch/]) assert.match(edges, rejection);
@@ -157,11 +157,11 @@ test('ARC-02/05: reject unknown owners, indirect escapes and cross-adapter calls
 
 test('ARC-02/05: a new stock operation reuses a command without adapter changes', () => {
   const operation = [
-    ['engine/device/rhi/list.hpp', 'struct List { void issue(); };'],
-    ['engine/device/graph/work.hpp', '#include "../rhi/list.hpp"'],
-    ['engine/device/vulkan/list.cpp', '#include "../rhi/list.hpp"\nvoid List::issue() { vkCmdDraw(cmd,3,1,0,0); }'],
+    ['raysynapse/device/rhi/list.hpp', 'struct List { void issue(); };'],
+    ['raysynapse/device/graph/work.hpp', '#include "../rhi/list.hpp"'],
+    ['raysynapse/device/vulkan/list.cpp', '#include "../rhi/list.hpp"\nvoid List::issue() { vkCmdDraw(cmd,3,1,0,0); }'],
   ];
-  const native = { 'engine/device/vulkan/list.cpp': { 'List::issue': 'vkCmdDraw' } };
+  const native = { 'raysynapse/device/vulkan/list.cpp': { 'List::issue': 'vkCmdDraw' } };
   assert.deepEqual(guard(operation, [], [], native), []);
   const shared = [owner[0], '#include "../graph/work.hpp"\nvoid light(List& list) { list.issue(); }'];
   assert.deepEqual(guard([...operation, shared], [], [owner], native), []);
@@ -170,39 +170,39 @@ test('ARC-02/05: a new stock operation reuses a command without adapter changes'
 test('ARC-02: shared passes, graph and hardware interface do not ask which API or platform is built', () => {
   const check = (file, text) => guard([[file, text]], [], file === owner[0] ? [owner] : []).join('\n');
   for (const folder of ['passes/light.cpp', 'graph/order.hpp', 'rhi/list.hpp']) {
-    const file = 'engine/device/' + folder;
+    const file = 'raysynapse/device/' + folder;
     for (const [macro, text] of [
-      ['ENGINE_VULKAN', '#ifdef ENGINE_VULKAN\nint groups = 8;\n#endif'],
-      ['ENGINE_VULKAN', '#if DEBUG && \\\n  defined(ENGINE_VULKAN)\n#endif'],
-      ['ENGINE_EXPERIMENTAL_VULKAN', '#if 0\n#elif ENGINE_EXPERIMENTAL_VULKAN\n#endif'],
-      ['ENGINE_WEB_PROFILES', '#ifndef ENGINE_WEB_PROFILES\n#endif'],
+      ['RAYSYNAPSE_VULKAN', '#ifdef RAYSYNAPSE_VULKAN\nint groups = 8;\n#endif'],
+      ['RAYSYNAPSE_VULKAN', '#if DEBUG && \\\n  defined(RAYSYNAPSE_VULKAN)\n#endif'],
+      ['RAYSYNAPSE_EXPERIMENTAL_VULKAN', '#if 0\n#elif RAYSYNAPSE_EXPERIMENTAL_VULKAN\n#endif'],
+      ['RAYSYNAPSE_WEB_PROFILES', '#ifndef RAYSYNAPSE_WEB_PROFILES\n#endif'],
       ['__EMSCRIPTEN__', '#ifndef __EMSCRIPTEN__\n#endif'],
       ['_WIN32', '#if defined(_WIN32)\n#endif'],
       ['__linux__', '#ifdef __linux__\n#endif'],
-      ['ENGINE_VULKAN', 'inline constexpr bool native = ENGINE_VULKAN;'],
+      ['RAYSYNAPSE_VULKAN', 'inline constexpr bool native = RAYSYNAPSE_VULKAN;'],
     ]) assert.match(check(file, text), new RegExp('^ARC-02 ' + file + ': .*instead of testing ' + macro + '$', 'm'), text);
     // Test switches, comments and text do not count.
     assert.equal(check(file, '#ifdef RHI_TEST_FAILURES\n#endif\n' +
-      '// ENGINE_VULKAN\nconst char* text = "_WIN32"; int ENGINE_WEBBING = 0;'), '');
+      '// RAYSYNAPSE_VULKAN\nconst char* text = "_WIN32"; int RAYSYNAPSE_WEBBING = 0;'), '');
   }
-  assert.equal(check('engine/device/vulkan/list.hpp', '#ifdef ENGINE_VULKAN\n#endif'), '');
+  assert.equal(check('raysynapse/device/vulkan/list.hpp', '#ifdef RAYSYNAPSE_VULKAN\n#endif'), '');
 });
 
 test('ARC-02: policy asks which platform is built only in the listed places', () => {
-  for (const file of ['engine/device/view.cpp', 'engine/device/transport.cpp', 'engine/device/clusters.hpp', 'engine/device/fog.hpp',
-    'engine/render/renderer.hpp', 'engine/render/input-file.hpp', 'engine/device/upscaling/plan.cpp']) {
+  for (const file of ['raysynapse/device/view.cpp', 'raysynapse/device/transport.cpp', 'raysynapse/device/clusters.hpp', 'raysynapse/device/fog.hpp',
+    'raysynapse/render/renderer.hpp', 'raysynapse/render/input-file.hpp', 'raysynapse/device/upscaling/plan.cpp']) {
     const changed = new Map(files).set(file, (files.get(file) ?? '') + '\n#ifdef __EMSCRIPTEN__\nconstexpr int steps = 8;\n#endif\n');
     const problems = violations(changed);
     assert.ok(problems.length === 1 && problems[0].startsWith('ARC-02 ' + file + ': take a capability, a trait or an argument'), file + '\n' + problems.join('\n'));
   }
   // A removed place does not permit a new one.
-  const hidden = 'engine/device/hidden.hpp', without = files.get(hidden).replace('#ifdef __EMSCRIPTEN__', '#if 0');
+  const hidden = 'raysynapse/device/hidden.hpp', without = files.get(hidden).replace('#ifdef __EMSCRIPTEN__', '#if 0');
   assert.deepEqual(violations(new Map(files).set(hidden, without)), ['ARC-02 ' + hidden + ': lower its number in platformPlaces to 0']);
-  for (const [reason, places] of platformPlaces) assert.ok(reason.trim() && Object.keys(places).every(file => files.has('engine/' + file)), reason);
+  for (const [reason, places] of platformPlaces) assert.ok(reason.trim() && Object.keys(places).every(file => files.has('raysynapse/' + file)), reason);
 });
 
 test('ARC-02: an adapter takes the programs of the engine from the shared passes', () => {
-  const problem = (file, text) => guard([['engine/device/' + file, text]]).filter(line => line.startsWith('ARC-02')).join('\n');
+  const problem = (file, text) => guard([['raysynapse/device/' + file, text]]).filter(line => line.startsWith('ARC-02')).join('\n');
   for (const [file, load] of [['d3d12/transport.cpp', name => `const Shader code(directory / "${name}.dxil");`],
     ['vulkan/transport-passes.cpp', name => `program(pipeline, "${name}", {});`], ['webgpu/transport.cpp', name => `shader(directory, "${name}");`],
     ['webgpu/fast.mjs', name => `await fetch('${name}.wgsl');`]])
@@ -213,14 +213,14 @@ test('ARC-02: an adapter takes the programs of the engine from the shared passes
   for (const text of ['const Shader code(directory / (std::string(desc.file) + ".dxil"));', 'label("fog and clouds");', '#include "fog-pass.hpp"',
     '// See "fog-inject".', 'why = "Stage cluster-pick again";', 'load(name + "-narrow.dxil");', 'limit("read-only-storage");'])
     assert.equal(problem('webgpu/transport.cpp', text), '', text);
-  const device = 'engine/device/vulkan/device.cpp', without = files.get(device).replaceAll('"forward-vs.spv"', 'vertex');
+  const device = 'raysynapse/device/vulkan/device.cpp', without = files.get(device).replaceAll('"forward-vs.spv"', 'vertex');
   assert.deepEqual(violations(new Map(files).set(device, without)), ['ARC-02 ' + device + ': remove forward-vs from adapterPrograms']);
-  assert.ok(Object.keys(adapterPrograms).every(file => files.has('engine/device/' + file)));
+  assert.ok(Object.keys(adapterPrograms).every(file => files.has('raysynapse/device/' + file)));
 });
 
 test('ARC-02: a shared step does not ask for an API by its name', () => {
   const check = (file, text) => guard([[file, text]], [], [[file, 'Lighting']]).join('\n');
-  for (const file of ['engine/device/passes/light-steps.hpp', 'engine/device/passes/light.cpp', 'engine/device/graph/order.hpp', 'engine/device/rhi/list.hpp'])
+  for (const file of ['raysynapse/device/passes/light-steps.hpp', 'raysynapse/device/passes/light.cpp', 'raysynapse/device/graph/order.hpp', 'raysynapse/device/rhi/list.hpp'])
     for (const [name, text] of [
       ['vulkan', 'template<Api api> void light() { if (api == vulkan) return; }'],
       ['vulkan', 'if constexpr (api == Api::vulkan) return;'],
@@ -230,24 +230,24 @@ test('ARC-02: a shared step does not ask for an API by its name', () => {
       ['captureLeads', 'if (api & frame::captureLeads) return;'],
     ]) assert.match(check(file, text), new RegExp('^ARC-02 ' + file + ': ask the adapter for a trait or a hook .*instead of testing for ' + name + '$', 'm'), text);
   // Passing the API on, comments and text are allowed. So are the order itself and an adapter that names its own API.
-  const step = 'engine/device/passes/light-steps.hpp';
+  const step = 'raysynapse/device/passes/light-steps.hpp';
   assert.equal(check(step, 'template<Api api> bool walk() { return record<api>(); }\n// See captureLeads. Vulkan runs vulkan first.\nconst char* text = "vulkan";'), '');
-  assert.equal(check('engine/device/passes/frame-order.hpp', 'if (api & captureLeads) return; auto steps = order<vulkan>;'), '');
-  assert.equal(check('engine/device/vulkan/list.hpp', 'void draw() { frame::record<frame::vulkan>(); }'), '');
+  assert.equal(check('raysynapse/device/passes/frame-order.hpp', 'if (api & captureLeads) return; auto steps = order<vulkan>;'), '');
+  assert.equal(check('raysynapse/device/vulkan/list.hpp', 'void draw() { frame::record<frame::vulkan>(); }'), '');
 });
 
 test('ARC-05: a native command in shared code is told the shared way', () => {
   for (const command of ['vkCmdDispatch(cmd, 1, 1, 1)', 'list->Dispatch(1, 1, 1)', 'pass.DispatchWorkgroups(1)']) {
     const issue = guard([[owner[0], 'void light() { ' + command + '; }']], [], [owner]).join('\n');
     assert.match(issue, /ARC-05.*move (?:vkCmd)?Dispatch\w* behind a native adapter/);
-    for (const [path] of issue.matchAll(/(?:engine\/device\/)?rhi\/\w+\.hpp/g))
-      assert.ok(files.has(path.startsWith('engine/') ? path : 'engine/device/' + path), path);
+    for (const [path] of issue.matchAll(/(?:raysynapse\/device\/)?rhi\/\w+\.hpp/g))
+      assert.ok(files.has(path.startsWith('raysynapse/') ? path : 'raysynapse/device/' + path), path);
     assert.match(issue, /rhi\/compute\.hpp.*rhi\/effects\.hpp/);
   }
 });
 
 test('ARC-05: native classification follows the operation, count, scope and adapter source', () => {
-  const path = 'engine/device/d3d12/encode.hpp';
+  const path = 'raysynapse/device/d3d12/encode.hpp';
   const native = { [path]: { 'Light::record': 'Dispatch SetPipelineState' } };
   const body = 'list->Dispatch(1,1,1); list->SetPipelineState(pso);';
   const code = 'struct Light { void record() { ' + body + ' } };';
@@ -260,7 +260,7 @@ test('ARC-05: native classification follows the operation, count, scope and adap
   assert.match(check(code.replace(body, 'auto call = &Alias::Dispatch; list->SetPipelineState(pso);')),
     /Light::record.*-Dispatch \+ref\.Dispatch/);
   assert.match(check(code.replace('record', 'moved')), /Light::moved.*Dispatch/);
-  assert.match(check(code, 'engine/device/d3d12/moved.hpp'), /moved.hpp.*Dispatch/);
+  assert.match(check(code, 'raysynapse/device/d3d12/moved.hpp'), /moved.hpp.*Dispatch/);
   assert.match(check(''), /remove.*Dispatch|stale/);
   assert.match(guard([], [], [], native).join('\n'), /stale/);
   assert.match(guard([[owner[0], code]], [], [owner], { [owner[0]]: native[path] }).join('\n'), /move .*Dispatch/);
@@ -286,7 +286,7 @@ test('ARC-05: native references survive aliases, conditional constructors and JS
     ['webgpu/list.cpp', 'void A::draw() { MAIN_THREAD_EM_ASM({ cmd.finish(); }); }', /A::draw.*finish/],
     ['webgpu/list.mjs', 'encoder?.copyBufferToTexture(a,b,c);', /copyBufferToTexture/],
   ]) {
-    const errors = guard([['engine/device/' + file, text]]).join('\n');
+    const errors = guard([['raysynapse/device/' + file, text]]).join('\n');
     assert.match(errors, expected, file + ' missed ' + text);
   }
   assert.deepEqual(guard([[owner[0], 'void run() { list.drawIndexed(3); queue.submit(); }']], [], [owner]), []);
@@ -294,12 +294,12 @@ test('ARC-05: native references survive aliases, conditional constructors and JS
 
 test('ARC-01/05: moving native work behind another include or JS import still fails', () => {
   const issues = guard([
-    ['engine/device/d3d12/list.cpp', '#include <bridge/helper.hpp>'],
-    ['engine/bridge/helper.hpp', '#include "impl.ipp"\n#include "../device/vulkan/record.hpp"'],
-    ['engine/bridge/impl.ipp', 'void copy() { renamed->CopyResource(a,b); }'],
-    ['engine/device/vulkan/record.hpp', 'void record();'],
-    ['engine/device/webgpu/filter.mjs', 'import { record } from "../../bridge/pass.mjs";'],
-    ['engine/bridge/pass.mjs', 'export function record() { pass.draw(3); }'],
+    ['raysynapse/device/d3d12/list.cpp', '#include <bridge/helper.hpp>'],
+    ['raysynapse/bridge/helper.hpp', '#include "impl.ipp"\n#include "../device/vulkan/record.hpp"'],
+    ['raysynapse/bridge/impl.ipp', 'void copy() { renamed->CopyResource(a,b); }'],
+    ['raysynapse/device/vulkan/record.hpp', 'void record();'],
+    ['raysynapse/device/webgpu/filter.mjs', 'import { record } from "../../bridge/pass.mjs";'],
+    ['raysynapse/bridge/pass.mjs', 'export function record() { pass.draw(3); }'],
     [owner[0], '#define PASS "hidden.hpp"\n#include PASS'],
   ], [], [owner]).join('\n');
   assert.match(issues, /list\.cpp.*impl\.ipp.*CopyResource/);
@@ -310,9 +310,9 @@ test('ARC-01/05: moving native work behind another include or JS import still fa
 
 test('ARC-01/05: code in a file that this check never reads, and a header unit, still fail', () => {
   for (const ending of ['txt', 'md', 'html', 'in', 'py', 'slang'])
-    assert.match(guard([['engine/device/d3d12/list.cpp', '#include "sneak.' + ending + '"']]).join('\n'), /list\.cpp.*include sneak\./, ending);
-  assert.match(guard([['engine/device/graph/plan.hpp', 'import "../passes/bloom.hpp";'], ['engine/device/passes/bloom.hpp', '']]).join('\n'), /ARC-01.*graph\/plan\.hpp/);
-  assert.doesNotMatch(guard([['engine/device/tests/shaders.cpp', '#include "../shaders/display.slang"']]).join('\n'), /display\.slang/);
+    assert.match(guard([['raysynapse/device/d3d12/list.cpp', '#include "sneak.' + ending + '"']]).join('\n'), /list\.cpp.*include sneak\./, ending);
+  assert.match(guard([['raysynapse/device/graph/plan.hpp', 'import "../passes/bloom.hpp";'], ['raysynapse/device/passes/bloom.hpp', '']]).join('\n'), /ARC-01.*graph\/plan\.hpp/);
+  assert.doesNotMatch(guard([['raysynapse/device/tests/shaders.cpp', '#include "../shaders/display.slang"']]).join('\n'), /display\.slang/);
 });
 
 test('ARC-05: adding a native command to each existing stock lowering fails independently', () => {
@@ -323,11 +323,11 @@ test('ARC-05: adding a native command to each existing stock lowering fails inde
     ['webgpu/effects.hpp', 'encoder.Draw(3);'],
     ['webgpu/particles.mjs', 'pass.dispatchWorkgroups(1);'],
   ]) {
-    const path = 'engine/device/' + source;
+    const path = 'raysynapse/device/' + source;
     assert.ok(files.has(path));
     modified.set(path, files.get(path) + '\n' + statement);
   }
-  const path = 'engine/device/webgpu/map-scene.hpp';
+  const path = 'raysynapse/device/webgpu/map-scene.hpp';
   const commit = 'Module.mapRetirement.commit($0, false);';
   assert.ok(files.get(path).includes(commit));
   modified.set(path, files.get(path).replace(commit, 'Module.preinitializedWebGPUDevice.queue.submit([]); ' + commit));
@@ -341,8 +341,8 @@ test('ARC-05: adding a native command to each existing stock lowering fails inde
 // Vulkan allows a pipeline only in render passes compatible with the one it was created for, which includes the
 // dependencies. A mismatch is not visible in a picture, and a driver may reject the draw.
 test('ARC-05: every Vulkan pass that draws only colour has the same dependencies', () => {
-  const makers = 'engine/device/vulkan/graphics.cpp';
-  const faults = all => [...all].flatMap(([file, text]) => !file.startsWith('engine/device/vulkan/') ? [] :
+  const makers = 'raysynapse/device/vulkan/graphics.cpp';
+  const faults = all => [...all].flatMap(([file, text]) => !file.startsWith('raysynapse/device/vulkan/') ? [] :
     text.split('vkCreateRenderPass').slice(0, -1).filter(made => file === makers
       ? !(/std::array dependencies\{reuse, drawn\};/.test(made) ||
           /auto ready = drawn;\s+if \(readDepth\) \{/.test(made) && /std::array dependencies\{reuse, ready\};/.test(made)) ||
@@ -361,8 +361,8 @@ test('ARC-05: every Vulkan pass that draws only colour has the same dependencies
   assert.deepEqual(changed(makers, 'dependencies{reuse, ready}', 'dependencies{ready}'), [makers]);
   assert.deepEqual(changed(makers, 'pDependencies = dependencies.data();\n    return Pass::make(d, "Create Vulkan render pass"',
     'pDependencies = dependencies.data() + 1;\n    return Pass::make(d, "Create Vulkan render pass"'), [makers]);
-  assert.deepEqual(changed('engine/device/vulkan/scatter.cpp', 'subpass.pDepthStencilAttachment = &z;', ''), ['engine/device/vulkan/scatter.cpp']);
-  assert.deepEqual(faults([['engine/device/vulkan/glow.cpp', 'Pass::make(d, "Glow", vkCreateRenderPass, &info);']]), ['engine/device/vulkan/glow.cpp']);
+  assert.deepEqual(changed('raysynapse/device/vulkan/scatter.cpp', 'subpass.pDepthStencilAttachment = &z;', ''), ['raysynapse/device/vulkan/scatter.cpp']);
+  assert.deepEqual(faults([['raysynapse/device/vulkan/glow.cpp', 'Pass::make(d, "Glow", vkCreateRenderPass, &info);']]), ['raysynapse/device/vulkan/glow.cpp']);
 });
 
 // Finds arrays of bound resources that initialize only some of their elements, or whose size cannot be counted here.
@@ -406,9 +406,9 @@ function partlyFilled(text) {
 test('ARC-06: an array of what a pass binds gets all of its elements or starts empty', () => {
   // GCC 15.2 leaves the remaining elements without their default values. If a source owns memory, as in the tests, its
   // destructor then crashes.
-  const bad = [...files].filter(([file]) => file.startsWith('engine/device/')).flatMap(([file, text]) => partlyFilled(text).map(name => file + ': ' + name));
+  const bad = [...files].filter(([file]) => file.startsWith('raysynapse/device/')).flatMap(([file, text]) => partlyFilled(text).map(name => file + ': ' + name));
   assert.deepEqual(bad, [], 'start with {} and fill it then, or let std::array count its elements');
-  assert.ok(files.has('engine/device/passes/ambient-occlusion.hpp') && files.has('engine/device/tests/passes/recorded.hpp'));
+  assert.ok(files.has('raysynapse/device/passes/ambient-occlusion.hpp') && files.has('raysynapse/device/tests/passes/recorded.hpp'));
   for (const code of ['std::array<Bound, 6> some{in.frame, in.light.source, in.clouds};', 'std::array<Source, 1 + unsigned(Resource::count)> some{constants};',
     'std::array<Source, std::tuple_size_v<decltype(detail::Slots::all)>> some{constants};',
     'std::array<Source, 4 + Most::pictures> some{gpu.write(constants, std::as_bytes(std::span(&frame, 1)), false),\n  in.scene};',
@@ -422,7 +422,7 @@ test('ARC-06: an array of what a pass binds gets all of its elements or starts e
 
 test('ARC-02/05: only shared submission can publish a view and only the adapter can log a browser warning', () => {
   for (const api of ['webgpu', 'd3d12', 'vulkan']) {
-    const path = 'engine/device/' + api + '/transport.cpp';
+    const path = 'raysynapse/device/' + api + '/transport.cpp';
     for (const code of ['bool Pipeline::submit() {}', 'activeSky.lightAge = 0;', 'activeLayer = layer;',
       'activeFocus = FocusTechnique::layered;', 'activeReflection.active = true;', 'activeTraced = true;',
       'activeTraced |= traced;', 'const auto before = std::exchange(activeFocus, FocusTechnique::none);', 'std::swap(activeRaster, other);',
@@ -432,24 +432,24 @@ test('ARC-02/05: only shared submission can publish a view and only the adapter 
   }
   for (const macro of ['EM_ASM_INT', 'EM_ASM_PTR', 'MAIN_THREAD_EM_ASM_DOUBLE', 'MAIN_THREAD_ASYNC_EM_ASM']) {
     const input = 'void run() { ' + macro + '({ return currentSize(); }); }';
-    const failure = guard([['engine/device/view.cpp', input]]).join('\n');
+    const failure = guard([['raysynapse/device/view.cpp', input]]).join('\n');
     assert.match(failure, /ARC-05.*EM_ASM/);
   }
-  const warn = guard([['engine/device/transport.cpp', '#include <emscripten/emscripten.h>\nvoid warn() { emscripten_log(1, "warn"); }']]).join('\n');
+  const warn = guard([['raysynapse/device/transport.cpp', '#include <emscripten/emscripten.h>\nvoid warn() { emscripten_log(1, "warn"); }']]).join('\n');
   assert.match(warn, /ARC-05.*native include/);
   assert.match(warn, /ARC-05.*emscripten_log/);
 });
 
 test('ARC-02: a public call that every API answers alike has one body, which only the three adapters include', () => {
-  const home = 'engine/device/pipeline-calls.hpp';
-  const adapters = ['d3d12', 'vulkan', 'webgpu'].map(api => 'engine/device/' + api + '/transport.cpp');
+  const home = 'raysynapse/device/pipeline-calls.hpp';
+  const adapters = ['d3d12', 'vulkan', 'webgpu'].map(api => 'raysynapse/device/' + api + '/transport.cpp');
   const bodies = text => [...text.replace(/\/\/[^\n]*/g, '').matchAll(/^[^\n{};]*?\bPipeline::(~?\w+)\([^;{}]*\)[\w\s]*(?:\{|try\b|=\s*default)/gm)].map(match => match[1]);
   const shared = new Set(bodies(files.get(home)));
   const faults = all => [...all].flatMap(([file, text]) => [
     ...(/#include\s+"[^"]*pipeline-calls\.hpp"/.test(text) !== adapters.includes(file) ? [file + ' includes'] : []),
     ...(file === home ? [] : bodies(text).filter(name => shared.has(name)).map(name => file + ' repeats ' + name)),
   ]);
-  const code = [...files].filter(([file]) => /^engine\/.*\.(?:cpp|hpp|inl)$/.test(file));
+  const code = [...files].filter(([file]) => /^raysynapse\/.*\.(?:cpp|hpp|inl)$/.test(file));
   assert.ok(shared.size >= 35 && shared.has('~Pipeline') && shared.has('pollField'), 'Find the bodies of the shared calls');
   assert.deepEqual(faults(code), []);
   // The same check finds a repeated body, an adapter without the include and a fourth file with it.
@@ -459,11 +459,11 @@ test('ARC-02: a public call that every API answers alike has one body, which onl
     assert.deepEqual(changed(file, text => text + '\nvoid Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) try {\n}'), [file + ' repeats presentTargets']);
     assert.deepEqual(changed(file, text => text.replace('#include "../pipeline-calls.hpp"', '')), [file + ' includes']);
   }
-  assert.deepEqual(changed('engine/device/view.cpp', text => '#include "pipeline-calls.hpp"\n' + text), ['engine/device/view.cpp includes']);
+  assert.deepEqual(changed('raysynapse/device/view.cpp', text => '#include "pipeline-calls.hpp"\n' + text), ['raysynapse/device/view.cpp includes']);
 });
 
 test('ARC-02: one set names every shared effect, all three devices hold it and none has a second copy', () => {
-  const home = 'engine/device/passes/effect-set.hpp';
+  const home = 'raysynapse/device/passes/effect-set.hpp';
   const parts = new Map([...files.get(home).matchAll(/^template <[^\n]*struct (SceneEffects|ViewEffects) \{\n([^]*?)^\};/gm)].map(([, name, body]) => [name, body.trimEnd().split('\n')]));
   assert.deepEqual([...parts.keys()], ['SceneEffects', 'ViewEffects']);
   const members = [...parts.values()].flat().map(line => {
@@ -484,19 +484,19 @@ test('ARC-02: one set names every shared effect, all three devices hold it and n
   const copy = new RegExp(`\\b(?:${types})<(?:\\w+::)*EffectContext>>? \\w+(?:;|\\{)`);
   // Device and the BendPass of a host work without a Pipeline and own their effects.
   const faults = all => [
-    ...holders.filter(([file, holds]) => !holds.test(all.get('engine/device/' + file))).map(([file]) => file + ' lacks the set'),
-    ...[...all].filter(([file, text]) => /^engine\/device\/(?:d3d12|vulkan|webgpu)\/(?!.*tests?\b|(?:bend|device)\.cpp$)[^]*\.[ch]pp$/.test(file) && copy.test(text)).map(([file]) => file + ' has a copy'),
+    ...holders.filter(([file, holds]) => !holds.test(all.get('raysynapse/device/' + file))).map(([file]) => file + ' lacks the set'),
+    ...[...all].filter(([file, text]) => /^raysynapse\/device\/(?:d3d12|vulkan|webgpu)\/(?!.*tests?\b|(?:bend|device)\.cpp$)[^]*\.[ch]pp$/.test(file) && copy.test(text)).map(([file]) => file + ' has a copy'),
   ];
   assert.deepEqual(faults(files), []);
   const changed = (file, edit) => faults(new Map([...files, [file, edit(files.get(file))]]));
-  assert.deepEqual(changed('engine/device/webgpu/transport.cpp', text => text + '\n    passes::fog::VolumePass<webgpu::EffectContext> fog;\n'), ['engine/device/webgpu/transport.cpp has a copy']);
-  assert.deepEqual(changed('engine/device/vulkan/field.hpp', text => text + '\n    std::unique_ptr<passes::resolve::HostResolve<EffectContext>> own;\n'), ['engine/device/vulkan/field.hpp has a copy']);
-  assert.deepEqual(changed('engine/device/d3d12/transport.cpp', text => text.replace(', passes::EffectSet<d3d12::EffectContext>', '')), ['d3d12/transport.cpp lacks the set']);
+  assert.deepEqual(changed('raysynapse/device/webgpu/transport.cpp', text => text + '\n    passes::fog::VolumePass<webgpu::EffectContext> fog;\n'), ['raysynapse/device/webgpu/transport.cpp has a copy']);
+  assert.deepEqual(changed('raysynapse/device/vulkan/field.hpp', text => text + '\n    std::unique_ptr<passes::resolve::HostResolve<EffectContext>> own;\n'), ['raysynapse/device/vulkan/field.hpp has a copy']);
+  assert.deepEqual(changed('raysynapse/device/d3d12/transport.cpp', text => text.replace(', passes::EffectSet<d3d12::EffectContext>', '')), ['d3d12/transport.cpp lacks the set']);
 });
 
 test('ARC-02: a view that goes away releases every effect of the set that keeps something for it', () => {
-  const home = 'engine/device/passes/effect-set.hpp';
-  const headers = [...files].filter(([file]) => /^engine\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
+  const home = 'raysynapse/device/passes/effect-set.hpp';
+  const headers = [...files].filter(([file]) => /^raysynapse\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
   const body = name => headers.map(text => new RegExp(`^(?:class|struct) ${name} (?:final )?\\{\\n([^]*?)^\\};`, 'm').exec(text)?.[1]).find(Boolean);
   const members = text => [.../struct ViewEffects \{\n([^]*?)^\};/m.exec(text)[1].matchAll(/^ +(?:passes::\w+::)?(\w+)<Context> (\w+);/gm)];
   const list = text => [.../ void releaseView\([^]*?\breleased\(view, ([^;]*), more\.\.\.\);/.exec(text)[1].matchAll(/\bset\.(\w+)/g)].map(([, name]) => name);
@@ -516,7 +516,7 @@ test('ARC-02: a view that goes away releases every effect of the set that keeps 
 
 // Effects outside of the set, such as reflections, rays and painted pictures, are not covered.
 test('ARC-02: every device tells each shared effect which view it sent and which it gave up', () => {
-  const headers = [...files].filter(([file]) => /^engine\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
+  const headers = [...files].filter(([file]) => /^raysynapse\/device\/passes\/[^/]+\.hpp$/.test(file)).map(([, text]) => text);
   const body = name => headers.map(text => new RegExp(`^(?:class|struct) ${name} (?:final )?\\{\\n([^]*?)^\\};`, 'm').exec(text)?.[1]).find(Boolean);
   const members = text => [...text.matchAll(/^ +(?:std::unique_ptr<)?(?:passes::(\w+)::)?(\w+)(?:<Context>)?>? (\w+); +\/\/ /gm)].map(match => match.slice(1));
   // Each adapter creates these two itself, so they are not part of the set.
@@ -540,7 +540,7 @@ test('ARC-02: every device tells each shared effect which view it sent and which
     'vulkan/transport-passes.cpp': [text => cut(text, 'void TransportPasses::render(', 'void TransportPasses::present('),
       { mapping: 'finishing', picks: 'pool', openSky: 'opened' }],
   };
-  const plain = file => files.get('engine/device/' + file).replace(/\/\/[^\n]*/g, '');
+  const plain = file => files.get('raysynapse/device/' + file).replace(/\/\/[^\n]*/g, '');
   const missing = (file, set, text = plain(file)) => {
     const [view, names] = devices[file], record = view(text);
     const list = (code, call) => [...code.matchAll(new RegExp(`\\b${call}\\(([^;]+)\\);`, 'g'))].map(match => match[1]).join(', ');
@@ -557,7 +557,7 @@ test('ARC-02: every device tells each shared effect which view it sent and which
       return !pending || !heard(record, 'submitted', pending);
     }).map(([name, call]) => `${name} ${call}`);
   };
-  const set = files.get('engine/device/passes/effect-set.hpp');
+  const set = files.get('raysynapse/device/passes/effect-set.hpp');
   assert.deepEqual(wants(set).map(([name, call]) => `${name} ${call}`), ['picks submitted', 'field submitted', 'lightBuffer submitted',
     'occlusion submitted', 'air lost', 'fog pending', 'volumes pending', 'mapping submitted', 'hudPass submitted', 'openSky submitted', 'falling lost']);
   const added = set.replace(/struct ViewEffects \{\n/, '$&    passes::output::HudPass<Context> another; // One more.\n    passes::weather::AirVolume<Context> more; // And one.\n');
@@ -581,15 +581,15 @@ test('ARC-02: one plan says which effects a pipeline has, and every device follo
   const words = 'This device allows too few resources for a compute shader';
   const faults = all => [
     ...['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport.cpp', 'vulkan/transport-passes.cpp']
-      .filter(file => !all.get('engine/device/' + file).includes('= passes::effects::plan(quality, {')).map(file => file + ' makes a choice of its own'),
-    ...[...all].filter(([file, text]) => file.startsWith('engine/device/') && !/tests?\b/.test(file) && file !== 'engine/device/effect-plan.cpp' && text.includes(words)).map(([file]) => file + ' repeats a reason'),
+      .filter(file => !all.get('raysynapse/device/' + file).includes('= passes::effects::plan(quality, {')).map(file => file + ' makes a choice of its own'),
+    ...[...all].filter(([file, text]) => file.startsWith('raysynapse/device/') && !/tests?\b/.test(file) && file !== 'raysynapse/device/effect-plan.cpp' && text.includes(words)).map(([file]) => file + ' repeats a reason'),
   ];
   assert.deepEqual(faults(files), []);
-  assert.ok(files.get('engine/device/effect-plan.cpp').includes(words));
+  assert.ok(files.get('raysynapse/device/effect-plan.cpp').includes(words));
   // The rules depend on capabilities, never on the graphics API.
-  assert.doesNotMatch(files.get('engine/device/effect-plan.cpp') + files.get('engine/device/passes/effect-plan.hpp'), /d3d12|Direct3D|vulkan|webgpu|__EMSCRIPTEN__|_WIN32|ENGINE_VULKAN/i);
-  const repeated = new Map([...files, ['engine/device/webgpu/clusters.hpp', files.get('engine/device/webgpu/clusters.hpp') + `\n// "${words}"\n`]]);
-  assert.deepEqual(faults(repeated), ['engine/device/webgpu/clusters.hpp repeats a reason']);
+  assert.doesNotMatch(files.get('raysynapse/device/effect-plan.cpp') + files.get('raysynapse/device/passes/effect-plan.hpp'), /d3d12|Direct3D|vulkan|webgpu|__EMSCRIPTEN__|_WIN32|RAYSYNAPSE_VULKAN/i);
+  const repeated = new Map([...files, ['raysynapse/device/webgpu/clusters.hpp', files.get('raysynapse/device/webgpu/clusters.hpp') + `\n// "${words}"\n`]]);
+  assert.deepEqual(faults(repeated), ['raysynapse/device/webgpu/clusters.hpp repeats a reason']);
 });
 
 test('ARC-05: each native file states its reason, its shared owner, its tests and when to look again', () => {
@@ -598,10 +598,10 @@ test('ARC-05: each native file states its reason, its shared owner, its tests an
   assert.equal(inspect(groups), '');
   for (const [edit, expected] of [
     [{ native: ' ' }, /supply a reason/], [{ review: '' }, /review trigger/], [{ tests: [] }, /tests/],
-    [{ owner: ['engine/device/passes/absent.hpp'] }, /shared owner.*absent/],
-    [{ owner: ['engine/device/d3d12/context.hpp'] }, /shared owner.*context/],
-    [{ tests: ['engine/device/absent-tests.cpp'] }, /test that exists.*absent/],
-    [{ tests: ['engine/device/passes/focus.hpp'] }, /test that exists.*focus/],
+    [{ owner: ['raysynapse/device/passes/absent.hpp'] }, /shared owner.*absent/],
+    [{ owner: ['raysynapse/device/d3d12/context.hpp'] }, /shared owner.*context/],
+    [{ tests: ['raysynapse/device/absent-tests.cpp'] }, /test that exists.*absent/],
+    [{ tests: ['raysynapse/device/passes/focus.hpp'] }, /test that exists.*focus/],
     [{ files: groups[0].files.slice(1) }, /context\.cpp: say in tools\/architecture-groups\.json/],
     [{ files: [...groups[0].files, 'd3d12/retired.cpp'] }, /retired\.cpp: remove the stale entry/],
     [{ files: [...groups[0].files, groups[1].files[0]] }, /one native group/],
@@ -632,13 +632,13 @@ test('ARC-08: the accepted checker loads from the files that CI keeps of it', as
 
 test('ARC-02/05: no file outside the adapters hides a command, a pasted name or an unread extension', () => {
   const check = (file, text, owners = []) => guard([[file, text]], [], owners).join('\n');
-  assert.match(check('engine/effects/kick.cpp', 'void kick() { vkCmdDispatch(cmd, 1, 1, 1); }'), /ARC-05.*vkCmdDispatch/);
-  assert.match(check('engine/sound/copy.hpp', 'void copy(ID3D12GraphicsCommandList& list);'), /ARC-05.*ID3D12/);
-  assert.match(check('engine/input/page.mjs', 'const adapter = navigator.gpu;'), /ARC-05.*navigator/);
-  assert.equal(check('engine/input/keys.cpp', '// ID3D12Device\nconst char* text = "vkCmdDraw"; int key = VK_LSHIFT;'), '');
+  assert.match(check('raysynapse/effects/kick.cpp', 'void kick() { vkCmdDispatch(cmd, 1, 1, 1); }'), /ARC-05.*vkCmdDispatch/);
+  assert.match(check('raysynapse/sound/copy.hpp', 'void copy(ID3D12GraphicsCommandList& list);'), /ARC-05.*ID3D12/);
+  assert.match(check('raysynapse/input/page.mjs', 'const adapter = navigator.gpu;'), /ARC-05.*navigator/);
+  assert.equal(check('raysynapse/input/keys.cpp', '// ID3D12Device\nconst char* text = "vkCmdDraw"; int key = VK_LSHIFT;'), '');
   assert.match(check(owner[0], '#define KICK(n) list->Dis##n(1, 1, 1)', [owner]), /ARC-05.*pasting/);
-  assert.match(check('engine/device/vulkan/fast.hpp', '#define CALL(n) vkCmd##n(cmd)'), /ARC-05.*pasting/);
-  assert.match(check('engine/device/vulkan/hidden.h++', ''), /ARC-05.*extension/);
+  assert.match(check('raysynapse/device/vulkan/fast.hpp', '#define CALL(n) vkCmd##n(cmd)'), /ARC-05.*pasting/);
+  assert.match(check('raysynapse/device/vulkan/hidden.h++', ''), /ARC-05.*extension/);
   assert.match(guard([], [], [owner]).join('\n'), /ARC-02.*light\.cpp: remove the stale pass owner/);
 });
 
@@ -673,13 +673,13 @@ test('ARC-08: reject broadened, unowned, expired and obsolete exceptions, allow 
   const review = change => guard(pair, [{ ...original, ...change }]).join('\n');
   assert.match(review(broad), /unregistered/);
   assert.match(review({ owner: '' }), /owner/);
-  assert.match(review({ test: 'engine/device/absent-tests.cpp' }), /test/);
+  assert.match(review({ test: 'raysynapse/device/absent-tests.cpp' }), /test/);
   assert.match(review({ expires: '2000-01-01' }), /expired/);
   assert.match(review({ symbol: 'retired' }), /stale/);
 });
 
 test('ARC-02: the heap of Direct3D 12 is measured with every shared effect that makes tables', () => {
-  const effects = [...files].filter(([file, text]) => /^engine\/device\/passes\/.*\.hpp$/.test(file) &&
+  const effects = [...files].filter(([file, text]) => /^raysynapse\/device\/passes\/.*\.hpp$/.test(file) &&
     /\bLiveTables<Gpu>|\bgpu\.tables\(/.test(text));
   assert.ok(effects.length >= 15, `Only ${effects.length} shared effects make tables`);
   // The sum creates an effect directly or through another one that contains it.
@@ -690,7 +690,7 @@ test('ARC-02: the heap of Direct3D 12 is measured with every shared effect that 
     for (const [, code] of counted) held(code, 'Gpu').forEach(effect => counted.add(effect));
     return effects.filter(effect => !counted.has(effect)).map(([file]) => file.split('/').at(-1));
   };
-  const sum = read('engine/device/tests/passes/tables-tests.cpp');
+  const sum = read('raysynapse/device/tests/passes/tables-tests.cpp');
   assert.deepEqual(missing(sum), [], 'Add the tables of these effects to tables-tests.cpp');
   assert.deepEqual(missing(sum.replaceAll('FocusPass<Recorded>', '')), ['focus.hpp']);
   assert.deepEqual(missing(sum.replaceAll('OpenSky<Recorded>', '')), ['open-sky.hpp', 'sky-graph.hpp']);
@@ -699,7 +699,7 @@ test('ARC-02: the heap of Direct3D 12 is measured with every shared effect that 
 // The tests of each shared pass cover its bindings, dispatch counts and repeated levels. The tests from here on reject a
 // second implementation in an adapter, even if its output matches.
 test('ARC-02/03/07: all three devices record the layered blur with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/focus-tests.cpp'));
+  assert.ok(files.has('raysynapse/device/tests/passes/focus-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
   for (const [file, legacy] of [
@@ -707,13 +707,13 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
     ['webgpu/transport.cpp', 'const auto gather = shader(directory, "focus-gather");'],
     ['vulkan/output.cpp', 'const auto gather = load("focus-gather");'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     const source = files.get(path);
     assert.match(source, /\bfocus\.prepare\(/, 'The shared pass has no memory in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
-  assert.match(files.get('engine/device/passes/picture-steps.hpp'), /\bfocus\.record\(/, 'The way to the screen leaves out the lens');
+  assert.match(files.get('raysynapse/device/passes/picture-steps.hpp'), /\bfocus\.record\(/, 'The way to the screen leaves out the lens');
   assert.ok(!violations(files).some(reason => reason.includes('layered blur')));
   const problems = violations(changed);
   for (const path of expected)
@@ -721,7 +721,7 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
 });
 
 test('ARC-02/07: all three devices spread the skin light with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/scatter-tests.cpp'));
+  assert.ok(files.has('raysynapse/device/tests/passes/scatter-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
   for (const [file, legacy] of [
@@ -729,7 +729,7 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
     ['webgpu/transport.cpp', 'const auto halve = shader(directory, "scatter-halve-ps");'],
     ['vulkan/transport-passes.cpp', 'const auto gather = load("scatter-gather-ps");'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     const source = files.get(path);
     // The scene draws into the images of the pass, and one step of the shared body records both.
     const reserves = source.indexOf('scatter.reserve('), draws = source.indexOf('fo::record<fo::');
@@ -739,7 +739,7 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
-  assert.match(files.get('engine/device/passes/frame-steps.hpp'), /scene::skin\([^;]*\beffects\.parts\.scatter, /);
+  assert.match(files.get('raysynapse/device/passes/frame-steps.hpp'), /scene::skin\([^;]*\beffects\.parts\.scatter, /);
   const refusal = 'spread the skin light with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
@@ -748,7 +748,7 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
 });
 
 test('ARC-02/07: all three devices step, light and draw the smoke with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/smoke-tests.cpp'));
+  assert.ok(files.has('raysynapse/device/tests/passes/smoke-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
   for (const [file, legacy] of [
@@ -759,16 +759,16 @@ test('ARC-02/07: all three devices step, light and draw the smoke with the share
     ['vulkan/transport-passes.cpp', 'program(settle, "settle", {{13, uniform, cs}});'],
     ['vulkan/graphics.cpp', 'screen(streak, "volume-spark-ps");'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     changed.set(path, files.get(path) + '\n' + legacy);
     expected.push(path);
   }
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
-    const source = files.get('engine/device/' + file);
+    const source = files.get('raysynapse/device/' + file);
     const reserves = source.search(/\bvolumes\.reserve\(/);
     assert.ok(reserves > 0 && source.indexOf('fo::record<fo::') > reserves, 'The shared pass misses a step in ' + file);
   }
-  const frame = files.get('engine/device/passes/frame-steps.hpp');
+  const frame = files.get('raysynapse/device/passes/frame-steps.hpp');
   const calls = ['scene::smoke(', 'scene::smokeLight(', 'scene::gas('].map(call => frame.indexOf(call));
   assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared body misses a step');
   const refusal = 'step, light and draw the smoke with the shared pass';
@@ -779,7 +779,7 @@ test('ARC-02/07: all three devices step, light and draw the smoke with the share
 });
 
 test('ARC-02/07: all three devices resolve the camera with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/resolve-tests.cpp'));
+  assert.ok(files.has('raysynapse/device/tests/passes/resolve-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
   for (const [file, holder, legacy] of [
@@ -787,7 +787,7 @@ test('ARC-02/07: all three devices resolve the camera with the shared pass', () 
     ['webgpu/transport.cpp', /passes::resolve::ResolvePass<webgpu::EffectContext> post;/, 'const auto pixel = load(four ? "resolve4-ps" : "resolve-ps");'],
     ['vulkan/transport-passes.cpp', /passes::resolve::ResolvePass<EffectContext> post;/, 'const auto pixel = load(prefix + "temporal-resolve-ps");'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     const source = files.get(path);
     assert.match(source, holder, 'Missing shared pass in ' + file);
     assert.match(source, /po::picture\([^]*\.stock = &?(?:\w+\.)?post\b[^]*\.thin = \[&\] \{[^]*?scene::foreground\(/, 'The shared pass records nothing in ' + file);
@@ -795,7 +795,7 @@ test('ARC-02/07: all three devices resolve the camera with the shared pass', () 
     expected.push(path);
   }
   // The thin foreground is composited over the resolved picture, after the scene has drawn it.
-  const way = files.get('engine/device/passes/picture-steps.hpp');
+  const way = files.get('raysynapse/device/passes/picture-steps.hpp');
   const resolves = way.indexOf('stock->record('), draws = way.indexOf('on.thin()'), lays = way.indexOf('stock->foreground(');
   assert.ok(resolves > 0 && draws > resolves && lays > draws, 'The way to the screen has another order');
   const refusal = 'resolve the camera and lay its thin foreground';
@@ -806,7 +806,7 @@ test('ARC-02/07: all three devices resolve the camera with the shared pass', () 
 });
 
 test('ARC-02/07: all three devices fill the pictures around an upscaler with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/upscale-tests.cpp') && files.has('engine/device/tests/graph/upscale.cpp'));
+  assert.ok(files.has('raysynapse/device/tests/passes/upscale-tests.cpp') && files.has('raysynapse/device/tests/graph/upscale.cpp'));
   const changed = new Map(files);
   const expected = [];
   for (const [file, holder, legacy] of [
@@ -814,7 +814,7 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
     ['webgpu/upscale-part.cpp', /up::Upscaler<EffectContext, Browser>> view;/, 'const auto snapshot = load("upscale-snapshot");'],
     ['vulkan/upscale-part.hpp', /using UpscalePart = passes::upscale::Upscaler<EffectContext, UpscaleLoans>;/, 'const auto shown = load("upscale-finish-linear-ps");'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     const source = files.get(path);
     assert.match(source, holder, 'Missing shared steps in ' + file);
     // One step fills the inputs of the upscaler, and another one reads its result.
@@ -823,9 +823,9 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
-  assert.match(files.get('engine/device/d3d12/upscale-part.cpp'), /view\.encode\(list, frame, constants, /);
-  assert.match(files.get('engine/device/d3d12/upscale/vendor-part.cpp'), /around->compose\([^]*around->finish\(/);
-  assert.match(files.get('engine/device/vulkan/transport-passes.cpp'), /upscale->encode\(cmd, cameraConstants, [^]*upscale->around\.finish\(cmd, cameraConstants, /);
+  assert.match(files.get('raysynapse/device/d3d12/upscale-part.cpp'), /view\.encode\(list, frame, constants, /);
+  assert.match(files.get('raysynapse/device/d3d12/upscale/vendor-part.cpp'), /around->compose\([^]*around->finish\(/);
+  assert.match(files.get('raysynapse/device/vulkan/transport-passes.cpp'), /upscale->encode\(cmd, cameraConstants, [^]*upscale->around\.finish\(cmd, cameraConstants, /);
   const refusal = 'fill the pictures around an upscaler with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
@@ -834,8 +834,8 @@ test('ARC-02/07: all three devices fill the pictures around an upscaler with the
 });
 
 test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/fsr31-tests.cpp') && files.has('engine/device/tests/passes/upscale-view-tests.cpp'));
-  const view = files.get('engine/device/passes/upscale-view.hpp');
+  assert.ok(files.has('raysynapse/device/tests/passes/fsr31-tests.cpp') && files.has('raysynapse/device/tests/passes/upscale-view-tests.cpp'));
+  const view = files.get('raysynapse/device/passes/upscale-view.hpp');
   assert.match(view, /reconstruction::View<Gpu> histories;/);
   assert.match(view, /around\.compose\(to, frame\);[^]*return histories\.record\(gpu, recorder, shared\.fsr,/, 'FSR reads what the step before it fills');
   const changed = new Map(files);
@@ -845,10 +845,10 @@ test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the share
     ['webgpu/upscale-part.cpp', 'const auto module = load("fsr31-clear-wide");'],
     ['vulkan/upscale-part.hpp', 'const bool reads = b.kind == fsr31::BindingKind::sampled;'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     const source = files.get(path);
     assert.match(source, /up(?:scale)?::Upscaler<EffectContext, (?:Browser>|UpscaleLoans)>+(?: view)?;/, 'Missing shared FSR 3.1 in ' + file);
-    assert.match(file.startsWith('vulkan') ? files.get('engine/device/vulkan/transport-passes.cpp') : source, /(?:view|upscale)(?:\.|->)encode\(/, 'The shared pass records nothing in ' + file);
+    assert.match(file.startsWith('vulkan') ? files.get('raysynapse/device/vulkan/transport-passes.cpp') : source, /(?:view|upscale)(?:\.|->)encode\(/, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
@@ -860,21 +860,21 @@ test('ARC-02/07: all three devices sharpen the picture of FSR 3.1 with the share
 });
 
 test('ARC-02/07: all three devices meter and show the picture with the shared pass', () => {
-  assert.ok(files.has('engine/device/tests/passes/display-tests.cpp'));
+  assert.ok(files.has('raysynapse/device/tests/passes/display-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
   // The resolve reads the exposure between mapping.open() and mapping.record().
-  const way = files.get('engine/device/passes/picture-steps.hpp');
+  const way = files.get('raysynapse/device/passes/picture-steps.hpp');
   const opens = way.indexOf('mapping.open('), resolves = way.indexOf('stock->record('), records = way.indexOf('mapping.record(');
   assert.ok(opens > 0 && resolves > opens && records > resolves, 'The way to the screen has another order');
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp'])
-    assert.match(files.get('engine/device/' + file), /\bpo::picture\(\s*sceneView,/, 'The shared pass records nothing in ' + file);
+    assert.match(files.get('raysynapse/device/' + file), /\bpo::picture\(\s*sceneView,/, 'The shared pass records nothing in ' + file);
   for (const [file, legacy] of [
     ['d3d12/transport.cpp', 'const Shader meter(directory / "output-meter.dxil");'],
     ['webgpu/transport.cpp', 'const auto adapt = shader(directory, "output-adapt");'],
     ['vulkan/output.cpp', 'const auto meter = load("output-meter");'],
   ]) {
-    const path = 'engine/device/' + file;
+    const path = 'raysynapse/device/' + file;
     const source = files.get(path);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
@@ -887,7 +887,7 @@ test('ARC-02/07: all three devices meter and show the picture with the shared pa
 });
 
 test('ARC-06/07: gather reads every level and the spread map at its declared register', () => {
-  const shader = read('engine/device/shaders/focus.slang');
+  const shader = read('raysynapse/device/shaders/focus.slang');
   function bindings(text) {
     const gather = text.match(/#ifdef\s+GATHER\b([^]*?)#endif/)[1];
     const slots = gather.matchAll(/\[\[vk::binding\((\d+),0\)\]\]\s*Texture2D<float4>\s+(\w+)\s*:\s*register\(t(\d+)\)/g);

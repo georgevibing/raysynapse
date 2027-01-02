@@ -3,21 +3,21 @@
 A character plays its clips, flinches when a ray hits it, falls when it has no strength left and gets up where it lies. See [a character that falls](../ragdolls.md).
 
 ```cpp
-#include <engine/physics/ragdoll.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/physics/ragdoll.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <vector>
 
 struct Fighter {
-    engine::physics::World& world;
-    engine::stage::Stage& stage;
-    engine::stage::Object object;
-    engine::physics::Ragdoll doll;
+    raysynapse::physics::World& world;
+    raysynapse::stage::Stage& stage;
+    raysynapse::stage::Object object;
+    raysynapse::physics::Ragdoll doll;
     int idle, getUp;
     float strength = 100;
 
     // `parts` is partsOf(*stage.rig(model), stage.limbs(model)). Make it once for a model.
-    Fighter(engine::physics::World& world, engine::stage::Stage& stage, engine::stage::Model model, const std::vector<engine::physics::RagdollPart>& parts, const glm::mat4& at)
+    Fighter(raysynapse::physics::World& world, raysynapse::stage::Stage& stage, raysynapse::stage::Model model, const std::vector<raysynapse::physics::RagdollPart>& parts, const glm::mat4& at)
         : world(world), stage(stage), object(stage.spawn(model, at)), doll(world, *stage.rig(model), parts, at),
           idle(stage.clip(model, "Idle")), getUp(stage.clip(model, "GetUp")) {
         doll.animation().play(idle);
@@ -40,7 +40,7 @@ struct Fighter {
             strength = 100;
             doll.animation().play(getUp, false);
             doll.rise();
-        } else if (doll.state() == engine::physics::Ragdoll::State::playing && doll.animation().finished()) {
+        } else if (doll.state() == raysynapse::physics::Ragdoll::State::playing && doll.animation().finished()) {
             doll.animation().play(idle, true, .2f);
         }
     }

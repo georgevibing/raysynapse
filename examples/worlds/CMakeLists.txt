@@ -9,37 +9,37 @@ set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse c
 if(NOT EMSCRIPTEN AND NOT WIN32)
     message(FATAL_ERROR "Build on Windows, or for the browser with Emscripten")
 endif()
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_MATERIALS ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_MATERIALS ON)
 set(BUILD_TESTING OFF)
 # Packs hold textures that every GPU can read after a short conversion at load time.
-set(ENGINE_BASIS_TRANSCODER ON)
+set(RAYSYNAPSE_BASIS_TRANSCODER ON)
 # The smaller kind of exceptions. It takes a sixth off each program, and every browser with WebGPU runs it.
-set(ENGINE_WEB_EXCEPTIONS "-fwasm-exceptions" CACHE STRING "How the browser players throw")
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+set(RAYSYNAPSE_WEB_EXCEPTIONS "-fwasm-exceptions" CACHE STRING "How the browser players throw")
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 find_program(WORLDS_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 if(NOT EXISTS "${RAYSYNAPSE_ROOT}/node_modules/@gltf-transform/core")
     message(FATAL_ERROR "The model compiler is not installed. Run once in ${RAYSYNAPSE_ROOT}: pnpm install --frozen-lockfile")
 endif()
 set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
-file(GLOB compiler CONFIGURE_DEPENDS "${RAYSYNAPSE_ROOT}/engine/assets/*.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/model*.mjs")
+file(GLOB compiler CONFIGURE_DEPENDS "${RAYSYNAPSE_ROOT}/raysynapse/assets/*.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model*.mjs")
 
 # Everything a player needs from the engine, whichever world it draws. For world.cmake.
 function(world_program target)
     target_compile_features(${target} PRIVATE cxx_std_23)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/${target}")
-    target_link_libraries(${target} PRIVATE engine::render engine::assets engine::materials engine::device engine::stage)
-    engine_stage_pipeline(${target})
-    engine_stage_photometric(${target})
-    engine_stage_output(${target})
-    engine_stage_bloom(${target})
-    engine_stage_focus(${target})
-    engine_stage_fog(${target})
-    engine_stage_reflections(${target})
-    engine_stage_ambient_occlusion(${target})
+    target_link_libraries(${target} PRIVATE RaySynapse::render RaySynapse::assets RaySynapse::materials RaySynapse::device RaySynapse::stage)
+    raysynapse_stage_pipeline(${target})
+    raysynapse_stage_photometric(${target})
+    raysynapse_stage_output(${target})
+    raysynapse_stage_bloom(${target})
+    raysynapse_stage_focus(${target})
+    raysynapse_stage_fog(${target})
+    raysynapse_stage_reflections(${target})
+    raysynapse_stage_ambient_occlusion(${target})
 endfunction()
 # world_model(NAME FILE.glb [arguments]) compiles a model into content file NAME. The worlds hold their frame rate
 # with detail levels, and clusters would make the download of Fjord a third longer.
@@ -47,7 +47,7 @@ function(world_model name source)
     cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${WORLD_SOURCE}" NORMALIZE)
     add_custom_command(OUTPUT "${WORLD_CONTENT}/${name}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLD_CONTENT}"
-        COMMAND "${WORLDS_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${source}" "${WORLD_CONTENT}/${name}" --no-virtual-geometry ${ARGN}
+        COMMAND "${WORLDS_NODE}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${source}" "${WORLD_CONTENT}/${name}" --no-virtual-geometry ${ARGN}
         DEPENDS "${source}" ${compiler} COMMENT "Compiling ${name}" VERBATIM)
     set_property(TARGET ${WORLD_TARGET} APPEND PROPERTY WORLD_FILES "${WORLD_CONTENT}/${name}")
 endfunction()
@@ -106,7 +106,7 @@ foreach(target IN LISTS programs)
     # Vertex light that a world baked. It comes after every shader of every world.
     get_target_property(baked ${target} WORLD_BAKED)
     if(baked)
-        engine_stage_baked_light(${target})
+        raysynapse_stage_baked_light(${target})
     endif()
     # The list of worlds in this program.
     get_target_property(list ${target} WORLD_LIST)

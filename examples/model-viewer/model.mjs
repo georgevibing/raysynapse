@@ -1,5 +1,5 @@
 // Procedural retro SLR / rangefinder camera hero for examples/model-viewer.
-// Uses only Node.js built-ins and stock engine/assets/pack.mjs (MIT).
+// Uses only Node.js built-ins and stock raysynapse/assets/pack.mjs (MIT).
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -2434,8 +2434,8 @@ export function buildCameraScene() {
 
 export function resolvePackModuleUrl(envRoot = process.env.RAYSYNAPSE_ROOT) {
   const root = envRoot?.trim();
-  if (root) return pathToFileURL(resolve(root, 'engine/assets/pack.mjs')).href;
-  return new URL('../../engine/assets/pack.mjs', import.meta.url).href;
+  if (root) return pathToFileURL(resolve(root, 'raysynapse/assets/pack.mjs')).href;
+  return new URL('../../raysynapse/assets/pack.mjs', import.meta.url).href;
 }
 
 async function loadWritePack(envRoot = process.env.RAYSYNAPSE_ROOT) {
@@ -2450,7 +2450,7 @@ async function loadWritePack(envRoot = process.env.RAYSYNAPSE_ROOT) {
     const hint = envRoot?.trim()
       ? `Check RAYSYNAPSE_ROOT=${envRoot}`
       : 'Run from a RaySynapse checkout or set RAYSYNAPSE_ROOT';
-    throw new Error(`Cannot load engine/assets/pack.mjs from ${url} (${hint}): ${err.message}`, {
+    throw new Error(`Cannot load raysynapse/assets/pack.mjs from ${url} (${hint}): ${err.message}`, {
       cause: err,
     });
   }
@@ -2480,7 +2480,7 @@ if (isMain) {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(
       'Usage: node model.mjs <output.pack>\n' +
-        'Set RAYSYNAPSE_ROOT to locate engine/assets/pack.mjs outside a RaySynapse checkout.\n',
+        'Set RAYSYNAPSE_ROOT to locate raysynapse/assets/pack.mjs outside a RaySynapse checkout.\n',
     );
     process.exit(0);
   }

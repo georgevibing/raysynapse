@@ -2,9 +2,9 @@
 // The set: a wet boardwalk over still water, lanterns and lights on the far shore, all procedural. The
 // sky is the panorama of Salt Flats.
 #pragma once
-#include <engine/render/mesh.hpp>
-#include <engine/render/paths.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/paths.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,7 +15,7 @@
 #include <vector>
 
 namespace shore {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 constexpr float water = -.55f, half = 1.15f; // Height of the water and half the width of the walk in metres.
 constexpr float from = -15, to = 5;          // Extent of the walk along z.

@@ -4,7 +4,7 @@ import test from 'node:test';
 
 // The smaller levels of the cloud noise go into a buffer first. The smallest are narrower than a group of threads. When two threads
 // write the same place there, the one that comes last wins, and clouds look a little different from start to start.
-const read = (name) => readFileSync(new URL(`../engine/device/${name}`, import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`../raysynapse/device/${name}`, import.meta.url), 'utf8');
 
 test('no two threads write the same texels of a noise level', () => {
   const shader = read('shaders/open-sky-cloud-bodies.slang'), plan = read('open-sky-clouds.hpp');

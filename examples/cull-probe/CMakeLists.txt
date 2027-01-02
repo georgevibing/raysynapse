@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.28)
 project(CullProbe LANGUAGES CXX)
 
-set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Directory containing engine")
-set(ENGINE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Directory containing raysynapse")
+set(RAYSYNAPSE_BUILD_DEVICE ON)
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 set(output "${CMAKE_CURRENT_BINARY_DIR}/player")
 if(EMSCRIPTEN)
@@ -29,6 +29,6 @@ else()
 endif()
 set_target_properties(cull-probe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${output}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${output}")
-target_link_libraries(cull-probe PRIVATE engine::device)
-engine_stage_forward(cull-probe)
-engine_stage_culling(cull-probe)
+target_link_libraries(cull-probe PRIVATE RaySynapse::device)
+raysynapse_stage_forward(cull-probe)
+raysynapse_stage_culling(cull-probe)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Regenerate engine/render/sheen-albedo.inl, the directional albedo of the Charlie sheen BRDF
+// Regenerate raysynapse/render/sheen-albedo.inl, the directional albedo of the Charlie sheen BRDF
 // used by KHR_materials_sheen (Estevez and Kulla 2017, with the glTF sample viewer's fitted
 // visibility). Run: node tools/sheen-albedo.mjs
 import { writeFileSync } from 'node:fs';
@@ -47,10 +47,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 // (KHR_materials_sheen distribution and visibility, sheen colour 1), integrated numerically over
 // 256 x 512 light directions. Row j is sheen roughness j/31, clamped to at least 0.072. Column i is
 // sqrt(cos theta) i/31, with cos theta at least 0.001. E exceeds 1 near grazing at low roughness.
-// Valid C++ and Slang. Shared by engine/render/lobes.hpp and engine/device/shaders/lobes.slang.
+// Valid C++ and Slang. Shared by raysynapse/render/lobes.hpp and raysynapse/device/shaders/lobes.slang.
 static const float sheenAlbedo[1024] = {
 ${rows.map((row) => '    ' + row).join(',\n')}
 };
 `;
-  writeFileSync(new URL('../engine/render/sheen-albedo.inl', import.meta.url), text);
+  writeFileSync(new URL('../raysynapse/render/sheen-albedo.inl', import.meta.url), text);
 }

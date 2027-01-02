@@ -57,18 +57,18 @@ Watch the anemones around the four outer reefs. As one folds into the sand, [Gar
 
 ## Draw an overhead game
 
-The camera is an ordinary `Perspective` with a positive `orthoHeight`. The value is the full visible height in world units. This is the pattern in [tidal.hpp](tidal.hpp). It needs the `engine_stage_pipeline`, `engine_stage_photometric` and `engine_stage_hud` calls from the [build file](CMakeLists.txt).
+The camera is an ordinary `Perspective` with a positive `orthoHeight`. The value is the full visible height in world units. This is the pattern in [tidal.hpp](tidal.hpp). It needs the `raysynapse_stage_pipeline`, `raysynapse_stage_photometric` and `raysynapse_stage_hud` calls from the [build file](CMakeLists.txt).
 
 ```cpp
 // Reserve the stream after building static art and before creating the world.
 tidal::Gardens gardens(scene);
-engine::render::game::World world(scene);
-engine::gpu::Pipeline pipeline(scene, config,
+raysynapse::render::game::World world(scene);
+raysynapse::gpu::Pipeline pipeline(scene, config,
     {.shadowResolution = 2048, .sceneSamples = 4, .photometric = true, .materialMaps = true});
 
 // Each frame
 const auto forward = glm::normalize(glm::vec3(0, -1, -.70f));
-const engine::render::Perspective camera{
+const raysynapse::render::Perspective camera{
     -forward * 45.f, forward, glm::radians(40.f), float(width) / float(height), .1f, 110.f, {0, 1, 0}, 18.6f};
 gardens.tick(dt, false, pipeline);
 world.update();
@@ -140,8 +140,8 @@ The pilot plays in real time. Gardens moves through sectors at four times normal
 - **Missing shaders or assets folder** · Rebuild the `orbit` target and keep `shaders` and `assets` beside `orbit.exe`.
 - **The model compiler is not installed** · Run `pnpm install --frozen-lockfile` once in the repository root and configure again.
 - **lagoon.pack has no model or map named so** · `lagoon.glb` and the code differ. Restore the file from git or export it again.
-- **Pipeline requires a perspective camera** · The engine checkout predates orthographic support in `Pipeline`. Update `engine/` and rebuild.
-- **Build with ENGINE_MATERIAL_MAPS** · Configure from this folder. Its build file enables the option.
+- **Pipeline requires a perspective camera** · The raysynapse checkout predates orthographic support in `Pipeline`. Update `raysynapse/` and rebuild.
+- **Build with RAYSYNAPSE_MATERIAL_MAPS** · Configure from this folder. Its build file enables the option.
 - **Graphics device lost** · Interactive Windows play retries up to two device rebuilds and restarts the run. In the browser choose **Reload**.
 - **Invalid scale** · Use a number from 0.25 to 1 in `?scale=`.
 - **WebGPU is unavailable** · Use a current desktop Chrome or Edge with hardware acceleration, or the Windows build.

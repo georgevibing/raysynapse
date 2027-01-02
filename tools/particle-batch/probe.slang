@@ -1,5 +1,5 @@
 // Each instance covers the same pixel. The nearest instance must win.
-#include "engine/device/shaders/particle-curve.slang"
+#include "raysynapse/device/shaders/particle-curve.slang"
 struct Record { float4 positionAge, velocityLife, priorSize, style; };
 StructuredBuffer<Record> slots : register(t0);
 StructuredBuffer<uint2> order : register(t1);

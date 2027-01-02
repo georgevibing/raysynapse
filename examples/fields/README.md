@@ -41,7 +41,7 @@ Use the target name in the path. Set 1–3600 ticks at 60 Hz and 1 or 4 samples 
 
 ## Use the installed SDK
 
-With a [device SDK](../../docs/distribution.md) built from a revision that includes programmable fields, you can copy just `examples/fields` to a new directory. Keep `slangc` available for the application shaders. From that directory point CMake at the installation prefix and make GLM available to `find_package`.
+With a [device SDK](../../docs/distribution.md) of the same version as your checkout, you can copy just `examples/fields` to a new directory. Keep `slangc` available for the application shaders. From that directory point CMake at the installation prefix and make GLM available to `find_package`.
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_USE_PACKAGE=ON "-DCMAKE_PREFIX_PATH=$env:RAYSYNAPSE_PREFIX"
@@ -71,7 +71,7 @@ cmake --build out/fields-web
 node examples/fields/check.mjs out/fields out/fields-web out/field-images
 ```
 
-To check native Vulkan, configure a third directory with `-DENGINE_VULKAN=ON` and pass it in place of `out/fields`. `results.json` names the API that drew.
+To check native Vulkan, configure a third directory with `-DRAYSYNAPSE_VULKAN=ON` and pass it in place of `out/fields`. `results.json` names the API that drew.
 
 Check the adapter, image differences and readbacks in `results.json`. Both players must report the target card. The test compares motion, pause, resize, reset, bypass, mixed edges, scatter totals and snapshot lifetimes at both sample counts. If a browser cannot expose the adapter, inspect its hardware acceleration setting.
 

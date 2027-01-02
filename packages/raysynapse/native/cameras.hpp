@@ -1,10 +1,10 @@
 #pragma once
-// The cameras of the npm package: engine::camera, called from src/cameras.ts. They run once a frame, so cameras.cpp is
+// The cameras of the npm package: raysynapse::camera, called from src/cameras.ts. They run once a frame, so cameras.cpp is
 // optimised for size and bridge.cpp for speed.
-#include <engine/device/pipeline.hpp>
-#include <engine/render/camera-director.hpp>
-#include <engine/render/camera-shots.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/camera-director.hpp>
+#include <raysynapse/render/camera-shots.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <emscripten/val.h>
 
@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace package {
-namespace camera = engine::camera;
+namespace camera = raysynapse::camera;
 using Address = std::uintptr_t; // Into the module's heap.
 
 // Result of stepCameras(). src/cameras.ts reads this layout.
@@ -28,7 +28,7 @@ static_assert(offsetof(Shown, eye) == 8 && offsetof(Shown, far) == 52 && offseto
 
 class Cameras {
   public:
-    Cameras(engine::stage::Stage& scene, engine::gpu::Effects& look);
+    Cameras(raysynapse::stage::Stage& scene, raysynapse::gpu::Effects& look);
     ~Cameras();
     unsigned makeOrbit();
     Address orbitAt(unsigned orbit);
@@ -78,8 +78,8 @@ class Cameras {
         camera::Film film;
     };
 
-    engine::stage::Stage& stage;
-    engine::gpu::Effects& effects;
+    raysynapse::stage::Stage& stage;
+    raysynapse::gpu::Effects& effects;
     camera::Director director;
     camera::State proposed; // The camera that is being made or offered.
     camera::Offer how;
@@ -91,7 +91,7 @@ class Cameras {
     std::vector<double> ignored;
     glm::vec3 spot{};
     Shown shown{};
-    engine::render::LensBlur sharp; // Settings of the page, restored after a lens with blur.
+    raysynapse::render::LensBlur sharp; // Settings of the page, restored after a lens with blur.
     bool blurred = false;
 };
 } // namespace package

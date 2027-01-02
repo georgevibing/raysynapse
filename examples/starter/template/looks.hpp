@@ -1,7 +1,7 @@
 #pragma once
 // The material looks keys 1 to 3 choose. Each host shader is a file in shaders/, staged in
 // CMakeLists.txt and listed in `shaders` in the same order as the Look values.
-#include <engine/render/material.hpp>
+#include <raysynapse/render/material.hpp>
 
 #include <cmath>
 #include <string>
@@ -17,7 +17,7 @@ inline Look third(Look now) { return now == dissolve ? wobble : dissolve; }
 // Set a material of a model drawn at `scale` metres per file unit to `look`, `seconds` after
 // the look was chosen. wobble.slang works in the model's own units, so its numbers in metres
 // are divided or multiplied by the scale.
-inline void apply(engine::render::Material& material, Look look, float seconds, float scale) {
+inline void apply(raysynapse::render::Material& material, Look look, float seconds, float scale) {
     constexpr float reach = .03f, rings = 3, speed = 1.5f, core = .05f; // Metres, per metre, per second, metres.
     material.shader = look;
     if (look == toon)

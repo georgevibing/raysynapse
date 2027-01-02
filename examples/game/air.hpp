@@ -4,10 +4,10 @@
 // example. The engine supplies the field, the quad storage and the fog.
 #pragma once
 
-#include <engine/render/camera.hpp>
-#include <engine/render/gameplay.hpp>
-#include <engine/render/scene.hpp>
-#include <engine/render/weather.hpp>
+#include <raysynapse/render/camera.hpp>
+#include <raysynapse/render/gameplay.hpp>
+#include <raysynapse/render/scene.hpp>
+#include <raysynapse/render/weather.hpp>
 
 #include <glm/glm.hpp>
 
@@ -19,13 +19,13 @@
 #include <vector>
 
 namespace shift::air {
-namespace render = engine::render;
-namespace weather = engine::render::weather;
+namespace render = raysynapse::render;
+namespace weather = raysynapse::render::weather;
 
 inline constexpr std::uint32_t moteSlots = 420; // Quads reserved once at load, 105 KiB of vertices.
 inline constexpr float lensClear = .9f;         // Motes fade out within this many metres of a camera.
 
-// Per-pixel haze for engine::gpu::Lighting. About 6 % at 3 m and 20 % at 10 m.
+// Per-pixel haze for raysynapse::gpu::Lighting. About 6 % at 3 m and 20 % at 10 m.
 inline constexpr glm::vec3 hazeColor{.15f, .115f, .078f};
 inline constexpr float hazeDensity = .022f;
 

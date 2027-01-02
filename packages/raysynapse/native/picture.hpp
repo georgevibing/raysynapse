@@ -1,8 +1,8 @@
 #pragma once
 // Converts images of a web page to engine textures.
-#include <engine/render/map-charges.hpp>
-#include <engine/render/scene.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/render/map-charges.hpp>
+#include <raysynapse/render/scene.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <array>
@@ -33,12 +33,12 @@ inline Footprint footprint(unsigned i, unsigned size) {
 // A full mip chain of 8-bit RGBA. Each texel is the average of the area that it covers. Colours are averaged in linear
 // light with alpha as the weight, so transparent texels do not tint a cut-out edge. Where all texels are transparent, the
 // unweighted average keeps their colour. Normals stay unit length. src/images.ts checks the size against the device.
-inline engine::render::Texture picture(std::string name, unsigned width, unsigned height, std::uintptr_t pixels, engine::stage::Map map) {
-    const bool colour = map == engine::stage::Map::colour;
-    const auto format = colour ? engine::render::Format::srgb8 : engine::render::Format::rgba8;
-    engine::render::map_detail::validateSize(width, height, 1, format, name); // The chain has to fit in a 32-bit size.
-    engine::render::Texture out{std::move(name), width, height, 1, format, {}};
-    out.bytes.reserve(std::size_t(engine::render::textureByteSize(format, width, height, unsigned(std::bit_width(std::max(width, height))))));
+inline raysynapse::render::Texture picture(std::string name, unsigned width, unsigned height, std::uintptr_t pixels, raysynapse::stage::Map map) {
+    const bool colour = map == raysynapse::stage::Map::colour;
+    const auto format = colour ? raysynapse::render::Format::srgb8 : raysynapse::render::Format::rgba8;
+    raysynapse::render::map_detail::validateSize(width, height, 1, format, name); // The chain has to fit in a 32-bit size.
+    raysynapse::render::Texture out{std::move(name), width, height, 1, format, {}};
+    out.bytes.reserve(std::size_t(raysynapse::render::textureByteSize(format, width, height, unsigned(std::bit_width(std::max(width, height))))));
     const auto source = std::span(reinterpret_cast<const std::uint8_t*>(pixels), std::size_t(width) * height * 4);
     out.bytes.assign(source.begin(), source.end());
     static const auto linear = [] {
@@ -76,7 +76,7 @@ inline engine::render::Texture picture(std::string name, unsigned width, unsigne
                     }
                 if (colour)
                     sum = glm::vec4(sum.w > 0 ? glm::vec3(sum) / sum.w : unweighted, sum.w);
-                if (map == engine::stage::Map::normal) {
+                if (map == raysynapse::stage::Map::normal) {
                     const auto n = glm::vec3(sum) * 2.f - 1.f;
                     if (const float length = glm::length(n); length > 1e-4f)
                         sum = glm::vec4(n / length * .5f + .5f, sum.w);

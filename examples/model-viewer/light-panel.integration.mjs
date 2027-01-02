@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { compileScene } from '../../engine/assets/gltf.mjs';
+import { compileScene } from '../../raysynapse/assets/gltf.mjs';
 import { convert, examplePanel, makePanel } from './light-panel.mjs';
 import { packGlb } from './web/pack-glb.mjs';
 

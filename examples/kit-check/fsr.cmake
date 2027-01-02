@@ -23,12 +23,12 @@ function(kit_check_fsr)
     set(api "${kit_fsr2_SOURCE_DIR}/src/ffx-fsr2-api")
     configure_file("${kit_fsr2_SOURCE_DIR}/LICENSE.txt" "${CMAKE_CURRENT_BINARY_DIR}/FSR2-LICENSE.txt" COPYONLY)
     configure_file("${api}/dx12/license.txt" "${CMAKE_CURRENT_BINARY_DIR}/D3DX12-LICENSE.txt" COPYONLY)
-    target_include_directories(engine-device PRIVATE "${api}")
-    target_link_libraries(engine-device PRIVATE ffx_fsr2_api_x64 ffx_fsr2_api_dx12_x64 d3dcompiler)
+    target_include_directories(raysynapse-device PRIVATE "${api}")
+    target_link_libraries(raysynapse-device PRIVATE ffx_fsr2_api_x64 ffx_fsr2_api_dx12_x64 d3dcompiler)
 
     # Compile a patched copy of the backend in this test build only. kit_fsr_insert() stops the configuration when a
     # marker has changed. Otherwise the comparison would measure the unpatched pass.
-    get_target_property(device_dir engine-device SOURCE_DIR)
+    get_target_property(device_dir raysynapse-device SOURCE_DIR)
     set(d3d "${device_dir}/d3d12")
     set(source "${d3d}/transport.cpp")
     set(local "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
@@ -36,7 +36,7 @@ function(kit_check_fsr)
     file(MAKE_DIRECTORY "${generated}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" code)
-    kit_fsr_insert("namespace engine::gpu {" "#include \"fsr.hpp\"\nnamespace engine::gpu {")
+    kit_fsr_insert("namespace raysynapse::gpu {" "#include \"fsr.hpp\"\nnamespace raysynapse::gpu {")
     kit_fsr_insert("struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {" "struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {\n    kit_fsr::Views references;")
     kit_fsr_insert("reverse = quality.reversedDepth;" [=[
         reverse = quality.reversedDepth;
@@ -56,16 +56,16 @@ function(kit_check_fsr)
                     return constants;
                 }(),]=])
     file(CONFIGURE OUTPUT "${generated}/transport.cpp" CONTENT "${code}" @ONLY)
-    set_source_files_properties("${source}" TARGET_DIRECTORY engine-device PROPERTIES HEADER_FILE_ONLY TRUE)
+    set_source_files_properties("${source}" TARGET_DIRECTORY raysynapse-device PROPERTIES HEADER_FILE_ONLY TRUE)
     find_program(KIT_FSR_FXC fxc REQUIRED)
     add_custom_command(OUTPUT "${generated}/prepare.h"
         COMMAND "${KIT_FSR_FXC}" /nologo /T cs_5_1 /E prepare /Vn kitFsrPrepare /Fh "${generated}/prepare.h"
                 "${local}/fsr-prepare.hlsl"
         DEPENDS "${local}/fsr-prepare.hlsl" VERBATIM)
     add_custom_target(kit-fsr-prepare DEPENDS "${generated}/prepare.h")
-    add_dependencies(engine-device kit-fsr-prepare)
-    target_sources(engine-device PRIVATE "${generated}/transport.cpp")
-    set_source_files_properties("${generated}/transport.cpp" TARGET_DIRECTORY engine-device
+    add_dependencies(raysynapse-device kit-fsr-prepare)
+    target_sources(raysynapse-device PRIVATE "${generated}/transport.cpp")
+    set_source_files_properties("${generated}/transport.cpp" TARGET_DIRECTORY raysynapse-device
         PROPERTIES INCLUDE_DIRECTORIES "${d3d};${local};${generated}")
 endfunction()
 

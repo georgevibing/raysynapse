@@ -1,6 +1,6 @@
 #include "scene-fx.hpp"
-#include <engine/render/bindings.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/bindings.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cstring>
 #include <iostream>
@@ -22,7 +22,7 @@ void reject(auto call) {
 }
 
 void run() {
-    using namespace engine::render;
+    using namespace raysynapse::render;
     const glm::vec3 center{-2.914f, .234f, 1.5885f}, volume = center + glm::vec3{0, .5f, 1.f};
     const glm::vec3 eye = center + glm::vec3{0, 0, 3.5f}, forward{0, 0, -1};
     Scene scene;
@@ -111,20 +111,20 @@ void run() {
     check(restored() && scene.deform.revision == revision + 481, "Reversal did not restore exact geometry");
 }
 
-void addTri(engine::render::Scene& s, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 n = {0, 0, 1}) {
+void addTri(raysynapse::render::Scene& s, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 n = {0, 0, 1}) {
     const auto base = static_cast<std::uint32_t>(s.vertices.size());
     for (glm::vec3 p : {a, b, c})
         s.vertices.push_back({p, n, {0, 0}, {1, 0, 0, 1}, glm::vec4{1}});
     s.indices.insert(s.indices.end(), {base, base + 1, base + 2});
 }
 
-void addQuad(engine::render::Scene& s, glm::vec2 lo, glm::vec2 hi, float z = 0.f, bool flip = false) {
+void addQuad(raysynapse::render::Scene& s, glm::vec2 lo, glm::vec2 hi, float z = 0.f, bool flip = false) {
     const glm::vec3 a{lo.x, lo.y, z}, b{hi.x, lo.y, z}, c{hi.x, hi.y, z}, d{lo.x, hi.y, z}, n{0, 0, flip ? -1.f : 1.f};
     addTri(s, a, flip ? c : b, flip ? b : c, n);
     addTri(s, a, flip ? d : c, flip ? c : d, n);
 }
 
-void addDraw(engine::render::Scene& s, std::uint32_t first) {
+void addDraw(raysynapse::render::Scene& s, std::uint32_t first) {
     glm::vec3 lo{std::numeric_limits<float>::max()}, hi{std::numeric_limits<float>::lowest()};
     for (std::size_t k = first; k < s.indices.size(); ++k) {
         lo = (glm::min)(lo, s.vertices[s.indices[k]].position);
@@ -137,14 +137,14 @@ void addDraw(engine::render::Scene& s, std::uint32_t first) {
 void testPlateValidation() {
     const glm::vec3 center{-2.914f, .234f, 1.5885f}, volume = center + glm::vec3{0, .5f, 1.f};
     const auto makeScene = [&](auto build) {
-        engine::render::Scene s;
+        raysynapse::render::Scene s;
         s.nodes.push_back({"Case", -1, glm::translate(glm::mat4{1}, center)});
         s.materials.push_back({"Leather"});
         build(s);
         addDraw(s, 0);
         return s;
     };
-    const auto rejectSame = [&](engine::render::Scene& s, model_viewer::SceneEffects& fx, const char* msg) {
+    const auto rejectSame = [&](raysynapse::render::Scene& s, model_viewer::SceneEffects& fx, const char* msg) {
         const auto nv = s.vertices.size(), ni = s.indices.size(), nd = s.draws.size();
         reject([&] { fx.prepare(s, center, volume); });
         check(s.vertices.size() == nv && s.indices.size() == ni && s.draws.size() == nd &&

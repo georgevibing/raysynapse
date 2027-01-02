@@ -7,8 +7,8 @@ Crates bob on a lake, logs go down a river, a ship rides the waves and a stone s
 Add [physics](physics.md#use-it). Then say where the water is. Its surface is the top of the box:
 
 ```cpp
-#include <engine/physics/water.hpp>
-using namespace engine::physics;
+#include <raysynapse/physics/water.hpp>
+using namespace raysynapse::physics;
 
 Water lake(world, {.minimum = {-50, -8, -50}, .maximum = {50, 0, 50}});
 Water river(world, {.minimum = {60, -3, -200}, .maximum = {75, 2, 200}, .flow = {0, 0, 2}}); // Metres a second.

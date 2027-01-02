@@ -5,7 +5,7 @@
 #include "lobe-eye.hpp"
 #include "skin-scene.hpp"
 
-#include <engine/render/cornea.hpp>
+#include <raysynapse/render/cornea.hpp>
 
 namespace lobecheck {
 // Writes ours-<shot>.png with the eye and painted-<shot>.png without the cornea, as a stock surface.

@@ -4,7 +4,7 @@ For a native C++23 application, [install the CMake SDK](distribution.md#direct-c
 
 [Open the hosted viewer](https://raysynapse.com/viewer/) for a quick look. Download the [release and checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) to work locally.
 
-For [native Vulkan](../examples/vulkan/README.md), use this checkout and a separate CMake build with `-DENGINE_VULKAN=ON` (legacy alias `-DENGINE_EXPERIMENTAL_VULKAN=ON`). Windows defaults to Direct3D 12 and browsers stay WebGPU-only. Follow the [desktop](../examples/vulkan/README.md#desktop) or [Android](../examples/vulkan/README.md#android) steps and check [device coverage](devices.md#where-it-runs) before shipping.
+For [native Vulkan](../examples/vulkan/README.md), use this checkout and a separate CMake build with `-DRAYSYNAPSE_VULKAN=ON` (legacy alias `-DRAYSYNAPSE_EXPERIMENTAL_VULKAN=ON`). Windows defaults to Direct3D 12 and browsers stay WebGPU-only. Follow the [desktop](../examples/vulkan/README.md#desktop) or [Android](../examples/vulkan/README.md#android) steps and check [device coverage](devices.md#where-it-runs) before shipping.
 
 ## Try the viewer
 
@@ -50,7 +50,7 @@ make games
 node tools/serve.mjs 8080 out/games
 ```
 
-Open a game by its folder, such as [the starter](http://127.0.0.1:8080/starter/). For models with KTX2 textures in Studio, run `node engine/assets/basis.mjs --fetch` first.
+Open a game by its folder, such as [the starter](http://127.0.0.1:8080/starter/). For models with KTX2 textures in Studio, run `node raysynapse/assets/basis.mjs --fetch` first.
 
 ## From clone to fire and game
 
@@ -74,7 +74,7 @@ If a step fails, run the same task with `--dry-run` and repeat the printed comma
 
 ## Select lights for a pixel
 
-Run `make lights` to compare which lights reach the same pixel with tiled and clustered selection. [Build without Make](../examples/light-selection/README.md) or [enable the experimental GPU options](../engine/device/README.md#experimental-coverage-and-selection). A full list falls back to checking every light. In a 512-light stress test this fallback exceeded the 16.67 ms frame budget on both backends. See the [experiment and limits](many-lights.md).
+Run `make lights` to compare which lights reach the same pixel with tiled and clustered selection. [Build without Make](../examples/light-selection/README.md) or [enable the experimental GPU options](../raysynapse/device/README.md#experimental-coverage-and-selection). A full list falls back to checking every light. In a 512-light stress test this fallback exceeded the 16.67 ms frame budget on both backends. See the [experiment and limits](many-lights.md).
 
 ## Run the portable no-GPU check
 
@@ -100,48 +100,48 @@ Expect `Opaque draws: 1` from `first-frame`. Run `make help` to list all targets
 
 ## Integrate with CMake
 
-Start with a C++23 compiler and CMake 3.28 or newer. Copy `engine/` into your project or point `RAYSYNAPSE_ROOT` at its parent. CMake reuses an existing `glm::glm` target or fetches hash-pinned GLM `1.0.3`.
+Start with a C++23 compiler and CMake 3.28 or newer. Copy `raysynapse/` into your project or point `RAYSYNAPSE_ROOT` at its parent. CMake reuses an existing `glm::glm` target or fetches hash-pinned GLM `1.0.3`.
 
-For CPU frame preparation, link `engine::render` alone. From the checkout, run this [first frame](../examples/first-frame/CMakeLists.txt) without a GPU, shader compiler, Node.js or Python.
+For CPU frame preparation, link `RaySynapse::render` alone. From the checkout, run this [first frame](../examples/first-frame/CMakeLists.txt) without a GPU, shader compiler, Node.js or Python.
 
 ```sh
-cmake -S examples/first-frame -B out/frame -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF
+cmake -S examples/first-frame -B out/frame -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DRAYSYNAPSE_BUILD_SAMPLE=OFF
 cmake --build out/frame --config Release --target first-frame
 ctest --test-dir out/frame -C Release -R "^first-frame$" -V --no-tests=error
 ```
 
-Look for `Opaque draws: 1`. This prepares a draw list in memory. To see pixels on Windows, add the Direct3D 12 device and put `slangc` on your build machine's PATH. The following lines assume you have already defined an executable called `my_player` and want the [forward Device](../engine/device/README.md).
+Look for `Opaque draws: 1`. This prepares a draw list in memory. To see pixels on Windows, add the Direct3D 12 device and put `slangc` on your build machine's PATH. The following lines assume you have already defined an executable called `my_player` and want the [forward Device](../raysynapse/device/README.md).
 
 ```cmake
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../raysynapse" CACHE PATH "RaySynapse directory")
-set(ENGINE_BUILD_DEVICE ON)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
-target_link_libraries(my_player PRIVATE engine::device)
-engine_stage_forward(my_player)
+target_link_libraries(my_player PRIVATE RaySynapse::device)
+raysynapse_stage_forward(my_player)
 ```
 
-Use `-DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF` for the library alone. Keep the staged `shaders` directory beside the player and pass its path in `Config::shaderDirectory`, as in [first draw](../examples/installed/main.cpp). With the [installed device](distribution.md#draw-on-hardware) you can stage the forward shaders without a local Slang compiler. For `Pipeline`, use `engine_stage_pipeline(my_player)` and the [staging helpers](../engine/device/README.md) for your chosen features.
+Use `-DBUILD_TESTING=OFF -DRAYSYNAPSE_BUILD_SAMPLE=OFF` for the library alone. Keep the staged `shaders` directory beside the player and pass its path in `Config::shaderDirectory`, as in [first draw](../examples/installed/main.cpp). With the [installed device](distribution.md#draw-on-hardware) you can stage the forward shaders without a local Slang compiler. For `Pipeline`, use `raysynapse_stage_pipeline(my_player)` and the [staging helpers](../raysynapse/device/README.md) for your chosen features.
 
-The [module list](../engine/README.md#choose-modules) covers every CMake target, its dependencies and the flags to set **before** `add_subdirectory`. Use the [starter build](../examples/starter/template/CMakeLists.txt) for a complete example with an animated character, text and photometric shaders. [Choose a rendering path](game-api.md) before combining features.
+The [module list](../raysynapse/README.md#choose-modules) covers every CMake target, its dependencies and the flags to set **before** `add_subdirectory`. Use the [starter build](../examples/starter/template/CMakeLists.txt) for a complete example with an animated character, text and photometric shaders. [Choose a rendering path](game-api.md) before combining features.
 
-For native Ninja builds that consume read-only pinned source checkouts, set `-DENGINE_STABLE_SHADER_INPUTS=ON` (off by default) before `add_subdirectory` to mirror stock shader sources into `${CMAKE_BINARY_DIR}/_engine_shader_mirror/<hash>` so unchanged stock shaders are reused when `RAYSYNAPSE_ROOT` moves between pins. The mirror key hashes the sorted stock file set together with `slangc` and its adjacent compiler libraries: editing a file's contents rebuilds only shaders that include it, whereas adding or removing a stock file or upgrading the compiler switches keys and triggers a full stock rebuild. Configure logs the active mirror directory, and Slang diagnostics and Ninja depfiles report mirrored paths—never edit generated files under `_engine_shader_mirror`. Keep this option off during active engine shader editing (every mirrored source edit triggers a CMake reconfigure); it applies only to native Ninja source checkouts (not Emscripten, installed SDK packages, other generators, external shaders, or a second source tree sharing the same key in one build). Old `_engine_shader_mirror/<hash>` directories are kept rather than deleted automatically, so prune unused ones or clean the build tree when reclaiming space.
+For native Ninja builds that consume read-only pinned source checkouts, set `-DRAYSYNAPSE_STABLE_SHADER_INPUTS=ON` (off by default) before `add_subdirectory` to mirror stock shader sources into `${CMAKE_BINARY_DIR}/_raysynapse_shader_mirror/<hash>` so unchanged stock shaders are reused when `RAYSYNAPSE_ROOT` moves between pins. The mirror key hashes the sorted stock file set together with `slangc` and its adjacent compiler libraries: editing a file's contents rebuilds only shaders that include it, whereas adding or removing a stock file or upgrading the compiler switches keys and triggers a full stock rebuild. Configure logs the active mirror directory, and Slang diagnostics and Ninja depfiles report mirrored paths—never edit generated files under `_raysynapse_shader_mirror`. Keep this option off during active engine shader editing (every mirrored source edit triggers a CMake reconfigure); it applies only to native Ninja source checkouts (not Emscripten, installed SDK packages, other generators, external shaders, or a second source tree sharing the same key in one build). Old `_raysynapse_shader_mirror/<hash>` directories are kept rather than deleted automatically, so prune unused ones or clean the build tree when reclaiming space.
 
 ### Build a smaller browser module
 
-C++ exceptions work in two ways in a browser. Set `ENGINE_WEB_EXCEPTIONS` to `-fwasm-exceptions` before `add_subdirectory`, or on the command line, for the smaller and faster one:
+C++ exceptions work in two ways in a browser. Set `RAYSYNAPSE_WEB_EXCEPTIONS` to `-fwasm-exceptions` before `add_subdirectory`, or on the command line, for the smaller and faster one:
 
 ```sh
-emcmake cmake -S . -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_WEB_EXCEPTIONS=-fwasm-exceptions
+emcmake cmake -S . -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_WEB_EXCEPTIONS=-fwasm-exceptions
 ```
 
 The module of the starter shrinks by 15%, or 4% after compression. It calls faster too, which the test log shows in [two large scenes](progress.md#find-the-processor-time-of-two-large-scenes). Every browser with WebGPU can run it. All C++ in one module needs the same flag, so libraries that you compiled with `-fexceptions` must be compiled again. The default stays `-fexceptions`.
 
-A game that never sets `ReadOptions::deriveThinFeatures` can leave out its code with `-DENGINE_ASSETS_THIN_FEATURES=OFF`. That saves 7 kB after compression. Setting the option in such a build throws an error that names the switch.
+A game that never sets `ReadOptions::deriveThinFeatures` can leave out its code with `-DRAYSYNAPSE_ASSETS_THIN_FEATURES=OFF`. That saves 7 kB after compression. Setting the option in such a build throws an error that names the switch.
 
 ## Qualification and limitations
 
 - The production target is the NVIDIA GeForce RTX 4090 on Windows. The [device coverage table](devices.md#where-it-runs) lists the separate browser checks, including Safari and Chromium on Apple M5, and the remaining hardware gaps.
-- Direct3D 12 targets Windows x64 (feature level 12.0, Shader Model 6.5, optional inline DXR 1.1). Native Vulkan is a selectable C++ backend enabled with `-DENGINE_VULKAN=ON` (legacy alias `-DENGINE_EXPERIMENTAL_VULKAN=ON`) and is exercised on Windows RTX 4090 hardware plus offscreen Linux software (WSL llvmpipe). WebGPU runs the raster path in browsers. Native macOS builds cover the portable CPU libraries and tests only.
-- Photometric lighting, physical sky, shadow page caching, normal and joint filtering, live material map replacement (`ENGINE_MATERIAL_MAPS`), GPU visibility culling and Streamline reconstruction are experimental opt-ins disabled by default. APIs, shader layouts and `SCENE001` pack formats may change during alpha.
+- Direct3D 12 targets Windows x64 (feature level 12.0, Shader Model 6.5, optional inline DXR 1.1). Native Vulkan is a selectable C++ backend enabled with `-DRAYSYNAPSE_VULKAN=ON` (legacy alias `-DRAYSYNAPSE_EXPERIMENTAL_VULKAN=ON`) and is exercised on Windows RTX 4090 hardware plus offscreen Linux software (WSL llvmpipe). WebGPU runs the raster path in browsers. Native macOS builds cover the portable CPU libraries and tests only.
+- Photometric lighting, physical sky, shadow page caching, normal and joint filtering, live material map replacement (`RAYSYNAPSE_MATERIAL_MAPS`), GPU visibility culling and Streamline reconstruction are experimental opt-ins disabled by default. APIs, shader layouts and `SCENE001` pack formats may change during alpha.
 - This preview makes no claims of production readiness, cross-GPU stability or visual parity between Direct3D 12 and WebGPU.

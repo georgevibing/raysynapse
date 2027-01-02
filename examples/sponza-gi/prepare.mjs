@@ -9,7 +9,7 @@ import { getBounds, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions';
 import { PNG } from 'pngjs';
-import { pngMips } from '../../engine/assets/textures.mjs';
+import { pngMips } from '../../raysynapse/assets/textures.mjs';
 
 const usage = 'node examples/sponza-gi/prepare.mjs <main.gltf> <curtains.gltf> <new.glb> [--max-size 1024]';
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);

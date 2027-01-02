@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/device/flow.hpp>
+#include <raysynapse/device/flow.hpp>
 #include <array>
 #include <cstdint>
 #include <stdexcept>

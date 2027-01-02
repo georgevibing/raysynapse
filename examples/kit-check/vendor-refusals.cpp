@@ -19,13 +19,13 @@
 #undef small
 #include "vendor-refusals.hpp"
 #include "upscaling/upscale-fallbacks.hpp"
-#include <engine/device/pipeline.hpp>
-#include <engine/device/d3d12/upscale/transport-owner.hpp>
-#include <engine/device/upscaling/plan.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/device/d3d12/upscale/transport-owner.hpp>
+#include <raysynapse/device/upscaling/plan.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
@@ -53,7 +53,7 @@
 #include <vector>
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace v = gpu::d3d12::upscale::vendor;
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;

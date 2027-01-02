@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../../../engine/device/vulkan/effects.hpp"
+#include "../../../raysynapse/device/vulkan/effects.hpp"
 #include "pack.hpp"
 
 namespace hardware {
 // Vulkan for offscreen.cpp.
 struct Card {
-    using Gpu = engine::gpu::vk::EffectContext;
+    using Gpu = raysynapse::gpu::vk::EffectContext;
     Card() : gpu(context, packed("shaders")) {}
     [[nodiscard]] std::string_view name() const { return context.properties.deviceName; }
-    [[nodiscard]] engine::gpu::rhi::Limits limits() const {
+    [[nodiscard]] raysynapse::gpu::rhi::Limits limits() const {
         return {context.properties.limits.maxStorageBufferRange, context.properties.limits.maxImageDimension2D, 1, true};
     }
     void begin() {
@@ -29,7 +29,7 @@ struct Card {
         } catch (...) {} // A device that has stopped reads nothing any more.
     }
 
-    engine::gpu::vk::Context context{engine::gpu::Config{.width = 1, .height = 1}};
+    raysynapse::gpu::vk::Context context{raysynapse::gpu::Config{.width = 1, .height = 1}};
     Gpu gpu;
     VkCommandBuffer list{};
 };

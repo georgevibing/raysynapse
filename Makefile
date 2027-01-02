@@ -36,13 +36,13 @@ new: ## Create your own game with DIR=../my-game
 
 check: core example lights lab-test test ## Run the contribution suite, including device contracts and the Hills build on Windows
 ifeq ($(OS),Windows_NT)
-check: core_options = -DENGINE_BUILD_DEVICE=ON
+check: core_options = -DRAYSYNAPSE_BUILD_DEVICE=ON
 check: hills
 endif
 
 test: ## Run the tool, example and release Node tests. No compiler or GPU
 	node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs examples/sponza-gi/prepare.test.mjs examples/sponza-gi/reference.test.mjs examples/sponza-gi/recovery.test.mjs
-	node tools/run-tests.mjs "engine/device/d3d12/*.test.mjs" "examples/kit-check/*.test.mjs" "examples/kit-check/upscaling/*.test.mjs" "examples/worlds/*.test.mjs" "tests/*.test.mjs" "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "packages/raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/orbit/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node tools/run-tests.mjs "raysynapse/device/d3d12/*.test.mjs" "examples/kit-check/*.test.mjs" "examples/kit-check/upscaling/*.test.mjs" "examples/worlds/*.test.mjs" "tests/*.test.mjs" "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "packages/raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/orbit/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node tools/run-tests.mjs packaging/release.test.mjs
 
 lint: ## Check scripts and documentation links
@@ -66,7 +66,7 @@ core: ## Build and test the C++23 CPU render core without a GPU
 	$(call ctest,core)
 
 portable: ## Build and test the CPU core and the optional modules, such as sound and physics, without a GPU
-	$(call build,portable,.,-DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON)
+	$(call build,portable,.,-DBUILD_TESTING=ON -DRAYSYNAPSE_BUILD_SHAPING=ON -DRAYSYNAPSE_BUILD_SOUND=ON -DRAYSYNAPSE_BUILD_INPUT=ON -DRAYSYNAPSE_BUILD_SAVE=ON -DRAYSYNAPSE_BUILD_NAVIGATION=ON -DRAYSYNAPSE_BUILD_PHYSICS=ON -DRAYSYNAPSE_BUILD_ASSETS=ON -DRAYSYNAPSE_BUILD_ANIMATION=ON -DRAYSYNAPSE_BUILD_MATERIALS=ON -DRAYSYNAPSE_MATERIAL_JSON=ON)
 	$(call ctest,portable)
 
 example: ## Prepare a triangle and Pocket Cosmos on the CPU

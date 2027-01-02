@@ -6,10 +6,10 @@ Every surface fades toward a fog colour with distance, and the one point light o
 
 ### Forward Device
 
-Attach the cone to the player camera and draw as usual. The fields are in [`Lighting`](../engine/device/device.hpp). The host supplies every value each frame.
+Attach the cone to the player camera and draw as usual. The fields are in [`Lighting`](../raysynapse/device/device.hpp). The host supplies every value each frame.
 
 ```cpp
-engine::gpu::Lighting lighting{};
+raysynapse::gpu::Lighting lighting{};
 lighting.pointPosition = camera.eye + camera.forward * .2f; // Source position in world units.
 lighting.pointIntensity = glm::vec3(60, 55, 45);             // Linear intensity, inverse-square falloff.
 lighting.spotDirection = camera.forward;                     // Unit world direction of the beam.
@@ -48,37 +48,37 @@ lighting.clear = fogClear(lighting.fogColor, lighting.exposure);
 
 ### Photometric Pipeline
 
-Stage `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. Create the pipeline once with your scene and configuration.
+Stage `raysynapse_stage_pipeline(my_player)` and `raysynapse_stage_photometric(my_player)`. Create the pipeline once with your scene and configuration.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Pipeline pipeline(scene, config, {.photometric = true});
+raysynapse::gpu::Pipeline pipeline(scene, config, {.photometric = true});
 
 // Each frame.
-engine::gpu::Lighting lighting;
+raysynapse::gpu::Lighting lighting;
 lighting.fogColor = {.05f, .06f, .08f};
 lighting.fogDensity = .06f;
 lighting.clear = glm::vec4(lighting.fogColor, 1); // Linear in the Pipeline. Do not use fogClear.
 
-const engine::render::lights::Light torch{
+const raysynapse::render::lights::Light torch{
     .position = camera.eye, .range = 12, .intensity = {60, 55, 45}, // Metres and candela.
     .direction = camera.forward, .outer = glm::radians(24.f), .inner = glm::radians(14.f)};
 pipeline.setLights(std::span(&torch, 1));
 
-engine::gpu::Effects effects;
+raysynapse::gpu::Effects effects;
 effects.continuousLighting = true; // Keep history while the torch or fog changes smoothly.
 pipeline.draw({.camera = camera, .width = width, .height = height,
-               .sampling = engine::render::Sampling::temporal}, lighting, effects);
+               .sampling = raysynapse::render::Sampling::temporal}, lighting, effects);
 ```
 
-- **Spots.** `outer` and `inner` are half-angles in radians, up to 90°, and `inner` must be smaller. The Device fields are cosines. The Pipeline also shapes the edge differently and fades the light to zero at a nonzero `range`, so adjust the look when you move a torch across. Up to 4,096 [local lights](../engine/device/README.md#local-lights-and-shadow-pages) share the list. Send an empty list to remove them.
-- **Shadows.** The directional shadow map works with fog, spots and parallel cameras. Spots cast shadows only with [shadow pages](../engine/device/README.md#local-lights-and-shadow-pages) or DXR local shadows. Shadow pages also work with [render targets](display.md#cast-spotlight-shadows-in-every-view). DXR does not.
+- **Spots.** `outer` and `inner` are half-angles in radians, up to 90°, and `inner` must be smaller. The Device fields are cosines. The Pipeline also shapes the edge differently and fades the light to zero at a nonzero `range`, so adjust the look when you move a torch across. Up to 4,096 [local lights](../raysynapse/device/README.md#local-lights-and-shadow-pages) share the list. Send an empty list to remove them.
+- **Shadows.** The directional shadow map works with fog, spots and parallel cameras. Spots cast shadows only with [shadow pages](../raysynapse/device/README.md#local-lights-and-shadow-pages) or DXR local shadows. Shadow pages also work with [render targets](display.md#cast-spotlight-shadows-in-every-view). DXR does not.
 - **Fog.** Surfaces blend with the same exponential formula, before exposure. Fog does not change an illuminance measurement.
 - **History.** Set `ViewInput::cut` when lighting jumps. Without `continuousLighting`, any change to `Lighting` or the light list restarts history.
 - **Several cameras.** Pass the same values to `renderTo`. [Night Shift](../examples/game/game.hpp) does this in `Game::draw`, with the flashlight added in `Game::lightRoom`.
 
-For a physical sky with aerial perspective, use [`Quality::atmosphere`](../engine/device/README.md#draw-a-physical-sky) and leave `fogDensity` at 0. For fog lit by the sun through its shadows, with light shafts, use [volumetric fog](fog.md) instead.
+For a physical sky with aerial perspective, use [`Quality::atmosphere`](../raysynapse/device/README.md#draw-a-physical-sky) and leave `fogDensity` at 0. For fog lit by the sun through its shadows, with light shafts, use [volumetric fog](fog.md) instead.
 
 ## Cost
 

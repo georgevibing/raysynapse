@@ -99,7 +99,7 @@ export function guard<T>(module: Runtime, what: string, run: () => T, code?: Err
     module.decrementExceptionRefcount(error);
     if (/bad_alloc/.test(type)) return fail('budget', 'The browser gives this page no more memory');
     // The module gives C++ names in their short form. build.mjs checks that it still holds this one.
-    if (type === 'N6engine5stage4FullE') return fail('budget', message);
+    if (type === 'N10raysynapse5stage4FullE') return fail('budget', message);
     return fail(code ?? (/invalid_argument|out_of_range|length_error|domain_error/.test(type) ? 'option' : 'internal'), message || type);
   }
 }

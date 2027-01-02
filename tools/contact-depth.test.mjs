@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const device = new URL('../engine/device/', import.meta.url);
+const device = new URL('../raysynapse/device/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, device), 'utf8').replaceAll('\r\n', '\n');
 
 function recordBody(source) {

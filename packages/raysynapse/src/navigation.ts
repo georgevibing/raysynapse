@@ -1,4 +1,4 @@
-// Pathfinding for a page: engine/navigation/navigation.hpp and crowd.hpp under the same names. ./volume.ts has
+// Pathfinding for a page: raysynapse/navigation/navigation.hpp and crowd.hpp under the same names. ./volume.ts has
 // navigation for flying and swimming. Import it from 'raysynapse/navigation'. It works without the renderer and
 // downloads its own small module.
 import { Desk, type DeskModule } from './desk.js';

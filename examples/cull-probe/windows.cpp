@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         const auto shaders = executableFolder() / "shaders";
         int failures = 0, compared = 0, missed = 0;
         for (const bool runs : {false, true}) {
-            const engine::gpu::Config config{
+            const raysynapse::gpu::Config config{
                 .width = 960, .height = 540, .shaderDirectory = shaders, .debug = debug, .gpuCulling = true};
             CullProbe::startEmpty(config);
             // D3D12 either creates its culling pipeline or throws. Only capacity can fall back.

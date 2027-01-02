@@ -13,7 +13,7 @@ constexpr std::array<std::uint8_t, 8> magic{'R', 'S', 'U', 'P', 'I', 'N', 0, 1};
 constexpr std::size_t headerBytes = 8 + 4 + 6 * 4 + 4 * 4 + 2 * 2 * 4 + 5 * 4 + 4;
 [[noreturn]] void bad(const char* field) { throw std::invalid_argument(std::string("upscale recording: ") + field); }
 std::size_t pixels(Extent size, const char* field) {
-    if (!size.width || !size.height || size.width > engine::gpu::upscaling::maxOutputEdge || size.height > engine::gpu::upscaling::maxOutputEdge)
+    if (!size.width || !size.height || size.width > raysynapse::gpu::upscaling::maxOutputEdge || size.height > raysynapse::gpu::upscaling::maxOutputEdge)
         bad(field);
     return std::size_t(size.width) * size.height;
 }

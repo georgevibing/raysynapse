@@ -38,7 +38,7 @@
     },
     {
       "path": "out/sponza/sponza.pack",
-      "generator": "engine/animation/model.mjs --no-virtual-geometry",
+      "generator": "raysynapse/animation/model.mjs --no-virtual-geometry",
       "changes": "Package static draws, mip chains and mesh detail levels for SCENE002.",
       "sha256": "5d1810c166617478558f191e23ac1a3de46677232b32e1ba8c83f4462ec5b01b"
     },

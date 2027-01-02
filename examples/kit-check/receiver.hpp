@@ -8,10 +8,10 @@
 // lid 10 m above them and in the open, test that no sun comes through the lid. receiver.mjs reads the frames against the analytic
 // shapes that describe() lists.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/shadow-pages.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/shadow-pages.hpp>
 
 #include <array>
 #include <cmath>
@@ -24,7 +24,7 @@
 #include <vector>
 
 namespace receiver {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 

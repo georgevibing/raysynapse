@@ -1,6 +1,6 @@
 # Change a material at run time
 
-List a model's material names, edit its PBR factors immediately, and optionally swap its albedo texture via `engine::stage::Stage::retexture`.
+List a model's material names, edit its PBR factors immediately, and optionally swap its albedo texture via `raysynapse::stage::Stage::retexture`.
 
 ```cpp
 #include "host/world.hpp"
@@ -22,7 +22,7 @@ inline void repaintModel(host::World& world, const host::Model& model, std::stri
         mat->metallic = 0.7f;
         mat->emissive = {0.1f, 0.02f, 0.f};
     }
-    engine::render::Texture checker{"checker", 4, 4, 1, engine::render::Format::srgb8, {}};
+    raysynapse::render::Texture checker{"checker", 4, 4, 1, raysynapse::render::Format::srgb8, {}};
     checker.bytes.resize(4u * 4u * 4u);
     for (unsigned y = 0; y < 4; ++y)
         for (unsigned x = 0; x < 4; ++x) {
@@ -30,7 +30,7 @@ inline void repaintModel(host::World& world, const host::Model& model, std::stri
             const std::size_t p = (y * 4u + x) * 4u;
             checker.bytes[p] = c; checker.bytes[p + 1] = c; checker.bytes[p + 2] = c; checker.bytes[p + 3] = 255;
         }
-    (void)world.stage.retexture(model.model, materialName, std::move(checker), engine::stage::Map::colour);
+    (void)world.stage.retexture(model.model, materialName, std::move(checker), raysynapse::stage::Map::colour);
 }
 ```
 

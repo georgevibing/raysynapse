@@ -4,14 +4,14 @@ See what your game thinks. Draw a guard's view, the way to a door, a blast radiu
 
 ## Turn it on
 
-**Debug shapes are off by default** because a finished game rarely needs them. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.debugDraw = true;`. Add `engine_stage_debug_draw(game)` to CMakeLists.txt. In `main.cpp`, include `<engine/render/debug-draw.hpp>` and add the member `engine::render::DebugDraw draws;` to the game. At the start of `update` add `draws.frame(seconds);` and `draws.sphere(position, 2);`. In `draw`, after the line that starts with `auto effects =`, add `effects.debugDraw = &draws;`. A ball of lines follows the player.
+**Debug shapes are off by default** because a finished game rarely needs them. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.debugDraw = true;`. Add `raysynapse_stage_debug_draw(game)` to CMakeLists.txt. In `main.cpp`, include `<raysynapse/render/debug-draw.hpp>` and add the member `raysynapse::render::DebugDraw draws;` to the game. At the start of `update` add `draws.frame(seconds);` and `draws.sphere(position, 2);`. In `draw`, after the line that starts with `auto effects =`, add `effects.debugDraw = &draws;`. A ball of lines follows the player.
 
 ### Draw something
 
 Call it anywhere in your game code. Every call takes a `DebugStyle` at the end:
 
 ```cpp
-using engine::render::DebugDepth;
+using raysynapse::render::DebugDepth;
 
 draws.frame(seconds);                                              // Once, at the start of each frame.
 draws.line(guard, player);                                         // One frame.
@@ -66,9 +66,9 @@ world.draw(draws, {.eye = camera.eye});
 One call shows what the engine already knows:
 
 ```cpp
-#include <engine/render/light-shapes.hpp>
-#include <engine/sound/debug-shapes.hpp>
-#include <engine/stage/inspect.hpp>
+#include <raysynapse/render/light-shapes.hpp>
+#include <raysynapse/sound/debug-shapes.hpp>
+#include <raysynapse/stage/inspect.hpp>
 
 stage::drawJoints(draws, stage, hero, true); // Bones and joints as they stand now, with their names.
 stage::drawBounds(draws, stage);             // A box around every object.
@@ -103,7 +103,7 @@ A group that is hidden, and all calls after `enable(false)`, return at once. To 
 ## When it fails
 
 - **`Effects::debugDraw` names `Quality::debugDraw`.** Set it when you create the pipeline.
-- **A shader file starting with `debug-draw-` is missing.** Add `engine_stage_debug_draw` to CMakeLists.txt and build again.
+- **A shader file starting with `debug-draw-` is missing.** Add `raysynapse_stage_debug_draw` to CMakeLists.txt and build again.
 - **Shapes pile up.** Call `draws.frame(seconds)` once a frame.
 - **A shape is missing.** Look at `debugDrawStats()`. `refused` counts shapes with a number that cannot be drawn, such as a radius of 0, a colour above 1 or a position that is not a number. The game goes on without them. `culled` counts those outside the picture.
 - **A shape never shows.** Its group is hidden, or `effects.debugDraw` is not set for this view.

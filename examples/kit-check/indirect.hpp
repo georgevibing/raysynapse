@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Frozen S4 fixtures. indirect-reference.mjs independently integrates diffuse paths.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <chrono>
 #include <iostream>
 
 namespace indirectcheck {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec3;
 using Patch = gpu::IndirectSurface;
 constexpr unsigned width = 257, height = 145;
@@ -256,7 +256,7 @@ struct Check {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 inline void cost(const std::filesystem::path& shaders) {
     Check c(shaders, false);
     c.make(sun);

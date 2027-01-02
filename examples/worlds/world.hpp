@@ -9,8 +9,8 @@
 //
 // Everything that moves is a function of the time t in seconds. t = 18 looks like t = 0.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/camera-shots.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/camera-shots.hpp>
 
 #include <cstddef>
 #include <filesystem>
@@ -34,14 +34,14 @@ struct Pose {
   float fov = 50; // Vertical, in degrees.
   float speed = 4;
   // The camera of a film, with its own lens. It sets all of the above except the speed.
-  std::optional<engine::camera::State> film;
+  std::optional<raysynapse::camera::State> film;
   std::uint64_t shot = 0; // Shot number of a film. A change marks a cut.
 };
 // The camera of a film t seconds after its start, on something that moves in the world.
-inline Pose filmed(engine::camera::Film &film, double t, const glm::mat4 &place) {
+inline Pose filmed(raysynapse::camera::Film &film, double t, const glm::mat4 &place) {
   film.play(float(t));
   Pose pose;
-  pose.film = engine::camera::within(place, film.state());
+  pose.film = raysynapse::camera::within(place, film.state());
   pose.shot = film.shot();
   pose.eye = pose.film->eye, pose.target = pose.eye + pose.film->forward();
   return pose;
@@ -55,8 +55,8 @@ struct View {
   bool still = false;    // The time stands still and frames may gather detail.
   bool film = false;     // A film plays, not the route or a free flight.
   Tier tier = Tier::high;
-  engine::render::Perspective camera;
-  engine::render::LensBlur blur; // For Finish::blur. Only a film has one.
+  raysynapse::render::Perspective camera;
+  raysynapse::render::LensBlur blur; // For Finish::blur. Only a film has one.
 };
 
 // The files that world.cmake lists, read by name.
@@ -83,13 +83,13 @@ public:
   virtual ~World() = default;
   // The device is made from this scene and this quality. Both must outlive it. The quality names
   // everything that any tier needs. select() then turns off what the tier leaves out.
-  [[nodiscard]] virtual engine::render::Scene &scene() = 0;
-  [[nodiscard]] virtual engine::gpu::Quality quality(Tier tier) = 0;
+  [[nodiscard]] virtual raysynapse::render::Scene &scene() = 0;
+  [[nodiscard]] virtual raysynapse::gpu::Quality quality(Tier tier) = 0;
   // Called once for every new device and again when the tier changes. Return false when this
   // device cannot draw the tier. The player then makes a new one with quality(tier).
-  virtual bool select(engine::gpu::Pipeline &pipeline, Tier tier) = 0;
+  virtual bool select(raysynapse::gpu::Pipeline &pipeline, Tier tier) = 0;
   // Advance everything to view.time, then draw one frame.
-  virtual void draw(engine::gpu::Pipeline &pipeline, const View &view) = 0;
+  virtual void draw(raysynapse::gpu::Pipeline &pipeline, const View &view) = 0;
   // The guided route, and other cameras for the film. An unknown name throws.
   [[nodiscard]] virtual Pose camera(double t, float aspect) const = 0;
   [[nodiscard]] virtual Pose shot(double t, float aspect, std::string_view variant) const {

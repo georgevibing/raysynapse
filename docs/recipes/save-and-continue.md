@@ -10,14 +10,14 @@ struct Progress { // What must come back. Name each thing in fields. Older saves
     int coins = 0;
     std::vector<std::string> opened;
 };
-inline void fields(engine::save::Fields& f, Progress& p) { f("position", p.position), f("coins", p.coins), f("opened", p.opened); }
+inline void fields(raysynapse::save::Fields& f, Progress& p) { f("position", p.position), f("coins", p.coins), f("opened", p.opened); }
 
 // Make one beside your progress: Saves saves{progress};
 class Saves {
     Progress& now;
-    engine::save::Store store{host::saveOptions()};
+    raysynapse::save::Store store{host::saveOptions()};
     double played = 0; bool wanted = false;
-    engine::save::Parts parts() const { engine::save::Parts out; out.put("progress", now); return out; }
+    raysynapse::save::Parts parts() const { raysynapse::save::Parts out; out.put("progress", now); return out; }
 
   public:
     std::string note; // For the player.
@@ -26,13 +26,13 @@ class Saves {
     void save() { wanted = true; } // A key or a line of your menu.
     void leave() { store.autosave(parts(), {.title = "When you left", .played = played}); }
     void load(std::string_view slot) {
-        store.load(slot, [this](engine::save::Loaded& save) {
+        store.load(slot, [this](raysynapse::save::Loaded& save) {
             if (save.parts.get("progress", now)) played = save.entry.played;
             note = save ? "Welcome back" : save.message;
         });
     }
     void resume() { // The newest save, by hand or not.
-        store.list([this](const auto&, std::span<const engine::save::Entry> saves) {
+        store.list([this](const auto&, std::span<const raysynapse::save::Entry> saves) {
             if (!saves.empty()) load(saves[0].slot);
         });
     }

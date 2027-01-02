@@ -11,7 +11,7 @@ const [player, folder, mode]=process.argv.slice(2);
 assert(player && folder && ['capture','ui','on','off','uncached'].includes(mode),'node review.mjs PLAYER NEW_FOLDER capture|ui|on|off|uncached');
 const root=resolve(player), dst=resolve(folder);
 mkdirSync(dst);
-const probes=readFileSync(new URL('../../engine/sample/benchmark.js',import.meta.url),'utf8')+'\nexport {trackPayload,timingProbe};';
+const probes=readFileSync(new URL('../../raysynapse/sample/benchmark.js',import.meta.url),'utf8')+'\nexport {trackPayload,timingProbe};';
 let truncate=false;
 const server=serveRelay(root,(path,res)=>{
   if(path==='favicon.ico') res.writeHead(204).end();

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { cxx, lacks, program, slangc } from './shader-tools.mjs';
 
 const root=resolve(import.meta.dirname,'..');
-const shader='engine/device/shaders/upscaling/upscale-reflections.slang';
+const shader='raysynapse/device/shaders/upscaling/upscale-reflections.slang';
 const read=file=>readFileSync(join(root,file),'utf8');
 const folder=join(root,'out/upscaling-reflection-contracts');
 const skip=lacks('Slang'),cpuSkip=skip||lacks('C++');
@@ -22,7 +22,7 @@ function compile(source,name,entry,stage,target='wgsl',flags=[]){
   mkdirSync(folder,{recursive:true});
   const file=join(folder,`${name}.${target}`);
   run(slangc,[source,'-stage',stage,'-entry',entry,'-target',target,'-matrix-layout-column-major','-O2',
-    ...(target==='wgsl'?['-DWEB=1']:[]),...flags,'-I','engine','-o',file]);
+    ...(target==='wgsl'?['-DWEB=1']:[]),...flags,'-I','raysynapse','-o',file]);
   return readFileSync(file,'utf8');
 }
 const slots=code=>[...code.matchAll(/@binding\((\d+)\)\s*@group\((\d+)\)/g)]
@@ -53,12 +53,12 @@ test('reflection helpers compile for both backends with the existing bridge layo
 });
 
 test('sharp feedback is exposed RGB with physical depth; receivers and virtual cameras retain distinct motion',()=>{
-  assert.match(read('engine/device/shaders/upscaling/upscale-bridge.slang'),/color\.rgb\/=frame\.reserved\[1\]\.w/);
-  assert.match(read('engine/device/shaders/upscaling/algorithm-accumulate.slang'),/data\.fHistoryColor \/= Exposure\(\);[\s\S]*StoreUpscaledOutput\(iPxHrPos, data\.fHistoryColor\)/);
-  assert.match(read('engine/device/shaders/upscaling/fsr31-callbacks.slang'),/outResult\.Store\(p,float4\(color,axialDepth\)\)/);
-  assert.match(read('engine/device/reflections.hpp'),/c\.eye = \{source\.eye, source\.gain > 0 \? 1 \/ source\.gain : 0\}/);
-  assert.match(read('engine/device/shaders/reflections.slang'),/sum\.rgb\/sum\.a\*reflection\.eye\.w/);
-  const camera=read('engine/device/shaders/transport-output.slang');
+  assert.match(read('raysynapse/device/shaders/upscaling/upscale-bridge.slang'),/color\.rgb\/=frame\.reserved\[1\]\.w/);
+  assert.match(read('raysynapse/device/shaders/upscaling/algorithm-accumulate.slang'),/data\.fHistoryColor \/= Exposure\(\);[\s\S]*StoreUpscaledOutput\(iPxHrPos, data\.fHistoryColor\)/);
+  assert.match(read('raysynapse/device/shaders/upscaling/fsr31-callbacks.slang'),/outResult\.Store\(p,float4\(color,axialDepth\)\)/);
+  assert.match(read('raysynapse/device/reflections.hpp'),/c\.eye = \{source\.eye, source\.gain > 0 \? 1 \/ source\.gain : 0\}/);
+  assert.match(read('raysynapse/device/shaders/reflections.slang'),/sum\.rgb\/sum\.a\*reflection\.eye\.w/);
+  const camera=read('raysynapse/device/shaders/transport-output.slang');
   const glass=camera.indexOf('if(traceGlass) {'),guard=camera.indexOf('if(frame.spare[0].y<=0. || frame.occlusion.y==-2.) {');
   const virtual=camera.indexOf('// Virtual colour already carries its own positive axial depth.');
   assert.ok(glass>0&&glass<guard&&guard<virtual);
@@ -73,7 +73,7 @@ function probe(variant='good'){
   const stem=variant==='good'?'probe':`negative-${variant}`;let include=join(root,shader);
   if(variant!=='good'){
     include=join(folder,`${stem}-shader.slang`);
-    let source=read(shader).replace('#include "upscale-bridge.slang"',`#include "${join(root,'engine/device/shaders/upscaling/upscale-bridge.slang').replaceAll('\\','/')}"`);
+    let source=read(shader).replace('#include "upscale-bridge.slang"',`#include "${join(root,'raysynapse/device/shaders/upscaling/upscale-bridge.slang').replaceAll('\\','/')}"`);
     if(variant==='no-motion'){
       assert.match(source,/motion\.xy-frame\.jitter\.zw/);
       source=source.replace('motion.xy-frame.jitter.zw','-frame.jitter.zw');
@@ -179,9 +179,9 @@ test('actual mask follows receiver-relative reflected change, depth, exposure an
 });
 
 test('webgpu reflection views own all rebound handles and track profile and glass edits',()=>{
-  const reflect=read('engine/device/webgpu/reflections.hpp');
-  const transport=read('engine/device/webgpu/transport.cpp');
-  const shared=read('engine/device/transport.cpp');
+  const reflect=read('raysynapse/device/webgpu/reflections.hpp');
+  const transport=read('raysynapse/device/webgpu/transport.cpp');
+  const shared=read('raysynapse/device/transport.cpp');
   assert.doesNotMatch(reflect,/BindGroupEntry\s*,\s*12|traceInputs/, 'no raw non-owning BindGroupEntry handles stored across frames');
   // The trace is bound to the pictures that are lent for this frame. New ones fill its tables again.
   assert.match(reflect,/void history\(const wgpu::TextureView& upscaled\) \{\s*trace\.release\(\);\s*upscaleHistory = upscaled;/);
@@ -193,7 +193,7 @@ test('webgpu reflection views own all rebound handles and track profile and glas
   assert.match(transport,/images\.colour->travel = \{\}; images\.colour->glassSeen = \{\};/);
   assert.match(transport,/upscaleHistory\.Get\(\) != view\.part->resultView\(\)\.Get\(\)\) \{\s*images\.reflect->history\(view\.part->resultView\(\)\);/);
   assert.match(transport,/temporalMirror = mirrorFrame && plan\.history;/);
-  assert.match(read('engine/device/effect-plan.cpp'),/history = q\.temporalScale != TemporalScale::off \|\| \(q\.photometric && q\.upscale\.has_value\(\)\);/);
+  assert.match(read('raysynapse/device/effect-plan.cpp'),/history = q\.temporalScale != TemporalScale::off \|\| \(q\.photometric && q\.upscale\.has_value\(\)\);/);
   assert.match(shared,/bool Pipeline::compositeSnapshot\(\) const noexcept \{\s*return [^;]*\|\| activeViews\.screenReflections \|\| upscaleClouds;/);
   assert.match(shared,/input\.spatialNeedsDepth = [^;]*activeViews\.screenReflections/);
   assert.match(shared,/packet\.upscalePrepared && packet\.upscale\.active == UpscaleActive::fsr31 &&[\s\S]*scene\.x <= mirrorCap\.x && scene\.y <= mirrorCap\.y/);

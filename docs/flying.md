@@ -4,11 +4,11 @@ Birds, drones and fish find a short way through the air or the water of your lev
 
 ## Use it
 
-This is part of `engine::navigation`. You need [a map with your level](navigation.md#use-it). Then say where there is air, and how large a flyer is:
+This is part of `RaySynapse::navigation`. You need [a map with your level](navigation.md#use-it). Then say where there is air, and how large a flyer is:
 
 ```cpp
-#include <engine/navigation/flock.hpp>
-using namespace engine::navigation;
+#include <raysynapse/navigation/flock.hpp>
+using namespace raysynapse::navigation;
 
 Volume air(map, {.radius = .4f, .rooms = {{.low = {0, 0, 0}, .high = {200, 60, 200}}}});
 map.finish();                       // Builds the ground and the air.

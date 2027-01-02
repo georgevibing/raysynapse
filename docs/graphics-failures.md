@@ -10,12 +10,12 @@ When a graphics card stops, a game usually closes without a word. Here the first
 config.markPasses = true;
 ```
 
-The frame that fails throws `engine::gpu::DeviceLost`. Its text is meant for a crash report, and `report()` has the parts:
+The frame that fails throws `raysynapse::gpu::DeviceLost`. Its text is meant for a crash report, and `report()` has the parts:
 
 ```cpp
 try {
     pipeline->draw(view, light, effects);
-} catch (const engine::gpu::DeviceLost& error) {
+} catch (const raysynapse::gpu::DeviceLost& error) {
     keepForLater(error.what(), error.report().json());
     throw; // Or go on: destroy this Pipeline first, because it holds the lost device, and then make a new one.
 }
@@ -106,6 +106,6 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 - **It took longer than Windows allows.** Look for an endless loop in your own shader, or lower the [quality](reach.md).
 - **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
 - **`The graphics driver refused ... Its surfaces may be missing`.** Only surfaces of that program are missing. Make the named shader shorter, or turn off a setting that its material uses. Wait with the first frame until `pipeline->compiling()` is 0, as the starter does. A program that is needed sooner and refused stops the graphics card.
-- **`memory access out of bounds` in a browser.** In a build of your own the stack may be too small. Link with [`-sSTACK_SIZE=1048576`](../engine/device/webgpu/README.md#browser-startup-and-lifetime), as the starter does.
+- **`memory access out of bounds` in a browser.** In a build of your own the stack may be too small. Link with [`-sSTACK_SIZE=1048576`](../raysynapse/device/webgpu/README.md#browser-startup-and-lifetime), as the starter does.
 - **`The Windows software adapter does not support Shader Model 6.5`.** Use a newer Windows.
 - **`The software adapter cannot draw material lobes together with shadow pages`.** This is a warning, and the game goes on with [plainer surfaces](surfaces.md#limits). To see the full look with `--software`, leave out `Quality::sunCascades` and `Quality::sunDistance`.

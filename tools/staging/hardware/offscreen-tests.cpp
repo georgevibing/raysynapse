@@ -6,8 +6,8 @@
 
 namespace {
 using namespace hardware;
-namespace rhi = engine::gpu::rhi;
-using engine::gpu::test::Recorded;
+namespace rhi = raysynapse::gpu::rhi;
+using raysynapse::gpu::test::Recorded;
 using rhi::QueueState;
 constexpr rhi::Extent odd{127, 73};
 constexpr auto untouched = std::byte{0x5a};

@@ -4,12 +4,12 @@
 #include "game.hpp"
 
 #ifdef GAME_STREAM_MODELS
-#include <engine/assets/pages.hpp>
+#include <raysynapse/assets/pages.hpp>
 #endif
-#include <engine/materials/environment.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/stage/level.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/stage/level.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +53,7 @@ struct PackStamp {
 
 // Opens the streamed detail that GAME_STREAM_MODELS in CMakeLists.txt stores beside a model or level. Null when it has
 // none.
-inline std::shared_ptr<engine::render::clusters::Source> openPages([[maybe_unused]] std::filesystem::path file, [[maybe_unused]] const PackStamp& stamp) {
+inline std::shared_ptr<raysynapse::render::clusters::Source> openPages([[maybe_unused]] std::filesystem::path file, [[maybe_unused]] const PackStamp& stamp) {
 #ifdef GAME_STREAM_MODELS
     file.extension() == ".level" ? file += ".pages" : file.replace_extension(".pages");
 #ifdef __EMSCRIPTEN__
@@ -62,10 +62,10 @@ inline std::shared_ptr<engine::render::clusters::Source> openPages([[maybe_unuse
     std::string address;
     for (const char c : file.relative_path().string())
         address += c == '%' ? "%25" : c == '#' ? "%23" : c == '?' ? "%3F" : std::string(1, c);
-    return engine::assets::openPages(address + "?" + std::to_string(stamp.hash));
+    return raysynapse::assets::openPages(address + "?" + std::to_string(stamp.hash));
 #else
     if (std::filesystem::exists(file))
-        return engine::assets::openPages(file);
+        return raysynapse::assets::openPages(file);
 #endif
 #endif
     return nullptr;
@@ -75,8 +75,8 @@ inline std::shared_ptr<engine::render::clusters::Source> openPages([[maybe_unuse
 struct Model {
     std::string name;
     PackStamp stamp;
-    engine::stage::Model model;   // The file. world.stage.spawn(model.model) adds another copy at any time.
-    engine::stage::Object object; // The copy game.json placed. Move, tint, hide or remove it through world.stage.
+    raysynapse::stage::Model model;   // The file. world.stage.spawn(model.model) adds another copy at any time.
+    raysynapse::stage::Object object; // The copy game.json placed. Move, tint, hide or remove it through world.stage.
     float size = 1.6f;   // Size of the longest side in metres.
     float scale = 1;     // Metres in the world for each unit in the file.
     glm::vec3 at{0};     // Position of scenery from game.json. Unused for the player.
@@ -86,7 +86,7 @@ struct Model {
     bool animated = false;
     // Actions that game.json gives the player, each with its clip index, validated by the build.
     std::vector<std::pair<std::string, int>> actions;
-    std::vector<engine::render::Material> authored; // Materials as the file has them.
+    std::vector<raysynapse::render::Material> authored; // Materials as the file has them.
 
     [[nodiscard]] int clipOf(std::string_view action) const {
         const auto found = std::ranges::find(actions, action, [](const auto& entry) -> std::string_view { return entry.first; });
@@ -118,7 +118,7 @@ struct Description {
         glm::vec4 colour{1};
         float roughness = 0, metallic = 0;
         glm::vec3 glow{0};
-        std::optional<engine::render::Wetting> wetting{};
+        std::optional<raysynapse::render::Wetting> wetting{};
     };
     glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
     std::vector<Placed> models;
@@ -167,10 +167,10 @@ inline Description readDescription(const std::filesystem::path& content) {
         } else if (part[0] == "material") {
             need(10, 2);
             out.finishes.push_back({part[2], part[3], unsigned(n[0]), {n[1], n[2], n[3], n[4]}, n[5], n[6], {n[7], n[8], n[9]}});
-            if (part.size() > 4) { // One digit, a value of engine::render::Wetting.
+            if (part.size() > 4) { // One digit, a value of raysynapse::render::Wetting.
                 if (part[4].size() != 1 || part[4][0] < '0' || part[4][0] > '3')
                     throw std::runtime_error("The scene file is damaged. Build the project again.");
-                out.finishes.back().wetting = engine::render::Wetting(part[4][0] - '0');
+                out.finishes.back().wetting = raysynapse::render::Wetting(part[4][0] - '0');
             }
         } else if (part[0] == "level") {
             need(0, 1);
@@ -184,7 +184,7 @@ inline Description readDescription(const std::filesystem::path& content) {
 }
 
 // Synthetic environment: a soft sky over a grey floor, for ambient light and reflections.
-inline engine::materials::Environment makeSky() {
+inline raysynapse::materials::Environment makeSky() {
     constexpr unsigned width = 64, height = 32;
     std::vector<glm::vec3> pixels(width * height);
     for (unsigned y = 0; y < height; ++y) {
@@ -193,12 +193,12 @@ inline engine::materials::Environment makeSky() {
         const auto color = glm::mix(glm::vec3(.2f, .2f, .19f), sky, glm::smoothstep(-.08f, .06f, up));
         std::fill_n(pixels.begin() + y * width, width, color);
     }
-    return engine::materials::bakeEnvironment(width, height, pixels, 32, 64);
+    return raysynapse::materials::bakeEnvironment(width, height, pixels, 32, 64);
 }
 
 // Checkerboard tiles that make movement visible.
-inline engine::render::Scene makeGround() {
-    using namespace engine::render;
+inline raysynapse::render::Scene makeGround() {
+    using namespace raysynapse::render;
     constexpr int half = 10;
     constexpr float size = 2;
     MeshBuilder builder;
@@ -238,16 +238,16 @@ inline Fit fit(glm::vec3 low, glm::vec3 high) {
 // The content of the scene. The stage loads, places and removes models while the game runs; no capacity is set in
 // advance. See docs/stage.md in the RaySynapse repository.
 struct World {
-    engine::stage::Stage stage;
+    raysynapse::stage::Stage stage;
     std::vector<Model> models; // The player first, then the scenery.
     // From game.json. ./dev updates them while the game runs. A level with a sun replaces the sun.
     glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
     std::vector<Words> text;
     // The level game.json names, built from levels/ (docs/levels.md). Null without one. Its
     // objects are on the stage, its point and spot lights go to the renderer in light().
-    std::unique_ptr<engine::stage::Level> level;
+    std::unique_ptr<raysynapse::stage::Level> level;
     std::string levelName;
-    engine::stage::Object ground; // The tiles. Hidden while a level is shown.
+    raysynapse::stage::Object ground; // The tiles. Hidden while a level is shown.
     std::size_t view = 0;         // 0 follows the player. n shows the level's camera n. C cycles.
 
     // The build imports the models in models/ and levels/*.glb and describes the scene in content/models/scene.txt.
@@ -268,14 +268,14 @@ struct World {
             }
     }
     // Sends the point and spot lights of the level. Unchanged lists cost a comparison.
-    void light(engine::gpu::Pipeline& pipeline) const {
-        pipeline.setLights(level ? level->lights() : std::span<const engine::render::lights::Light>{});
+    void light(raysynapse::gpu::Pipeline& pipeline) const {
+        pipeline.setLights(level ? level->lights() : std::span<const raysynapse::render::lights::Light>{});
     }
     // C cycles from the player's camera through the cameras of the level and back.
     void nextView() { view = level && level->cameras() ? (view + 1) % (level->cameras() + 1) : 0; }
     // Call once per frame and after a reload or a new renderer. C selects the next camera, and the level lights go to
     // the renderer.
-    void update(const Input& input, engine::gpu::Pipeline& pipeline) {
+    void update(const Input& input, raysynapse::gpu::Pipeline& pipeline) {
         if (input.pressed(Key::c))
             nextView();
         light(pipeline);
@@ -285,12 +285,12 @@ struct World {
             nextView();
     }
     // Sends what was loaded, spawned or removed since the last call, then the level's lamps.
-    auto sync(engine::gpu::Pipeline& pipeline) {
+    auto sync(raysynapse::gpu::Pipeline& pipeline) {
         auto edit = stage.sync(pipeline);
         light(pipeline);
         return edit;
     }
-    [[nodiscard]] std::optional<engine::render::Perspective> levelView(float aspect) const {
+    [[nodiscard]] std::optional<raysynapse::render::Perspective> levelView(float aspect) const {
         if (!level || view == 0 || view > level->cameras())
             return std::nullopt;
         return level->camera(view - 1, aspect);
@@ -322,9 +322,9 @@ struct World {
             (void)player->play(0, true, 0);
     }
     // Move every animated model forward. Draw with Effects::packedMotion so they leave no trail.
-    engine::stage::UpdateReport animate(float seconds) { return stage.update(seconds); }
+    raysynapse::stage::UpdateReport animate(float seconds) { return stage.update(seconds); }
     // Shared by every copy of the model.
-    std::span<engine::render::Material> materials(const Model& model) { return stage.materials(model.model); }
+    std::span<raysynapse::render::Material> materials(const Model& model) { return stage.materials(model.model); }
 
     // Applies a saved model or game.json. With files false only values in game.json changed. New models are loaded
     // beside the old ones first, so an unusable file throws before anything changes.
@@ -334,7 +334,7 @@ struct World {
             return;
         // A new or changed level is built beside the old one, so a level that cannot be used
         // throws before anything changed.
-        std::unique_ptr<engine::stage::Level> fresh;
+        std::unique_ptr<raysynapse::stage::Level> fresh;
         PackStamp stamp;
         bool change = description.level != levelName;
         if (!description.level.empty()) {
@@ -342,7 +342,7 @@ struct World {
             const auto bytes = readFile(file);
             stamp = PackStamp(bytes);
             if (change || stamp != levelStamp) {
-                fresh = std::make_unique<engine::stage::Level>(engine::stage::readLevel(bytes, description.level, openPages(file, stamp)));
+                fresh = std::make_unique<raysynapse::stage::Level>(raysynapse::stage::readLevel(bytes, description.level, openPages(file, stamp)));
                 (void)fresh->build(stage);
                 change = true;
             }
@@ -381,7 +381,7 @@ struct World {
             previous[models[i].name].push_back(i);
         std::vector<Model> next;
         next.reserve(description.models.size());
-        std::vector<engine::stage::Model> added;
+        std::vector<raysynapse::stage::Model> added;
         added.reserve(description.models.size());
         try {
             for (const auto& placed : description.models) {
@@ -482,11 +482,11 @@ struct World {
 // A saved shader is compiled into the renderer, so the renderer is recreated for the same stage. A window supports one
 // renderer at a time, so the old one is destroyed first.
 template <class MakeQuality>
-void restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config,
+void restartRenderer(std::unique_ptr<raysynapse::gpu::Pipeline>& pipeline, World& world, const raysynapse::gpu::Config& config,
                      MakeQuality&& quality) {
     pipeline.reset();
     try {
-        pipeline = std::make_unique<engine::gpu::Pipeline>(world.stage.scene(), config, quality());
+        pipeline = std::make_unique<raysynapse::gpu::Pipeline>(world.stage.scene(), config, quality());
     } catch (const std::exception& error) {
         throw Lost(error.what()); // No renderer is left. The game closes with this message.
     }
@@ -505,7 +505,7 @@ class FreeFlight {
 
   public:
     [[nodiscard]] bool active() const { return on; }
-    bool update(const Input& input, float seconds, const engine::render::Perspective& from) {
+    bool update(const Input& input, float seconds, const raysynapse::render::Perspective& from) {
         if (input.pressed(Key::backtick)) {
             on = !on;
             eye = from.eye;
@@ -523,7 +523,7 @@ class FreeFlight {
         eye += way * ((input.down(Key::shift) ? 15.f : 5.f) * seconds);
         return true;
     }
-    [[nodiscard]] engine::render::Perspective camera(float aspect) const {
+    [[nodiscard]] raysynapse::render::Perspective camera(float aspect) const {
         return {eye, forward(), .9f, aspect, .05f, 120};
     }
 };

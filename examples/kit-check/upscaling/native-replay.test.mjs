@@ -145,10 +145,10 @@ test('exportReplay writes browser-compatible port-narrow files that pass and fai
 test('native replay source runs the shared upscaler alone with balanced states and all nine narrow shaders', () => {
   const source = read('native-replay.cpp');
   const cmake = read('CMakeLists.txt');
-  assert.match(source, /#include "\.\.\/\.\.\/\.\.\/engine\/device\/passes\/fsr31\.hpp"/);
+  assert.match(source, /#include "\.\.\/\.\.\/\.\.\/raysynapse\/device\/passes\/fsr31\.hpp"/);
   assert.doesNotMatch(source, /pipeline\.hpp|upscale-part\.hpp|transport\.cpp|ffx_api/);
   assert.match(source, /Effects effects\(context, options\.shaders\);/);
-  assert.match(source, /programs\.create\(effects, engine::gpu::UpscaleFormatTier::narrow\);/);
+  assert.match(source, /programs\.create\(effects, raysynapse::gpu::UpscaleFormatTier::narrow\);/);
   assert.match(source, /effects\.begin\(flight % Effects::flights\);/);
   assert.match(source, /view\.record\(effects, recorder, programs, \{[^}]*frame\.sceneSize, &exposure\}, constants\(frame\)\)/);
   assert.match(source, /context\.memory\(\)\.bytes == residentBytes/);

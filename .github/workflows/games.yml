@@ -60,9 +60,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
-          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+          key: basis-${{ runner.os }}-${{ hashFiles('raysynapse/assets/basis.mjs') }}
       - name: Fetch the pinned Basis Universal files
-        run: node engine/assets/basis.mjs --fetch
+        run: node raysynapse/assets/basis.mjs --fetch
       - name: Build the WebAssembly games, flights and viewers
         run: |
           git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"

@@ -4,15 +4,15 @@ Give the renderer a box, say where gas comes in, and a fire burns there. The fla
 
 ## Turn it on
 
-**Fire is off** until you reserve room for it, because each fire takes graphics memory. In `CMakeLists.txt` add `engine_stage_volumes(game)` after `engine_stage_fog(game)`. In `prepared()` of `raster.hpp` add `q.volumes = 4;` for up to four fires at once. In your loop set the same field before creating the Pipeline. Then call `pipeline->setVolumes` once a frame, after `setLights` and before `draw`. An empty list puts every fire out at once. Remove the field to give the memory back.
+**Fire is off** until you reserve room for it, because each fire takes graphics memory. In `CMakeLists.txt` add `raysynapse_stage_volumes(game)` after `raysynapse_stage_fog(game)`. In `prepared()` of `raster.hpp` add `q.volumes = 4;` for up to four fires at once. In your loop set the same field before creating the Pipeline. Then call `pipeline->setVolumes` once a frame, after `setLights` and before `draw`. An empty list puts every fire out at once. Remove the field to give the memory back.
 
 ### A first fire
 
 Everything is in metres and seconds, in the world. This burns on the ground at the origin and lights it.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-using namespace engine;
+#include <raysynapse/device/pipeline.hpp>
+using namespace raysynapse;
 
 gpu::Quality q{.photometric = true};
 q.volumes = 4;
@@ -85,7 +85,7 @@ On Direct3D 12 the distance to the solids takes two half-float channels, four by
 
 ## Limits
 
-The [volume schedule](../engine/device/passes/volume.hpp) separates simulation from lighting and the final transparent layers. Each active simulation step includes nine pressure sweeps. A change to the distance order of two fires must keep each simulation in its own slot. Run `ctest -R "engine-(volume|smoke)-schedule-tests" --output-on-failure` in a test build for the dispatch checks.
+The [volume schedule](../raysynapse/device/passes/volume.hpp) separates simulation from lighting and the final transparent layers. Each active simulation step includes nine pressure sweeps. A change to the distance order of two fires must keep each simulation in its own slot. Run `ctest -R "raysynapse-(volume|smoke)-schedule-tests" --output-on-failure` in a test build for the dispatch checks.
 
 - **On a weaker device** the renderer draws the reduced version: the same gas in an eighth of the cells, at most 65,536, with fewer steps along a ray. It is softer and costs a quarter. Ask for it with `Quality::volumeTechnique`, for example at a low level. It also takes over when graphics memory runs out. With no room for that either nothing draws, and the lamps keep their own intensity. `Pipeline::volumeState()` gives the `technique` and the `reason`.
 - **In a browser a new fire starts a few frames late.** The browser first says whether it has memory. `volumeState().waiting` counts such fires, and their lamps keep your intensity. `hazeWaiting` counts those that burn before their heat haze.
@@ -107,7 +107,7 @@ Use photometric raster with one or four scene samples. Fire works with [bloom](f
 
 - **Nothing burns.** Read `pipeline.volumeState()`. `off` comes with a reason. With `full`, check that a source lies inside the box, has a `strength` and gets seconds above zero.
 - **`Set Quality::volumes`.** The pipeline has no room for the list. Reserve as many as you send, up to 16.
-- **`engine-volume-shaders` or a missing `volume-step` program.** Call `engine_stage_volumes(my_game)` in CMake.
+- **`raysynapse-volume-shaders` or a missing `volume-step` program.** Call `raysynapse_stage_volumes(my_game)` in CMake.
 - **`Volume::lamps names a lamp`.** Call `setLights` first, with the lamps the numbers point at.
 - **A field is refused.** The message names it and its range. The last good list stays, so the next frame still draws.
 - **The flame is a short clump.** The box is wide for the smoke and the fire took its size from it. Set `scale`.

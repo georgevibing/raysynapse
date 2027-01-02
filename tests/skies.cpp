@@ -8,16 +8,16 @@
 
 // The part of gpu::Effects that a state sets.
 struct Frame {
-    engine::render::OpenSky openSky;
-    engine::render::Weather weather;
-    engine::render::GroundWater groundWater;
+    raysynapse::render::OpenSky openSky;
+    raysynapse::render::Weather weather;
+    raysynapse::render::GroundWater groundWater;
     struct {
         float compensation = 0, minimum = 0;
     } exposure;
 };
 
 int main() {
-    namespace render = engine::render;
+    namespace render = raysynapse::render;
     int failures = 0;
     const auto check = [&](bool good, const std::string& what) {
         if (!good)

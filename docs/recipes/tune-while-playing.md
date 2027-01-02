@@ -3,7 +3,7 @@
 Name a few values, change them in the running game and keep what you like in a file. See [the console](../console.md).
 
 ```cpp
-#include <engine/render/console.hpp>
+#include <raysynapse/render/console.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -14,14 +14,14 @@ struct Tuning {
     float jump = 4.5f, gravity = 9.81f;
     bool ghosts = true;
 
-    engine::render::Log log;
-    engine::render::Console console;
+    raysynapse::render::Log log;
+    raysynapse::render::Console console;
 
     explicit Tuning(const std::filesystem::path& file) {
         console.add("jump", jump, "Metres a second at the start", {0, 20});
         console.add("gravity", gravity, "Metres a second, each second", {0, 40});
         console.add("ghosts", ghosts, "Lets them out at night");
-        console.command("keep", "Writes what has changed to a file", [this, file](engine::render::Console::Words) {
+        console.command("keep", "Writes what has changed to a file", [this, file](raysynapse::render::Console::Words) {
             std::ofstream(file) << console.changes();
             return std::string("Kept");
         });
@@ -32,7 +32,7 @@ struct Tuning {
         bool good = true;
         const auto answer = console.run(lines, &good);
         if (!good)
-            engine::render::writeLog(engine::render::LogLevel::warning, "tuning", answer);
+            raysynapse::render::writeLog(raysynapse::render::LogLevel::warning, "tuning", answer);
     }
 };
 ```

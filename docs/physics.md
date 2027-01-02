@@ -7,15 +7,15 @@ Crates fall, stacks stand, doors swing and nothing goes through a wall, however 
 Link the module in the `CMakeLists.txt` of your game:
 
 ```cmake
-set(ENGINE_BUILD_PHYSICS ON)          # Before adding the engine
-target_link_libraries(game PRIVATE engine::physics)
+set(RAYSYNAPSE_BUILD_PHYSICS ON)          # Before adding the engine
+target_link_libraries(game PRIVATE RaySynapse::physics)
 ```
 
 Make a world, add bodies and move it once a frame:
 
 ```cpp
-#include <engine/physics/stage.hpp>
-using namespace engine::physics;
+#include <raysynapse/physics/stage.hpp>
+using namespace raysynapse::physics;
 
 World world;
 Props props(world, stage);
@@ -43,7 +43,7 @@ The world moves in equal steps, 60 a second. `where` gives a smooth place betwee
 | `mesh(points, indices)` | Walls, stairs and streets. Every triangle counts, and it never falls |
 | `heights(ground)` | The ground that [terrain](terrain.md) draws |
 
-`hull`, `mesh` and `box` also take an `engine::render::Scene`, or `trianglesOf(stage, model)`. A shape is cheap to copy. Make it once and give it to a thousand bodies.
+`hull`, `mesh` and `box` also take an `raysynapse::render::Scene`, or `trianglesOf(stage, model)`. A shape is cheap to copy. Make it once and give it to a thousand bodies.
 
 ### Choose how a body moves
 

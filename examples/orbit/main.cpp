@@ -58,9 +58,9 @@ void checkExtent(unsigned width, unsigned height) {
         throw std::invalid_argument("Choose a size from 16 to 8192 pixels per side. Received " + std::to_string(width) +
                                     "x" + std::to_string(height));
 }
-engine::gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* window, bool vsync,
+raysynapse::gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* window, bool vsync,
                                bool debug) {
-    engine::gpu::Config config{
+    raysynapse::gpu::Config config{
         .width = width, .height = height, .shaderDirectory = std::move(shaders), .window = window};
     config.canvas = "#view";
     config.vsync = vsync;

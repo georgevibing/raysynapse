@@ -73,7 +73,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-BUILD-CPP` | The C++ compiler (MSVC or Emscripten/Clang) reported an error compiling a source or header file. | Fix the C++ error at the reported file and line, then rerun ./dev check --json. |
 | `RS-BUILD-SHADER` | slangc rejected a .slang file under shaders/. | Fix the Slang syntax or type error at the reported shader file and line, then rerun ./dev check --json. |
 | `RS-BUILD-LINK` | The linker reported unresolved symbols, duplicate definitions, or missing libraries. | Fix the missing or conflicting symbol definition and check target_link_libraries in CMakeLists.txt. |
-| `RS-BUILD-BASIS-CACHE` | Compressed texture packing (./dev package or GAME_TEXTURES=compressed) requires the pinned Basis Universal Wasm and C++ transcoder cache. | Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder. |
+| `RS-BUILD-BASIS-CACHE` | Compressed texture packing (./dev package or GAME_TEXTURES=compressed) requires the pinned Basis Universal Wasm and C++ transcoder cache. | Run "node raysynapse/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder. |
 | `RS-BUILD-FAILED` | The build command exited with a nonzero status without a more specific compiler or importer diagnostic. | Read the build log file, fix the first error, and rerun (add --clean if stale build files remain). |
 
 ## Run

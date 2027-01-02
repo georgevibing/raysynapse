@@ -39,7 +39,7 @@ function(capture_later rounds)
     get_target_property(files \${target} LINK_DEPENDS)
     file(WRITE "\${CMAKE_BINARY_DIR}/\${target}.txt" "")
     foreach(file IN LISTS files)
-      get_property(recipe GLOBAL PROPERTY "ENGINE_RECIPE_\${file}")
+      get_property(recipe GLOBAL PROPERTY "RAYSYNAPSE_RECIPE_\${file}")
       list(JOIN recipe "|" recipe)
       file(APPEND "\${CMAKE_BINARY_DIR}/\${target}.txt" "\${file}|\${recipe}\n")
     endforeach()
@@ -99,7 +99,7 @@ function compile(recipe, name, extra = []) {
   const flags = [...recipe.flags];
   flags[flags.indexOf('-target') + 1] = 'hlsl';
   const result = run(slangc, [recipe.source, '-entry', recipe.entry, '-stage', recipe.stage,
-    '-I', join(root, 'engine'), ...flags, ...extra, '-o', output]);
+    '-I', join(root, 'raysynapse'), ...flags, ...extra, '-o', output]);
   assert.doesNotMatch(result.stderr, /warning\[/i, name);
   return readFileSync(output, 'utf8');
 }
@@ -167,9 +167,9 @@ function renderExtent(pipeline, native, rays, recipe, vulkan) {
   assert.match(vulkan, /p.batch = \*batch;[\s\S]+p.batch.record\(p.holes,[\s\S]+groups.width, groups.height\)/);
 }
 test('ray depth, work and denoising follow the render extent before reconstruction', () => {
-  const pipeline = read('engine/device/view.cpp'), native = read('engine/device/d3d12/transport.cpp');
-  const rays = read('engine/device/d3d12/ray-shadows.hpp'), recipe = read('engine/device/passes/rays.hpp');
-  const vulkan = read('engine/device/vulkan/ray-shadow-pass.cpp');
+  const pipeline = read('raysynapse/device/view.cpp'), native = read('raysynapse/device/d3d12/transport.cpp');
+  const rays = read('raysynapse/device/d3d12/ray-shadows.hpp'), recipe = read('raysynapse/device/passes/rays.hpp');
+  const vulkan = read('raysynapse/device/vulkan/ray-shadow-pass.cpp');
   renderExtent(pipeline, native, rays, recipe, vulkan);
   assert.throws(() => renderExtent(pipeline, native.replace(
     'layout(pixels.x, pixels.y, samples, shade', 'layout(viewWidth, viewHeight, samples, shade'),
@@ -177,20 +177,20 @@ test('ray depth, work and denoising follow the render extent before reconstructi
   assert.throws(() => renderExtent(pipeline, native, rays, recipe.replace('12 * pixels', '8 * pixels'), vulkan));
   assert.throws(() => renderExtent(pipeline, native, rays, recipe, vulkan.replace('batch->scratch,', 'bytes,')));
   assert.ok(native.indexOf('rayShadows.record(') < native.indexOf('unsent.upscaleTicket = upPart->encode('));
-  assert.match(read('engine/device/ray-shadows.hpp'), /f.eye = \{eye, float\(2 \* glm::length\(down\) \/ height\)\};\s*f.layout = \{first, width, height, 0\}/);
+  assert.match(read('raysynapse/device/ray-shadows.hpp'), /f.eye = \{eye, float\(2 \* glm::length\(down\) \/ height\)\};\s*f.layout = \{first, width, height, 0\}/);
 });
 
 test('neither backend can override the prepared route through the removed packet flag', () => {
-  for (const file of ['engine/device/pipeline.hpp', 'engine/device/view.cpp', 'engine/device/d3d12/transport.cpp', 'engine/device/webgpu/transport.cpp'])
+  for (const file of ['raysynapse/device/pipeline.hpp', 'raysynapse/device/view.cpp', 'raysynapse/device/d3d12/transport.cpp', 'raysynapse/device/webgpu/transport.cpp'])
     assert.doesNotMatch(read(file), /upscaleUnsupported|lateStock/);
-  assert.doesNotMatch(read('engine/device/pipeline.hpp') + read('engine/device/view.cpp'), /mutable\s+upscaling::Choice/);
-  assert.match(read('engine/device/upscaling/policy.cpp'), /stock = temporal::stockOnly\(input\);/);
-  assert.match(read('engine/device/vulkan/transport.cpp'), /passes::temporal::route\(\s*packet\.upscale\.active, packet\.upscalePrepared, stockOnly,/);
+  assert.doesNotMatch(read('raysynapse/device/pipeline.hpp') + read('raysynapse/device/view.cpp'), /mutable\s+upscaling::Choice/);
+  assert.match(read('raysynapse/device/upscaling/policy.cpp'), /stock = temporal::stockOnly\(input\);/);
+  assert.match(read('raysynapse/device/vulkan/transport.cpp'), /passes::temporal::route\(\s*packet\.upscale\.active, packet\.upscalePrepared, stockOnly,/);
   for (const backend of ['d3d12', 'webgpu']) {
-    const text = read(`engine/device/${backend}/transport.cpp`);
+    const text = read(`raysynapse/device/${backend}/transport.cpp`);
     assert.match(text, /passes::temporal::route\(packet\.upscale\.active, upPart != nullptr, upscale && upscale->policy\.stockOnly\(\),[^;]*\{ return [^;]*; \},[^;]*\[&\] \{ return upPart->status\(\)\.spatialReady; \}\);/);
   }
-  const shared = read('engine/device/passes/temporal.hpp');
+  const shared = read('raysynapse/device/passes/temporal.hpp');
   assert.match(shared, /const bool only = input\.spatialNeedsDepth \|\|/);
   assert.match(shared, /case UpscaleActive::single: return !stock && spatial\(\) \?/);
 });

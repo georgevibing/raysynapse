@@ -1,5 +1,5 @@
 // Validate docs/recipes/ budgets, structure, game.json blocks, and compile every C++ and Slang
-// recipe against engine/ + examples/starter/template/ on both Windows (MSVC) and Emscripten (WebGPU).
+// recipe against raysynapse/ + examples/starter/template/ on both Windows (MSVC) and Emscripten (WebGPU).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,7 +56,7 @@ function findCachedGlm() {
 
 function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlang = false } = {}) {
   mkdirSync(projectDir, { recursive: true });
-  const enginePath = join(root, 'engine').replaceAll('\\', '/');
+  const enginePath = join(root, 'raysynapse').replaceAll('\\', '/');
   const templatePath = templateDir.replaceAll('\\', '/');
 
   const cppFiles = [];
@@ -80,7 +80,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
   if (brokenCpp) {
     writeFileSync(
       join(projectDir, 'broken_negative_control.cpp'),
-      '#include <engine/stage/stage.hpp>\nvoid broken(engine::stage::Stage& s) { s.nonExistentRecipeMethod(); }\n',
+      '#include <raysynapse/stage/stage.hpp>\nvoid broken(raysynapse::stage::Stage& s) { s.nonExistentRecipeMethod(); }\n',
       'utf8',
     );
     cppFiles.push('broken_negative_control.cpp');
@@ -96,29 +96,29 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 
   writeFileSync(join(projectDir, 'stub_main.cpp'), 'int main() { return 0; }\n', 'utf8');
   const stageCalls = slangShaders
-    .map((s) => `engine_stage_material(recipe_shaders NAME ${s.name} SOURCE ${s.file})`)
+    .map((s) => `raysynapse_stage_material(recipe_shaders NAME ${s.name} SOURCE ${s.file})`)
     .join('\n');
   const objBlock = cppFiles.length ? `
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::shaping engine::sound engine::input engine::save engine::physics engine::navigation engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::shaping RaySynapse::sound RaySynapse::input RaySynapse::save RaySynapse::physics RaySynapse::navigation RaySynapse::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
 project(RecipeCheck LANGUAGES CXX)
 set(BUILD_TESTING OFF)
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_SHAPING ON)
-set(ENGINE_BUILD_SOUND ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_SAVE ON)
-set(ENGINE_BUILD_PHYSICS ON)
-set(ENGINE_BUILD_NAVIGATION ON)
-set(ENGINE_BUILD_MATERIALS ON)
-add_subdirectory("${enginePath}" engine)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_SHAPING ON)
+set(RAYSYNAPSE_BUILD_SOUND ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
+set(RAYSYNAPSE_BUILD_PHYSICS ON)
+set(RAYSYNAPSE_BUILD_NAVIGATION ON)
+set(RAYSYNAPSE_BUILD_MATERIALS ON)
+add_subdirectory("${enginePath}" raysynapse)
 ${objBlock}
 add_executable(recipe_shaders stub_main.cpp)
 target_compile_features(recipe_shaders PRIVATE cxx_std_23)
@@ -425,7 +425,7 @@ static void writeLargeZonePack(const std::filesystem::path& path) {
     const char magic[8] = {'S','C','E','N','E','0','0','1'};
     out.write(magic, 8);
     const glm::vec3 lo{1.3f, 0.f, -1.8f}, hi{2.5f, 1.4f, -0.6f};
-    std::vector<engine::render::Vertex> verts;
+    std::vector<raysynapse::render::Vertex> verts;
     std::vector<std::uint32_t> inds;
     auto face = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n, glm::vec3 t) {
         const std::uint32_t base = static_cast<std::uint32_t>(verts.size());
@@ -449,7 +449,7 @@ static void writeLargeZonePack(const std::filesystem::path& path) {
     pod(parent);
     const glm::mat4 ident(1.f);
     pod(ident);
-    const engine::render::Draw draw{0u, 0u, 0u, static_cast<std::uint32_t>(inds.size()), lo, hi};
+    const raysynapse::render::Draw draw{0u, 0u, 0u, static_cast<std::uint32_t>(inds.size()), lo, hi};
     pod(draw);
     str("ZoneMat");
     pod(glm::vec4(1.f)); pod(glm::vec3(0.f));
@@ -463,7 +463,7 @@ static void writeLargeZonePack(const std::filesystem::path& path) {
     out.write(reinterpret_cast<const char*>(inds.data()), static_cast<std::streamsize>(inds.size() * sizeof(inds[0])));
     str("ZoneTex");
     const std::uint32_t texW = 2048u, texH = 2048u, levels = 1u;
-    const engine::render::Format fmt = engine::render::Format::srgb8;
+    const raysynapse::render::Format fmt = raysynapse::render::Format::srgb8;
     pod(texW); pod(texH); pod(fmt); pod(levels);
     std::vector<std::uint8_t> row(texW * 4u);
     for (std::uint32_t x = 0; x < texW; ++x) {
@@ -494,29 +494,29 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   writeFileSync(join(project, 'shaders/marks.slang'), slangOf('leave-marks'), 'utf8');
   for (const [from, to] of [['copy', 'jump'], ['motor', 'wind'], ['motor', 'engine'], ['motor', 'theme'], ['copy', 'hello'], ['copy', 'shot'], ['motor', 'alarm'], ['motor', 'strings'], ['motor', 'drums'], ['motor', 'fight'], ['copy', 'step1'], ['copy', 'step2'], ['copy', 'step3']]) copyFileSync(join(project, `sounds/${from}.wav`), join(project, `sounds/${to}.wav`));
 
-  // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
+  // Wire pulse.slang and RaySynapse::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
   const cmakePath = join(project, 'CMakeLists.txt');
   let cmakeText = readFileSync(cmakePath, 'utf8');
-  assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
-  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)'));
+  assert(cmakeText.includes('raysynapse_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save)'));
   cmakeText = cmakeText.replace(
-    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
-    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)\nengine_stage_material(game NAME marks SOURCE shaders/marks.slang)',
+    'raysynapse_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
+    'raysynapse_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nraysynapse_stage_material(game NAME pulse SOURCE shaders/pulse.slang)\nraysynapse_stage_material(game NAME marks SOURCE shaders/marks.slang)',
   );
   cmakeText = cmakeText.replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save engine::assets-stream)',
+    'target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save)',
+    'target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save RaySynapse::assets-stream)',
   );
   // world-in-parts writes the ground of a whole level.
-  assert(cmakeText.includes('set(ENGINE_BUILD_SAVE ON)'));
-  cmakeText = cmakeText.replace('set(ENGINE_BUILD_SAVE ON)', 'set(ENGINE_BUILD_SAVE ON)\n    set(ENGINE_BUILD_NAVIGATION ON)')
-    .replace('engine::save engine::assets-stream)', 'engine::save engine::assets-stream engine::navigation)');
+  assert(cmakeText.includes('set(RAYSYNAPSE_BUILD_SAVE ON)'));
+  cmakeText = cmakeText.replace('set(RAYSYNAPSE_BUILD_SAVE ON)', 'set(RAYSYNAPSE_BUILD_SAVE ON)\n    set(RAYSYNAPSE_BUILD_NAVIGATION ON)')
+    .replace('RaySynapse::save RaySynapse::assets-stream)', 'RaySynapse::save RaySynapse::assets-stream RaySynapse::navigation)');
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
-  assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
+  assert(cmakeText.includes('cmake_language(DEFER CALL raysynapse_stage_diffuse_grid game)'));
   // Only the upscaling recipe prepares the feature. Stage its optional programs
   // without enabling the starter's menu/default for every other recipe.
-  assert(cmakeText.includes('engine_stage_output(game)'));
-  cmakeText += '\nif(NOT GAME_UPSCALING)\n    cmake_language(DEFER CALL engine_stage_upscaling game)\nendif()\n';
+  assert(cmakeText.includes('raysynapse_stage_output(game)'));
+  cmakeText += '\nif(NOT GAME_UPSCALING)\n    cmake_language(DEFER CALL raysynapse_stage_upscaling game)\nendif()\n';
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
   // Select recipes and negative controls at runtime so they share a single player build.
@@ -538,7 +538,7 @@ ${allRecipes.map((r) => `#include "r_${r.id.replace(/[^a-z0-9]/gi, '_')}.hpp"`).
 #include <thread>
 #endif
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4;
 ${LARGE_ZONE_PACK_CPP}
 
@@ -586,7 +586,7 @@ class RecipeHarness final : public host::Game {
     FightCamera fightCam;
     Cutscene cutscene;
     LevelFilm levelFilm;
-    engine::camera::Director filmCameras;
+    raysynapse::camera::Director filmCameras;
     PlayerControl playerCtrl;
     input::Actions chosenActions{*host::devices, actions()};
     ControlsMenu controlsMenu{chosenActions};
@@ -624,8 +624,8 @@ class RecipeHarness final : public host::Game {
     GameMusic gameMusic;
     Marks marks;
     std::unique_ptr<LivelySounds> lively;
-    std::unique_ptr<engine::animation::Graph> walk;
-    std::unique_ptr<engine::animation::Animator> walker;
+    std::unique_ptr<raysynapse::animation::Graph> walk;
+    std::unique_ptr<raysynapse::animation::Animator> walker;
     stage::Object wall{};
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
@@ -731,12 +731,12 @@ class RecipeHarness final : public host::Game {
                 if (tick == 1) sounds->play("engine", {.loop = true, .at = position + vec3(0, .8f, 0)}), sounds->play("alarm", {.volume = 0, .loop = true});
             } else if (mode == "steps-and-engine") {
                 if (!lively) {
-                    namespace g = engine::animation::graph;
+                    namespace g = raysynapse::animation::graph;
                     g::Description moves;
                     moves.layers = {{"body", {{"walk", "Walk"}}, {}}};
                     moves.markers = {{"Walk", .1, "step"}, {"Walk", .5, "step"}};
-                    walk = std::make_unique<engine::animation::Graph>(*world->stage.rig(world->models.front().model), moves);
-                    walker = std::make_unique<engine::animation::Animator>(*walk);
+                    walk = std::make_unique<raysynapse::animation::Graph>(*world->stage.rig(world->models.front().model), moves);
+                    walker = std::make_unique<raysynapse::animation::Animator>(*walk);
                     lively = std::make_unique<LivelySounds>(*sounds);
                 }
                 walker->update(seconds);
@@ -1575,8 +1575,8 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root, placem
 
   const cmakePath = join(projectDir, 'CMakeLists.txt');
   const cmakeText = readFileSync(cmakePath, 'utf8').replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save engine::assets-stream)',
+    'target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save)',
+    'target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save RaySynapse::assets-stream)',
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 

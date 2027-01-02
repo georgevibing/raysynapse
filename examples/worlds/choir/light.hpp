@@ -4,8 +4,8 @@
 #pragma once
 #include "layout.hpp"
 
-#include <engine/materials/environment.hpp>
-#include <engine/render/baked.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/baked.hpp>
 
 #include <atomic>
 #include <bit>

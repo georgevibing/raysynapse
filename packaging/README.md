@@ -17,14 +17,14 @@ These scripts make the files a release attaches. The procedure is [Maintain a re
 Use an x64 Visual Studio developer PowerShell with CMake 3.28+, Ninja, GLM and Slang. From the repository root, build a Release SDK with the default install layout. Point `glm_DIR` at the directory containing `glmConfig.cmake` and `glm` at the matching source tree. Put `slangc` on PATH for the first command.
 
 ```powershell
-cmake -S engine -B out/native-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_BUILD_DEVICE=ON -DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF -DRAYSYNAPSE_INSTALL=ON -Dglm_DIR=C:/deps/share/glm
+cmake -S raysynapse -B out/native-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_BUILD_DEVICE=ON -DBUILD_TESTING=OFF -DRAYSYNAPSE_BUILD_SAMPLE=OFF -DRAYSYNAPSE_INSTALL=ON -Dglm_DIR=C:/deps/share/glm
 cmake --build out/native-sdk
 cmake -Dproducer=out/native-sdk -Dglm=out/core/_deps/glm-src -P packaging/native.cmake
 ```
 
 The check restricts PATH in its own process. It copies only the engine and consumer sources, moves the SDK and builds the same programs both ways. Only the device build from source receives the shader compiler. Expect `Opaque draws: 1` twice and identical staged forward and HUD shaders. Inspect `commands.txt`, `deps.txt` and `imports.txt` in the four printed build directories for unexpected tools, includes or libraries.
 
-For Vulkan, use a second build directory throughout, add `-DENGINE_VULKAN=ON` to the configure command and install Vulkan headers and the loader library. The check reuses the locations found when building the SDK. It compares SPIR-V on Vulkan and DXIL on D3D12.
+For Vulkan, use a second build directory throughout, add `-DRAYSYNAPSE_VULKAN=ON` to the configure command and install Vulkan headers and the loader library. The check reuses the locations found when building the SDK. It compares SPIR-V on Vulkan and DXIL on D3D12.
 
 To exercise hardware on Windows, add `-Dhardware=ON` before `-P`. This runs both first draws with the restricted PATH and compares the two [triangle images](../examples/installed/README.md#windows-d3d12) byte for byte. Check the printed adapter name and inspect the images under `dx-source` and `dx-sdk` or `vk-source` and `vk-sdk`. If the device component or a shader is missing, rebuild the default SDK target with the options above and repeat in a fresh directory.
 
@@ -32,7 +32,7 @@ To exercise hardware on Windows, add `-Dhardware=ON` before `-P`. This runs both
 
 - **Web ZIP.** The built model viewer, its local server, `NOTICES.md`, the asset credits and the licence of each library built in. The [Zstandard licence](web/zstd-license.txt) is kept here because the prebuilt Basis Universal transcoder contains that decoder. The other texts come from the viewer build and the Emscripten SDK.
 - **Source ZIP.** The repository at the commit, as `git archive` gives it. `tools/revision.txt` names the commit.
-- **SDK archive.** `engine/`, the root CMake file, the licence and notices, the [Conan recipe](conan/README.md) and two small examples. No game content, browser player or compiler. The vcpkg port stays outside because it holds the hash of this archive.
+- **SDK archive.** `raysynapse/`, the root CMake file, the licence and notices, the [Conan recipe](conan/README.md) and two small examples. No game content, browser player or compiler. The vcpkg port stays outside because it holds the hash of this archive.
 - **vcpkg ZIP.** A CPU project and a device project with both manifests. The registry `baseline` is the release commit.
 
 The ZIP files have the same bytes on every computer: sorted paths, one fixed time and no local attributes. Building the same commit and viewer twice gives the same hashes.

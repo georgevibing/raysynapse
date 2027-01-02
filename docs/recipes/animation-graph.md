@@ -1,20 +1,20 @@
 # Drive a character with the animation graph
 
-Build a blend-space `engine::animation::Graph` with transitions and head look-at, then apply it to a stage player.
+Build a blend-space `raysynapse::animation::Graph` with transitions and head look-at, then apply it to a stage player.
 
 ```cpp
 #include "host/world.hpp"
-#include <engine/animation/graph.hpp>
+#include <raysynapse/animation/graph.hpp>
 #include <memory>
 
 struct CharacterGraph {
-    std::unique_ptr<engine::animation::Graph> graph;
-    std::unique_ptr<engine::animation::Animator> animator;
+    std::unique_ptr<raysynapse::animation::Graph> graph;
+    std::unique_ptr<raysynapse::animation::Animator> animator;
 
     bool init(const host::World& world, const host::Model& model) {
         const auto* rig = world.stage.rig(model.model);
         if (!rig || rig->clip("Idle") < 0 || rig->clip("Walk") < 0) return false;
-        namespace g = engine::animation::graph;
+        namespace g = raysynapse::animation::graph;
         g::Description desc;
         desc.parameters = {{"speed", g::Kind::number, 0.f}, {"wave", g::Kind::trigger}};
         desc.layers = {{"body",
@@ -24,8 +24,8 @@ struct CharacterGraph {
                          {"turn", "locomote", {}, 0.2f, 0.9f}}}};
         if (rig->bone("Torso") >= 0 && rig->bone("HeadJoint") >= 0)
             desc.looks = {{"aim", {"Torso", "HeadJoint"}, {0, 0, 1}, {glm::radians(8.f), glm::radians(45.f)}}};
-        graph = std::make_unique<engine::animation::Graph>(*rig, desc);
-        animator = std::make_unique<engine::animation::Animator>(*graph);
+        graph = std::make_unique<raysynapse::animation::Graph>(*rig, desc);
+        animator = std::make_unique<raysynapse::animation::Animator>(*graph);
         return true;
     }
 

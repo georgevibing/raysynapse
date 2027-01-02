@@ -21,7 +21,7 @@ class Fixture:
 
     def __init__(self, directory, mode, stride, cycles, seconds, shared_full=False, fixed_rest=False):
         self.path = directory / "manifest.jsonl"
-        exe = directory / "engine-hardware-recovery.exe"
+        exe = directory / "raysynapse-hardware-recovery.exe"
         self.args = SimpleNamespace(mode=mode, cycles=cycles, seconds=seconds, adapter="Hardware",
                                     weight_stride=stride, shared_full=shared_full, fixed_rest=fixed_rest, executable=exe)
         self.rows = [dict(action=mode, cycles=cycles, seconds=seconds, width=640, height=360,

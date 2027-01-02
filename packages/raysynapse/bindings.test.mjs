@@ -23,7 +23,7 @@ test('every public option and method is generated, bound or skipped with a reaso
 });
 
 test('the field header stays in the public binding inventory', () => {
-  const update = changed('engine/device/field.hpp', 'struct FieldFrame {', 'struct NewField {};\nstruct FieldFrame {');
+  const update = changed('raysynapse/device/field.hpp', 'struct FieldFrame {', 'struct NewField {};\nstruct FieldFrame {');
   assert.ok(readModel(update, modules.options).problems.some((why) => why.includes('NewField is new')));
 });
 
@@ -32,7 +32,7 @@ test('the generated files are current', () => {
   for (const [file, text] of Object.entries(made)) assert.ok(text === source(file), `${file} is old. ${again}`);
 });
 
-const fog = 'engine/device/fog.hpp', line = 'struct Fog {';
+const fog = 'raysynapse/device/fog.hpp', line = 'struct Fog {';
 test('a new option reaches C++ and TypeScript with no other edit', () => {
   const made = generate(changed(fog, line, `${line}\n    // How brightly the test glows.\n    float testGlow = .25f;`));
   assert.match(made[outputs.options.cpp], /testGlow/);
@@ -42,7 +42,7 @@ test('a new option reaches C++ and TypeScript with no other edit', () => {
 test('an option of an unknown type, a new struct and a new method are named', () => {
   const problems = (from, to, file = fog) => readModel(changed(file, from, to)).problems.join('\n');
   assert.match(problems(line, `${line}\n    std::vector<int> testList;`), /Fog::testList has the type std::vector<int>/);
-  const pipeline = 'engine/device/pipeline.hpp', stage = 'engine/stage/stage.hpp', quality = 'struct Quality {';
+  const pipeline = 'raysynapse/device/pipeline.hpp', stage = 'raysynapse/stage/stage.hpp', quality = 'struct Quality {';
   assert.match(problems(quality, `struct TestExtra {\n    int a = 0;\n};\n${quality}`, pipeline), /TestExtra is new/);
   const method = '[[nodiscard]] bool animated(Model model) const {';
   assert.match(problems(method, `void testMethod(int a) {}\n    ${method}`, stage), /Stage::testMethod is new\. Bind it in packages\/raysynapse\/src/);
@@ -71,7 +71,7 @@ test('TypeScript calls the methods that the bridges have', () => {
 });
 
 test('what a sound call leaves out is the same in C++ and TypeScript', () => {
-  const { members } = parseHeader(source('engine/sound/sound.hpp'), 'sound.hpp').find((item) => item.name === 'Mixer'), script = source('packages/raysynapse/src/sound.ts');
+  const { members } = parseHeader(source('raysynapse/sound/sound.hpp'), 'sound.hpp').find((item) => item.name === 'Mixer'), script = source('packages/raysynapse/src/sound.ts');
   let compared = 0;
   for (const { name, signature } of members) {
     const { to } = { to: modules.sound.classes[0].methods[name], ...modules.sound.classes[0].methods[name] };
@@ -88,7 +88,7 @@ test('what a sound call leaves out is the same in C++ and TypeScript', () => {
 });
 
 test('what an input call leaves out is the same in C++ and TypeScript', () => {
-  const header = parseHeader(source('engine/input/input.hpp'), 'input.hpp'), script = source('packages/raysynapse/src/input.ts');
+  const header = parseHeader(source('raysynapse/input/input.hpp'), 'input.hpp'), script = source('packages/raysynapse/src/input.ts');
   let compared = 0;
   for (const type of ['State', 'Actions'])
     for (const { name, signature } of header.find((item) => item.name === type).members)

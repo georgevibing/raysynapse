@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, "..");
 function engineFiles() {
   const files = new Set();
   if (existsSync(resolve(root, ".git"))) {
-    const index = execFileSync("git", ["ls-files", "-z", "--", "engine/"], {cwd: root, encoding: "utf8"});
+    const index = execFileSync("git", ["ls-files", "-z", "--", "raysynapse/"], {cwd: root, encoding: "utf8"});
     for (const file of index.split("\0")) if (file) files.add(file);
   }
   function visit(dir) {
@@ -20,17 +20,17 @@ function engineFiles() {
       else files.add(file);
     }
   }
-  visit("engine");
+  visit("raysynapse");
   return [...files].sort();
 }
 
 const media = /\.(?:bin|pack|rig|mesh|model|scene|stage|glb|gltf|dae|obj|mtl|fbx|ply|stl|3ds|blend|usda?|usdc|usdz|abc|bmp|tiff?|tga|png|jpe?g|avif|gif|webp|svg|ico|exr|hdr|dds|ktx2?|basis|mp[34]|mov|webm|mkv|avi|wav|flac|ogg|opus|aac|m4a|zip|7z|tar|gz)$/i;
 const diagnostic = /(?:^|\/)(?:samples?|tests?|fixtures?)\/|(?:^|[./_-])tests?\.\w+$/i;
 const fixtures = new Set([
-  "engine/assets/studio.mjs",
-  "engine/assets/fidelity-controls.mjs",
-  "engine/assets/fidelity-reference.mjs",
-  "engine/animation/ribbon.mjs",
+  "raysynapse/assets/studio.mjs",
+  "raysynapse/assets/fidelity-controls.mjs",
+  "raysynapse/assets/fidelity-reference.mjs",
+  "raysynapse/animation/ribbon.mjs",
 ]);
 const outside = /(?:^|\/)(?:examples|stages|scenes|website)\//i;
 const demos = /\b(?:last[-_ ]?coal|night[-_ ]?line|the[-_ ]?visitor|quiet[-_ ]?array|model[-_ ]?viewer|demo\.(?:rig|pack|stage)|coal\.bin|studio\.pack|ribbon\.rig|brazier|moteVS|motePS|woodFire|sparksPerSecond|smokeTicks|flameGrid|integrateFire|fire-lights|pyro-render|log[AB]\d+|maxLogs)\b/i;
@@ -52,7 +52,7 @@ function violations(file, source) {
   }
   // Restrict CMake checks to library inputs. Optional test and studio targets can build fixtures.
   const refs = cmake
-    ? /\b(?:add_library|add_subdirectory|target_sources|target_include_directories|target_link_libraries|include|engine_shader|configure_file)\s*\(([^)]*)\)/gi
+    ? /\b(?:add_library|add_subdirectory|target_sources|target_include_directories|target_link_libraries|include|raysynapse_shader|configure_file)\s*\(([^)]*)\)/gi
     : /(?:#\s*include\s*<([^>]+)>|["'\x60]([^"'\x60\n]+)["'\x60])/g;
   for (const match of code.matchAll(refs)) {
     const paths = cmake ? match[1].split(/[\s"';]+/) : [match[1] ?? match[2]];
@@ -65,10 +65,10 @@ function violations(file, source) {
       const dir = cmake && /^add_subdirectory/i.test(match[0]);
       const target = dir ? name + "/" : name;
       // The standalone studio remains explicitly gated, even in a copied engine.
-      if (dir && name === "sample" && /\bif\s*\(\s*ENGINE_BUILD_SAMPLE\s*\)\s*$/i.test(code.slice(0, match.index)))
+      if (dir && name === "sample" && /\bif\s*\(\s*RAYSYNAPSE_BUILD_SAMPLE\s*\)\s*$/i.test(code.slice(0, match.index)))
         continue;
       if (outside.test(target) || diagnostic.test(target) || fixtures.has(local) || fixtures.has(name) ||
-          (cmake && /^engine-(?:studio|animation-pack|meter|bake)(?:-|$)/.test(name)))
+          (cmake && /^raysynapse-(?:studio|animation-pack|meter|bake)(?:-|$)/.test(name)))
         report(match.index, "depends on " + name);
     }
   }
@@ -85,21 +85,21 @@ function violations(file, source) {
 // application supplies its source explicitly when staging that target.
 // Reject paths, alternate names and use in any other translation unit.
 function stagedInclude(file, ref) {
-  const name = file.slice("engine/device/shaders/".length);
-  if (!file.startsWith("engine/device/shaders/")) return false;
+  const name = file.slice("raysynapse/device/shaders/".length);
+  if (!file.startsWith("raysynapse/device/shaders/")) return false;
   if (name === "custom-resolve.slang") return ref === "resolve-user.slang";
   return ["field-step.slang", "field-graph.slang", "field-resolve.slang"].includes(name) &&
     ref === "field-user.slang";
 }
 
 test("only explicit shader staging can import application programs", () => {
-  const root = "engine/device/shaders/";
+  const root = "raysynapse/device/shaders/";
   assert.ok(stagedInclude(root + "field-step.slang", "field-user.slang"));
   assert.ok(stagedInclude(root + "custom-resolve.slang", "resolve-user.slang"));
   assert.ok(!stagedInclude(root + "scene.slang", "resolve-user.slang"));
   assert.ok(!stagedInclude(root + "field-step.slang", "../field-user.slang"));
   assert.ok(!stagedInclude(root + "field-step.slang", "resolve-user.slang"));
-  assert.ok(!stagedInclude("engine/test.cpp", "field-user.slang"));
+  assert.ok(!stagedInclude("raysynapse/test.cpp", "field-user.slang"));
 });
 
 test("engine sources have no application assets, recipes or runtime imports", () => {
@@ -116,8 +116,8 @@ test("engine sources have no application assets, recipes or runtime imports", ()
         for (const [, ref] of source.matchAll(/^\s*#\s*include\s+"([^"]+)"/gm)) {
           if (stagedInclude(file, ref)) continue;
           const local = posix.join(posix.dirname(file), ref.replaceAll("\\", "/"));
-          if (!local.startsWith("engine/") || !existsSync(resolve(root,local)) || !lstatSync(resolve(root,local)).isFile())
-            problems.push(file + " needs a local header " + ref + ". Put generated probes outside engine/.");
+          if (!local.startsWith("raysynapse/") || !existsSync(resolve(root,local)) || !lstatSync(resolve(root,local)).isFile())
+            problems.push(file + " needs a local header " + ref + ". Put generated probes outside raysynapse/.");
         }
       }
     }
@@ -127,53 +127,53 @@ test("engine sources have no application assets, recipes or runtime imports", ()
 
 test("reject embedded content and reverse dependencies", () => {
   for (const [file, text] of [
-    ["engine/sample/sphere.GLB", ""],
-    ["engine/assets/world.pack", ""],
-    ["engine/render/data.hpp", "DATA\0"],
-    ["engine/render/shade.cpp", '#include "../render/card-tests.cpp"'],
-    ["engine/render/draw.hpp", '#include "../../examples/city/model.hpp"'],
-    ["engine/device/pose.cpp", "#include <engine/sample/lighting.hpp>"],
-    ["engine/device/draw.slang", '#include "../fixtures/gizmo.slang"'],
-    ["engine/assets/tool.mjs", 'import { mesh } from "./studio.mjs"'],
-    ["engine/assets/tool.mjs", 'export * from "../animation/ribbon.mjs"'],
-    ["engine/assets/tool.mjs", 'await import("../../stages/main.mjs")'],
-    ["engine/CMakeLists.txt", "target_sources(engine-device PRIVATE\n  ../examples/city/mesh.cpp)"],
-    ["engine/CMakeLists.txt", "add_subdirectory(sample)"],
-    ["engine/CMakeLists.txt", "add_subdirectory(../examples)"],
-    ["engine/CMakeLists.txt", "target_link_libraries(engine-runtime PRIVATE engine-studio)"],
-    ["engine/CMakeLists.txt", "target_include_directories(engine-device BEFORE PRIVATE device/tests/stand-in)"],
-    ["engine/device/pass.cpp", 'load("demo.stage");'],
-    ["engine/render/runtime.hpp", "auto preset = fx::presets::woodFire();"],
-    ["engine/render/fx.hpp", "struct Log {};"],
-    ["engine/render/effect.hpp", "fx::Log source;"],
-    ["engine/device/sim.hpp", "std::array<glm::vec4, 6> logs{};"],
-    ["engine/device/field.slang", "float4 logs[ 6 ];"],
-    ["engine/device/shaders/sim.slang", "float4 logA0, logB0;"],
-    ["engine/device/pool.slang", "if (enabled(WOOD)) activate();"],
-    ["engine/device/pass.cpp", 'auto program = "moteVS";'],
+    ["raysynapse/sample/sphere.GLB", ""],
+    ["raysynapse/assets/world.pack", ""],
+    ["raysynapse/render/data.hpp", "DATA\0"],
+    ["raysynapse/render/shade.cpp", '#include "../render/card-tests.cpp"'],
+    ["raysynapse/render/draw.hpp", '#include "../../examples/city/model.hpp"'],
+    ["raysynapse/device/pose.cpp", "#include <raysynapse/sample/lighting.hpp>"],
+    ["raysynapse/device/draw.slang", '#include "../fixtures/gizmo.slang"'],
+    ["raysynapse/assets/tool.mjs", 'import { mesh } from "./studio.mjs"'],
+    ["raysynapse/assets/tool.mjs", 'export * from "../animation/ribbon.mjs"'],
+    ["raysynapse/assets/tool.mjs", 'await import("../../stages/main.mjs")'],
+    ["raysynapse/CMakeLists.txt", "target_sources(raysynapse-device PRIVATE\n  ../examples/city/mesh.cpp)"],
+    ["raysynapse/CMakeLists.txt", "add_subdirectory(sample)"],
+    ["raysynapse/CMakeLists.txt", "add_subdirectory(../examples)"],
+    ["raysynapse/CMakeLists.txt", "target_link_libraries(raysynapse-runtime PRIVATE raysynapse-studio)"],
+    ["raysynapse/CMakeLists.txt", "target_include_directories(raysynapse-device BEFORE PRIVATE device/tests/stand-in)"],
+    ["raysynapse/device/pass.cpp", 'load("demo.stage");'],
+    ["raysynapse/render/runtime.hpp", "auto preset = fx::presets::woodFire();"],
+    ["raysynapse/render/fx.hpp", "struct Log {};"],
+    ["raysynapse/render/effect.hpp", "fx::Log source;"],
+    ["raysynapse/device/sim.hpp", "std::array<glm::vec4, 6> logs{};"],
+    ["raysynapse/device/field.slang", "float4 logs[ 6 ];"],
+    ["raysynapse/device/shaders/sim.slang", "float4 logA0, logB0;"],
+    ["raysynapse/device/pool.slang", "if (enabled(WOOD)) activate();"],
+    ["raysynapse/device/pass.cpp", 'auto program = "moteVS";'],
   ]) assert.ok(violations(file, text).length, file + " missed " + text);
 });
 
 test("allow neutral primitives, opt-in samples and isolated test inputs", () => {
   for (const [file, text] of [
-    ["engine/animation/ribbon.mjs", 'const path = "ribbon.rig";'],
-    ["engine/render/fx-tests.cpp", 'load("studio.pack");'],
-    ["engine/sample/main.cpp", 'load("studio.pack");'],
-    ["engine/assets/compile.mjs", 'console.log(await compileScene(input, output));'],
-    ["engine/CMakeLists.txt", "if(ENGINE_BUILD_SAMPLE)\n  add_subdirectory(sample)\nendif()"],
-    ["engine/CMakeLists.txt", "target_include_directories(engine-draws-tests BEFORE PRIVATE device/tests/stand-in)"],
-    ["engine/render/fx.hpp", '#include "../render/scene.hpp"\nstruct Emitter {};'],
-    ["engine/device/flow.slang", "float density = log(1.0);"],
-    ["engine/editor/world.cpp", 'auto key = "scene";'],
-    ["engine/assets/compile.mjs", 'const usage = "node compile.mjs source.glb scene.pack";'],
+    ["raysynapse/animation/ribbon.mjs", 'const path = "ribbon.rig";'],
+    ["raysynapse/render/fx-tests.cpp", 'load("studio.pack");'],
+    ["raysynapse/sample/main.cpp", 'load("studio.pack");'],
+    ["raysynapse/assets/compile.mjs", 'console.log(await compileScene(input, output));'],
+    ["raysynapse/CMakeLists.txt", "if(RAYSYNAPSE_BUILD_SAMPLE)\n  add_subdirectory(sample)\nendif()"],
+    ["raysynapse/CMakeLists.txt", "target_include_directories(raysynapse-draws-tests BEFORE PRIVATE device/tests/stand-in)"],
+    ["raysynapse/render/fx.hpp", '#include "../render/scene.hpp"\nstruct Emitter {};'],
+    ["raysynapse/device/flow.slang", "float density = log(1.0);"],
+    ["raysynapse/editor/world.cpp", 'auto key = "scene";'],
+    ["raysynapse/assets/compile.mjs", 'const usage = "node compile.mjs source.glb scene.pack";'],
   ]) assert.deepEqual(violations(file, text), []);
 });
 
 test("the module guide lists every engine target once", () => {
   const aliases = engineFiles().filter(path => path.endsWith("/CMakeLists.txt"))
-    .flatMap(file => [...readFileSync(resolve(root, file), "utf8").matchAll(/add_library\(\s*(engine::[\w-]+)\s+ALIAS\s+/gi)].map(match => match[1]));
-  const guide = readFileSync(resolve(root, "engine/README.md"), "utf8");
-  const documented = [...guide.matchAll(/^\| \[`(engine::[\w-]+)`\]/gm)].map(match => match[1]);
-  assert.ok(aliases.includes("engine::render"));
-  assert.deepEqual(documented.sort(), aliases.sort(), "Update the module table in engine/README.md");
+    .flatMap(file => [...readFileSync(resolve(root, file), "utf8").matchAll(/add_library\(\s*(RaySynapse::[\w-]+)\s+ALIAS\s+/gi)].map(match => match[1]));
+  const guide = readFileSync(resolve(root, "raysynapse/README.md"), "utf8");
+  const documented = [...guide.matchAll(/^\| \[`(RaySynapse::[\w-]+)`\]/gm)].map(match => match[1]);
+  assert.ok(aliases.includes("RaySynapse::render"));
+  assert.deepEqual(documented.sort(), aliases.sort(), "Update the module table in raysynapse/README.md");
 });

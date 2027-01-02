@@ -1,4 +1,4 @@
-// Runs the steps of engine/device/shaders/clusters.slang between the walks down the trees on the CPU: with how much more
+// Runs the steps of raysynapse/device/shaders/clusters.slang between the walks down the trees on the CPU: with how much more
 // error a round begins again when its lists are too short, and what the state then says.
 #include <bit>
 #include <cstdio>
@@ -7,7 +7,7 @@
 #include "clusters.hpp"
 #include "cluster-steps-cpu.hpp"
 
-using namespace engine::gpu::clusters;
+using namespace raysynapse::gpu::clusters;
 
 namespace {
 int failures = 0;

@@ -10,7 +10,7 @@ Change how a mesh looks, or move its vertices, with one Slang file. The stock li
 
 The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang), a [dissolve](../examples/starter/template/shaders/dissolve.slang) and a [wobble](../examples/starter/template/shaders/wobble.slang) shader running on your own model. The wobble [moves the vertices](#move-the-surface).
 
-**Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.
+**Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `raysynapse_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.
 
 <!-- /C++ -->
 
@@ -38,9 +38,9 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
 Compile it with your player.
 
 ```cmake
-engine_stage_pipeline(my_player)
-engine_stage_photometric(my_player)
-engine_stage_material(my_player NAME stripes SOURCE shaders/stripes.slang)
+raysynapse_stage_pipeline(my_player)
+raysynapse_stage_photometric(my_player)
+raysynapse_stage_material(my_player NAME stripes SOURCE shaders/stripes.slang)
 ```
 
 List the name once, then choose it on a material.
@@ -57,7 +57,7 @@ material.parameters = {6, time * .2f, 0, 0}; // Your four numbers. Change them o
 
 Pass time through `parameters`. To give one copy its own numbers use [`Stage::parameters`](stage.md), or `DrawStyle::parameters` in a draw policy.
 
-For another `Quality::pageFilter` than soft add `FILTERS compact` or `FILTERS soft compact hard`, and call `engine_stage_page_filters(my_player)`.
+For another `Quality::pageFilter` than soft add `FILTERS compact` or `FILTERS soft compact hard`, and call `raysynapse_stage_page_filters(my_player)`.
 
 <!-- /C++ -->
 
@@ -141,8 +141,8 @@ A material can also have [lobes](surfaces.md#glass-cloth-and-brushed-metal), suc
 In C++ add `LOBES` and set `Quality::lobes`.
 
 ```cmake
-engine_stage_lobes(my_player)
-engine_stage_material(my_player NAME frost SOURCE shaders/frost.slang LOBES)
+raysynapse_stage_lobes(my_player)
+raysynapse_stage_material(my_player NAME frost SOURCE shaders/frost.slang LOBES)
 ```
 
 <!-- /C++ -->
@@ -168,7 +168,7 @@ Declare on the material how far it can move a vertex. In TypeScript that is `dis
 In C++ also stage it with `VERTEX`.
 
 ```cmake
-engine_stage_material(my_player NAME waves SOURCE shaders/waves.slang VERTEX)
+raysynapse_stage_material(my_player NAME waves SOURCE shaders/waves.slang VERTEX)
 ```
 
 ```cpp
@@ -195,7 +195,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 ## Cost
 
 - **Programs.** Saving a shader or showing a new one in the browser can take over two seconds. Include a model using it at startup.
-- **Fixed materials.** If `shader`, `blend` and `doubleSided` stay fixed, set `Quality::fixedMaterials`. The [browser](progress.md#start-a-later-visit-sooner) compiles and stores only visible combinations. [Native Vulkan](../engine/device/vulkan/scene-programs.cpp) creates pipelines on first use, which can stall. Stage every shader.
+- **Fixed materials.** If `shader`, `blend` and `doubleSided` stay fixed, set `Quality::fixedMaterials`. The [browser](progress.md#start-a-later-visit-sooner) compiles and stores only visible combinations. [Native Vulkan](../raysynapse/device/vulkan/scene-programs.cpp) creates pipelines on first use, which can stall. Stage every shader.
 - **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes 30 MB at 1920 × 1080. `behind` reads a few pixels, `behindAlong` some 20, up to 230 behind objects. In a lake over half the picture that adds 1.6 to 2.5 ms. [Measurements](progress.md#look-behind-a-surface).
 - **Lobes.** With `LOBES` a browser loads about 0.2 MB more for each shader, and as much again with light probes.
 - **TypeScript.** The first shader adds about 40 kB to the download, compressed, and each more about 10.
@@ -208,7 +208,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 - **Photometric raster Pipeline only.** The forward `Device` draws the stock surface in its rest shape.
 - **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
 - **Names** take lowercase letters, digits and underscores, up to 32 characters. Each shader adds programs for every pass, so merge looks that differ only in a parameter.
-- **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). Stage it with `engine_stage_terrain_layers`.
+- **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). Stage it with `raysynapse_stage_terrain_layers`.
 - **Lobes.** Without `LOBES`, or its line in TypeScript, your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, an [iris](eyes.md) keeps its own colour, and a [coat with its own roughness](surfaces.md#car-paint-and-lacquer) keeps its own smooth surface, whatever normal your shader sets. Such a shader cannot read `Quality::hostPictures`.
 - **Only the solid scene lies behind.** `behind` finds solid surfaces and the fire behind them, not glass, smoke in front or other blended surfaces. A blended surface and glass find a solid one that looks behind itself. Two solid ones do not find each other.
 - **What the picture does not show is a guess.** Behind an object and past the edge of the picture the ground goes on from what shows beside. Thin lines or dark patches can stay.
@@ -227,12 +227,12 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 | A C++ player still shows an old material after an edit | Run `cmake --build <build-dir> --target my_player`, then restart the player or reload the page. A successful rebuild removes obsolete material markers and programs. Give each native player its own shader directory |
 | "The surface shaders were compiled for another version" | Run `npx raysynapse shaders` again after an update of the package |
 | "... asks for the surface shader ..., which this game does not have" | Correct the name in `material.shader`, or compile the new file |
-| A shader file is missing at startup | Add `engine_stage_material` with the same name and rebuild. For compact or hard shadow pages also list the filter and call `engine_stage_page_filters` |
+| A shader file is missing at startup | Add `raysynapse_stage_material` with the same name and rebuild. For compact or hard shadow pages also list the filter and call `raysynapse_stage_page_filters` |
 | "Material shader index is outside Quality::shaders" | Use -1 or an index into `Quality::shaders` |
 | "Material::displacement of ... must be from 0 to 10000 mesh units" | Declare the reach of `materialVertex` in mesh units, 0 or more |
 | "Material::displacement of ... is not finite in world space" | The reach times the draw's scale overflows. Use a smaller scale or reach |
 | "Quality::computeBend cannot be combined with host shader ..." | Turn off `computeBend` or stage the shader without `VERTEX` |
-| A CMake warning that the source defines `materialVertex` | Add `VERTEX` to `engine_stage_material`. Without it the function is not run |
+| A CMake warning that the source defines `materialVertex` | Add `VERTEX` to `raysynapse_stage_material`. Without it the function is not run |
 | A CMake error that the source has no `materialVertex` | Define the function, or remove `VERTEX` |
 
 - **The glass is solid or the velvet is flat.** Stage the shader with `LOBES` and set `Quality::lobes`.

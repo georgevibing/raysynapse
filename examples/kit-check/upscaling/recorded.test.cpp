@@ -44,7 +44,7 @@ void nativeReplayProtocol() {
     const auto first = validFrame(0, {.25f, -.125f}, {0, 0});
     const auto c = native_replay::constants(first);
     check(c.jitter == first.jitter && c.previousJitter == first.previousJitter && c.reset == 1 &&
-          c.jitterPhaseCount == float(engine::gpu::upscaling::jitterPhaseCount(64, 96)),
+          c.jitterPhaseCount == float(raysynapse::gpu::upscaling::jitterPhaseCount(64, 96)),
           "native replay copies constants and derives AMD jitter phase count");
     native_replay::SequenceContract contract;
     contract.accept(first);

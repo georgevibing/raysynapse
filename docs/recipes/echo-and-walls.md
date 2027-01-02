@@ -3,13 +3,13 @@
 Give one part of a level an echo and muffle sounds that stand behind something.
 
 ```cpp
-#include <engine/sound/sound.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/sound/sound.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 // Call once after the level is loaded. isWall says which copies on the stage stop sound.
 template <class IsWall>
-void setupRooms(engine::sound::Mixer& sounds, engine::stage::Stage& stage, IsWall isWall) {
-    using namespace engine;
+void setupRooms(raysynapse::sound::Mixer& sounds, raysynapse::stage::Stage& stage, IsWall isWall) {
+    using namespace raysynapse;
     sounds.rooms({{.at = {0, 3, -20}, .half = {8, 4, 8}, .room = {.seconds = 3, .volume = .4f, .treble = 3500, .size = 16}}});
     sounds.walls([&stage, isWall](const glm::vec3& from, const glm::vec3& to) {
         const float metres = glm::distance(from, to);

@@ -1,12 +1,12 @@
 // Slang 2026.24 CPU translation of the actual hot kernel. Keep generated files local.
-#include <engine/device/particle-interactions.hpp>
+#include <raysynapse/device/particle-interactions.hpp>
 #include "receiver.hpp"
 #include <bit>
 #include <iostream>
 #include <vector>
 #include "interaction-cpu.hpp"
 
-namespace px = engine::device::particles;
+namespace px = raysynapse::device::particles;
 using History = Vector<std::uint32_t, 4>;
 using Cell = Vector<float, 4>;
 using Key = Vector<std::uint32_t, 2>;

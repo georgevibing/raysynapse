@@ -4,18 +4,18 @@ Print a label onto a surface, paint glossy ink into a material and drift sparks 
 
 ## Use it
 
-**Particles need your emitter.** An unbounded burst can hide the scene and miss the frame deadline. No `raster.hpp` tier, Quality or Effects field or extra shader creates geometry. Start with `engine::render::fx::EmitterSpec sparks; sparks.emitRate = 24;` in your scene code for 24 particles per second. Use the same setup and bounded update below in either loop. Omit the emitter to turn it off.
+**Particles need your emitter.** An unbounded burst can hide the scene and miss the frame deadline. No `raster.hpp` tier, Quality or Effects field or extra shader creates geometry. Start with `raysynapse::render::fx::EmitterSpec sparks; sparks.emitRate = 24;` in your scene code for 24 particles per second. Use the same setup and bounded update below in either loop. Omit the emitter to turn it off.
 
-[fx.hpp](../engine/render/fx.hpp) clips a mesh decal to a surface and generates billboards on the CPU. Both return indexed geometry with normals, tangent frames, UVs, linear RGBA tints and bounds. You choose how to submit the draws.
+[fx.hpp](../raysynapse/render/fx.hpp) clips a mesh decal to a surface and generates billboards on the CPU. Both return indexed geometry with normals, tangent frames, UVs, linear RGBA tints and bounds. You choose how to submit the draws.
 
 ### Try a single frame
 
 Use a panel centred at the origin facing +Z, an identity root node for effects and two materials with `blend = true`. Put the printed label and a soft spark on separate textures with straight alpha. Material emission controls the brightness of a spark. Build the geometry before constructing the renderer or adding a deformation range.
 
 ```cpp
-#include <engine/render/fx.hpp>
+#include <raysynapse/render/fx.hpp>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 namespace fx = render::fx;
 
 void attach(render::Scene& scene, const render::Perspective& camera, float seconds,
@@ -67,17 +67,17 @@ Look for an 80 × 40 cm label raised 2 mm above the panel. The sparks rise and d
 
 `evaluateParticles` samples an absolute time in seconds, and velocities are in m/s. The view sets billboard alignment and back-to-front order within one emitter.
 
-Never append new draws each frame to a live [renderer](../engine/render/README.md#ownership-and-validation). Keep topology fixed. For animation, use a host-managed dynamic buffer or reserve a fixed vertex tail and enough quads for peak occupancy. Bind the same quad index pattern once, update sorted vertices, set unused alpha to zero, use conservative bounds and advance `scene.deform.revision`. Keep `packedMotion` off for an alpha-only tail. For [mixed dust and skinning](fx-runtime.md), keep dust first and set `firstPackedDraw` to the start of the opaque rig.
+Never append new draws each frame to a live [renderer](../raysynapse/render/README.md#ownership-and-validation). Keep topology fixed. For animation, use a host-managed dynamic buffer or reserve a fixed vertex tail and enough quads for peak occupancy. Bind the same quad index pattern once, update sorted vertices, set unused alpha to zero, use conservative bounds and advance `scene.deform.revision`. Keep `packedMotion` off for an alpha-only tail. For [mixed dust and skinning](fx-runtime.md), keep dust first and set `firstPackedDraw` to the start of the opaque rig.
 
 ### Paint roughness under a mask
 
-Use [`applyRoughnessMask`](../engine/render/roughness.hpp) before the material enters a scene. Supply the linear ORM texture you already use, one coverage byte per base texel and a roughness multiplier from zero to one.
+Use [`applyRoughnessMask`](../raysynapse/render/roughness.hpp) before the material enters a scene. Supply the linear ORM texture you already use, one coverage byte per base texel and a roughness multiplier from zero to one.
 
 ```cpp
-#include <engine/render/roughness.hpp>
+#include <raysynapse/render/roughness.hpp>
 
-engine::render::Texture printedSurface() {
-    using namespace engine::render;
+raysynapse::render::Texture printedSurface() {
+    using namespace raysynapse::render;
     // Two pixels plus an authored 1x1 mip. Keep occlusion and metalness.
     Texture map{"Panel", 2, 1, 2, Format::rgba8,
                 {240, 200, 0, 255, 244, 200, 0, 255, 242, 200, 0, 255}};
@@ -101,12 +101,12 @@ Try it in [Night Shift](../examples/game/README.md). Press **N**, look down, the
 
 ### Print on a bending mesh
 
-Use [DecalBinding](../engine/render/decal-binding.hpp) for a label that should follow a skinned or morphed mesh. Define the box in the receiver's local rest pose, select only its front triangles and bind once. Each index must refer to the supplied vertex span.
+Use [DecalBinding](../raysynapse/render/decal-binding.hpp) for a label that should follow a skinned or morphed mesh. Define the box in the receiver's local rest pose, select only its front triangles and bind once. Each index must refer to the supplied vertex span.
 
 ```cpp
-#include <engine/render/decal-binding.hpp>
+#include <raysynapse/render/decal-binding.hpp>
 
-using namespace engine::render;
+using namespace raysynapse::render;
 
 fx::DecalBinding makePrint(std::span<const Vertex> rest,
                            std::span<const std::uint32_t> face,
@@ -144,7 +144,7 @@ The [model viewer example](../examples/model-viewer/scene-fx.hpp) puts an enamel
 
 - **One emitter at a time.** There is no cross-emitter sort, collision, depth fade, trail or curl field. For GPU depth ordering and contacts, see [GPU particles](gpu-particles.md) and [The Last Coal](../examples/last-coal/README.md).
 - **Batches.** `appendDecal` and `appendParticles` can share a batch only when node and material match.
-- **A decal is its own draw.** It does not write into the receiver's normal or roughness textures. Use [regular materials](../engine/render/material.hpp) and inspect oblique views for depth conflicts.
+- **A decal is its own draw.** It does not write into the receiver's normal or roughness textures. Use [regular materials](../raysynapse/render/material.hpp) and inspect oblique views for depth conflicts.
 - **The roughness mask follows the surface's UVs.** Repeated UVs repeat the edit. For local artwork, use a unique UV island or [project a separate patch](#keep-the-projection-attached). It changes one specular lobe and adds no clear coat or normal detail. It leaves the mesh below a patch alone.
 - **A bending print keeps its UVs, tint and topology.** A closed triangle leaves no visible ink until it opens again. Layering a normal or roughness change into the receiver requires a separate material operation.
 

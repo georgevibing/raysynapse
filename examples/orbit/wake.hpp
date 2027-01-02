@@ -3,7 +3,7 @@
 // shaders/wake.slang draws foam on it. CPU only.
 #pragma once
 
-#include <engine/render/geometry.hpp>
+#include <raysynapse/render/geometry.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -70,7 +70,7 @@ class Wake {
             }
         }
     }
-    [[nodiscard]] std::span<const engine::render::Vertex> vertices() const { return sheet; }
+    [[nodiscard]] std::span<const raysynapse::render::Vertex> vertices() const { return sheet; }
     [[nodiscard]] std::span<const std::uint32_t> indices() const { return order; }
 
   private:
@@ -81,7 +81,7 @@ class Wake {
     std::array<Print, prints> track{};
     int count = 0;
     float due = 0;
-    std::vector<engine::render::Vertex> sheet;
+    std::vector<raysynapse::render::Vertex> sheet;
     std::vector<std::uint32_t> order;
 };
 } // namespace tidal

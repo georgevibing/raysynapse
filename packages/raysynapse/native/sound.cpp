@@ -14,7 +14,7 @@
 
 namespace {
 using namespace emscripten;
-using namespace engine::sound;
+using namespace raysynapse::sound;
 using package::address, package::given, package::keep, package::Address, package::Text;
 
 class Sounds {

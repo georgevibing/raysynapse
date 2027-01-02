@@ -8,17 +8,17 @@ if(NOT WIN32 OR NOT EXISTS "${producer}/CMakeCache.txt" OR NOT EXISTS "${glm}/CM
 endif()
 file(REAL_PATH "${producer}" producer)
 file(REAL_PATH "${glm}" glm)
-load_cache("${producer}" READ_WITH_PREFIX sdk_ RAYSYNAPSE_INSTALL ENGINE_BUILD_DEVICE ENGINE_VULKAN
-           BUILD_TESTING ENGINE_BUILD_SAMPLE glm_DIR SLANGC CMAKE_HOME_DIRECTORY Vulkan_INCLUDE_DIR Vulkan_LIBRARY)
-if(NOT sdk_RAYSYNAPSE_INSTALL OR NOT sdk_ENGINE_BUILD_DEVICE OR
-   sdk_BUILD_TESTING OR sdk_ENGINE_BUILD_SAMPLE OR NOT EXISTS "${sdk_SLANGC}" OR NOT sdk_glm_DIR)
+load_cache("${producer}" READ_WITH_PREFIX sdk_ RAYSYNAPSE_INSTALL RAYSYNAPSE_BUILD_DEVICE RAYSYNAPSE_VULKAN
+           BUILD_TESTING RAYSYNAPSE_BUILD_SAMPLE glm_DIR SLANGC CMAKE_HOME_DIRECTORY Vulkan_INCLUDE_DIR Vulkan_LIBRARY)
+if(NOT sdk_RAYSYNAPSE_INSTALL OR NOT sdk_RAYSYNAPSE_BUILD_DEVICE OR
+   sdk_BUILD_TESTING OR sdk_RAYSYNAPSE_BUILD_SAMPLE OR NOT EXISTS "${sdk_SLANGC}" OR NOT sdk_glm_DIR)
     message(FATAL_ERROR "Build the native device SDK with tests and studio off. See packaging/README.md.")
 endif()
-if(EXISTS "${sdk_CMAKE_HOME_DIRECTORY}/engine/CMakeLists.txt")
-    set(sdk_CMAKE_HOME_DIRECTORY "${sdk_CMAKE_HOME_DIRECTORY}/engine")
+if(EXISTS "${sdk_CMAKE_HOME_DIRECTORY}/raysynapse/CMakeLists.txt")
+    set(sdk_CMAKE_HOME_DIRECTORY "${sdk_CMAKE_HOME_DIRECTORY}/raysynapse")
 endif()
 
-if(sdk_ENGINE_VULKAN)
+if(sdk_RAYSYNAPSE_VULKAN)
     set(api vk)
     set(suffix spv)
     set(platform "-DVulkan_INCLUDE_DIR=${sdk_Vulkan_INCLUDE_DIR}" "-DVulkan_LIBRARY=${sdk_Vulkan_LIBRARY}")
@@ -62,7 +62,7 @@ endfunction()
 run("${CMAKE_COMMAND}" --install "${producer}" --config Release --prefix "${work}/original")
 set(prefix "${work}/moved SDK")
 file(RENAME "${work}/original" "${prefix}" NO_REPLACE)
-set(device "${prefix}/include/engine/device")
+set(device "${prefix}/include/raysynapse/device")
 foreach(private IN ITEMS rhi graph passes tests
                          d3d12/effects.hpp webgpu/effects.hpp vulkan/effects.hpp
                          d3d12/draws.hpp webgpu/draws.hpp vulkan/draws.hpp d3d12/scene-view.hpp webgpu/scene-view.hpp vulkan/scene-view.hpp d3d12/page-view.hpp webgpu/page-view.hpp d3d12/scene-programs.hpp webgpu/scene-programs.hpp vulkan/scene-programs.hpp
@@ -106,7 +106,7 @@ foreach(header IN LISTS headers)
         endif()
     endforeach()
 endforeach()
-file(COPY "${root}/engine" DESTINATION "${work}/source")
+file(COPY "${root}/raysynapse" DESTINATION "${work}/source")
 foreach(example IN ITEMS first-frame installed)
     file(COPY "${root}/examples/${example}/main.cpp" "${root}/examples/${example}/CMakeLists.txt"
          DESTINATION "${work}/${example}")
@@ -139,7 +139,7 @@ function(consume name project binary)
             message(FATAL_ERROR "${name} depends on a scripting tool. Inspect ${build}/${report}.txt.")
         endif()
         if(name MATCHES "-sdk$")
-            foreach(input IN ITEMS "${work}/original/" "${work}/source/" "${root}/engine/"
+            foreach(input IN ITEMS "${work}/original/" "${work}/source/" "${root}/raysynapse/"
                                    "${producer}/" "${sdk_CMAKE_HOME_DIRECTORY}/" "slangc.exe")
                 string(TOLOWER "${input}" needle)
                 string(FIND "${contents}" "${needle}" found)
@@ -153,10 +153,10 @@ function(consume name project binary)
         run("${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -V --no-tests=error)
     endif()
 endfunction()
-set(library -DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF "-DRAYSYNAPSE_ROOT=${work}/source")
+set(library -DBUILD_TESTING=OFF -DRAYSYNAPSE_BUILD_SAMPLE=OFF "-DRAYSYNAPSE_ROOT=${work}/source")
 consume(cpu-source first-frame first-frame ${library} "-DFETCHCONTENT_SOURCE_DIR_GLM=${glm}")
 consume(${api}-source draw player/first-draw ${library} ${platform}
-        "-DENGINE_VULKAN=${sdk_ENGINE_VULKAN}" "-Dglm_DIR=${sdk_glm_DIR}" "-DSLANGC=${sdk_SLANGC}")
+        "-DRAYSYNAPSE_VULKAN=${sdk_RAYSYNAPSE_VULKAN}" "-Dglm_DIR=${sdk_glm_DIR}" "-DSLANGC=${sdk_SLANGC}")
 set(package ${platform} "-DCMAKE_PREFIX_PATH=${prefix}" "-Dglm_DIR=${sdk_glm_DIR}")
 consume(cpu-sdk first-frame first-frame ${package} -DRAYSYNAPSE_USE_PACKAGE=ON)
 consume(${api}-sdk installed player/first-draw ${package})

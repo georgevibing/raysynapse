@@ -1,10 +1,10 @@
 // Noninteractive GPU skinning correctness probe. Two procedural actors are posed
 // identically with animation::skinRange (CPU reference) and with Quality::skinning
 // (GPU palettes). check.mjs compares the ordered captures.
-#include <engine/animation/skin-range.hpp>
-#include <engine/animation/skinning.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/render/skinning.hpp>
+#include <raysynapse/animation/skin-range.hpp>
+#include <raysynapse/animation/skinning.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/skinning.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -27,7 +27,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-using namespace engine;
+using namespace raysynapse;
 
 constexpr unsigned WIDTH = 640, HEIGHT = 360;
 #ifdef __EMSCRIPTEN__

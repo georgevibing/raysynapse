@@ -3,7 +3,7 @@
 // cl /std:c++latest /O2 /EHsc /I. /Foout/plan.obj /Feout/plan.exe tools/staging/residency-costs.cpp
 // out/plan.exe
 // Timings include request generation and verification. Compare both checksums before interpreting times.
-#include "engine/world/residency.hpp"
+#include "raysynapse/world/residency.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -20,9 +20,9 @@
 
 namespace {
 
-using engine::world::Demand;
-using engine::world::Residency;
-using engine::world::Ticket;
+using raysynapse::world::Demand;
+using raysynapse::world::Residency;
+using raysynapse::world::Ticket;
 
 struct Hasher {
     uint64_t state = 0xcbf29ce484222325ULL;

@@ -4,9 +4,9 @@
 #pragma once
 #include "timeline.hpp"
 
-#include <engine/assets/pack.hpp>
-#include <engine/render/lights.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/lights.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <tuple>
 
 namespace heliopause {
-using namespace engine;
+using namespace raysynapse;
 
 // The draws below one node of a pack as a scene of their own. Copies of a mesh follow each other,
 // so that they are drawn together.

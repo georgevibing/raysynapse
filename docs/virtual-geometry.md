@@ -8,10 +8,10 @@ Use models with millions of triangles as they come from the scanner or the sculp
 
 ### In your own loop
 
-Import again and create the pipeline with shadow pages; `engine_stage_photometric` stages the shaders.
+Import again and create the pipeline with shadow pages; `raysynapse_stage_photometric` stages the shaders.
 
 ```cpp
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.shadowPages = 4;       // Virtual geometry needs shadow pages. The sun cascades use them.
 q.virtualGeometry = 256; // The default: the most megabytes for the pieces of all models. 0 is off.
 ```
@@ -27,9 +27,9 @@ Without a stage, put the model's pieces in `Scene::clusters` and set `style.clus
 A model can leave its small pieces and the large versions of its images on the disk or the server. The game starts sooner and holds only what the camera needs. In the starter, set `GAME_STREAM_MODELS` to `ON` in CMakeLists.txt. In your own loop, import with `--stream`. It writes `town.pages` beside `town.pack`.
 
 ```cpp
-#include <engine/assets/pages.hpp> // Link engine::assets-stream.
+#include <raysynapse/assets/pages.hpp> // Link RaySynapse::assets-stream.
 
-auto town = stage.load(pack, "town", engine::assets::openPages("models/town.pages"));
+auto town = stage.load(pack, "town", raysynapse::assets::openPages("models/town.pages"));
 ```
 
 A [level](levels.md) has one such file for all its models. Pass it to `readLevel`. In a browser the path is an address on your server. In [TypeScript](typescript.md), `load('town.pack')` finds the file by itself.
@@ -59,7 +59,7 @@ Leaves, shadows and motion follow the wind at every distance, and a far crown st
 
 ```cpp
 const auto state = pipeline.virtualGeometry();
-if (state.technique != engine::gpu::GeometryTechnique::clusters)
+if (state.technique != raysynapse::gpu::GeometryTechnique::clusters)
     std::cerr << "Detail levels draw. " << state.reason << '\n';
 ```
 
@@ -78,7 +78,7 @@ if (state.technique != engine::gpu::GeometryTechnique::clusters)
 
 The starter writes `technique` and `reason` to its [state](agents.md) as `rendering.geometry` and `rendering.geometryReason`. [TypeScript](typescript.md) has `virtualGeometry` and reports `renderer.stats.geometry`; it needs an imported pack, not a direct `.glb`.
 
-Set `effects.finish.layer = engine::gpu::PictureLayer::clusters` to see each cluster in its own colour ([picture layers](picture-layers.md)).
+Set `effects.finish.layer = raysynapse::gpu::PictureLayer::clusters` to see each cluster in its own colour ([picture layers](picture-layers.md)).
 
 ## Cost
 
@@ -109,7 +109,7 @@ Set `effects.finish.layer = engine::gpu::PictureLayer::clusters` to see each clu
 ## When it fails
 
 - **`technique` is `levels`, or `reason` is not empty.** Change what `reason` names, or leave it: the picture is complete.
-- **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_virtual_geometry` to CMakeLists.txt and build again. `engine_stage_baked_light` comes last.
+- **`reason` says that its shaders are not staged.** Add `raysynapse_stage_photometric` or `raysynapse_stage_virtual_geometry` to CMakeLists.txt and build again. `raysynapse_stage_baked_light` comes last.
 - **`reason` says that no model has clusters.** Import a model again. A small one needs `--virtual-geometry`.
 - **`reason` says that clusters are not in GPU memory yet, or that the browser is still compiling.** Wait a moment.
 - **Leaves vanish at the edge of the picture or lose their shadow.** Raise `displacement` to the size of the movement.

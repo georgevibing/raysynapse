@@ -2,7 +2,7 @@
 // Plays the sound of the finished package in real browsers. No GPU and no speakers needed.
 //   make npm
 //   PLAYWRIGHT_PATH=<folder of playwright-core> RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs
-// ENGINE_SOUND_BROWSERS and ENGINE_SOUND_WEBKIT work as in engine/sound/web/page.test.mjs, which tests the mixer itself.
+// RAYSYNAPSE_SOUND_BROWSERS and RAYSYNAPSE_SOUND_WEBKIT work as in raysynapse/sound/web/page.test.mjs, which tests the mixer itself.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,12 +10,12 @@ import { extname, join, resolve } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, ENGINE_SOUND_BROWSERS = 'chromium', ENGINE_SOUND_WEBKIT } = process.env;
+const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, RAYSYNAPSE_SOUND_BROWSERS = 'chromium', RAYSYNAPSE_SOUND_WEBKIT } = process.env;
 const skip = !PLAYWRIGHT_PATH || !RAYSYNAPSE_PACKAGE ? 'Set PLAYWRIGHT_PATH and RAYSYNAPSE_PACKAGE' : false;
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
 const options = {
   chromium: { channel: 'chromium', args: ['--autoplay-policy=document-user-activation-required'], ignoreDefaultArgs: ['--mute-audio'] },
-  webkit: ENGINE_SOUND_WEBKIT ? { executablePath: ENGINE_SOUND_WEBKIT } : {},
+  webkit: RAYSYNAPSE_SOUND_WEBKIT ? { executablePath: RAYSYNAPSE_SOUND_WEBKIT } : {},
 };
 // What docs/typescript.md tells a strict page to allow.
 const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:";
@@ -52,7 +52,7 @@ await sounds.load('hum', tone(220, 1));
 window.first = sounds.play('hum', { loop: true });
 `;
 
-for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) describe(name, { skip }, () => {
+for (const name of skip ? ['no browser'] : RAYSYNAPSE_SOUND_BROWSERS.split(',')) describe(name, { skip }, () => {
   let server, browser, tab;
   const logs = [], asked = [], run = (code, value) => tab.evaluate(code, value);
   before(async () => {

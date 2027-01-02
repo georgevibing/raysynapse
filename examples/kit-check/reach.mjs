@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Measure the camera-fitted sun cascades drawn by kit-check against analytic shadows.
 // reach.json and motion.json list the cameras, the sun and every box. The cascades are
-// fitted here again from the same rules as engine/render/shadow-pages.hpp, so a frame can
+// fitted here again from the same rules as raysynapse/render/shadow-pages.hpp, so a frame can
 // be checked without reading anything back from the renderer but its pixels.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

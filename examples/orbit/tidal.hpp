@@ -9,9 +9,9 @@
 #include "rules.hpp"
 #include "water.hpp"
 
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/gameplay.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/gameplay.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,9 +26,9 @@
 #include <vector>
 
 namespace tidal {
-namespace gpu = engine::gpu;
-namespace render = engine::render;
-namespace play = engine::render::game;
+namespace gpu = raysynapse::gpu;
+namespace render = raysynapse::render;
+namespace play = raysynapse::render::game;
 using glm::mat4;
 using glm::vec3;
 using glm::vec4;
@@ -291,7 +291,7 @@ class Game {
         return out;
     }
     // A clear sky with a bright horizon and the green of the lagoon below. Brass and glass show it.
-    static engine::materials::Environment sky() {
+    static raysynapse::materials::Environment sky() {
         constexpr unsigned width = 64, height = 32;
         std::vector<vec3> pixels(std::size_t(width) * height);
         const auto sun = glm::normalize(sunward);
@@ -304,7 +304,7 @@ class Game {
                 pixels[y * width + x] = glm::mix(low, high, glm::smoothstep(-.06f, .05f, d.y)) +
                                         vec3(1.6f, 1.35f, 1.f) * std::pow(std::max(glm::dot(d, sun), 0.f), 24.f);
             }
-        return engine::materials::bakeEnvironment(width, height, pixels, 32, 64);
+        return raysynapse::materials::bakeEnvironment(width, height, pixels, 32, 64);
     }
     // Drawn sizes of the tug and the buoys. The rules keep their own radii.
     static constexpr float bulk = 1.27f, buoyant = 1.2f;

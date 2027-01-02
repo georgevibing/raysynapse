@@ -3,12 +3,12 @@
 Pack universal UASTC textures with `./dev package`, inspect uploaded GPU formats via `Pipeline::textureStats()`, or pre-transcode off-thread.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <string>
 
 // Inspect uploaded compression formats and memory usage on D3D12 or WebGPU.
-inline std::string describeTextures(const engine::gpu::Pipeline& pipeline) {
-    const engine::gpu::TextureStats stats = pipeline.textureStats();
+inline std::string describeTextures(const raysynapse::gpu::Pipeline& pipeline) {
+    const raysynapse::gpu::TextureStats stats = pipeline.textureStats();
     std::string summary = stats.uploadedFormats() + " (" + std::to_string(stats.compressedCount) + "/" +
                           std::to_string(stats.count) + " compressed, " +
                           std::to_string(stats.gpuBytes / 1024u) + " KiB)";
@@ -17,9 +17,9 @@ inline std::string describeTextures(const engine::gpu::Pipeline& pipeline) {
 }
 
 // Optional: pre-transcode UASTC textures on a worker thread before uploading to Pipeline.
-inline std::uint32_t pretranscodeForDevice(engine::render::Scene& scene,
-                                           const engine::gpu::Pipeline& pipeline) {
-    return engine::gpu::prepareSceneTextures(scene, pipeline.compressionSupport());
+inline std::uint32_t pretranscodeForDevice(raysynapse::render::Scene& scene,
+                                           const raysynapse::gpu::Pipeline& pipeline) {
+    return raysynapse::gpu::prepareSceneTextures(scene, pipeline.compressionSupport());
 }
 ```
 
@@ -29,5 +29,5 @@ inline std::uint32_t pretranscodeForDevice(engine::render::Scene& scene,
 
 ## Likely mistakes
 
-- **Passing `-DGAME_TEXTURES=compressed` without the Basis C++ cache (`RAYSYNAPSE_BASIS_DIR`)**: `./dev package` fails with `RS-BUILD-BASIS-CACHE`; fetch the pinned cache with `node engine/assets/basis.mjs`.
+- **Passing `-DGAME_TEXTURES=compressed` without the Basis C++ cache (`RAYSYNAPSE_BASIS_DIR`)**: `./dev package` fails with `RS-BUILD-BASIS-CACHE`; fetch the pinned cache with `node raysynapse/assets/basis.mjs`.
 - **Expecting `./dev` or `./dev check` to compress every build**: interactive development uses `-DGAME_TEXTURES=fast` (`srgb8`/`rgba8`) for fast iteration; `./dev package` enables compressed UASTC packs.

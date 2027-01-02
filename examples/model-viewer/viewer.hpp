@@ -9,9 +9,9 @@
 #include "scene-fx.hpp"
 #include "scene_view.hpp"
 #include "../starter/template/host/upscaling.hpp"
-#include <engine/assets/pack.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/render/bindings.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/bindings.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -86,7 +86,7 @@ inline void syncWebCanvasSize(unsigned width, unsigned height) {
 // clang-format on
 #endif
 
-// Shared Windows D3D12 and Emscripten WebGPU viewer built on stock engine::gpu::Pipeline.
+// Shared Windows D3D12 and Emscripten WebGPU viewer built on stock raysynapse::gpu::Pipeline.
 // Destroys the active Pipeline before creating a replacement so only one swap chain /
 // WebGPU canvas surface exists at any time.
 class Viewer {
@@ -96,14 +96,14 @@ class Viewer {
     // Compiled only by the separate measurement target. Observe the actual
     // pipeline configuration and submitted inputs before scaling up a run.
     bool metricsTiming = false, metricsStage = false;
-    const engine::render::Scene& metricsScene() const { return *scene; }
+    const raysynapse::render::Scene& metricsScene() const { return *scene; }
     const SceneEffects& metricsParticles() const { return sceneEffects; }
     unsigned metricsSamples = 1;
-    mutable engine::gpu::Quality metricsQuality{};
-    engine::gpu::Pipeline& metricsPipe() { return *pipeline; }
-    engine::render::ViewInput metricsView{};
-    engine::gpu::Effects metricsEffects{};
-    engine::gpu::Lighting metricsLighting{};
+    mutable raysynapse::gpu::Quality metricsQuality{};
+    raysynapse::gpu::Pipeline& metricsPipe() { return *pipeline; }
+    raysynapse::render::ViewInput metricsView{};
+    raysynapse::gpu::Effects metricsEffects{};
+    raysynapse::gpu::Lighting metricsLighting{};
 #endif
 
     Viewer(std::filesystem::path shaders, void* window = nullptr,
@@ -290,7 +290,7 @@ class Viewer {
 
     bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {},
               const std::filesystem::path& stageRig = {},
-              std::optional<engine::render::Scene> generated = {}, bool varnish = false, bool keepClip = false) {
+              std::optional<raysynapse::render::Scene> generated = {}, bool varnish = false, bool keepClip = false) {
         try {
             if (generated && (!packPath.empty() || !stagePath.empty() || !stageRig.empty()))
                 throw std::invalid_argument("Choose one model source");
@@ -309,9 +309,9 @@ class Viewer {
                 throw std::invalid_argument("A second rig input requires a static pack and its stage");
             if (rig && !stagePath.empty())
                 throw std::invalid_argument("A stage requires its matching static pack");
-            auto nextScene = std::make_unique<engine::render::Scene>(
+            auto nextScene = std::make_unique<raysynapse::render::Scene>(
                 generated ? std::move(*generated) :
-                rig ? nextClips.loadRig(packPath, options, prior) : engine::assets::loadScene(packPath, {.validateSurface = true}));
+                rig ? nextClips.loadRig(packPath, options, prior) : raysynapse::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
             auto nextStage = Stage::read(stagePath, *nextScene);
             const bool keepTake = keepClip && shotPlayer.active();
@@ -327,7 +327,7 @@ class Viewer {
                 throw std::invalid_argument("rig-surface requires a stage rig");
             if (!stageRig.empty()) {
                 // This entire scene is still private to the pending load.
-                auto actor = engine::animation::appendActor(*nextScene, stageRig);
+                auto actor = raysynapse::animation::appendActor(*nextScene, stageRig);
                 nextScene->nodes.at(actor.node).local[3] += glm::vec4(nextStage.rigOrigin, 0);
                 options.prefix = nextEffects.range();
                 options.surfaceDraw = nextStage.surfaceDraw;
@@ -336,7 +336,7 @@ class Viewer {
                 nextBounds = motionBounds(nextClips, *nextScene);
             }
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);
-            (void)engine::render::bindMaterials(*nextScene);
+            (void)raysynapse::render::bindMaterials(*nextScene);
 
             unsigned targetW = qualitySession.plan().viewport.width;
             unsigned targetH = qualitySession.plan().viewport.height;
@@ -464,8 +464,8 @@ class Viewer {
         return ensurePipeline(failedViewport.value_or(qualityPlan().viewport), preset);
     }
 
-    [[nodiscard]] engine::gpu::UpscaleState upscaleState() const {
-        auto state = pipeline ? pipeline->upscaleState() : engine::gpu::UpscaleState{};
+    [[nodiscard]] raysynapse::gpu::UpscaleState upscaleState() const {
+        auto state = pipeline ? pipeline->upscaleState() : raysynapse::gpu::UpscaleState{};
         state.requested = upscaleRequest;
         return state;
     }
@@ -477,8 +477,8 @@ class Viewer {
     [[nodiscard]] const char* upscaleMessage() const {
         return upscaleEligible() ? host::upscaling::changeFailed : "Choose Cinematic to use upscaling";
     }
-    bool setUpscale(engine::gpu::Upscale request) {
-        using namespace engine::gpu;
+    bool setUpscale(raysynapse::gpu::Upscale request) {
+        using namespace raysynapse::gpu;
         if (unsigned(request.mode) >= host::upscaling::modes.size() ||
             unsigned(request.technique) >= host::upscaling::techniques.size()) {
             lastError = "Upscale.mode or Upscale.technique is invalid";
@@ -556,11 +556,11 @@ class Viewer {
         }
     }
 
-    std::unique_ptr<engine::gpu::Pipeline> makePipeline(engine::render::Scene& targetScene,
+    std::unique_ptr<raysynapse::gpu::Pipeline> makePipeline(raysynapse::render::Scene& targetScene,
                                                         const QualityPlan& plan, const Stage& recipe) const {
         if (!plan.runnable())
             throw std::invalid_argument(qualityFallbackReason(plan.reason));
-        engine::gpu::Config config{
+        raysynapse::gpu::Config config{
             .width = plan.extent.width,
             .height = plan.extent.height,
             .shaderDirectory = shaderDirectory,
@@ -576,9 +576,9 @@ class Viewer {
             std::free(validation);
         }
 #endif
-        engine::gpu::Quality quality{
+        raysynapse::gpu::Quality quality{
             .shadowResolution = plan.shadowResolution,
-            .tracing = engine::gpu::Tracing::raster,
+            .tracing = raysynapse::gpu::Tracing::raster,
             .sceneSamples = plan.sceneSamples,
             .photometric = plan.photometric,
             // Reduce depth ties between close, double-sided fittings in staged scenes.
@@ -608,7 +608,7 @@ class Viewer {
 #ifdef __EMSCRIPTEN__
         syncWebCanvasSize(config.width, config.height);
 #endif
-        auto result = std::make_unique<engine::gpu::Pipeline>(targetScene, config, quality);
+        auto result = std::make_unique<raysynapse::gpu::Pipeline>(targetScene, config, quality);
         if (recipe.enabled) result->setLights(recipe.lights);
         if (!recipe.shadowed.empty())
             result->setShadowPages({.lights = recipe.shadowed});
@@ -695,17 +695,17 @@ class Viewer {
     }
 
     // Estimate a fixed orbit and shadow volume without following the moving subject every frame.
-    struct StatsPolicy : engine::render::ScenePolicy {
+    struct StatsPolicy : raysynapse::render::ScenePolicy {
         unsigned temporalSample = 0;
         bool historyReset = true;
 
-        void begin(const engine::render::FrameView& frameView, const engine::render::Frustum&) noexcept {
+        void begin(const raysynapse::render::FrameView& frameView, const raysynapse::render::Frustum&) noexcept {
             temporalSample = frameView.sample;
             historyReset = frameView.reset;
         }
     };
 
-    void submitDraw(engine::render::Perspective perspective, float lightAzimuthRad,
+    void submitDraw(raysynapse::render::Perspective perspective, float lightAzimuthRad,
                     float timeSeconds) {
         if (shotPlayer.active()) {
             timeSeconds = static_cast<float>(shotPlayer.frame() / kShotTrackFps);
@@ -724,9 +724,9 @@ class Viewer {
         const unsigned activeShadowResolution = qualitySession.plan().shadowResolution;
         // Preserve vertex alpha when a rig cannot pack previous positions. Fall back to
         // single-frame shading for that rig instead of reusing unrelated temporal history.
-        static_assert(kShadedNormalDebug == engine::gpu::Finish::shadedNormals);
-        static_assert(kAlbedoMipDebug == engine::gpu::Finish::albedoMip);
-        const bool upscaling = upscalePrepared && upscaleEligible() && upscaleRequest.mode != engine::gpu::UpscaleMode::off;
+        static_assert(kShadedNormalDebug == raysynapse::gpu::Finish::shadedNormals);
+        static_assert(kAlbedoMipDebug == raysynapse::gpu::Finish::albedoMip);
+        const bool upscaling = upscalePrepared && upscaleEligible() && upscaleRequest.mode != raysynapse::gpu::UpscaleMode::off;
         bool temporal = usesTemporalSampling(studioEnabled, finishSettings.debug) || (upscaling && !finishSettings.debug);
         if (clips.active()) {
             if (!clips.matches(*scene))
@@ -748,7 +748,7 @@ class Viewer {
         const auto lightSetup = computeLightSetup(bounds, lightAzimuthRad);
         const auto shadowSetup = computeShadowSetup(bounds, activeShadowResolution);
 
-        engine::gpu::Lighting lighting;
+        raysynapse::gpu::Lighting lighting;
         lighting.clear = lightSetup.clear;
         lighting.ambient = lightSetup.ambient;
         lighting.exposure = studioEnabled ? exposureGain(lightSetup.exposure, opticsSettings.exposureEV)
@@ -766,7 +766,7 @@ class Viewer {
             lighting.ambient = {.065f, .097f, .135f};
         }
 
-        engine::gpu::Effects effects;
+        raysynapse::gpu::Effects effects;
         effects.center = shadowSetup.center;
         effects.extent = shadowSetup.extent;
         effects.bias = shadowSetup.bias;
@@ -797,12 +797,12 @@ class Viewer {
             cut = historyTracker.shouldCut(frameKey, bounds.radius);
         }
 
-        engine::render::ViewInput view{
+        raysynapse::render::ViewInput view{
             .camera = perspective,
             .width = renderWidth,
             .height = renderHeight,
             .time = timeSeconds,
-            .sampling = temporal ? engine::render::Sampling::temporal : engine::render::Sampling::single,
+            .sampling = temporal ? raysynapse::render::Sampling::temporal : raysynapse::render::Sampling::single,
             .gpuDriven = false,
             .jitter = temporal,
             .cut = cut,
@@ -847,13 +847,13 @@ class Viewer {
     std::filesystem::path shaderDirectory;
     void* windowHandle = nullptr;
     std::string canvasSelector;
-    std::unique_ptr<engine::render::Scene> scene;
-    std::unique_ptr<engine::gpu::Pipeline> pipeline;
+    std::unique_ptr<raysynapse::render::Scene> scene;
+    std::unique_ptr<raysynapse::gpu::Pipeline> pipeline;
     ModelBounds bounds;
     std::optional<ImportCamera> importedCamera;
     SceneDrawCounts sceneCounts;
     QualitySession qualitySession;
-    engine::gpu::Upscale upscaleRequest{};
+    raysynapse::gpu::Upscale upscaleRequest{};
     bool upscalePrepared = false;
     int activeQuality = static_cast<int>(QualityTier::standard);
     unsigned recoveredPipelines = 0;

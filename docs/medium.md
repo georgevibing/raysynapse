@@ -12,15 +12,15 @@ In [The Last Coal](../examples/last-coal/README.md), **L** changes how smoke cat
 
 ### Send light through a coloured slab
 
-Link [`engine::render`](fx-runtime.md) and try this C++23 program. A filter passes half the lamp's power. The slab scatters green more strongly than red and absorbs blue.
+Link [`RaySynapse::render`](fx-runtime.md) and try this C++23 program. A filter passes half the lamp's power. The slab scatters green more strongly than red and absorbs blue.
 
 ```cpp
-#include <engine/render/medium.hpp>
-#include <engine/render/emission.hpp>
+#include <raysynapse/render/medium.hpp>
+#include <raysynapse/render/emission.hpp>
 #include <iostream>
 
 int main() {
-    using namespace engine::render;
+    using namespace raysynapse::render;
     const volumes::Medium material{2.f, {.25f, .5f, 0.f}, 0.f};
     const glm::dvec3 beam{2., 4., 1.};
     const auto source = volume::singleScatter(beam, std::log(2.), material, 0.);
@@ -34,7 +34,7 @@ Expect about `0.012576 0.050303 0 0.367879`. The last number is the fraction of 
 
 ### Add a light in a shader
 
-Include [medium.slang](../engine/device/shaders/medium.slang) and [emission.slang](../engine/device/shaders/emission.slang) in your Slang pass. For each visible segment, sum one source per light, add emission, then integrate once.
+Include [medium.slang](../raysynapse/device/shaders/medium.slang) and [emission.slang](../raysynapse/device/shaders/emission.slang) in your Slang pass. For each visible segment, sum one source per light, add emission, then integrate once.
 
 ```hlsl
 float cosine = dot(viewRay, toLight);
@@ -54,7 +54,7 @@ Start `result` at `float4(0,0,0,1)`. Stop at the opaque surface. Both rays are u
 | `cosine`, `g` | Cosine in [−1, 1]. Asymmetry strictly between −1 and 1. Zero is isotropic. Positive values favour forward scattering. |
 | `stepMetres` | Visible length of this segment in metres. |
 
-`singleScatter` returns radiance **per metre**. Use `volume::integrate` for this quantity. The [homogeneous volume API](../engine/render/volumes.hpp) expects a source already divided by extinction. The [C++ reference](../engine/render/medium.hpp) accepts the same six arguments as Slang or the coloured material above.
+`singleScatter` returns radiance **per metre**. Use `volume::integrate` for this quantity. The [homogeneous volume API](../raysynapse/render/volumes.hpp) expects a source already divided by extinction. The [C++ reference](../raysynapse/render/medium.hpp) accepts the same six arguments as Slang or the coloured material above.
 
 ### Follow a second bounce
 
@@ -80,7 +80,7 @@ Here every direction sees the same two intervals. In your pass, replace `beam` w
 Use `advanceRay` for smooth changes in refractive index. Both C++ and Slang take the current ray, the gradient of log index per metre and the length of one step. The direction must have length one.
 
 ```cpp
-using namespace engine::render::volume;
+using namespace raysynapse::render::volume;
 RefractedRay ray{{0., 0., 0.}, {0., 0., 1.}};
 for (int i = 0; i < 128; ++i)
     ray = advanceRay(ray, {.37, 0., 0.}, 3. / 128.);
@@ -97,7 +97,7 @@ This example uses an exponential index ramp. For a varying field, sample the gra
 
 ### Reflect at a dielectric surface
 
-Include [dielectric.slang](../engine/device/shaders/dielectric.slang) in a custom pass. For a flat pool at height `level`, mirror the eye or the geometry across the water. Use your own reflected view and your own sample of the pool floor.
+Include [dielectric.slang](../raysynapse/device/shaders/dielectric.slang) in a custom pass. For a flat pool at height `level`, mirror the eye or the geometry across the water. Use your own reflected view and your own sample of the pool floor.
 
 ```hlsl
 float3 up = float3(0., 1., 0.);

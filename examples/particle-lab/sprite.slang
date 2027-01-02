@@ -1,4 +1,4 @@
-#include "engine/device/shaders/particle-curve.slang"
+#include "raysynapse/device/shaders/particle-curve.slang"
 
 struct Record { float4 positionAge, velocityLife, priorSize, style; };
 struct View {

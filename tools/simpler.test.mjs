@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Document, NodeIO } from '@gltf-transform/core';
-import { importModel } from '../engine/animation/model.mjs';
-import { levelSection } from '../engine/assets/levels.mjs';
-import { LEVEL_LIMIT, simplerLevels, simplifierReady } from '../engine/assets/simpler.mjs';
+import { importModel } from '../raysynapse/animation/model.mjs';
+import { levelSection } from '../raysynapse/assets/levels.mjs';
+import { LEVEL_LIMIT, simplerLevels, simplifierReady } from '../raysynapse/assets/simpler.mjs';
 
 // A square sheet with gentle waves, interleaved like geometry.mjs: position, normal, uv, tangent, colour.
 function sheet(side, height = 0.02) {
@@ -123,7 +123,7 @@ test('simpler versions wait for the whole library, also when one part of it load
       if (made.instance?.exports.meshopt_encodeVertexBuffer) await new Promise((done) => setTimeout(done, 100));
       return made;
     };
-    const { simplerLevels, simplifierReady } = await import(${JSON.stringify(new URL('../engine/assets/simpler.mjs', import.meta.url).href)});
+    const { simplerLevels, simplifierReady } = await import(${JSON.stringify(new URL('../raysynapse/assets/simpler.mjs', import.meta.url).href)});
     await simplifierReady;
     const { vertex, index } = (${sheet})(40);
     console.log(simplerLevels(vertex, index).length);`;

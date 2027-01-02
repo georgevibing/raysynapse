@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { decodeLevel, importLevel } from '../../engine/animation/level.mjs';
+import { decodeLevel, importLevel } from '../../raysynapse/animation/level.mjs';
 import { decodeScenePack } from '../../tools/import-matrix.mjs';
 import { compileScript, loadScript } from '../starter/script.mjs';
 

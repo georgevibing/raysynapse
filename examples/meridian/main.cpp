@@ -14,7 +14,7 @@
 #include <cmath>
 #include <cstdio>
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4;
 using Key = host::Key;
 using meridian::Caretaker, meridian::Orrery, meridian::Rounds, meridian::floorAt;

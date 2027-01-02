@@ -8,17 +8,17 @@ Show every action with its key or button, let the player press a new one and kee
 
 // Make one beside the player's actions: ControlsMenu controls{player};
 struct ControlsMenu {
-    engine::input::Actions& player;
-    std::optional<engine::input::Id> waiting;
+    raysynapse::input::Actions& player;
+    std::optional<raysynapse::input::Id> waiting;
 
-    explicit ControlsMenu(engine::input::Actions& player) : player(player) {
+    explicit ControlsMenu(raysynapse::input::Actions& player) : player(player) {
         player.load(host::settings().get("controls", "")); // The choices of last time. Nothing changes without any.
     }
     // Call it when the player picks a line of the menu.
     void change(Do action) {
-        const bool pad = player.source() == engine::input::Source::pad;
+        const bool pad = player.source() == raysynapse::input::Source::pad;
         waiting = action;
-        player.listen(action, pad ? engine::input::Source::pad : engine::input::Source::keyboard);
+        player.listen(action, pad ? raysynapse::input::Source::pad : raysynapse::input::Source::keyboard);
     }
     // Call it once a frame, after player.update(). While it is true the menu itself must not listen.
     bool update() {

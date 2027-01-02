@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // One-command Windows RTX PC proof for NVIDIA DLSS Super Resolution.
 // Runs from a fresh checkout with zero npm top-level imports, performs upfront
-// preflight checks, builds with ENGINE_ENABLE_STREAMLINE=ON, proves all modes,
+// preflight checks, builds with RAYSYNAPSE_ENABLE_STREAMLINE=ON, proves all modes,
 // still/moving, cut, resize, Off-and-back, reversedDepth, render target, HDR off,
 // transparency/particles, missing/wrong file fallbacks, 3 negative controls,
 // 500-frame memory non-growth, and 1440p + 4K GPU timings under the D3D12 debug
@@ -190,7 +190,7 @@ try {
   runtimeRoot = join(outDir, 'runtime');
   const staged = prepareTempRuntime(discovered, join(runtimeRoot, 'nvidia'), { inspect: inspectWindowsSignature });
 
-  // 3. Build the starter + effects DLSS PC host with ENGINE_ENABLE_STREAMLINE=ON.
+  // 3. Build the starter + effects DLSS PC host with RAYSYNAPSE_ENABLE_STREAMLINE=ON.
   // Build time is bounded separately so the <15-minute post-build proof budget is strictly measured after build.
   const buildDir = resolve(root, options.build);
   const playerExe = join(buildDir, 'player/playtest.exe');
@@ -204,11 +204,11 @@ try {
       '-G', 'Ninja',
       '-DCMAKE_BUILD_TYPE=Release',
       `-DRAYSYNAPSE_ROOT=${rootSlash}`,
-      '-DENGINE_ENABLE_STREAMLINE=ON',
+      '-DRAYSYNAPSE_ENABLE_STREAMLINE=ON',
       `-DCMAKE_PROJECT_INCLUDE=${rootSlash}/examples/kit-check/upscaling/dlss-pc.cmake`,
     ];
     if (discovered.interfaceDir) {
-      configureArgs.push(`-DENGINE_STREAMLINE_INTERFACE_DIR=${discovered.interfaceDir.replaceAll('\\', '/')}`);
+      configureArgs.push(`-DRAYSYNAPSE_STREAMLINE_INTERFACE_DIR=${discovered.interfaceDir.replaceAll('\\', '/')}`);
     }
     await runBounded('cmake', configureArgs, { cwd: root, env, timeoutMs: 300000, logLines });
     await runBounded('cmake', ['--build', buildDir, '--parallel', '2'], { cwd: root, env, timeoutMs: 600000, logLines });

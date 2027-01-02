@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { formatTextureCosts } from '../../engine/animation/model-report.mjs';
-import { importModel } from '../../engine/animation/model.mjs';
-import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../engine/assets/basis.mjs';
+import { formatTextureCosts } from '../../raysynapse/animation/model-report.mjs';
+import { importModel } from '../../raysynapse/animation/model.mjs';
+import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../raysynapse/assets/basis.mjs';
 import {
   buildImportReportFromError,
   formatImportReportText,

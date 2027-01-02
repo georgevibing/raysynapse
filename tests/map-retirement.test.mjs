@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
-const source = readFileSync(new URL('../engine/device/webgpu/retirement.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../raysynapse/device/webgpu/retirement.js', import.meta.url), 'utf8');
 const MiB = 1 << 20;
 
 function play() {

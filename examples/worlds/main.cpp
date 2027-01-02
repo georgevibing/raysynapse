@@ -24,7 +24,7 @@
 
 namespace host {
 namespace fs = std::filesystem;
-using namespace engine;
+using namespace raysynapse;
 using worlds::Pose, worlds::Tier, worlds::View;
 constexpr unsigned minExtent = 16, maxExtent = 8192, maxSmoke = 100000;
 constexpr std::array<std::string_view, 3> tierNames{"low", "medium", "high"};
@@ -184,7 +184,7 @@ EMSCRIPTEN_KEEPALIVE int startWorld(const char *id, const char *canvas, unsigned
   failure.clear();
   return guarded([&] {
     host::checkExtent(width, height);
-    engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
+    raysynapse::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
     config.canvas = canvas;
     player = std::make_unique<host::Player>(id, config, "/content", host::Tier(std::min(tier, 2u)));
   });

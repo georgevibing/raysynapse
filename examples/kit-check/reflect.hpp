@@ -3,12 +3,12 @@
 // references beside them. check.mjs --reflections compares the two. Every limit below was fixed
 // before the first run, and every check has a control shot or reference that must fail it.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/materials/probes.hpp>
-#include <engine/render/emitter.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/materials/probes.hpp>
+#include <raysynapse/render/emitter.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -25,7 +25,7 @@
 #include <vector>
 
 namespace reflectcheck {
-using namespace engine;
+using namespace raysynapse;
 constexpr unsigned width = 960, height = 540;
 constexpr unsigned settle = 60;
 constexpr float pi = std::numbers::pi_v<float>;
@@ -1211,7 +1211,7 @@ inline void Check::makeShots() {
            R"(,"tolerance":0.03,"control":false})");
 }
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Indicative GPU cost: kit-check --reflections-cost in a build with -DKIT_CHECK_COST=ON. The
 // mirror or rough floor fills the lower half of a 1672x941 temporal view with the post, the
 // wall and the ball above it. The GPU is shared with the desktop, so read medians as indicative.

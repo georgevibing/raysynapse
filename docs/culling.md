@@ -6,14 +6,14 @@ A town or a building holds far more than a player sees at once. The renderer lea
 
 **Hidden objects are skipped on every tier with shadow pages, Medium and High in the starter.** A game does nothing for it. To compare, add `q.occlusionCulling = false;` before `return q;` at the end of the first `quality` in `raster.hpp`. In your own loop set `q.shadowPages = 4;` for the Pipeline and leave `q.occlusionCulling` alone.
 
-`engine_stage_photometric` already stages the shaders. A player without it calls `engine_stage_occlusion_culling`.
+`raysynapse_stage_photometric` already stages the shaders. A player without it calls `raysynapse_stage_occlusion_culling`.
 
 ### Isolate a preview or a map
 
 When a view owns a known subset of the scene, its drawing policy can skip other draws before preparing their materials and transforms.
 
 ```cpp
-struct Preview : engine::render::ScenePolicy {
+struct Preview : raysynapse::render::ScenePolicy {
     unsigned plate = 0;
     bool excludeDraw(unsigned id) const { return id != plate; }
 };
@@ -25,7 +25,7 @@ Only exclude a draw if **no pass in that view needs it**. Keep an offscreen obje
 
 ```cpp
 const auto state = pipeline.occlusionCulling();
-if (state.technique != engine::gpu::CullingTechnique::occlusion)
+if (state.technique != raysynapse::gpu::CullingTechnique::occlusion)
     std::cerr << "Only the view is tested. " << state.reason << '\n';
 ```
 
@@ -41,24 +41,24 @@ Pass the number of a [render target](display.md) for its view. The starter write
 
 ### Cull forward draws on the GPU
 
-A game with its own passes on `engine::gpu::Device` can test the view in a compute pass. Stage both shader sets.
+A game with its own passes on `raysynapse::gpu::Device` can test the view in a compute pass. Stage both shader sets.
 
 ```cmake
-engine_stage_forward(my_player)
-engine_stage_culling(my_player)
+raysynapse_stage_forward(my_player)
+raysynapse_stage_culling(my_player)
 ```
 
 Turn on the device option, then ask for a GPU-driven packet in each frame that should use it.
 
 ```cpp
-#include <engine/device/device.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/render/renderer.hpp>
 
-void draw(engine::render::Scene& scene, const std::filesystem::path& shaders) {
-    engine::render::Renderer<> renderer(scene);
-    engine::gpu::Device device(scene, {.width = 960, .height = 540, .shaderDirectory = shaders,
+void draw(raysynapse::render::Scene& scene, const std::filesystem::path& shaders) {
+    raysynapse::render::Renderer<> renderer(scene);
+    raysynapse::gpu::Device device(scene, {.width = 960, .height = 540, .shaderDirectory = shaders,
                                        .gpuCulling = true});
-    const engine::render::ViewInput input{
+    const raysynapse::render::ViewInput input{
         .camera = {{0, 1, 5}, {0, 0, -1}, 1.f, 960.f / 540, .1f, 100.f},
         .width = 960, .height = 540, .gpuDriven = true};
     device.render(renderer.prepare(input));
@@ -100,7 +100,7 @@ The browser check needs Playwright with Chromium. Set `CULL_PLAYWRIGHT` to its m
 
 ## Cost
 
-For contributors, [visibility recording](../engine/device/passes/visibility.hpp) checks the order of the predicted and recovery draws, and the [test for hidden objects](../engine/device/passes/hidden-objects.hpp) refuses missing storage and a wrong order. In a test build, run `ctest -R engine-visibility-schedule-tests --output-on-failure`. For visible results, use the moving camera and occluders in this guide.
+For contributors, [visibility recording](../raysynapse/device/passes/visibility.hpp) checks the order of the predicted and recovery draws, and the [test for hidden objects](../raysynapse/device/passes/hidden-objects.hpp) refuses missing storage and a wrong order. In a test build, run `ctest -R raysynapse-visibility-schedule-tests --output-on-failure`. For visible results, use the moving camera and occluders in this guide.
 
 - **It saves the most where much is hidden.** On an RTX 4090 a town of 81 million triangles takes about half as long in a street and along a wall, and a third less over the roofs. In a browser it saves as much. All times [on Windows](progress.md#skip-objects-behind-others) and [in a browser](progress.md#time-a-browser-without-its-waits).
 - **Where nothing is hidden** it costs almost nothing. Such a view tests in every eighth frame only, which then takes 0.1 to 0.2 ms longer.
@@ -131,13 +131,13 @@ For contributors, [visibility recording](../engine/device/passes/visibility.hpp)
 ## When it fails
 
 - **`technique` is `view`.** Read `reason`. Change the setting it names, or leave it: the picture is complete either way.
-- **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_occlusion_culling` to CMakeLists.txt and build again.
+- **`reason` says that its shaders are not staged.** Add `raysynapse_stage_photometric` or `raysynapse_stage_occlusion_culling` to CMakeLists.txt and build again.
 - **`reason` says that the browser is still compiling, or that it has not allocated the memory yet.** Wait a moment. It starts by itself.
 - **`reason` says that the GPU has too little free memory.** Every object in that view draws, and the other views go on. The view tries again after 300 of its frames or a scene edit.
 - **An object vanishes behind a wall that it reaches past, or near the edge of the screen.** Its box is smaller than what it draws. Enlarge the `Draw` bounds, or raise `Material::displacement` for a shader that moves vertices.
 - **`Only Device::render with Config::gpuCulling accepts gpuDriven frames`.** Set `gpuCulling`, or prepare a direct packet.
 - **`cullingReason()` says that the scene has no draws.** The device was made before the first content. Create it again when that is there. The number of draws of a device never changes.
-- **Missing `cull.dxil` or `cull.wgsl` at startup.** Call `engine_stage_culling` for the target.
+- **Missing `cull.dxil` or `cull.wgsl` at startup.** Call `raysynapse_stage_culling` for the target.
 - **`Rebuild the device after scene topology changes`.** Reserve [mesh pages](streaming.md) before construction, or create the renderer and device again when the number of draws changes.
 - **`GPU culling capacity exceeded` on stderr.** The packet repeats draw IDs. The CPU culls that frame.
 

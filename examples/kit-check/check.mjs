@@ -3,7 +3,7 @@
 //   node check.mjs <capture directory>
 //   node check.mjs --web <player folder> <new directory>
 // Automatic exposure and HDR output, against the CPU references in
-// engine/device/output-tests.cpp. --agree compares two backends' readings.
+// raysynapse/device/output-tests.cpp. --agree compares two backends' readings.
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
@@ -301,7 +301,7 @@ async function captureTemporal(player, out) {
   }
 }
 
-// CPU references, as in engine/device/output-tests.cpp and shaders/display.slang.
+// CPU references, as in raysynapse/device/output-tests.cpp and shaders/display.slang.
 const srgb = (x) => (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
 const reinhard = (x) => x / (1 + x);
 const lift = (s, headroom) => s * (1 + (headroom - 1) * Math.min(Math.max(s, 0), 1) ** 3);

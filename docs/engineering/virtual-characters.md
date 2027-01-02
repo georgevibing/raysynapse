@@ -24,7 +24,7 @@ These needs are common to games with many animated bodies. The plan has to answe
 | Need | Answer |
 |---|---|
 | About 30 bodies of 50,000 to 60,000 triangles near the camera, and a hero of 150,000 to 500,000 | One shared copy of each model, detail for each cluster. [Memory and work](#where-vertices-are-posed). One test scene has exactly this |
-| Finished matrices each frame, from clips, a simulation or physics | Nothing is computed ahead for a clip. Bounds come from the matrices of the frame. `Skinning::setPalette` takes any finite matrices today (`engine/render/skinning.hpp:321`) |
+| Finished matrices each frame, from clips, a simulation or physics | Nothing is computed ahead for a clip. Bounds come from the matrices of the frame. `Skinning::setPalette` takes any finite matrices today (`raysynapse/render/skinning.hpp:321`) |
 | Bodies come apart. Any part may show, and parts of one body move in different poses | Every draw has its own clusters and names its own list of matrices. [Parts](#bodies-that-come-apart) |
 | 40 or more bodies that rest | The renderer compares matrices, so the caller does nothing. [Rest](#bodies-that-rest) |
 | Host shaders with numbers for each draw, vertex colours, two-sided surfaces, light layers, shadows of several lamps, motion vectors | All of these but motion come with the static path today. [What stays the same](#what-stays-the-same) |
@@ -67,13 +67,13 @@ Read in the installed source, version 5.9.0. Paths are below `Engine/`.
 
 ## Bounds that follow the joints
 
-**Why it is safe.** The weights of a corner are not negative and sum to one. So a posed corner lies between the places to which each of its joints would take it. A cluster lies in the box around its sphere as moved by each of its joints. This holds for every matrix. `Skinning::bounds` uses the same argument for a whole body today (`engine/render/skinning.hpp:346`).
+**Why it is safe.** The weights of a corner are not negative and sum to one. So a posed corner lies between the places to which each of its joints would take it. A cluster lies in the box around its sphere as moved by each of its joints. This holds for every matrix. `Skinning::bounds` uses the same argument for a whole body today (`raysynapse/render/skinning.hpp:346`).
 
 - **Each cluster names its joints.** Each group and each tree node names those of everything below it. The compute pass reads those matrices and joins the moved spheres to a box.
 - **Few are needed.** In the two skinned models of this repository a cluster follows 1 or 2 joints in the middle, 5 at the 99th percentile and 13 at most.
 - **At most 32 for a cluster.** The importer splits a cluster that would need more. A group or node with more follows all joints of the body. Unreal's limit is 16.
 - **How tight.** On the driver the box is 1.6 times as long as the tightest one, 2.1 times at the 90th percentile. A test body with eight soft weights on every corner has 2.7. A sphere for each joint would be tighter. Build it only if the hidden-object test turns out weak.
-- **No cones.** Our clusters have none. The index pass tests every triangle by its posed corners, so back faces go exactly as they do today (`clusterIndices` in `engine/device/shaders/clusters.slang`).
+- **No cones.** Our clusters have none. The index pass tests every triangle by its posed corners, so back faces go exactly as they do today (`clusterIndices` in `raysynapse/device/shaders/clusters.slang`).
 - **The last frame.** The first round tests against last frame's depth. It needs the box from last frame's matrices.
 
 **Left aside.** One reach for the whole body, as plants use, is safe but far too loose for a hand that is far from its rest.
@@ -159,11 +159,11 @@ The two rounds stay. The first uses last frame's box, last frame's camera and la
 
 ### Motion vectors
 
-The vertex shader poses the corner a second time with last frame's matrices and takes last frame's place of the body. A cluster keeps its motion when its detail changes, because motion belongs to the corner that draws. The last place no longer sits in the vertex colour, so **colours stay whole**. Today packed motion overwrites them (`engine/render/skinning.hpp:379`).
+The vertex shader poses the corner a second time with last frame's matrices and takes last frame's place of the body. A cluster keeps its motion when its detail changes, because motion belongs to the corner that draws. The last place no longer sits in the vertex colour, so **colours stay whole**. Today packed motion overwrites them (`raysynapse/render/skinning.hpp:379`).
 
 ### Shadows
 
-- The walk serves every changed shadow page already, the sun's and those of each lamp. The bodies join the list of what moves in a page. What stands still keeps its depth (`engine/render/shadow-pages.hpp:178`).
+- The walk serves every changed shadow page already, the sun's and those of each lamp. The bodies join the list of what moves in a page. What stands still keeps its depth (`raysynapse/render/shadow-pages.hpp:178`).
 - A page takes the box of a body from the pose of this frame. So a shadow never lags.
 - A still model may stray two texels in a shadow page. A body may stray half a texel there, or it [darkens its own cloth](#dark-dashes-on-cloth).
 - **A body at rest still redraws its pages today.** Every skinned caster counts as changed in each frame (`shadow-pages.hpp:586` and `:614`). That has to follow the pose instead.
@@ -181,7 +181,7 @@ A draw keeps its record with colours, light layers and the numbers of a host sha
 
 ### Bodies that rest
 
-**The renderer finds out by comparing.** `Skinning::writePalette` compares the bytes of a pose today and does nothing for an equal one (`engine/render/skinning.hpp:315`). A caller that hands over nothing for a resting body saves even that. A simulation that still trembles is not at rest. The caller has to stop it, because a tolerance would show as a jump.
+**The renderer finds out by comparing.** `Skinning::writePalette` compares the bytes of a pose today and does nothing for an equal one (`raysynapse/render/skinning.hpp:315`). A caller that hands over nothing for a resting body saves even that. A simulation that still trembles is not at rest. The caller has to stop it, because a tolerance would show as a jump.
 
 | Work | At rest |
 |---|---|
@@ -199,12 +199,12 @@ Limits that every device promises, from the [specification](https://www.w3.org/T
 
 | Limit | Promise | What this needs |
 |---|---|---|
-| Storage buffers for one compute shader | 8 | The walk uses all 8 (`walkSlots` in `engine/device/passes/clusters.hpp`). So matrices cannot have a buffer of their own. They share the one with the tree. The index pass goes from 6 to 7 |
+| Storage buffers for one compute shader | 8 | The walk uses all 8 (`walkSlots` in `raysynapse/device/passes/clusters.hpp`). So matrices cannot have a buffer of their own. They share the one with the tree. The index pass goes from 6 to 7 |
 | Storage buffers for a vertex shader | 8, and 0 in compatibility mode | 3 today, 4 with the matrices |
 | Size of one binding | 128 MB | The largest list is 6.3 MB for 65,536 joints |
 | Groups in one direction | 65,535 | Unchanged |
 
-500 bodies of 150 joints are 75,000 joints. Today's limit is 65,536 for all bodies (`engine/render/skinning.hpp:69`). It has to grow for this path.
+500 bodies of 150 joints are 75,000 joints. Today's limit is 65,536 for all bodies (`raysynapse/render/skinning.hpp:69`). It has to grow for this path.
 
 ## Fallbacks
 
@@ -302,7 +302,7 @@ Later work: blend shapes on clusters. Unreal has none, so this would go past the
 
 ### Clusters that keep their joints
 
-[cluster-skin.mjs](../../engine/assets/cluster-skin.mjs) holds everything about joints. [clusters.mjs](../../engine/assets/clusters.mjs) takes it as an optional last argument, and [cluster-pack.mjs](../../engine/assets/cluster-pack.mjs) stores the result.
+[cluster-skin.mjs](../../raysynapse/assets/cluster-skin.mjs) holds everything about joints. [clusters.mjs](../../raysynapse/assets/clusters.mjs) takes it as an optional last argument, and [cluster-pack.mjs](../../raysynapse/assets/cluster-pack.mjs) stores the result.
 
 - **Weights** are rounded once, to 11 bits that sum to exactly one. What the test measures is what the file holds. A corner takes 16 bits for each joint.
 - **When a corner moves**, it takes the weights of the nearest point on the triangles before. They depend on its place alone, so corners at one place never part. Corners on a border keep theirs.
@@ -334,7 +334,7 @@ The [test](../../tools/skinned-clusters.test.mjs) has a body with a head and fou
 
 ### The importer, the reader and the detail levels
 
-There is no option to turn it on. `--no-virtual-geometry` leaves the clusters out, as for static models. `--no-detail-levels`, or `detail: false` in a script, writes the triangles alone. [skinned.mjs](../../engine/assets/skinned.mjs) gives each part of a model
+There is no option to turn it on. `--no-virtual-geometry` leaves the clusters out, as for static models. `--no-detail-levels`, or `detail: false` in a script, writes the triangles alone. [skinned.mjs](../../raysynapse/assets/skinned.mjs) gives each part of a model
 
 - **clusters**, from 10,000 triangles on, or 1,000 for loose leaves and strips, as for static models. A part with blend shapes gets none.
 - **up to six simpler versions** over the vertices that are there. Every vertex that a blend shape moves stays, and so does every corner where two parts meet. A surface that is seen through keeps its triangles.
@@ -355,10 +355,10 @@ There is no option to turn it on. `--no-virtual-geometry` leaves the clusters ou
 The first times are the shortest of three on a computer that did other work too. Under load the driver once took 69 s. Most of it went into looking for the nearest point on the mesh before, 5.5 of 9.7 s. That search now walks a tree of boxes. The detail of the driver takes 4.1 s, with the same file to the last byte. The parts of a model could be made at the same time. That is not done.
 
 ```sh
-node --test engine/animation/body-tests.mjs # Runs the C++ part when RAYSYNAPSE_BODY_TESTS names engine-body-tests. CTest does.
+node --test raysynapse/animation/body-tests.mjs # Runs the C++ part when RAYSYNAPSE_BODY_TESTS names raysynapse-body-tests. CTest does.
 ```
 
-The [importer test](../../engine/animation/body-tests.mjs) and the [reader test](../../engine/stage/body-tests.cpp) check that
+The [importer test](../../raysynapse/animation/body-tests.mjs) and the [reader test](../../raysynapse/stage/body-tests.cpp) check that
 
 - a file without its detail is the same to the last byte as from the importer before this branch, for two test models and for both models above
 - an older reader opens a file with detail. The reader of `ea0f3220` was built once for this. It skipped the clusters and gave the same triangles and vertices for the driver, the whale and both test models. A test keeps a part of this: a `CLUS` chunk of an unknown version is skipped and counted
@@ -368,7 +368,7 @@ The [importer test](../../engine/animation/body-tests.mjs) and the [reader test]
 
 ### Bodies in the camera
 
-The corners are posed on demand, as [planned](#where-vertices-are-posed). `DrawStyle::joints` names the matrices of a draw, and a stage sets it. `Lists::pose` in [clusters.hpp](../../engine/device/clusters.hpp) puts them behind the objects of the frame, once for all draws of a body, with those of the last frame that this view drew. [cluster-pose.slang](../../engine/device/shaders/cluster-pose.slang) poses a corner for the index pass and for the vertex program.
+The corners are posed on demand, as [planned](#where-vertices-are-posed). `DrawStyle::joints` names the matrices of a draw, and a stage sets it. `Lists::pose` in [clusters.hpp](../../raysynapse/device/clusters.hpp) puts them behind the objects of the frame, once for all draws of a body, with those of the last frame that this view drew. [cluster-pose.slang](../../raysynapse/device/shaders/cluster-pose.slang) poses a corner for the index pass and for the vertex program.
 
 ```sh
 cmake --build out/kit-check --target kit-check-bodies
@@ -452,7 +452,7 @@ The halves of 12 near, 24 near and 24 far in the browser, and of 24 near and 24 
 
 ### Only the vertices that a frame reads
 
-The passes above showed that posing was the largest part of a frame with many bodies: every vertex, even when the picture came from clusters and the shadow from a version with a tenth of them. `Pipeline::preparePose` in [transport.cpp](../../engine/device/transport.cpp) now lists what a frame reads, and the kernel poses that.
+The passes above showed that posing was the largest part of a frame with many bodies: every vertex, even when the picture came from clusters and the shadow from a version with a tenth of them. `Pipeline::preparePose` in [transport.cpp](../../raysynapse/device/transport.cpp) now lists what a frame reads, and the kernel poses that.
 
 | Reader | What it asks for |
 |---|---|
@@ -794,7 +794,7 @@ Files that later stages change.
 |---|---|---|
 | `packages/raysynapse` | 7 | The new shaders and the number of bodies that fell back, in `renderer.stats.geometry` |
 
-`constants.slang`, `raster-options.def`, `engine/CMakeLists.txt`, `engine/device/CMakeLists.txt`, `stage.cmake` and `NOTICES.md` need nothing up to stage 6: no new setting, no new program, no new content. The scene of stage 7 needs its credits in `NOTICES.md`.
+`constants.slang`, `raster-options.def`, `raysynapse/CMakeLists.txt`, `raysynapse/device/CMakeLists.txt`, `stage.cmake` and `NOTICES.md` need nothing up to stage 6: no new setting, no new program, no new content. The scene of stage 7 needs its credits in `NOTICES.md`.
 
 ## Not known yet
 

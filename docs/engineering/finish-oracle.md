@@ -2,7 +2,7 @@
 
 [Display finish](../finish.md) · [Qualification gates](../qualification.md#image-checks) · [Viewer](../../examples/model-viewer/README.md)
 
-Use the [offline checker](../../examples/model-viewer/finish-oracle.mjs) to compare the [display curve](../../engine/device/shaders/display.slang) and [resolve filter](../../engine/device/shaders/resolve.slang) with independent double-precision calculations. From the repository root, run
+Use the [offline checker](../../examples/model-viewer/finish-oracle.mjs) to compare the [display curve](../../raysynapse/device/shaders/display.slang) and [resolve filter](../../raysynapse/device/shaders/resolve.slang) with independent double-precision calculations. From the repository root, run
 
 ```sh
 node examples/model-viewer/finish-oracle.mjs --reference
@@ -50,7 +50,7 @@ node examples/model-viewer/finish-probe/pyramid.mjs --web --out out/pyramid-webg
 node examples/model-viewer/finish-oracle.mjs --eval out/pyramid-d3d12.json
 ```
 
-Build the native probe with CMake from [finish-probe/pyramid](../../examples/model-viewer/finish-probe/pyramid/CMakeLists.txt) in an x64 developer prompt with `slangc` on PATH. It runs the engine's own D3D12 `BloomPyramid` and the display pass's `bloomGlow`. The web probe compiles the same Slang to WGSL and runs it in Chromium with the bindings of `engine/device/webgpu/bloom.hpp`. Both upload each field as the RGBA16F linear image, read back the normalized blur before the mix and refuse to run on anything but a hardware RTX 4090.
+Build the native probe with CMake from [finish-probe/pyramid](../../examples/model-viewer/finish-probe/pyramid/CMakeLists.txt) in an x64 developer prompt with `slangc` on PATH. It runs the engine's own D3D12 `BloomPyramid` and the display pass's `bloomGlow`. The web probe compiles the same Slang to WGSL and runs it in Chromium with the bindings of `raysynapse/device/webgpu/bloom.hpp`. Both upload each field as the RGBA16F linear image, read back the normalized blur before the mix and refuse to run on anything but a hardware RTX 4090.
 
 | Gate | Limit | Compared with |
 |---|---|---|

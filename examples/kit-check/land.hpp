@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Mountains around a lake, with meadows and spruces, so that a sky has something to shine on. Made from noise.
 #pragma once
-#include <engine/render/mesh.hpp>
+#include <raysynapse/render/mesh.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace land {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 inline float corner(int x, int z) {
     auto h = unsigned(x) * 374761393u + unsigned(z) * 668265263u;
     h = (h ^ (h >> 13)) * 1274126177u;

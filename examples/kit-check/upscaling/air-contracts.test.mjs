@@ -7,14 +7,14 @@ import test from 'node:test';
 const root = resolve(import.meta.dirname, '../../..');
 const read = path => readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n');
 const clean = text => text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-const web = clean(read('engine/device/webgpu/transport.cpp'));
-const native = clean(read('engine/device/d3d12/transport.cpp'));
-const vulkan = clean(read('engine/device/vulkan/transport.cpp'));
-const shared = clean(read('engine/device/transport.cpp'));
-const temporal = clean(read('engine/device/passes/temporal.hpp'));
-const steps = clean(read('engine/device/passes/picture-steps.hpp'));
-const cmake = read('engine/device/stage.cmake').replace(/#[^\n]*/g, '');
-const compilation = read('engine/device/compile.cmake').replace(/#[^\n]*/g, '');
+const web = clean(read('raysynapse/device/webgpu/transport.cpp'));
+const native = clean(read('raysynapse/device/d3d12/transport.cpp'));
+const vulkan = clean(read('raysynapse/device/vulkan/transport.cpp'));
+const shared = clean(read('raysynapse/device/transport.cpp'));
+const temporal = clean(read('raysynapse/device/passes/temporal.hpp'));
+const steps = clean(read('raysynapse/device/passes/picture-steps.hpp'));
+const cmake = read('raysynapse/device/stage.cmake').replace(/#[^\n]*/g, '');
+const compilation = read('raysynapse/device/compile.cmake').replace(/#[^\n]*/g, '');
 function between(text, start, end) {
   const first = text.indexOf(start), last = text.indexOf(end, first + start.length);
   assert.ok(first >= 0 && last > first, `Missing range: ${start} … ${end}`);
@@ -75,10 +75,10 @@ function stockFeedback(text, rules = temporal, adapters = [web, native, vulkan])
 test('weather and atmosphere fallback preserve stock RGB/depth while successful FSR stays eligible', () => {
   const input = between(shared, 'upscaling::PlanInput Pipeline::upscaleInput', 'void Pipeline::selectViews');
   assert.match(input, /input\.spatialNeedsDepth = [^;]*\|\| weatherReserved \|\| atmosphereHeight > 0;/);
-  const policy = clean(read('engine/device/upscaling/policy.cpp'));
+  const policy = clean(read('raysynapse/device/upscaling/policy.cpp'));
   stockFeedback(policy);
   assert.match(policy, /if \(reason != UpscaleReason::none\)\s*choice\.reason = reason;/);
-  assert.match(read('engine/device/upscaling/plan.hpp'), /bool spatialNeedsDepth = false;/);
+  assert.match(read('raysynapse/device/upscaling/plan.hpp'), /bool spatialNeedsDepth = false;/);
   assert.throws(() => stockFeedback(policy, temporal.replace('input.spatialNeedsDepth || ', '')));
   assert.throws(() => stockFeedback(policy.replace('temporal::stockOnly(input)', 'false')));
   assert.throws(() => stockFeedback(policy.replace('!enlarging && !stock', '!enlarging')));
@@ -94,7 +94,7 @@ function skyMotion(text) {
 }
 test('picture and clear open sky supply rotational motion with the existing jitter convention', () => {
   for (const file of ['sky.slang', 'open-sky-picture.slang']) {
-    const source = clean(read(`engine/device/shaders/${file}`));
+    const source = clean(read(`raysynapse/device/shaders/${file}`));
     skyMotion(source);
     assert.throws(() => skyMotion(source.replace('float4(d,0)', 'float4(d,1)')));
     assert.throws(() => skyMotion(source.replace('float4(motion,SKY_DEPTH,SKY_DEPTH)', 'float4(0,0,SKY_DEPTH,SKY_DEPTH)')));
@@ -115,7 +115,7 @@ function nativeSkyTargets(text) {
 test('both sky backends write the existing motion attachment; only additive stars suppress it', () => {
   // Only a backdrop that lies over the scene, as the fog does, leaves the motion alone. So does a draw that blends and asks for it.
   const made = (api, name, over) => {
-    const text = between(clean(read(`engine/device/${api}/effects.hpp`)), `${name}(const SceneLayout`, '\n    }\n');
+    const text = between(clean(read(`raysynapse/device/${api}/effects.hpp`)), `${name}(const SceneLayout`, '\n    }\n');
     assert.match(text, over);
     return text.replace(over, '');
   };
@@ -125,15 +125,15 @@ test('both sky backends write the existing motion attachment; only additive star
   const ns = backdrop('d3d12', /if \(wanted\.over\) \{[^}]*RenderTargetWriteMask = 0;\s*\}/);
   const no = made('d3d12', 'Kernel cover', /if \(blend != rhi::Blend::none\) \{[^}]*if \(!moves\)\s*drawn\.BlendState\.RenderTarget\[1\]\.RenderTargetWriteMask = 0;\s*\}/);
   webSkyTargets(ws); webSkyTargets(wo); nativeSkyTargets(ns); nativeSkyTargets(no);
-  const open = clean(read('engine/device/passes/open-sky.hpp')), [picture, stars] = open.match(/gpu\.cover\(scene\.open, \{[^}]*\}/g);
+  const open = clean(read('raysynapse/device/passes/open-sky.hpp')), [picture, stars] = open.match(/gpu\.cover\(scene\.open, \{[^}]*\}/g);
   assert.match(picture, /"psOpenSky"[^}]*\.moves = true/);
   assert.doesNotMatch(picture, /\.blend/);
   assert.match(stars, /"psOpenStars"[^}]*\.blend = rhi::Blend::add/);
   assert.doesNotMatch(stars, /\.moves/);
-  const panorama = clean(read('engine/device/passes/sky-picture.hpp')), calls = panorama.match(/gpu\.backdrop\(scene, \{[^}]*\}/g);
+  const panorama = clean(read('raysynapse/device/passes/sky-picture.hpp')), calls = panorama.match(/gpu\.backdrop\(scene, \{[^}]*\}/g);
   assert.equal(calls?.length, 2);
   for (const call of calls) assert.doesNotMatch(call, /true/, 'the sky picture draws its own motion');
-  assert.match(clean(read('engine/device/passes/fog-volume.hpp')), /gpu\.backdrop\(scene, \{[^}]*"Fog background", true\}/);
+  assert.match(clean(read('raysynapse/device/passes/fog-volume.hpp')), /gpu\.backdrop\(scene, \{[^}]*"Fog background", true\}/);
   assert.throws(() => webSkyTargets(wo.replace('ColorTargetState, 2', 'ColorTargetState, 1')));
   assert.throws(() => nativeSkyTargets(ns.replace('NumRenderTargets = 2', 'NumRenderTargets = 1')));
 });
@@ -158,22 +158,22 @@ test('air camera recipes admit clouds and atmosphere; only clouds below 256 pixe
 });
 
 test('atmosphere FSR sky reuses the scene atlas and sampler on both backends and stages only with atmosphere', () => {
-  const sky = clean(read('engine/device/shaders/sky.slang'));
+  const sky = clean(read('raysynapse/device/shaders/sky.slang'));
   assert.match(sky, /#ifdef UPSCALE_ATMOSPHERE[\s\S]*?#include "atmosphere\.slang"/);
   assert.match(sky, /\[\[vk::binding\(11,0\)\]\]\s*Texture2D<float4>\s*atmosphereAtlas;/);
   assert.match(sky, /Texture2D<float4>\s*atmosphereAtlas\s*:\s*register\(t4,space1\);/);
   assert.match(sky, /atmosphereSky\(atmosphereAtlas,wrap,i\.position\.xy\)\*\(frame\.reserved\[1\]\.x\*frame\.reserved\[1\]\.w\)/);
-  const upCmake = read('engine/device/upscaling.cmake').replace(/#[^\n]*/g, '');
+  const upCmake = read('raysynapse/device/upscaling.cmake').replace(/#[^\n]*/g, '');
   assert.match(upCmake, /upscale-camera-atmosphere-sky-vs[^]*-DUPSCALE_ATMOSPHERE=1/);
   assert.match(upCmake, /upscale-camera-atmosphere-sky-ps[^]*-DUPSCALE_ATMOSPHERE=1/);
-  assert.match(cmakeBody(cmake, 'engine_stage_atmosphere'), /ENGINE_HAS_ATMOSPHERE TRUE/);
-  assert.match(cmakeBody(cmake, '_engine_upscale_programs'), /if\(hasAtmosphere\)[^]*engine-upscaling-atmosphere-shaders/);
-  assert.match(clean(read('engine/device/passes/sky-picture.hpp')),
+  assert.match(cmakeBody(cmake, 'raysynapse_stage_atmosphere'), /RAYSYNAPSE_HAS_ATMOSPHERE TRUE/);
+  assert.match(cmakeBody(cmake, '_raysynapse_upscale_programs'), /if\(hasAtmosphere\)[^]*raysynapse-upscaling-atmosphere-shaders/);
+  assert.match(clean(read('raysynapse/device/passes/sky-picture.hpp')),
     /gpu\.backdrop\(scene, \{"upscale-camera-atmosphere-sky-vs", "upscale-camera-atmosphere-sky-ps", "vsSky", "psSky", "Atmosphere"\}, nullptr\)/);
   assert.match(web, /sky\.createAtmosphere\(shared\(\), \{sceneLayout\}\)/);
   const drawn = /\.behind = \{\.opened = opened, \.panorama = sky\.isPanorama\(\), \.atmosphere = sky\.isAtmosphere\(\), \.fsr = fsr\}/;
-  assert.match(clean(read('engine/device/passes/view-plan.hpp')), /view\.pictured = sky::pictured\(has\.behind, packet\.camera, effects\);/);
-  assert.match(clean(read('engine/device/passes/sky.hpp')), /from\.fsr && from\.atmosphere/);
+  assert.match(clean(read('raysynapse/device/passes/view-plan.hpp')), /view\.pictured = sky::pictured\(has\.behind, packet\.camera, effects\);/);
+  assert.match(clean(read('raysynapse/device/passes/sky.hpp')), /from\.fsr && from\.atmosphere/);
   assert.match(web, drawn);
   assert.match(web, /sky\.draw\(behind, reverse\)/);
   assert.match(native, /p\.sky\.createAtmosphere\(p\.shared\(\), \{p\.primary\.states\.mesh\.Get\(\)\}\)/);
@@ -194,28 +194,28 @@ function deferredOrder(text, first) {
   }
   for (const name of first) invoke(name);
   while (queued.length) invoke(queued.shift());
-  assert.deepEqual(completed, ['_engine_air_programs', '_engine_upscale_programs']);
+  assert.deepEqual(completed, ['_raysynapse_air_programs', '_raysynapse_upscale_programs']);
 }
 test('optional cameras observe final air recipes regardless of the public call order', () => {
-  const order = ['engine_stage_upscaling', '_engine_air_later'];
+  const order = ['raysynapse_stage_upscaling', '_raysynapse_air_later'];
   deferredOrder(cmake, order); deferredOrder(cmake, order.toReversed());
-  const early = cmake.replace('DEFER CALL _engine_upscale_later', 'DEFER CALL _engine_upscale_last');
+  const early = cmake.replace('DEFER CALL _raysynapse_upscale_later', 'DEFER CALL _raysynapse_upscale_last');
   assert.throws(() => deferredOrder(early, order));
 });
 
 function finalRecipes(text, profiles = compilation) {
-  const assemble = cmakeBody(text, '_engine_upscale_programs'), chosen = cmakeBody(text, '_engine_last_named');
-  for (const list of ['cameras', 'blended']) assert.ok(assemble.includes(`_engine_last_named(${list})`));
+  const assemble = cmakeBody(text, '_raysynapse_upscale_programs'), chosen = cmakeBody(text, '_raysynapse_last_named');
+  for (const list of ['cameras', 'blended']) assert.ok(assemble.includes(`_raysynapse_last_named(${list})`));
   assert.match(chosen, /if\(NOT EMSCRIPTEN\)\s*return\(\)/);
   assert.match(chosen, /list\(REVERSE files\)[^]*cmake_path\(GET file FILENAME name\)\s*if\(NOT name IN_LIST names\)/, 'last input wins');
   assert.match(chosen, /list\(REVERSE chosen\)\s*set\(\$\{list\} \$\{chosen\} PARENT_SCOPE\)/);
-  const variants = cmakeBody(text, '_engine_camera_variants');
+  const variants = cmakeBody(text, '_raysynapse_camera_variants');
   assert.match(variants, /if\(kind MATCHES "\^UPSCALE" AND EMSCRIPTEN\)\s*cmake_path\(GET name FILENAME name\)/, 'both camera outputs use the basename');
-  const air = cmakeBody(text, '_engine_air_programs');
+  const air = cmakeBody(text, '_raysynapse_air_programs');
   assert.match(air, /if\(EMSCRIPTEN AND kinds\)\s*set\(kinds WEATHER\)/);
-  assert.match(profiles, /_engine_camera_profile\(SKY sky- -DSKY=1\)/, 'native sky prefix');
-  assert.match(profiles, /if\(EMSCRIPTEN\)\s*_engine_camera_profile\(WEATHER air\/ -DWEATHER=1\)\s*else\(\)\s*_engine_camera_profile\(WEATHER weather- -DWEATHER=1\)\s*endif\(\)/, 'weather profile for each platform');
-  assert.match(air, /_engine_camera_variants\(\$\{kind\} \$\{target\}-\$\{name\}-cameras \$\{programs\}\)/, 'use the selected air profile');
+  assert.match(profiles, /_raysynapse_camera_profile\(SKY sky- -DSKY=1\)/, 'native sky prefix');
+  assert.match(profiles, /if\(EMSCRIPTEN\)\s*_raysynapse_camera_profile\(WEATHER air\/ -DWEATHER=1\)\s*else\(\)\s*_raysynapse_camera_profile\(WEATHER weather- -DWEATHER=1\)\s*endif\(\)/, 'weather profile for each platform');
+  assert.match(air, /_raysynapse_camera_variants\(\$\{kind\} \$\{target\}-\$\{name\}-cameras \$\{programs\}\)/, 'use the selected air profile');
 }
 test('browser cameras select the last basename; native sky and weather names remain distinct', () => {
   finalRecipes(cmake);
@@ -223,7 +223,7 @@ test('browser cameras select the last basename; native sky and weather names rem
   assert.throws(() => finalRecipes(cmake.replace('kind MATCHES "^UPSCALE" AND EMSCRIPTEN', 'kind STREQUAL "UPSCALE" AND EMSCRIPTEN')), /both camera outputs/);
   for (const prefix of ['air/', 'weather-'])
     assert.throws(() => finalRecipes(cmake, compilation.replace('WEATHER ' + prefix, 'WEATHER wrong-')), /weather profile/);
-  assert.throws(() => finalRecipes(cmake.replace('_engine_camera_variants(${kind}', '_engine_camera_variants(SKY')), /selected air profile/);
+  assert.throws(() => finalRecipes(cmake.replace('_raysynapse_camera_variants(${kind}', '_raysynapse_camera_variants(SKY')), /selected air profile/);
 });
 
 function bindings(code) {

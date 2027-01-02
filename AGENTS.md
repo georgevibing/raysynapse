@@ -5,10 +5,10 @@ A C++23 renderer for real-time 3D games on Direct3D 12, Vulkan and WebGPU. A gam
 ## Rules
 
 - A browser draws with WebGPU only. There is no WebGL, not even as a fallback.
-- `engine/` is generic. Scenes, assets and looks come from the caller, and nothing in it depends on `examples/`.
+- `raysynapse/` is generic. Scenes, assets and looks come from the caller, and nothing in it depends on `examples/`.
 - Shared code decides what a frame does. The code for one graphics API only carries it out. Each effect, setting and call exists once, perhaps under another name. Search before you add one.
 - A renderer feature comes to all three APIs in the same change. Ask what a device can do, not which platform it is. A technique that only some devices can run is welcome. Elsewhere the nearest one draws, and the renderer reports it.
-- `engine::render` depends only on GLM. Every other module, such as sound or physics, is optional.
+- `RaySynapse::render` depends only on GLM. Every other module, such as sound or physics, is optional.
 - Only the maintainers change a [project decision](docs/engineering/decisions.md) or ask for a [release](docs/releases.md#maintain-a-release).
 
 ## Build and test
@@ -19,7 +19,7 @@ Run `pnpm install --frozen-lockfile --ignore-scripts` once, with Node 24. Builds
 |---|---|
 | Anything | `pnpm lint`. It needs a C++ compiler, but no graphics card |
 | The core, shared code or an example | `make check` |
-| An [optional module](engine/README.md#choose-modules), such as sound or animation | `make portable`. `make check` leaves these out |
+| An [optional module](raysynapse/README.md#choose-modules), such as sound or animation | `make portable`. `make check` leaves these out |
 | A shader, pass or adapter | Also [compare the pictures of all three APIs](CONTRIBUTING.md#compare-pictures-between-the-apis) |
 
 For a quick check, run [one test](ARCHITECTURE.md#a-test), or the rules alone with `node --test tools/architecture.test.mjs tools/boundary.test.mjs`.

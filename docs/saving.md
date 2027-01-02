@@ -12,7 +12,7 @@ struct Player {
     float health = 100;
     std::vector<Item> bag;
 };
-void fields(engine::save::Fields& f, Player& p) {
+void fields(raysynapse::save::Fields& f, Player& p) {
     f("at", p.at);
     f("health", p.health);
     f("bag", p.bag); // Item has a function like this one.
@@ -22,7 +22,7 @@ void fields(engine::save::Fields& f, Player& p) {
 Then make a store, save and load:
 
 ```cpp
-using namespace engine;
+using namespace raysynapse;
 save::Store saves{host::saveOptions()};
 save::Parts parts;
 
@@ -39,14 +39,14 @@ saves.update(); // Once a frame. Answers arrive here.
 An older game or your own host links the module and names the game itself:
 
 ```cmake
-set(ENGINE_BUILD_SAVE ON)          # Before adding the engine
-target_link_libraries(my_player PRIVATE engine::save)
+set(RAYSYNAPSE_BUILD_SAVE ON)          # Before adding the engine
+target_link_libraries(my_player PRIVATE RaySynapse::save)
 ```
 
 ```cpp
-#include <engine/save/save.hpp>
+#include <raysynapse/save/save.hpp>
 
-engine::save::Store saves({.game = "Night Harbour", .studio = "Pier Nine"}); // Never change either name.
+raysynapse::save::Store saves({.game = "Night Harbour", .studio = "Pier Nine"}); // Never change either name.
 ```
 
 [The recipe](recipes/save-and-continue.md) saves by hand, by itself and when the player leaves, and continues there.

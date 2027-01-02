@@ -2,11 +2,11 @@
 // GPU check for host shaders that move vertices (materialVertex in wave.slang). Draws fixed
 // frames and writes the analytic shapes beside them. check.mjs --vertex compares the two.
 #pragma once
-#include <engine/device/debug.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/skinning.hpp>
+#include <raysynapse/device/debug.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/skinning.hpp>
 
 #include <array>
 #include <cmath>
@@ -19,7 +19,7 @@
 #include <vector>
 
 namespace vertex {
-using namespace engine;
+using namespace raysynapse;
 constexpr unsigned width = 960, height = 540;
 constexpr float pi = std::numbers::pi_v<float>;
 // wave.slang: y += amplitude * sin(wavenumber * x - speed * time + phase). The host also moves

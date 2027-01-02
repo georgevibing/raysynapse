@@ -10,12 +10,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <engine/device/pictures.hpp>
+#include <raysynapse/device/pictures.hpp>
 #include <iomanip>
 #include <iostream>
 
 namespace paintcheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 enum Setup { stock, four, native, scale67, paged, rich };
@@ -308,7 +308,7 @@ struct Check {
         return text.str();
     }
 };
-#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+#if defined(RAYSYNAPSE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
 // kit-check --painted-cost: what one part a frame of a 1024 x 1024 picture takes, in turns.
 inline void cost(const std::filesystem::path& shaders, unsigned rounds = 3) {
     constexpr unsigned large = 1024;

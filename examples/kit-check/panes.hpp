@@ -5,10 +5,10 @@
 // the light through. Drawn at twice the exposure, the picture must equal the one without the pane,
 // so the edges behind glass are as smooth as in the open. baked.mjs compares the shots.
 #include "baked.hpp"
-#include <engine/render/emitter.hpp>
+#include <raysynapse/render/emitter.hpp>
 
 namespace panescheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 enum Setup { stock, native, scale67, four, reflecting };

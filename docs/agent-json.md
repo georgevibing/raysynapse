@@ -272,7 +272,7 @@ Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rend
 
 **The open sky** reports `rendering.openSky`, the tier that drew it, with `openSkyReason` when that is not the one you asked for. `cloudsComing` is true while its clouds are still being made. While it draws, `lights.sun` is its sun or moon. **Rain and snow** report `rendering.weather.drops`, 0 on a dry day, and `weather.reason` when they do not draw as drops. Both are off in an unchanged game. [A sky with weather](open-sky.md) turns them on.
 
-**Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.textureFormats`.
+**Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node raysynapse/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.textureFormats`.
 
 ### Your own fields
 

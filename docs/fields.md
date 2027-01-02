@@ -4,15 +4,15 @@ Give the Pipeline a Slang shader to change the camera image before display. If t
 
 ## Turn it on
 
-The [field declarations](../engine/device/field.hpp) are available through `engine/device/pipeline.hpp` as before. For a host that only builds a field description, include `engine/device/field.hpp` directly. Use the same device target when linking.
+The [field declarations](../raysynapse/device/field.hpp) are available through `raysynapse/device/pipeline.hpp` as before. For a host that only builds a field description, include `raysynapse/device/field.hpp` directly. Use the same device target when linking.
 
 Start with a [photometric Pipeline](game-api.md#which-draw-call-should-i-use) and an opaque object in the camera view. Choose one program per Pipeline. A **resolve** combines the samples of the rendered scene into the final image. A **field** adds persistent data and compute work before that image is shaded.
 
 | What the game supplies | Stage in CMake | Set before construction | Change each draw |
 |---|---|---|---|
-| Pixels, parameters and optional images | `engine_stage_resolve(game tint.slang)` | `quality.resolve = &program` | `effects.resolve` |
-| One new value per field record | `engine_stage_field(game fade.slang)` | `quality.field = {inputs, states}` | `FieldFrame::inputs` and `steps` |
-| Several kernels with different inputs and outputs | `engine_stage_field_graph(game transfer.slang)` | `quality.field = {inputs, states, true}` | `FieldFrame::inputs` and `passes` |
+| Pixels, parameters and optional images | `raysynapse_stage_resolve(game tint.slang)` | `quality.resolve = &program` | `effects.resolve` |
+| One new value per field record | `raysynapse_stage_field(game fade.slang)` | `quality.field = {inputs, states}` | `FieldFrame::inputs` and `steps` |
+| Several kernels with different inputs and outputs | `raysynapse_stage_field_graph(game transfer.slang)` | `quality.field = {inputs, states, true}` | `FieldFrame::inputs` and `passes` |
 
 ### Shade a pixel
 
@@ -26,21 +26,21 @@ bool resolvePixel(float2 pixel, inout float3 colour) {
 }
 ```
 
-With the device module enabled and `slangc` available, add these lines to the [game target](build.md#integrate-with-cmake). Keep different programs in separate shader directories. When using an [installed device SDK](../examples/fields/README.md#use-the-installed-sdk), link `RaySynapse::device` in place of `engine::device`. The staging calls stay the same.
+With the device module enabled and `slangc` available, add these lines to the [game target](build.md#integrate-with-cmake). Keep different programs in separate shader directories. An [installed device SDK](../examples/fields/README.md#use-the-installed-sdk) has the same target and the same staging calls.
 
 ```cmake
-target_link_libraries(game PRIVATE engine::device)
-engine_stage_pipeline(game)
-engine_stage_photometric(game)
-engine_stage_resolve(game tint.slang)
+target_link_libraries(game PRIVATE RaySynapse::device)
+raysynapse_stage_pipeline(game)
+raysynapse_stage_photometric(game)
+raysynapse_stage_resolve(game tint.slang)
 ```
 
 Supply your scene and device configuration once. Keep the scene and Pipeline alive across frames.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-namespace gpu = engine::gpu;
+namespace gpu = raysynapse::gpu;
 const gpu::ResolveProgram program{};
 gpu::Quality quality{.photometric = true, .resolve = &program};
 gpu::Pipeline pipeline(scene, config, quality);
@@ -54,11 +54,11 @@ pipeline.draw(view, light, effects);
 
 You should see less red on the object while the background stays the same. Set `enabled` to false to draw the ordinary image. The example uses sample zero. At a mixed edge, inspect all `resolveSamples` with `resolveDepth` and `resolveColor`. Depth is positive along the camera axis, with zero for empty space. Return true for a changed pixel to discard its previous motion history. Leave the colour untouched when returning false.
 
-The program can borrow textures and sampler choices during construction. Each draw accepts nine finite `float4` parameters. The shader can query the camera, time, directional light and screen colours. See [programmable pixels and fields](../engine/device/README.md#programmable-pixels-and-fields) for the binding layout and units.
+The program can borrow textures and sampler choices during construction. Each draw accepts nine finite `float4` parameters. The shader can query the camera, time, directional light and screen colours. See [programmable pixels and fields](../raysynapse/device/README.md#programmable-pixels-and-fields) for the binding layout and units.
 
 ### Keep a value between draws
 
-For a gradual colour change, replace the last staging line with `engine_stage_field(game fade.slang)`. Put both functions in `fade.slang`. The update reads the previous state. The pixel shader sees the result of the last step and receives linear radiance before exposure.
+For a gradual colour change, replace the last staging line with `raysynapse_stage_field(game fade.slang)`. Put both functions in `fade.slang`. The update reads the previous state. The pixel shader sees the result of the last step and receives linear radiance before exposure.
 
 ```hlsl
 #ifdef FIELD_STEP

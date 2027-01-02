@@ -8,35 +8,35 @@ Rain, snow, fog and dust around the camera, wet streets with puddles, and snow t
 
 *Browser player of the [weather check](../examples/kit-check/weather.cpp) at 1920 × 1080, 10 mm of rain an hour, sky and reflections at medium. The sun stands 2.8 degrees below the horizon, where the sky gives about half as much light as the lamps.*
 
-**Weather is off** because rain needs a sky, a sun and a clock that fit it. Add `engine_stage_weather(game)` to CMakeLists.txt. In `raster.hpp` include `engine/render/weather-sky.hpp` and add `q.weather = true;` after `q.shaders = looks::shaders;` in `prepared`. In `effects` add `fx.weather.precipitation = 10;`, `fx.groundWater.wetness = 1;` and `fx.openSky = engine::render::weatherSky(fx.openSky, fx.weather, fx.groundWater);` before `return fx;`. The last one closes the clouds of an [open sky](open-sky.md) over the rain. Set `fx.weather.seconds` to your game time each frame, or the drops hang still. Take the two numbers away for a dry day.
+**Weather is off** because rain needs a sky, a sun and a clock that fit it. Add `raysynapse_stage_weather(game)` to CMakeLists.txt. In `raster.hpp` include `raysynapse/render/weather-sky.hpp` and add `q.weather = true;` after `q.shaders = looks::shaders;` in `prepared`. In `effects` add `fx.weather.precipitation = 10;`, `fx.groundWater.wetness = 1;` and `fx.openSky = raysynapse::render::weatherSky(fx.openSky, fx.weather, fx.groundWater);` before `return fx;`. The last one closes the clouds of an [open sky](open-sky.md) over the rain. Set `fx.weather.seconds` to your game time each frame, or the drops hang still. Take the two numbers away for a dry day.
 
 ### Use your own loop
 
 Stage the programs beside the others of the camera.
 
 ```cmake
-engine_stage_pipeline(my_game)
-engine_stage_photometric(my_game)
-engine_stage_open_sky(my_game)
-engine_stage_weather(my_game)
+raysynapse_stage_pipeline(my_game)
+raysynapse_stage_photometric(my_game)
+raysynapse_stage_open_sky(my_game)
+raysynapse_stage_weather(my_game)
 ```
 
 This example rains out of a sky that fits. `weatherSky` closes the clouds, takes the hard sun away, whitens the land when snow lies and gives the sky the clock of the weather. It only fills in what you left at its default. The more it rains, the darker the day.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-#include <engine/render/weather-sky.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/weather-sky.hpp>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.outputPass = q.openSky = q.weather = true;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
 render::GroundWater ground; // Keep it beside your game.
 
 // Each frame, `step` seconds after the last:
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.weather = {.temperature = 9, .humidity = .9f, .precipitation = 10, .wind = {4, 1}, .seconds = gameSeconds};
 ground = render::weather::settle(ground, fx.weather, step); // Wet in a minute, dry again in ten.
 fx.groundWater = ground;
@@ -67,7 +67,7 @@ Look away from the sun for the rainbow. It shows best while the sun is lower tha
 | A sandstorm | `dust = .02f`, `wind = {18, 0}`, `humidity = .1f` |
 | Wind in gusts, as between houses | `gustiness = .4f` |
 
-One wind moves the drops, the fog, the ripples and the clouds. Ask `render::weather::windAt(fx.weather, {x, z}, height)` for it to bend your own grass and flags. The [header](../engine/render/weather-state.hpp) lists every field with its unit and range.
+One wind moves the drops, the fog, the ripples and the clouds. Ask `render::weather::windAt(fx.weather, {x, z}, height)` for it to bend your own grass and flags. The [header](../raysynapse/render/weather-state.hpp) lists every field with its unit and range.
 
 ### Change it over time
 
@@ -156,7 +156,7 @@ The weather builds one more variant of each camera program that you stage, also 
 
 - **`Quality::weather requires ...`.** Set `q.photometric = true` and `q.outputPass = true`.
 - **`Effects::weather requires Quality::weather`.** Set `q.weather = true` before the pipeline is created.
-- **`Missing shader weather-...`,** or in the browser **`Quality::weather is not linked into this player`.** Call `engine_stage_weather(game)`, then rebuild and relink the player.
+- **`Missing shader weather-...`,** or in the browser **`Quality::weather is not linked into this player`.** Call `raysynapse_stage_weather(game)`, then rebuild and relink the player.
 - **`Weather::precipitation must be in [0, 300]`** and messages like it name the field and its range. The last good frame stays until you correct it.
 - **The drops hang in the air.** `fx.weather.seconds` stands still.
 - **It rains, but one hardly sees it.** Rain shows against dark things and near lamps, and almost not against the sky. Raise `veil` or the rain.

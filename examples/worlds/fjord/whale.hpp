@@ -3,14 +3,14 @@
 #pragma once
 #include "timeline.hpp"
 
-#include <engine/stage/stage.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace meridian {
-using namespace engine;
+using namespace raysynapse;
 
 // Angles in degrees. A positive arch bends the back into a hill, a negative one lifts head and tail.
 struct Limbs {

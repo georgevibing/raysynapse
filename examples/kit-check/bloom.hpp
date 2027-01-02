@@ -7,11 +7,11 @@
 // --bloom compares the halo energy of each frame. See docs/finish.md#bloom-pyramid.
 // The sharp steps draw slanted edges and thin lines with and without Finish::sharpen.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/atmosphere.hpp>
-#include <engine/render/emitter.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/atmosphere.hpp>
+#include <raysynapse/render/emitter.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <array>
 #include <filesystem>
@@ -23,7 +23,7 @@
 #include <vector>
 
 namespace bloomcheck {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 enum Filter { none, local, pyramid };
 // lifetime: the pyramid, then the local filter while the view is resized and resized back, then the

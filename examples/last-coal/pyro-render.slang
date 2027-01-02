@@ -1,5 +1,5 @@
-#include "engine/device/shaders/emission.slang"
-#include "engine/device/shaders/medium.slang"
+#include "raysynapse/device/shaders/emission.slang"
+#include "raysynapse/device/shaders/medium.slang"
 
 #include "billet.slang"
 

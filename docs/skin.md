@@ -4,7 +4,7 @@ Let light spread under a surface, as it does in skin. The edge of a shadow turns
 
 ## Turn it on
 
-**Skin is a material choice.** Set `lobes.scatter` on the material of a face. Medium and High then spread its light in the picture and Low softens the edge of its shadow. In `raster.hpp` leave `q.scatterBlur = scatter;` in `prepared` and keep `engine_stage_scatter(game)` in CMakeLists.txt. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
+**Skin is a material choice.** Set `lobes.scatter` on the material of a face. Medium and High then spread its light in the picture and Low softens the edge of its shadow. In `raster.hpp` leave `q.scatterBlur = scatter;` in `prepared` and keep `raysynapse_stage_scatter(game)` in CMakeLists.txt. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
 
 ### Set up a face
 
@@ -42,9 +42,9 @@ A leaf or a sheet of wax has one `thickness`. A head needs a map, or all of it w
 stage.bakeThickness(model, "face"); // After lobes.scatter and scatterDistance are set.
 ```
 
-It takes about a second and replaces the `scatterMap` and `thickness` of that material. The texture coordinates of the face must not overlap. Without a Stage, `render::thicknessMap` in `engine/render/thickness.hpp` makes the same texture from vertices and indices.
+It takes about a second and replaces the `scatterMap` and `thickness` of that material. The texture coordinates of the face must not overlap. Without a Stage, `render::thicknessMap` in `raysynapse/render/thickness.hpp` makes the same texture from vertices and indices.
 
-In a [material library](../engine/materials/README.md#surface-contract) set `scatter`, `scatterDistance` and `thickness`. The [skin recipe](recipes/skin.md) sets up a loaded model.
+In a [material library](../raysynapse/materials/README.md#surface-contract) set `scatter`, `scatterDistance` and `thickness`. The [skin recipe](recipes/skin.md) sets up a loaded model.
 
 ### See which one drew
 
@@ -81,7 +81,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 | `invalid MaterialLobes::scatter (a material scatters light or transmits it ...)` | Set `scatter` or `transmission` to 0 |
 | `invalid MaterialLobes::scatterMap (needs scatter above 0)` | Set `scatter` before you give it a map |
 | `Quality::scatterBlur` throws naming `Quality::lobes` | Set both |
-| A missing file whose name starts with `scatter` or holds `lobes-scatter` | Add `engine_stage_scatter(game)` and build again |
+| A missing file whose name starts with `scatter` or holds `lobes-scatter` | Add `raysynapse_stage_scatter(game)` and build again |
 | `scatterMode()` stays at `edge` | See the first limit |
 | The face looks like wax | The distances are too large, or the model is smaller than life |
 | The whole head glows with a lamp behind it | It has one `thickness` and no map. Call `bakeThickness` |

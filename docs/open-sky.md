@@ -4,24 +4,24 @@ Sun, moon, stars, clouds, storms and lightning that you state as numbers. The sk
 
 ## Turn it on
 
-**The open sky is off** because it replaces the sun and the sky light of your level. Add `engine_stage_open_sky(game)` to CMakeLists.txt. In `raster.hpp` add `q.openSky = true;` after `q.shaders = looks::shaders;` in `prepared`. In `effects` add `fx.openSky.tier = engine::render::SkyTier::low;` before `return fx;`, or `medium` or `high` for a faster card. Set the tier to `off` to return to your own light.
+**The open sky is off** because it replaces the sun and the sky light of your level. Add `raysynapse_stage_open_sky(game)` to CMakeLists.txt. In `raster.hpp` add `q.openSky = true;` after `q.shaders = looks::shaders;` in `prepared`. In `effects` add `fx.openSky.tier = raysynapse::render::SkyTier::low;` before `return fx;`, or `medium` or `high` for a faster card. Set the tier to `off` to return to your own light.
 
 This gives a clear day. Keep one `OpenSky`, change it and copy it into the effects of each frame.
 
 ```cmake
-engine_stage_pipeline(my_game)
-engine_stage_photometric(my_game)
-engine_stage_open_sky(my_game)
+raysynapse_stage_pipeline(my_game)
+raysynapse_stage_photometric(my_game)
+raysynapse_stage_open_sky(my_game)
 ```
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.openSky = true;
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 
 render::OpenSky sky;
 sky.tier = render::SkyTier::medium;
@@ -32,7 +32,7 @@ sky.highClouds.cirrus = .4f;   // Feathers of ice, far above them.
 sky.time += step;              // Clouds change their shape with it.
 sky.driftX += sky.clouds.wind.x * step;
 sky.driftZ += sky.clouds.wind.y * step;
-engine::gpu::Effects fx;
+raysynapse::gpu::Effects fx;
 fx.openSky = sky;
 pipeline.draw(view, light, fx);
 ```
@@ -66,7 +66,7 @@ Sun, moon, its phase and the stars then stand where they do on earth. The moon t
 | A hazy or a very clear day | `air.visibility = 15000` or `150000` |
 | Mist that glows far around the sun | `air.hazeSize = 4`. At .4, dry air, the glow stays close to the sun |
 
-Heights are metres above `air.seaLevel`. When you change a number in `clouds`, the sky goes over to it in about four seconds. `highClouds` follow at once, so change them slowly. Another `clouds.seed` gives another sky. The [header](../engine/render/open-sky.hpp) lists every field with unit and range.
+Heights are metres above `air.seaLevel`. When you change a number in `clouds`, the sky goes over to it in about four seconds. `highClouds` follow at once, so change them slowly. Another `clouds.seed` gives another sky. The [header](../raysynapse/render/open-sky.hpp) lists every field with unit and range.
 
 ### Give it your own look
 
@@ -109,7 +109,7 @@ Rain begins after the middle and stops before its clouds are gone. `show` also l
 Keep each mood as an `OpenSky` and blend two of them.
 
 ```cpp
-#include <engine/render/sky-blend.hpp>
+#include <raysynapse/render/sky-blend.hpp>
 
 fx.openSky = render::blend(calm, wild, t); // t goes from 0 to 1 over your change.
 ```
@@ -131,7 +131,7 @@ To end it, blend from it to the calm sky, and not the first blend backwards.
 For its thunder, call this once a frame.
 
 ```cpp
-#include <engine/render/lightning.hpp>
+#include <raysynapse/render/lightning.hpp>
 
 const auto storm = render::skyStorm(sky, 0);
 for (const auto& clap : render::thunder(storm, camera.eye, sky.time - step, sky.time))
@@ -166,7 +166,7 @@ sky.lightning = {.color = {1, .5f, 2}, .bolts = .6f, .branches = 2}; // Violet, 
 
 ## Cost
 
-Each view has its own [scattering history](../engine/device/passes/sky.hpp).
+Each view has its own [scattering history](../raysynapse/device/passes/sky.hpp).
 
 Explicit D3D12 mip blending added 0.013 ms per [forced diffuse refresh](progress.md#vulkan-sky-filtering) on an RTX 4090.
 
@@ -189,7 +189,7 @@ Windows starter builds add 120 programs, 11 MB and 80 seconds on four cores. Wea
 
 Lightning costs a browser 1.4 ms on `low` and `medium` while a bolt burns, and nothing with `flashes = 0`. On Windows it takes 0.01 ms in every frame.
 
-A game without `engine_stage_open_sky` pays nothing for it but 26 kB of download in a browser.
+A game without `raysynapse_stage_open_sky` pays nothing for it but 26 kB of download in a browser.
 
 ## Limits
 
@@ -211,7 +211,7 @@ A game without `engine_stage_open_sky` pays nothing for it but 26 kB of download
 - **`Quality::openSky requires Quality::photometric and Tracing::raster`.** Set `q.photometric = true` and leave `q.tracing` alone.
 - **`Quality::openSky draws the sky itself. Leave out Quality::sky`.**
 - **Effects::openSky is refused.** Set `q.openSky = true` before the pipeline is created.
-- **`Missing shader open-sky-...`** or **`Quality::openSky needs code ...`.** Call `engine_stage_open_sky(game)`, then rebuild.
+- **`Missing shader open-sky-...`** or **`Quality::openSky needs code ...`.** Call `raysynapse_stage_open_sky(game)`, then rebuild.
 - **`SkyClouds::cover must be in [0, 1]`** and messages like it name the field and its range. The last good frame stays until you correct it. `render::blend needs a share in [0, 1]` asks you to clamp `t`.
 - **The picture is white or black.** Turn on [automatic exposure](exposure.md), or set `sky.sunlight` to the strength of your old sun.
 - **Clouds jump when the wind changes.** Add small steps to `driftX` and `driftZ`.

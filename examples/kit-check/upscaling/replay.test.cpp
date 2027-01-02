@@ -8,8 +8,8 @@
 // Test-only depth upload uses a small fullscreen pass; the production graph
 // reads the original Depth32Float directly and never makes a depth copy.
 #include "recorded.hpp"
-#include "../../../engine/device/webgpu/effects.hpp"
-#include "../../../engine/device/passes/fsr31.hpp"
+#include "../../../raysynapse/device/webgpu/effects.hpp"
+#include "../../../raysynapse/device/passes/fsr31.hpp"
 #include <emscripten.h>
 #include <algorithm>
 #include <array>
@@ -68,11 +68,11 @@ EM_JS(void, replay_export_pass, (const char* tier, const char* sequence, unsigne
 });
 
 namespace {
-using namespace engine::gpu;
-using namespace engine::gpu::upscaling;
+using namespace raysynapse::gpu;
+using namespace raysynapse::gpu::upscaling;
 using namespace upscale_reference;
 namespace fsr = passes::reconstruction;
-using Effects = engine::webgpu::EffectContext;
+using Effects = raysynapse::webgpu::EffectContext;
 using View = fsr::View<Effects>;
 // What the test itself owns.
 struct Allocation {
@@ -232,7 +232,7 @@ struct QualityMeasures {
 };
 
 struct Replay {
-    engine::webgpu::Device gpu;
+    raysynapse::webgpu::Device gpu;
     Effects effects;
     fsr::Programs<Effects> programs;
     std::optional<View> view;

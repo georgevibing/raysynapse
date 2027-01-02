@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../../../engine/device/rhi/types.hpp"
+#include "../../../raysynapse/device/rhi/types.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,7 +35,7 @@ inline constexpr std::array geometry{
 };
 inline constexpr std::array<std::uint16_t, 3> order{1, 2, 3};
 inline constexpr std::array background{8.0f / 255, 16.0f / 255, 32.0f / 255, 64.0f / 255};
-struct Case { engine::gpu::rhi::Extent size; bool draw; const char* file; };
+struct Case { raysynapse::gpu::rhi::Extent size; bool draw; const char* file; };
 
 inline void compare(Case test, std::span<const std::byte> pixels) {
     const auto [width, height] = test.size;

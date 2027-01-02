@@ -38,16 +38,16 @@ copyFileSync(join(base,'silk.slang'),join(game,'shaders/silk.slang'));
 const mist=mode==='mist', returns=mode==='return', off=mode==='off';
 const flags=!off, glass=!off, mirror=mode==='mirror'||returns, occlusion=mist||returns;
 // scenery.hpp uses the shader after silk for the ground.
-put('looks.hpp','#pragma once\n#include <engine/device/pipeline.hpp>\n#include <vector>\n#include <string>\nnamespace looks { inline const std::vector<std::string> shaders{'+
-  (flags?'"silk", ':'')+'engine::gpu::terrainLayersShader}; }\n');
-let cmake=load('CMakeLists.txt').replace(/^(?:engine_stage_(?:material|reflections)\(game|cmake_language\(DEFER CALL engine_stage_diffuse_grid).*\n/gm,'');
-cmake=cmake.replace('engine_stage_hud(game)',[
-  'engine_stage_hud(game)',
-  'engine_stage_terrain_layers(game)', // The slopes go without contact shade in mist and return.
-  flags && 'engine_stage_material(game NAME silk SOURCE shaders/silk.slang VERTEX'+(occlusion?' OCCLUSION':'')+')',
-  occlusion && 'engine_stage_ambient_occlusion(game)',
-  mirror && 'engine_stage_reflections(game)',
-  returns && 'engine_stage_indirect_light(game)'
+put('looks.hpp','#pragma once\n#include <raysynapse/device/pipeline.hpp>\n#include <vector>\n#include <string>\nnamespace looks { inline const std::vector<std::string> shaders{'+
+  (flags?'"silk", ':'')+'raysynapse::gpu::terrainLayersShader}; }\n');
+let cmake=load('CMakeLists.txt').replace(/^(?:raysynapse_stage_(?:material|reflections)\(game|cmake_language\(DEFER CALL raysynapse_stage_diffuse_grid).*\n/gm,'');
+cmake=cmake.replace('raysynapse_stage_hud(game)',[
+  'raysynapse_stage_hud(game)',
+  'raysynapse_stage_terrain_layers(game)', // The slopes go without contact shade in mist and return.
+  flags && 'raysynapse_stage_material(game NAME silk SOURCE shaders/silk.slang VERTEX'+(occlusion?' OCCLUSION':'')+')',
+  occlusion && 'raysynapse_stage_ambient_occlusion(game)',
+  mirror && 'raysynapse_stage_reflections(game)',
+  returns && 'raysynapse_stage_indirect_light(game)'
 ].filter(Boolean).join('\n'));
 put('CMakeLists.txt',cmake);
 const hud=load('host/hud.hpp');
@@ -88,7 +88,7 @@ let raster=starter.replace('namespace raster {','namespace raster {\ninline cons
   .replace('level().autoExposure, 1.8f','level().autoExposure, .92f');
 if (mirror) raster=raster.replace('q.shaders = looks::shaders;', [
     'q.shaders = looks::shaders;',
-    'static const engine::gpu::ReflectionPlane obsidian[]{{.center = {0, .42f, -8.5f},',
+    'static const raysynapse::gpu::ReflectionPlane obsidian[]{{.center = {0, .42f, -8.5f},',
     '                                                      .normal = {0, 1, 0},',
     '                                                      .tangent = {1, 0, 0},',
     '                                                      .halfExtent = {8.5f, 8.5f},',
@@ -101,7 +101,7 @@ if (off) raster=raster.replace('output.apply(pipeline);','output.hdr = false;\n 
 if (!raster.includes(table) || !raster.includes('bool bounceLight = false;') || cmake.includes('stage_diffuse_grid') || !raster.includes('q.indirectSurfaces = returns;') ||
     !raster.includes('q.shadowResolution = returns ?') || !raster.includes('autoExposure, .92f') ||
     (mirror && !raster.includes('q.reflectionPlanes = obsidian;')) ||
-    (returns && !raster.includes('fx.indirect = 1;')) || !cmake.includes('engine_stage_hud(game)'))
+    (returns && !raster.includes('fx.indirect = 1;')) || !cmake.includes('raysynapse_stage_hud(game)'))
   throw Error('Starter settings changed. Update the Meridian overlay in create.mjs.');
 put('raster.hpp',raster);
 // Plain pixels at every preset, as the control for the rebuilt ones.

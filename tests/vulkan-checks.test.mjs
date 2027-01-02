@@ -65,9 +65,9 @@ test('passing checks report no failures in either mode', () => {
 });
 
 test('the browser page draws every default profile except the native ones', () => {
-  const runner = text('tests/vulkan-run.mjs'), cmake = text('engine/device/CMakeLists.txt');
+  const runner = text('tests/vulkan-run.mjs'), cmake = text('raysynapse/device/CMakeLists.txt');
   const list = name => [...runner.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  const paged = [...cmake.matchAll(/^\s*_engine_compare_(?:program|pipeline)\((\S+) /gm)].map(m => m[1]);
+  const paged = [...cmake.matchAll(/^\s*_raysynapse_compare_(?:program|pipeline)\((\S+) /gm)].map(m => m[1]);
   assert(paged.includes('compare') && paged.includes('clusters'));
   assert.deepEqual(list('profiles').filter(name => !paged.includes(name)), list('nativeOnly'));
 });
@@ -76,8 +76,8 @@ test('CI compiles the Vulkan device with every test program and runs those that 
   const job = text('.github/workflows/ci.yml').split(/^  vulkan-windows:\s*$/m)[1]?.split(/^  [\w-]+:\s*$/m)[0];
   assert.ok(job, 'Missing vulkan-windows job');
   assert.match(job, /runs-on: windows-latest/); // Three of the programs build on Windows alone.
-  assert.match(job, /"-S", "engine", .*"-DENGINE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DENGINE_MATERIAL_MAPS=ON"/);
-  assert.match(job, /"--build", "out\/vulkan", "--target", "device\/all", "engine-hardware-tests"/);
+  assert.match(job, /"-S", "raysynapse", .*"-DRAYSYNAPSE_VULKAN=ON", "-DBUILD_TESTING=ON", "-DRAYSYNAPSE_MATERIAL_MAPS=ON"/);
+  assert.match(job, /"--build", "out\/vulkan", "--target", "device\/all", "raysynapse-hardware-tests"/);
   assert.match(job, /ctest --test-dir out\/vulkan\/device .*--no-tests=error/);
   for (const name of ['Headers', 'Loader']) assert.match(job, new RegExp(`take Vulkan-${name} [0-9a-f]{40}$`, 'm'));
   assert.doesNotMatch(job, /continue-on-error/);
@@ -86,11 +86,11 @@ test('CI compiles the Vulkan device with every test program and runs those that 
 test('--faults runs the three programs that compare no picture, and the guide shows the command', () => {
   const runner = fileURLToPath(new URL('./vulkan-run.mjs', import.meta.url));
   const start = (...args) => spawnSync(process.execPath, [runner, ...args], {encoding: 'utf8'});
-  const programs = ['engine-vulkan-workers', 'engine-vulkan-memory', 'engine-fault-tests'], help = start('--help').stdout;
-  const cmake = text('engine/device/CMakeLists.txt'), guide = text('CONTRIBUTING.md');
+  const programs = ['raysynapse-vulkan-workers', 'raysynapse-vulkan-memory', 'raysynapse-fault-tests'], help = start('--help').stdout;
+  const cmake = text('raysynapse/device/CMakeLists.txt'), guide = text('CONTRIBUTING.md');
   for (const name of programs) {
     assert.ok(help.includes(name), name);
-    assert.ok(cmake.includes(name === 'engine-fault-tests' ? `add_executable(${name} ` : `_engine_compare_pipeline(${name.slice(14)} `), name);
+    assert.ok(cmake.includes(name === 'raysynapse-fault-tests' ? `add_executable(${name} ` : `_raysynapse_compare_pipeline(${name.slice("raysynapse-vulkan-".length)} `), name);
   }
   assert.ok(guide.includes(`--target ${programs.join(' ')}`));
   assert.match(guide, /node tests\/vulkan-run\.mjs out\/vk\/device out\/\S+ --faults/);

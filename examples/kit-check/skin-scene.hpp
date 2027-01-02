@@ -4,7 +4,7 @@
 #pragma once
 #include "lobes.hpp"
 
-#include <engine/render/thickness.hpp>
+#include <raysynapse/render/thickness.hpp>
 
 #include <fstream>
 #include <map>

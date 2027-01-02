@@ -16,7 +16,7 @@ if(RAYSYNAPSE_USE_PACKAGE)
        NOT EXISTS "${engine}/examples/starter/publish.mjs")
         message(FATAL_ERROR "Set RAYSYNAPSE_ROOT to the matching renderer checkout for its content tools. Use CMAKE_PREFIX_PATH for the installed SDK.")
     endif()
-elseif(NOT RAYSYNAPSE_ROOT OR NOT EXISTS "${engine}/engine/CMakeLists.txt")
+elseif(NOT RAYSYNAPSE_ROOT OR NOT EXISTS "${engine}/raysynapse/CMakeLists.txt")
     message(FATAL_ERROR "No RaySynapse renderer at \"${RAYSYNAPSE_ROOT}\". Build with ./dev, or set RAYSYNAPSE_ROOT.")
 endif()
 # raysynapse.json holds the title. The template itself has none and builds as "My game".
@@ -59,21 +59,21 @@ endif()
 if(RAYSYNAPSE_USE_PACKAGE)
     find_package(RaySynapse CONFIG REQUIRED COMPONENTS device stage text sound input save)
     get_target_property(device_features RaySynapse::device INTERFACE_COMPILE_DEFINITIONS)
-    if(GAME_TEXTURES STREQUAL "compressed" AND NOT "ENGINE_BASIS_TRANSCODER=1" IN_LIST device_features)
-        message(FATAL_ERROR "GAME_TEXTURES=compressed needs an SDK built with ENGINE_BASIS_TRANSCODER=ON. Install that SDK or use -DGAME_TEXTURES=fast.")
+    if(GAME_TEXTURES STREQUAL "compressed" AND NOT "RAYSYNAPSE_BASIS_TRANSCODER=1" IN_LIST device_features)
+        message(FATAL_ERROR "GAME_TEXTURES=compressed needs an SDK built with RAYSYNAPSE_BASIS_TRANSCODER=ON. Install that SDK or use -DGAME_TEXTURES=fast.")
     endif()
 else()
-    set(ENGINE_BUILD_DEVICE ON)
-    set(ENGINE_BUILD_ASSETS ON)
-    set(ENGINE_BUILD_ANIMATION ON)
-    set(ENGINE_BUILD_TEXT ON)
-    set(ENGINE_BUILD_SOUND ON)
-    set(ENGINE_BUILD_INPUT ON)
-    set(ENGINE_BUILD_SAVE ON)
+    set(RAYSYNAPSE_BUILD_DEVICE ON)
+    set(RAYSYNAPSE_BUILD_ASSETS ON)
+    set(RAYSYNAPSE_BUILD_ANIMATION ON)
+    set(RAYSYNAPSE_BUILD_TEXT ON)
+    set(RAYSYNAPSE_BUILD_SOUND ON)
+    set(RAYSYNAPSE_BUILD_INPUT ON)
+    set(RAYSYNAPSE_BUILD_SAVE ON)
     # Keep default ./dev offline: enable the Basis transcoder when packing compressed textures or
     # when the unified cache already holds the C++ sources. Recompute whenever GAME_TEXTURES or the
     # Basis cache changes so a stale OFF from an earlier ./dev build never leaks into ./dev package.
-    set(_starter_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+    set(_starter_basis_cache "${RAYSYNAPSE_BASIS_CACHE_DIR}")
     if(NOT _starter_basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
         set(_starter_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
     endif()
@@ -85,21 +85,21 @@ else()
     else()
         set(_starter_want_transcoder OFF)
     endif()
-    if(NOT DEFINED ENGINE_BASIS_TRANSCODER)
+    if(NOT DEFINED RAYSYNAPSE_BASIS_TRANSCODER)
         set(_GAME_TRANSCODER_AUTO ON CACHE INTERNAL "")
-        set(ENGINE_BASIS_TRANSCODER ${_starter_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+        set(RAYSYNAPSE_BASIS_TRANSCODER ${_starter_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
     elseif(_GAME_TRANSCODER_AUTO AND (NOT GAME_TEXTURES STREQUAL "${_GAME_LAST_TEXTURES}" OR NOT _starter_basis_cache STREQUAL "${_GAME_LAST_BASIS_CACHE}"))
-        set(ENGINE_BASIS_TRANSCODER ${_starter_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+        set(RAYSYNAPSE_BASIS_TRANSCODER ${_starter_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
     elseif(NOT DEFINED _GAME_TRANSCODER_AUTO)
         set(_GAME_TRANSCODER_AUTO OFF CACHE INTERNAL "")
     endif()
     set(_GAME_LAST_TEXTURES "${GAME_TEXTURES}" CACHE INTERNAL "")
     set(_GAME_LAST_BASIS_CACHE "${_starter_basis_cache}" CACHE INTERNAL "")
-    if(GAME_TEXTURES STREQUAL "compressed" AND NOT ENGINE_BASIS_TRANSCODER)
-        message(FATAL_ERROR "GAME_TEXTURES=compressed requires ENGINE_BASIS_TRANSCODER=ON. Reconfigure with -DENGINE_BASIS_TRANSCODER=ON or use -DGAME_TEXTURES=fast.")
+    if(GAME_TEXTURES STREQUAL "compressed" AND NOT RAYSYNAPSE_BASIS_TRANSCODER)
+        message(FATAL_ERROR "GAME_TEXTURES=compressed requires RAYSYNAPSE_BASIS_TRANSCODER=ON. Reconfigure with -DRAYSYNAPSE_BASIS_TRANSCODER=ON or use -DGAME_TEXTURES=fast.")
     endif()
     set(BUILD_TESTING OFF)
-    add_subdirectory("${engine}/engine" engine)
+    add_subdirectory("${engine}/raysynapse" raysynapse)
 endif()
 
 set(player "${CMAKE_BINARY_DIR}/player")
@@ -113,7 +113,7 @@ target_compile_definitions(game PRIVATE GAME_TITLE="${GAME_TITLE}" GAME_ID="${GA
 if(RAYSYNAPSE_USE_PACKAGE)
     target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save)
 else()
-    target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)
+    target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input RaySynapse::save)
 endif()
 set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 # Windows recognises game.exe as a known game and starts its Game Bar, which can stall the first seconds of play. ./dev
@@ -121,21 +121,21 @@ set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 if(WIN32)
     set_target_properties(game PROPERTIES OUTPUT_NAME playtest)
 endif()
-engine_stage_pipeline(game)
-engine_stage_output(game)
+raysynapse_stage_pipeline(game)
+raysynapse_stage_output(game)
 if(GAME_UPSCALING)
     target_compile_definitions(game PRIVATE GAME_UPSCALING=1)
 endif()
-engine_stage_bloom(game) # Quality::bloomPyramid on Medium and High (raster.hpp).
-engine_stage_focus(game) # Quality::focusBlur, for a camera with a lens.stop.
-engine_stage_photometric(game)
-engine_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
-engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
-engine_stage_contact_shadows(game) # Screen-space contact shadows at Medium and High. See raster.hpp.
-engine_stage_ray_shadows(game) # Ray-traced shadows at High, on Windows adapters with ray tracing.
-engine_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
-engine_stage_fog(game)
-engine_stage_hud(game)
+raysynapse_stage_bloom(game) # Quality::bloomPyramid on Medium and High (raster.hpp).
+raysynapse_stage_focus(game) # Quality::focusBlur, for a camera with a lens.stop.
+raysynapse_stage_photometric(game)
+raysynapse_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
+raysynapse_stage_scatter(game) # Light that spreads under skin at Medium and High.
+raysynapse_stage_contact_shadows(game) # Screen-space contact shadows at Medium and High. See raster.hpp.
+raysynapse_stage_ray_shadows(game) # Ray-traced shadows at High, on Windows adapters with ray tracing.
+raysynapse_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
+raysynapse_stage_fog(game)
+raysynapse_stage_hud(game)
 set(import_options)
 if(NOT GAME_VIRTUAL_GEOMETRY)
     target_compile_definitions(game PRIVATE GAME_NO_VIRTUAL_GEOMETRY=1) # Read in raster.hpp.
@@ -146,7 +146,7 @@ if(GAME_STREAM_MODELS)
     if(RAYSYNAPSE_USE_PACKAGE)
         target_link_libraries(game PRIVATE RaySynapse::assets-stream)
     else()
-        target_link_libraries(game PRIVATE engine::assets-stream)
+        target_link_libraries(game PRIVATE RaySynapse::assets-stream)
     endif()
     list(APPEND import_options --stream)
 endif()
@@ -155,19 +155,19 @@ if(GAME_KEEP_SKELETONS)
     list(APPEND model_options --animated)
 endif()
 # Surface shaders. List the same names in looks.hpp, used by raster.hpp.
-engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
-engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
+raysynapse_stage_material(game NAME toon SOURCE shaders/toon.slang)
+raysynapse_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
 # VERTEX also stages the vertex programs for a shader that defines materialVertex.
-engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)
+raysynapse_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)
 # Bounce light at Medium and High (bounceLight in raster.hpp). It needs every surface shader, so it runs at the end of
-# this file, after all engine_stage_material calls.
-cmake_language(DEFER CALL engine_stage_diffuse_grid game)
+# this file, after all raysynapse_stage_material calls.
+cmake_language(DEFER CALL raysynapse_stage_diffuse_grid game)
 if(GAME_UPSCALING)
     # Read the complete camera/material list after the deferred grid variants above.
-    cmake_language(DEFER CALL engine_stage_upscaling game)
+    cmake_language(DEFER CALL raysynapse_stage_upscaling game)
 endif()
-if(WIN32 AND NOT RAYSYNAPSE_USE_PACKAGE AND COMMAND engine_stage_upscale_notices)
-    engine_stage_upscale_notices(game)
+if(WIN32 AND NOT RAYSYNAPSE_USE_PACKAGE AND COMMAND raysynapse_stage_upscale_notices)
+    raysynapse_stage_upscale_notices(game)
 endif()
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/game.json")
@@ -177,35 +177,35 @@ endif()
 find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
 set(import_writers)
-if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
+if(EXISTS "${engine}/raysynapse/assets/CMakeLists.txt")
     foreach(_writer IN ITEMS
-        "${engine}/engine/assets/pack.mjs"
-        "${engine}/engine/assets/convert.mjs"
-        "${engine}/engine/assets/pictures.mjs"
+        "${engine}/raysynapse/assets/pack.mjs"
+        "${engine}/raysynapse/assets/convert.mjs"
+        "${engine}/raysynapse/assets/pictures.mjs"
         "${engine}/packages/readers/index.mjs"
         "${engine}/packages/readers/usd.mjs"
         "${engine}/packages/readers/scene.wasm"
-        "${engine}/engine/assets/geometry.mjs"
-        "${engine}/engine/assets/tangents.mjs"
-        "${engine}/engine/assets/formats.mjs"
-        "${engine}/engine/assets/levels.mjs"
-        "${engine}/engine/assets/simpler.mjs"
-        "${engine}/engine/assets/clusters.mjs"
-        "${engine}/engine/assets/cluster-pack.mjs"
-        "${engine}/engine/assets/cluster-skin.mjs"
-        "${engine}/engine/assets/skinned.mjs"
-        "${engine}/engine/assets/mips.mjs"
-        "${engine}/engine/assets/tool-revision.mjs"
-        "${engine}/engine/animation/pack.mjs"
-        "${engine}/engine/animation/model.mjs"
-        "${engine}/engine/animation/level.mjs"
-        "${engine}/engine/animation/shots.mjs")
+        "${engine}/raysynapse/assets/geometry.mjs"
+        "${engine}/raysynapse/assets/tangents.mjs"
+        "${engine}/raysynapse/assets/formats.mjs"
+        "${engine}/raysynapse/assets/levels.mjs"
+        "${engine}/raysynapse/assets/simpler.mjs"
+        "${engine}/raysynapse/assets/clusters.mjs"
+        "${engine}/raysynapse/assets/cluster-pack.mjs"
+        "${engine}/raysynapse/assets/cluster-skin.mjs"
+        "${engine}/raysynapse/assets/skinned.mjs"
+        "${engine}/raysynapse/assets/mips.mjs"
+        "${engine}/raysynapse/assets/tool-revision.mjs"
+        "${engine}/raysynapse/animation/pack.mjs"
+        "${engine}/raysynapse/animation/model.mjs"
+        "${engine}/raysynapse/animation/level.mjs"
+        "${engine}/raysynapse/animation/shots.mjs")
         if(NOT EXISTS "${_writer}")
             message(FATAL_ERROR "Missing RaySynapse pack writer dependency: ${_writer}")
         endif()
         list(APPEND import_writers "${_writer}")
     endforeach()
-    file(SHA256 "${engine}/engine/assets/tool-revision.mjs" tool_revision_digest)
+    file(SHA256 "${engine}/raysynapse/assets/tool-revision.mjs" tool_revision_digest)
 else()
     set(tool_revision_digest "none")
 endif()

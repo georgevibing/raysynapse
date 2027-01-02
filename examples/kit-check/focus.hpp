@@ -10,7 +10,7 @@
 #include "baked.hpp"
 
 namespace focuscheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 enum Setup { compact, layered, native, scale67, samples };

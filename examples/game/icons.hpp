@@ -2,7 +2,7 @@
 // The few signs the heads-up display needs beside its words.
 #pragma once
 
-#include <engine/render/scene.hpp>
+#include <raysynapse/render/scene.hpp>
 
 #include <glm/glm.hpp>
 
@@ -11,7 +11,7 @@
 #include <cstdint>
 
 namespace shift {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 namespace icons {
 // Cells of 64 x 64 texels in one row. Coverage is computed from distance, so they stay smooth.
 enum Cell : unsigned { right, left, up, down, disc, ring, veil, glint, count };

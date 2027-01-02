@@ -9,12 +9,12 @@ import { Document, getBounds, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { PNG } from 'pngjs';
 import { readSky } from 'raysynapse-readers';
-import { importModel } from '../engine/animation/model.mjs';
-import { failure, glbJson, report } from '../engine/animation/model-report.mjs';
-import { beside, isModel, modelKind, places, toGlb, writeGlb } from '../engine/assets/convert.mjs';
-import { writeHdr } from '../engine/assets/exr.mjs';
-import { pictureType, readBmp, readTga } from '../engine/assets/pictures.mjs';
-import { generateTangents } from '../engine/assets/tangents.mjs';
+import { importModel } from '../raysynapse/animation/model.mjs';
+import { failure, glbJson, report } from '../raysynapse/animation/model-report.mjs';
+import { beside, isModel, modelKind, places, toGlb, writeGlb } from '../raysynapse/assets/convert.mjs';
+import { writeHdr } from '../raysynapse/assets/exr.mjs';
+import { pictureType, readBmp, readTga } from '../raysynapse/assets/pictures.mjs';
+import { generateTangents } from '../raysynapse/assets/tangents.mjs';
 import { decodeRigPack } from './pack-decode.mjs';
 import { corners, exr, fbx, ply, png, quad, text, usda, usdz } from './format-fixtures.mjs';
 

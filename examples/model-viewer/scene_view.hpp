@@ -1,9 +1,9 @@
 #pragma once
 
 #include "optics.hpp"
-#include <engine/render/camera.hpp>
-#include <engine/render/scene.hpp>
-#include <engine/render/visibility.hpp>
+#include <raysynapse/render/camera.hpp>
+#include <raysynapse/render/scene.hpp>
+#include <raysynapse/render/visibility.hpp>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <algorithm>
@@ -93,7 +93,7 @@ struct ModelBounds {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
-[[nodiscard]] inline ModelBounds computeModelBounds(const engine::render::Scene& scene) {
+[[nodiscard]] inline ModelBounds computeModelBounds(const raysynapse::render::Scene& scene) {
     if (scene.draws.empty() || scene.nodes.empty())
         throw std::invalid_argument("Scene contains no drawable geometry");
 
@@ -195,7 +195,7 @@ struct SceneDrawCounts {
     uint64_t totalTriangles = 0;
 };
 
-[[nodiscard]] inline SceneDrawCounts computeSceneDrawCounts(const engine::render::Scene& scene) {
+[[nodiscard]] inline SceneDrawCounts computeSceneDrawCounts(const raysynapse::render::Scene& scene) {
     SceneDrawCounts counts;
     counts.totalDraws = static_cast<uint32_t>(scene.draws.size());
     std::vector<bool> visible;
@@ -259,7 +259,7 @@ struct CameraBasis {
     return bounds.center + orbitDirection(yawRad, pitchRad) * dist;
 }
 
-[[nodiscard]] inline engine::render::Perspective makePerspective(glm::vec3 eye, float yawRad, float pitchRad,
+[[nodiscard]] inline raysynapse::render::Perspective makePerspective(glm::vec3 eye, float yawRad, float pitchRad,
                                                                  float aspect, const ModelBounds& bounds,
                                                                  float referenceDistance,
                                                                  float fovY = kDefaultFovY) noexcept {
@@ -391,7 +391,7 @@ class CameraController {
         flyEye += travel * (unitsPerSecond * clampedDt);
     }
 
-    [[nodiscard]] engine::render::Perspective currentNativePerspective(const ModelBounds& bounds,
+    [[nodiscard]] raysynapse::render::Perspective currentNativePerspective(const ModelBounds& bounds,
                                                                        float aspect,
                                                                        float fovY = kDefaultFovY) const noexcept {
         const float refDist = orbitDistance(bounds.radius, fovY, aspect, zoom);
@@ -435,7 +435,7 @@ class CameraController {
         pendingWebLocalMove += glm::vec3{dx, dy, dz};
     }
 
-    [[nodiscard]] engine::render::Perspective resolveWebPerspective(const ModelBounds& bounds, float aspect,
+    [[nodiscard]] raysynapse::render::Perspective resolveWebPerspective(const ModelBounds& bounds, float aspect,
                                                                     float yawRad, float pitchRad,
                                                                     float zoomFactor,
                                                                     float fovY = kDefaultFovY) noexcept {

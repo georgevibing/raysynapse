@@ -1,4 +1,4 @@
-// Debug shapes and text over the scene: engine/render/debug-draw.hpp under the same names.
+// Debug shapes and text over the scene: raysynapse/render/debug-draw.hpp under the same names.
 import type { Camera } from './camera.js';
 import { fail } from './errors.js';
 import { components } from './math.js';

@@ -4,7 +4,7 @@
 #pragma once
 #include "lobes.hpp"
 
-#include <engine/stage/stage.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <fstream>
 #include <iomanip>
@@ -171,7 +171,7 @@ inline void drawMotionScene(const fs::path& root, const fs::path& folder, bool d
         }
     }
 }
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // What skin costs with the face filling the view: kit-check <folder> --motion-cost in a build with
 // -DKIT_CHECK_COST=ON. The camera goes a little to and fro, as in play. `blur` is the starter at High and `edge`
 // its fallback. The other two have no skin, with and without the blur reserved.

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Material lobes on hardware (Quality::lobes). A sphere row with one lobe per sphere under one
 // sun and a constant ambient, a white furnace in a uniform environment and a glass slab over a
-// checker. Each frame has a CPU reference from engine/render/lobes.hpp. check.mjs --lobes
+// checker. Each frame has a CPU reference from raysynapse/render/lobes.hpp. check.mjs --lobes
 // compares them. Included by main.cpp.
 #pragma once
-#include <engine/device/device.hpp>
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/environment.hpp>
-#include <engine/render/lobes.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/device.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/render/lobes.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <array>
 #include <cmath>
@@ -22,7 +22,7 @@
 #include <vector>
 
 namespace lobecheck {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 constexpr unsigned W = 960, H = 540;
 

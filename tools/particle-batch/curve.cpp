@@ -1,11 +1,11 @@
-#include <engine/device/particle-curve.hpp>
+#include <raysynapse/device/particle-curve.hpp>
 #include <bit>
 #include <iostream>
 #include <vector>
 #include "curve-cpu.hpp"
 
-namespace fx = engine::render::fx;
-namespace p = engine::device::particles;
+namespace fx = raysynapse::render::fx;
+namespace p = raysynapse::device::particles;
 
 int main() try {
     std::array<fx::LifetimeKey, 16> keys{};

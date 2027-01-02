@@ -4,7 +4,7 @@ import { writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { makePanel } from '../light-panel.mjs';
-import { compileScene } from '../../../engine/assets/gltf.mjs';
+import { compileScene } from '../../../raysynapse/assets/gltf.mjs';
 
 // Repeat one non-square map across equal-width tiles. An independent pinhole
 // calculation uses the physical tile width and camera, never GPU derivatives.

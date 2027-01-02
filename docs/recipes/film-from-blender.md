@@ -6,14 +6,14 @@ Press Enter to play the moving cameras of the level that `game.json` names. Save
 #include "host/game.hpp"
 #include "host/world.hpp"
 
-#include <engine/render/camera-director.hpp>
-#include <engine/render/camera-shots.hpp>
+#include <raysynapse/render/camera-director.hpp>
+#include <raysynapse/render/camera-shots.hpp>
 
 struct LevelFilm {
-    engine::camera::Film film;
+    raysynapse::camera::Film film;
 
     // Once a frame, before cameras.step(seconds).
-    void update(const host::Input& input, const host::World& world, engine::camera::Director& cameras, float seconds) {
+    void update(const host::Input& input, const host::World& world, raysynapse::camera::Director& cameras, float seconds) {
         if (input.pressed(host::Key::enter)) {
             if (film.playing()) {
                 film.stop();

@@ -4,7 +4,7 @@ See where the time of a frame goes while you play: which steps of the graphics c
 
 ## Turn it on
 
-**The profiler is off by default** because a finished game does not need it. Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, because the panel is drawn with them. In `main.cpp`, include `<engine/render/profile-panel.hpp>` and add the members `engine::render::Profiler profiler;` and `engine::render::ProfilePanel panel;` to the game. At the end of the constructor add `profiler.start();`. At the start of `update` add `profiler.frame();`. In `draw`, before `effects.debugDraw = &draws;`, add `panel.draw(draws, profiler);`.
+**The profiler is off by default** because a finished game does not need it. Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, because the panel is drawn with them. In `main.cpp`, include `<raysynapse/render/profile-panel.hpp>` and add the members `raysynapse::render::Profiler profiler;` and `raysynapse::render::ProfilePanel panel;` to the game. At the end of the constructor add `profiler.start();`. At the start of `update` add `profiler.frame();`. In `draw`, before `effects.debugDraw = &draws;`, add `panel.draw(draws, profiler);`.
 
 The panel appears in the corner. [Physics Yard](../examples/physics-yard/README.md) shows it on key **5**.
 
@@ -28,25 +28,25 @@ In a [starter](agents.md) build, run the player with `--smoke 420 --warm 60 --si
 - `Choose clusters` and `Prepare cluster shadows` are work on the processor. The graphics card reports its own cluster and depth passes separately.
 - Expand `Prepare shadows`. `Fit shadow maps` includes `Gather casters`, which validates geometry and finds changes. `Schedule pages` decides what can stay. Use `ownMs` when adding work together. Parent durations already include children.
 
-On WebGPU the renderer checks that the timed commands and the separate query resolve both reached the staging buffer. It drops a sample if either set of commands fails to run. Check the browser's GPU errors if gaps persist. For a driver-free test, build `engine-webgpu-marker-probe` in an Emscripten device build with testing enabled. Run `ctest -R engine-webgpu-marker-probe --output-on-failure` in that build directory.
+On WebGPU the renderer checks that the timed commands and the separate query resolve both reached the staging buffer. It drops a sample if either set of commands fails to run. Check the browser's GPU errors if gaps persist. For a driver-free test, build `raysynapse-webgpu-marker-probe` in an Emscripten device build with testing enabled. Run `ctest -R raysynapse-webgpu-marker-probe --output-on-failure` in that build directory.
 
 A timestamp belongs to the recording that issued it. Results can arrive several frames later. The renderer discards results from an earlier recording after you restart the profiler. Keep it running until the frames of interest finish.
 
 D3D12 and WebGPU measure pairs of timestamps for up to 256 named zones per recording. Vulkan shares a timestamp between adjacent zones. A 257th zone invalidates the Vulkan sample because the final duration would include work outside its label. An absent sample gives no information about the cost of the missing work.
 
-A zone can be absent when its path is disabled. GPU times depend on timestamp support. For a CPU-only check, build `engine-shadow-pages-tests` with testing enabled and run it with `--profile-movers`. Compare its checksums on the same toolchain before comparing times. See [the controls and results](progress.md#profile-dense-animated-shadows).
+A zone can be absent when its path is disabled. GPU times depend on timestamp support. For a CPU-only check, build `raysynapse-shadow-pages-tests` with testing enabled and run it with `--profile-movers`. Compare its checksums on the same toolchain before comparing times. See [the controls and results](progress.md#profile-dense-animated-shadows).
 
 ### Name your own work
 
 Put a `Zone` where a piece of work begins. It ends with its scope, may hold others and works on any thread:
 
 ```cpp
-#include <engine/render/profile.hpp>
+#include <raysynapse/render/profile.hpp>
 
 void Guards::think() {
-    const engine::render::Zone zone("Guards think");
+    const raysynapse::render::Zone zone("Guards think");
     for (auto& guard : all) {
-        const engine::render::Zone path("Find a path");
+        const raysynapse::render::Zone path("Find a path");
         guard.plan();
     }
 }
@@ -58,9 +58,9 @@ void Guards::think() {
 
 ```cpp
 const auto last = profiler.summary(120); // The newest 120 frames.
-if (last.limit == engine::render::FrameLimit::graphics && last.p95 > 18)
+if (last.limit == raysynapse::render::FrameLimit::graphics && last.p95 > 18)
     lowerTheQuality();
-for (const auto& pass : profiler.rows(engine::render::ProfileTrack::graphics))
+for (const auto& pass : profiler.rows(raysynapse::render::ProfileTrack::graphics))
     std::printf("%.*s %.2f ms\n", int(pass.name.size()), pass.name.data(), pass.ms);
 ```
 
@@ -71,7 +71,7 @@ for (const auto& pass : profiler.rows(engine::render::ProfileTrack::graphics))
 A frame that takes twice the target and twice the usual time is a hitch. `hitches()` keeps the last 32, and `why()` puts one in words: `Frame 812 took 64.0 ms, usually 16.7: Load the level 47.1 ms, usually 0.0`.
 
 ```cpp
-engine::render::Profiler profiler({.target = 1000. / 120, .holdOnHitch = true}); // 120 frames a second.
+raysynapse::render::Profiler profiler({.target = 1000. / 120, .holdOnHitch = true}); // 120 frames a second.
 ```
 
 With `holdOnHitch` the recording stops soon after, so the seconds around the hitch are still there. Call `skip()` in a frame that follows a pause or a hidden window.

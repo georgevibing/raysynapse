@@ -3,13 +3,13 @@
 Let a car hum from where it is, fall in pitch as it passes and fade with distance.
 
 ```cpp
-#include <engine/sound/sound.hpp>
+#include <raysynapse/sound/sound.hpp>
 
 // Call once a frame, just before sounds.update(seconds). The file is sounds/engine.wav, .ogg or .mp3.
 struct CarSound {
-    engine::sound::Voice hum;
+    raysynapse::sound::Voice hum;
 
-    void update(engine::sound::Mixer& sounds, const engine::render::Perspective& camera, std::uint64_t shot, glm::vec3 car) {
+    void update(raysynapse::sound::Mixer& sounds, const raysynapse::render::Perspective& camera, std::uint64_t shot, glm::vec3 car) {
         sounds.listen(camera, shot); // The camera and the shot number that you also draw with.
         if (!sounds.playing(hum))    // The first time.
             hum = sounds.play("engine", {.loop = true, .at = car, .space = {.close = 2, .reach = 150, .doppler = 1}});

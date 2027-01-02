@@ -12,7 +12,7 @@ Use Node 24, pnpm and the [starter prerequisites](../starter/README.md#what-you-
 pnpm install --frozen-lockfile
 $d = "out/sponza"
 node examples/sponza-gi/prepare.mjs "$d/main_sponza/NewSponza_Main_glTF_003.gltf" "$d/pkg_a_curtains/NewSponza_Curtains_glTF.gltf" "$d/sponza.glb"
-node --max-old-space-size=4608 engine/animation/model.mjs "$d/sponza.glb" "$d/sponza.pack" --no-virtual-geometry
+node --max-old-space-size=4608 raysynapse/animation/model.mjs "$d/sponza.glb" "$d/sponza.pack" --no-virtual-geometry
 ```
 
 The converter joins both layers at the original scale, removes the external swatch strip, camera and disabled lights, and limits PNGs to 1024 pixels on the longest side. It filters colour in linear light and data maps as data. Use `--max-size 512` for a smaller trial with a new filename. Preserve ordinary detail levels for the GI tree budget. The default pack contains 420 draws, 5,744,328 triangles, 1,398 simpler versions, 32 materials and 80 textures.
@@ -43,7 +43,7 @@ Read `report.json`. Check the actual adapter, `diffuseLight` and `diffuseLimited
 
 ## Try textured bounce
 
-Repeat the aisle command with a fresh directory and `--texture-mips`. This opts into [texture colour at indirect hits](../../engine/device/README.md#texture-colour-at-indirect-hits). It retains four encoded bytes per complete map in deferred packs. The player records `textureMips` in the report. Compare the shaded columns, the red folds on the left and the doorway at the back. Both runs should give the same `off.png`. For a closer look from the opposite end, try
+Repeat the aisle command with a fresh directory and `--texture-mips`. This opts into [texture colour at indirect hits](../../raysynapse/device/README.md#texture-colour-at-indirect-hits). It retains four encoded bytes per complete map in deferred packs. The player records `textureMips` in the report. Compare the shaded columns, the red folds on the left and the doorway at the back. Both runs should give the same `off.png`. For a closer look from the opposite end, try
 
 ```powershell
 & $player "$d/sponza.pack" "$d/reverse" --eye 5.85 1.52 0.1 --target -6.75 2.98 0 --sun 0.165 1 0.34 --ambient 3.6 --energy 42 --width 1920 --height 1080 --warmup 96 --contact --texture-mips
@@ -60,7 +60,7 @@ $view = '--eye 5.85 1.52 .1 --target -6.75 2.98 0 --sun .165 1 .34 --ambient 3.6
 node examples/sponza-gi/check.mjs $player "$d/sponza.pack" "$d/hardware"
 ```
 
-In the second report look for `hardwareProbes` on both lit captures. `probes` means the software path ran. Check [the DXR limits](../../engine/device/README.md#hardware-traversal-for-probes) and rebuild the player with its shaders if needed. The first images to compare are `off.png` in both directories. Then inspect curtain edges in the lit pair. See the [timings and differences](../../docs/progress.md#trace-the-selected-meshes).
+In the second report look for `hardwareProbes` on both lit captures. `probes` means the software path ran. Check [the DXR limits](../../raysynapse/device/README.md#hardware-traversal-for-probes) and rebuild the player with its shaders if needed. The first images to compare are `off.png` in both directories. Then inspect curtain edges in the lit pair. See the [timings and differences](../../docs/progress.md#trace-the-selected-meshes).
 
 Keep `--filter-normals` on for both builds when [timing the sun filter](../../docs/progress.md#skip-the-sun-filter-in-full-shadow). Check the lit curtain folds and the moving shadow edge with `--route`. The shortcut can help all three captures, including `off.png`, because they use the same camera shader.
 

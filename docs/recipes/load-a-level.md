@@ -33,7 +33,7 @@ inline std::vector<std::pair<glm::vec3, float>> findTriggers(const host::World& 
         const auto& node = world.level->nodes()[i];
         const auto* radius = node.property("radius");
         if (node.is("trigger", name))
-            out.emplace_back(node.position(), radius && radius->type == engine::stage::LevelProperty::Type::number ? float(radius->number) : 1.f);
+            out.emplace_back(node.position(), radius && radius->type == raysynapse::stage::LevelProperty::Type::number ? float(radius->number) : 1.f);
     }
     return out;
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The light of Salt Flats, baked from the picture of its sky. It needs no graphics card.
 #pragma once
-#include <engine/materials/environment.hpp>
-#include <engine/materials/sky.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/materials/sky.hpp>
 
 #include <cmath>
 #include <numbers>
@@ -10,7 +10,7 @@
 namespace flats {
 // The sun is a separate light, so the baked light holds the sky without it. Below the car is the
 // turntable and not salt. Its dark floor and bright rims are what the paint and the glass reflect.
-[[nodiscard]] inline engine::materials::Environment bakeLight(const engine::materials::Panorama &evening) {
+[[nodiscard]] inline raysynapse::materials::Environment bakeLight(const raysynapse::materials::Panorama &evening) {
   using glm::vec3;
   constexpr float eye = .55f, edge = 3.24f, rim = 2.73f, inner = 1.008f, outer = 1.132f; // Metres, as in author/set.py.
   auto sky = evening.pixels;
@@ -29,6 +29,6 @@ namespace flats {
       p = glm::min(p, vec3(9, 6, 3.6f));
     }
   }
-  return engine::materials::bakeEnvironment(width, height, sky, 256, 256);
+  return raysynapse::materials::bakeEnvironment(width, height, sky, 256, 256);
 }
 } // namespace flats

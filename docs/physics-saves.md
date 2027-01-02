@@ -7,7 +7,7 @@ Put every crate, door, ragdoll and car back to where it was a moment ago, and le
 Take a save between two updates, and load it when you like:
 
 ```cpp
-const engine::physics::Save checkpoint = world.save();
+const raysynapse::physics::Save checkpoint = world.save();
 // The player falls into the lava.
 world.load(checkpoint);
 ```
@@ -46,7 +46,7 @@ In the next session, load the level, make the same characters, vehicles and wate
 ```cpp
 std::vector<std::byte> bytes;
 if (!save.parts.get("physics", bytes)
-    || !world.load(engine::physics::Save(bytes), [&](std::uint64_t tag) { return shapeOf(tag); }))
+    || !world.load(raysynapse::physics::Save(bytes), [&](std::uint64_t tag) { return shapeOf(tag); }))
     report("The physics could not be loaded"); // world.problems() says why.
 ```
 

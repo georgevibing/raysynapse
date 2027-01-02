@@ -1,5 +1,5 @@
 // Independent animation verification: compare a single-clip .rig against Blender vertex samples.
-// Standalone C++23 (MSVC /W4 /WX, Emscripten -Wall -Wextra -Wpedantic -Werror), link engine::animation + engine::assets.
+// Standalone C++23 (MSVC /W4 /WX, Emscripten -Wall -Wextra -Wpedantic -Werror), link RaySynapse::animation + RaySynapse::assets.
 // Usage: ticket-check actor.rig eval.txt [surface-draw]
 // Format: line 1 "N K" (1<=N<=5000 tracked vertices, 1<=K<=121 ticks at 60 Hz); next N*K frame-major
 //   lines "x y z nx ny nz" (Y-up, metres, unit normals). First N rows are bind pose at t=0.
@@ -9,14 +9,14 @@
 //   Y-up/metres export on bind mismatch; ensure tracked vertices overlap multi-weight skinning and
 //   nonzero animated morph weights if coverage fails.
 
-#include "engine/animation/import.hpp"
-#include "engine/animation/surface.hpp"
-#include "engine/render/decal-binding.hpp"
+#include "raysynapse/animation/import.hpp"
+#include "raysynapse/animation/surface.hpp"
+#include "raysynapse/render/decal-binding.hpp"
 #include <charconv>
 #include <filesystem>
 #include <span>
 #include <string_view>
-#include "engine/animation/motion-bounds.hpp"
+#include "raysynapse/animation/motion-bounds.hpp"
 
 #include <algorithm>
 #include <array>
@@ -34,10 +34,10 @@
 #include <vector>
 
 namespace {
-using engine::animation::Channel;
-using engine::animation::Player;
-using engine::animation::appendActor;
-using engine::render::Scene;
+using raysynapse::animation::Channel;
+using raysynapse::animation::Player;
+using raysynapse::animation::appendActor;
+using raysynapse::render::Scene;
 
 constexpr size_t kMaxTracked = 5'000, kMaxRigVertices = 100'000, kMaxTicks = 121;
 constexpr double kBindTol = 2e-6, kPosTol = 1e-4, kNormTolDeg = 0.5, kTimeTol = 1e-5;
@@ -98,7 +98,7 @@ void parseEval(const char* path, size_t& n, size_t& k, std::vector<Sample>& out)
         fail("Unexpected trailing row after N*K samples");
 }
 
-std::vector<uint32_t> matchBind(const std::vector<engine::render::Vertex>& verts,
+std::vector<uint32_t> matchBind(const std::vector<raysynapse::render::Vertex>& verts,
                                 const std::vector<Sample>& samples, size_t n) {
     std::vector<uint32_t> order(verts.size()), map(n);
     std::iota(order.begin(), order.end(), uint32_t{0});
@@ -144,7 +144,7 @@ struct InkPoint {
     glm::dvec3 weights;
 };
 
-std::vector<InkPoint> matchInk(const engine::render::fx::Geometry& ink, std::span<const uint32_t> indices,
+std::vector<InkPoint> matchInk(const raysynapse::render::fx::Geometry& ink, std::span<const uint32_t> indices,
                                std::span<const Sample> rest, std::span<const uint32_t> map, size_t count,
                                double lift) {
     std::vector<size_t> rows(count, rest.size());
@@ -194,7 +194,7 @@ int main(int argc, char** argv) try {
     if (rig.vertices.empty() || rig.vertices.size() > kMaxRigVertices)
         fail("Rig vertex count outside supported limit (1..100000)");
 
-    engine::animation::SurfaceFrames frames;
+    raysynapse::animation::SurfaceFrames frames;
     std::span<const uint32_t> paper;
     if (argc == 4) {
         uint32_t part = 0;
@@ -209,20 +209,20 @@ int main(int argc, char** argv) try {
             fail("Invalid geometry or shared mirror seam");
         if (part == 22) paper = indices;
     }
-    const auto bounds = engine::animation::clipBounds(rig);
+    const auto bounds = raysynapse::animation::clipBounds(rig);
     if (!bounds) fail("Missing clip envelope");
     if (k != 121 || n != 3325 || std::abs(rig.clips[0].duration - 2.) > kTimeTol)
         fail("Expected the complete two-second ticket sample set");
     const auto map = matchBind(rig.vertices, samples, n);
-    engine::render::fx::DecalBinding stamp;
+    raysynapse::render::fx::DecalBinding stamp;
     std::vector<InkPoint> ink;
     constexpr float lift = .00009f;
     double worstInk = 0, worstLift = 0;
     if (!paper.empty()) {
         // Same actor-local stripe as ticket-stamp.stage, on the standalone rig at vertex base zero.
         if (actor.firstVertex != 0) fail("Expected ticket at vertex base zero");
-        engine::render::fx::DecalSpec spec;
-        spec.box = engine::render::fx::DecalBox::fromNormal(
+        raysynapse::render::fx::DecalSpec spec;
+        spec.box = raysynapse::render::fx::DecalBox::fromNormal(
             {.057f, .01242f, .004f}, {0, 1, 0}, {.029f, .00185f, .0003f}, {0, 0, -1}, .59f);
         spec.surfaceOffset = lift;
         stamp.bind(rig.vertices, paper, spec);

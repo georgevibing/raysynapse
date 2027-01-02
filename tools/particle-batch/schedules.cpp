@@ -3,9 +3,9 @@
 // the two self-contained WebGPU modules after a schedule change, and the
 // digests of what the particle code packs. The test of the browser module
 // packs the same inputs, so keep the two generators below in step with it.
-#include "../../engine/device/particle-curve.hpp"
-#include "../../engine/device/particle-interactions.hpp"
-#include "../../engine/device/visibility.hpp"
+#include "../../raysynapse/device/particle-curve.hpp"
+#include "../../raysynapse/device/particle-interactions.hpp"
+#include "../../raysynapse/device/visibility.hpp"
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -15,8 +15,8 @@
 #include <string>
 
 namespace {
-namespace particle = engine::device::particles;
-namespace visibility = engine::gpu::visibility;
+namespace particle = raysynapse::device::particles;
+namespace visibility = raysynapse::gpu::visibility;
 
 template<class Names>
 void kernels(std::ostream& out, const Names& names) {
@@ -200,7 +200,7 @@ std::string packed() {
     }
     for (unsigned test = 0; test < 18; ++test)
         line("frames", test, digest(std::span<const particle::Frame>(frames(test))));
-    using Key = engine::render::fx::LifetimeKey;
+    using Key = raysynapse::render::fx::LifetimeKey;
     const std::array keys{Key{.1f, .3f, {.1f, .2f, .3f, .4f}}, Key{.7f, 2, {1, 5, 9, 1}}};
     for (unsigned count = 0; count <= keys.size(); ++count) {
         const auto curve = particle::packParticleCurve(std::span(keys).first(count));
@@ -226,7 +226,7 @@ void record(const std::string& path, const std::string& text, bool write) {
 }
 
 void verify(const std::string& module, const std::string& table, bool write) {
-    const auto path = "engine/device/webgpu/" + module + ".mjs";
+    const auto path = "raysynapse/device/webgpu/" + module + ".mjs";
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error("Run from the renderer root. Missing " + path);

@@ -105,7 +105,7 @@ class StateWriter {
         key(name);
         appendJsonVec3(body, value);
     }
-    // A part that writes its own JSON, for example engine::sound::Mixer::json().
+    // A part that writes its own JSON, for example raysynapse::sound::Mixer::json().
     void json(std::string_view name, std::string_view value) {
         key(name);
         body += value;
@@ -129,10 +129,10 @@ struct ObjectState {
 
 struct StateSnapshot {
     bool hasCamera = false;
-    engine::render::Perspective camera{};
+    raysynapse::render::Perspective camera{};
     std::string cameraWhy; // Name of the active camera and why it was selected, or empty.
-    engine::gpu::Lighting lighting{};
-    engine::gpu::FrameStats::Totals stats{};
+    raysynapse::gpu::Lighting lighting{};
+    raysynapse::gpu::FrameStats::Totals stats{};
     std::uint32_t localLights = 0;
     unsigned cascades = 0;
     bool autoExposure = false;
@@ -147,7 +147,7 @@ struct StateSnapshot {
     bool hasLevel = false;
     std::string levelName, levelCamera;
     std::uint32_t levelModels = 0, levelPlacements = 0, levelLights = 0, levelCameras = 0;
-    engine::stage::ImageState images; // State of image detail that models stream from a file.
+    raysynapse::stage::ImageState images; // State of image detail that models stream from a file.
 };
 
 inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
@@ -293,7 +293,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.screenReflections ? "true" : "false";
     const auto reflection = game.renderer().reflectionState();
     out += ",\"reflectionTechnique\":";
-    appendJsonString(out, engine::gpu::reflectionName(reflection.technique));
+    appendJsonString(out, raysynapse::gpu::reflectionName(reflection.technique));
     out += ",\"reflectionPlane\":";
     out += reflection.plane == UINT32_MAX ? "null" : std::to_string(reflection.plane);
     out += ",\"reflectionProbe\":";
@@ -306,7 +306,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += reflection.glassFallback ? "true" : "false";
     out += ",\"plainLobes\":"; // Specialised materials (skin, glass, cloth, hair, clear coat) drawn as plain surfaces.
     out += game.renderer().plainLobes() ? "true" : "false";
-    using Scatter = engine::gpu::ScatterMode;
+    using Scatter = raysynapse::gpu::ScatterMode;
     const auto scatter = game.renderer().scatterMode();
     out += ",\"scatterMode\":"; // Technique that drew subsurface scattering in the last view.
     appendJsonString(out, scatter == Scatter::blur ? "blur" : scatter == Scatter::edge ? "edge" : "none");
@@ -318,7 +318,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     constexpr const char* bounces[]{"off", "surface", "rayTraced", "probes", "hardwareProbes"};
     out += ",\"bounceLight\":";
     appendJsonString(out, bounces[std::size_t(game.renderer().diffuseLight())]);
-    using Geometry = engine::gpu::GeometryTechnique;
+    using Geometry = raysynapse::gpu::GeometryTechnique;
     const auto geometry = game.renderer().virtualGeometry();
     out += ",\"geometry\":"; // State of Quality::virtualGeometry and the reason when it is inactive.
     appendJsonString(out, geometry.technique == Geometry::clusters ? "clusters" : geometry.technique == Geometry::levels ? "levels" : "off");
@@ -326,7 +326,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     appendJsonString(out, geometry.reason.empty() ? geometry.error : geometry.reason);
     const auto culling = game.renderer().occlusionCulling();
     out += ",\"culling\":"; // State of occlusion culling and the reason when it is inactive.
-    appendJsonString(out, culling.technique == engine::gpu::CullingTechnique::occlusion ? "occlusion" : "view");
+    appendJsonString(out, culling.technique == raysynapse::gpu::CullingTechnique::occlusion ? "occlusion" : "view");
     out += ",\"cullingReason\":";
     appendJsonString(out, culling.reason);
     out += ",\"fog\":";
@@ -350,12 +350,12 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     appendJsonString(out, snap.images.error);
     out += '}';
     const auto temporal = game.renderer().temporalState();
-    using Technique = engine::gpu::TemporalTechnique;
+    using Technique = raysynapse::gpu::TemporalTechnique;
     out += ",\"temporal\":";
     appendJsonString(out, temporal.technique == Technique::supersampled ? "supersampled" :
                           temporal.technique == Technique::shared ? "shared" :
                           temporal.technique == Technique::stock ? "stock" : "single");
-    using Coverage = engine::gpu::TemporalCoverage;
+    using Coverage = raysynapse::gpu::TemporalCoverage;
     out += ",\"temporalCoverage\":";
     appendJsonString(out, temporal.coverage == Coverage::samples ? "samples" :
                           temporal.coverage == Coverage::estimated ? "estimated" : "none");
@@ -423,7 +423,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += "},\"lights\":{\"sky\":";
     appendJsonVec3(out, glm::vec3(snap.lighting.clear));
     out += ",\"sun\":{\"direction\":";
-    const bool shines = sky.tier != engine::render::SkyTier::off; // With an open sky the sun comes from the sky.
+    const bool shines = sky.tier != raysynapse::render::SkyTier::off; // With an open sky the sun comes from the sky.
     appendJsonVec3(out, shines ? sky.light.direction : snap.lighting.direction);
     out += ",\"radiance\":";
     appendJsonVec3(out, shines ? sky.light.radiance : snap.lighting.radiance);

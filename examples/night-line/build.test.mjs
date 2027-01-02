@@ -13,10 +13,10 @@ function setupFixture(t) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'rs-night-line-'));
   const repoRoot = join(dir, 'repo');
   const playerDir = join(repoRoot, 'out', 'viewer-web', 'player');
-  for (const d of [join(repoRoot, 'examples', 'night-line'), join(repoRoot, 'engine', 'assets'), playerDir]) mkdirSync(d, { recursive: true });
+  for (const d of [join(repoRoot, 'examples', 'night-line'), join(repoRoot, 'raysynapse', 'assets'), playerDir]) mkdirSync(d, { recursive: true });
   writeFileSync(join(repoRoot, 'examples', 'night-line', 'station.py'), '# station v1\n');
   writeFileSync(join(repoRoot, 'examples', 'night-line', 'night-line.stage'), 'view 0 0 4 0\n');
-  writeFileSync(join(repoRoot, 'engine', 'assets', 'compile.mjs'), '// compile\n');
+  writeFileSync(join(repoRoot, 'raysynapse', 'assets', 'compile.mjs'), '// compile\n');
   writeFileSync(join(playerDir, 'index.html'), '<!doctype html>\n');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, repoRoot, playerDir };

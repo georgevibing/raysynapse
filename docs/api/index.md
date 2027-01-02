@@ -7,28 +7,28 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | Module | Target | Lines | Summary |
 |---|---|---:|---|
 | [host](host.md) | `starter template` | 218 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
-| [stage](stage.md) | `engine::stage` | 278 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
-| [pipeline](pipeline.md) | `engine::device` | 416 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
-| [diffuse-light](diffuse-light.md) | `engine::device` | 22 | Scene lighting, probe traversal, ambient occlusion and light points for Pipeline. |
-| [upscaling](upscaling.md) | `engine::device` | 52 | Optional per-view mode, technique, support, fallback reasons and owned completed-picture state. |
-| [volumes](volumes.md) | `engine::device` | 104 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
-| [device](device.md) | `engine::device` | 164 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, HostPicture, RenderTarget and FrameStats. |
-| [render](render.md) | `engine::render` | 345 | Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast. |
-| [cameras](cameras.md) | `engine::render` | 160 | Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts, shakes and keeps out of walls, and film shots. |
-| [lights](lights.md) | `engine::render + engine::materials` | 112 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
-| [animation](animation.md) | `engine::animation` | 247 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
-| [text](text.md) | `engine::text` | 48 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions. |
-| [input](input.md) | `engine::input` | 224 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
-| [save](save.md) | `engine::save` | 172 | Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type. |
-| [navigation](navigation.md) | `engine::navigation` | 393 | The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. Air and water, and many who fly or swim. |
-| [characters](characters.md) | `engine::physics` | 267 | Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, walls that fall to pieces and water that carries. Part of the physics module. |
-| [physics](physics.md) | `engine::physics` | 356 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
-| [sound](sound.md) | `engine::sound` | 312 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
-| [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
-| [gameplay](gameplay.md) | `engine::render` | 69 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
-| [debug](debug.md) | `engine::render` | 398 | A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card. |
+| [stage](stage.md) | `RaySynapse::stage` | 278 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
+| [pipeline](pipeline.md) | `RaySynapse::device` | 416 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
+| [diffuse-light](diffuse-light.md) | `RaySynapse::device` | 22 | Scene lighting, probe traversal, ambient occlusion and light points for Pipeline. |
+| [upscaling](upscaling.md) | `RaySynapse::device` | 52 | Optional per-view mode, technique, support, fallback reasons and owned completed-picture state. |
+| [volumes](volumes.md) | `RaySynapse::device` | 104 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
+| [device](device.md) | `RaySynapse::device` | 164 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, HostPicture, RenderTarget and FrameStats. |
+| [render](render.md) | `RaySynapse::render` | 345 | Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast. |
+| [cameras](cameras.md) | `RaySynapse::render` | 160 | Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts, shakes and keeps out of walls, and film shots. |
+| [lights](lights.md) | `RaySynapse::render + RaySynapse::materials` | 112 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
+| [animation](animation.md) | `RaySynapse::animation` | 247 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
+| [text](text.md) | `RaySynapse::text` | 48 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. RaySynapse::shaping adds joined letters and both directions. |
+| [input](input.md) | `RaySynapse::input` | 224 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
+| [save](save.md) | `RaySynapse::save` | 172 | Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type. |
+| [navigation](navigation.md) | `RaySynapse::navigation` | 393 | The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. Air and water, and many who fly or swim. |
+| [characters](characters.md) | `RaySynapse::physics` | 267 | Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, walls that fall to pieces and water that carries. Part of the physics module. |
+| [physics](physics.md) | `RaySynapse::physics` | 356 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
+| [sound](sound.md) | `RaySynapse::sound` | 312 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
+| [assets](assets.md) | `RaySynapse::assets + RaySynapse::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
+| [gameplay](gameplay.md) | `RaySynapse::render` | 69 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
+| [debug](debug.md) | `RaySynapse::render` | 398 | A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card. |
 
 ## Quick Lookup
 - In a generated game: run `./dev docs`, `./dev docs <module>`, or `./dev docs <symbol>` (add `--json` for structured output).
 - Working copy-paste patterns: [recipes](../recipes/index.md).
-- Lower-level pass encoding, LOD, weather and particle systems: see `engine/README.md`.
+- Lower-level pass encoding, LOD, weather and particle systems: see `raysynapse/README.md`.

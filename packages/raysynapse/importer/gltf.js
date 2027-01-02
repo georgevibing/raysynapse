@@ -1,7 +1,7 @@
 // Turn a model into the pack that Stage::load reads, with the importer that C++ games use.
-import { importLevel, levelFailure, levelReport } from '../../../engine/animation/level.mjs';
-import { importModel } from '../../../engine/animation/model.mjs';
-import { failure, report } from '../../../engine/animation/model-report.mjs';
+import { importLevel, levelFailure, levelReport } from '../../../raysynapse/animation/level.mjs';
+import { importModel } from '../../../raysynapse/animation/model.mjs';
+import { failure, report } from '../../../raysynapse/animation/model-report.mjs';
 import { setBase } from './codec.js';
 import { tangents } from './mikktspace.js';
 import { files } from './node.js';

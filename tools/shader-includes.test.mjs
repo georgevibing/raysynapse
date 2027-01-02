@@ -9,7 +9,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {lacks, slangc} from './shader-tools.mjs';
 
-const compiler = fileURLToPath(new URL('../engine/device/compile.cmake', import.meta.url)).replaceAll('\\', '/');
+const compiler = fileURLToPath(new URL('../raysynapse/device/compile.cmake', import.meta.url)).replaceAll('\\', '/');
 const skip = lacks('CMake', 'Ninja', 'Slang');
 if (slangc) process.env.PATH = dirname(slangc) + delimiter + process.env.PATH; // CMake looks for it there.
 
@@ -24,7 +24,7 @@ test('Ninja rebuilds only shaders using a changed nested include on all three ta
 project(Rebuild NONE)
 include("${compiler}")
 foreach(name IN ITEMS constant included)
-    engine_shader(output "\${CMAKE_CURRENT_BINARY_DIR}/shaders" "\${name}"
+    raysynapse_shader(output "\${CMAKE_CURRENT_BINARY_DIR}/shaders" "\${name}"
         "\${CMAKE_CURRENT_SOURCE_DIR}/\${name}.slang" fragmentMain fragment)
     add_custom_target(\${name} ALL DEPENDS "\${output}")
 endforeach()
@@ -40,7 +40,7 @@ endforeach()
       const time = name => statSync(file(name), {bigint: true}).mtimeNs;
       const build = () => run('--build', format, '-j', '2');
       writeFileSync(red, 'static const float r = .5;\n');
-      run('-S', '.', '-B', format, '-G', 'Ninja', '-DEMSCRIPTEN=' + (format === 'wgsl' ? 'ON' : 'OFF'), '-DENGINE_VULKAN=' +
+      run('-S', '.', '-B', format, '-G', 'Ninja', '-DEMSCRIPTEN=' + (format === 'wgsl' ? 'ON' : 'OFF'), '-DRAYSYNAPSE_VULKAN=' +
         (format === 'spv' ? 'ON' : 'OFF'));
       build();
       const constant = time('constant'), first = readFileSync(file('included'));
@@ -65,9 +65,9 @@ test('native Ninja pin upgrade reuses unchanged stock shaders', {skip}, () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
   };
   const seed = dir => {
-    for (const sub of ['device/shaders', 'materials', 'render']) mkdirSync(join(dir, 'engine', sub), {recursive: true});
-    copyFileSync(compiler, join(dir, 'engine/device/compile.cmake'));
-    const s = join(dir, 'engine/device/shaders');
+    for (const sub of ['device/shaders', 'materials', 'render']) mkdirSync(join(dir, 'raysynapse', sub), {recursive: true});
+    copyFileSync(compiler, join(dir, 'raysynapse/device/compile.cmake'));
+    const s = join(dir, 'raysynapse/device/shaders');
     writeFileSync(join(s, 'constant.slang'), 'float4 fragmentMain():SV_Target0{return float4(1,0,0,1);}\n');
     writeFileSync(join(s, 'included.slang'), '#include "values.slang"\n#ifndef SCALE\n#define SCALE 1.0\n#endif\nfloat4 fragmentMain():SV_Target0{return float4(r*SCALE,0,0,1);}\n');
     writeFileSync(join(s, 'values.slang'), '#include "red.slang"\n');
@@ -79,22 +79,22 @@ test('native Ninja pin upgrade reuses unchanged stock shaders', {skip}, () => {
     seed(v2);
     writeFileSync(join(root, 'CMakeLists.txt'), `cmake_minimum_required(VERSION 3.28)
 project(PinUpgrade NONE)
-set(ENGINE_ROOT "" CACHE PATH "")
+set(RAYSYNAPSE_ROOT "" CACHE PATH "")
 set(SHADER_FLAG "-DSCALE=1.0" CACHE STRING "")
-include("\${ENGINE_ROOT}/engine/device/compile.cmake")
-engine_shader(cOut "\${CMAKE_CURRENT_BINARY_DIR}/shaders" constant "\${ENGINE_ROOT}/engine/device/shaders/constant.slang" fragmentMain fragment)
-engine_shader(iOut "\${CMAKE_CURRENT_BINARY_DIR}/shaders" included "\${ENGINE_ROOT}/engine/device/shaders/included.slang" fragmentMain fragment "\${SHADER_FLAG}")
+include("\${RAYSYNAPSE_ROOT}/raysynapse/device/compile.cmake")
+raysynapse_shader(cOut "\${CMAKE_CURRENT_BINARY_DIR}/shaders" constant "\${RAYSYNAPSE_ROOT}/raysynapse/device/shaders/constant.slang" fragmentMain fragment)
+raysynapse_shader(iOut "\${CMAKE_CURRENT_BINARY_DIR}/shaders" included "\${RAYSYNAPSE_ROOT}/raysynapse/device/shaders/included.slang" fragmentMain fragment "\${SHADER_FLAG}")
 add_custom_target(shaders ALL DEPENDS "\${cOut}" "\${iOut}")
 `);
     for (const format of ['spv', 'dxil']) {
       const file = name => join(root, format, 'shaders', name + '.' + format);
       const time = name => statSync(file(name), {bigint: true}).mtimeNs;
       const cfg = (ver, flag = '-DSCALE=1.0') => ['-S', '.', '-B', format, '-G', 'Ninja',
-        '-DENGINE_VULKAN=' + (format === 'spv' ? 'ON' : 'OFF'),
-        '-DENGINE_STABLE_SHADER_INPUTS=ON',
-        '-DENGINE_ROOT=' + ver.replaceAll('\\', '/'), '-DSHADER_FLAG=' + flag];
+        '-DRAYSYNAPSE_VULKAN=' + (format === 'spv' ? 'ON' : 'OFF'),
+        '-DRAYSYNAPSE_STABLE_SHADER_INPUTS=ON',
+        '-DRAYSYNAPSE_ROOT=' + ver.replaceAll('\\', '/'), '-DSHADER_FLAG=' + flag];
       const build = () => run('--build', format, '-j', '2');
-      const red = join(v2, 'engine/device/shaders/red.slang');
+      const red = join(v2, 'raysynapse/device/shaders/red.slang');
       writeFileSync(red, 'static const float r = .5;\n');
       run(...cfg(v1));
       build();

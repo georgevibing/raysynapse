@@ -37,6 +37,6 @@ For a source comparison install the pinned `pngjs` dependency with `pnpm install
 node examples/last-coal/surfaces/build.mjs out/coal-surface-sources --check
 ~~~
 
-The builder verifies the original bytes before decoding. It uses the [asset compiler's filters](../../../engine/assets/textures.mjs) to reduce opaque colour in linear light and average normal vectors, squared roughness, height and occlusion from 1024 × 1024. It renormalises normals and takes the square root of the mean squared roughness at each output level. The check compares all output bytes with the committed pack.
+The builder verifies the original bytes before decoding. It uses the [asset compiler's filters](../../../raysynapse/assets/textures.mjs) to reduce opaque colour in linear light and average normal vectors, squared roughness, height and occlusion from 1024 × 1024. It renormalises normals and takes the square root of the mean squared roughness at each output level. The check compares all output bytes with the committed pack.
 
 Replace `--check` with a fresh file path such as `out/coal-candidate.bin` to write a separate copy. An existing file is never overwritten. If a provider updates an archive, use the recorded version to reproduce this build. Keep the checked-in pack until a replacement has its own source hashes and review.

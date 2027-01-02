@@ -1,5 +1,5 @@
 #include "passes.hpp"
-#include "engine/device/upscaling/fsr31.hpp"
+#include "raysynapse/device/upscaling/fsr31.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -16,8 +16,8 @@
 namespace upscale_reference {
 namespace {
 using Frame = RecordedFrame;
-using Extent = engine::gpu::upscaling::Extent;
-namespace fsr = engine::gpu::upscaling::fsr31;
+using Extent = raysynapse::gpu::upscaling::Extent;
+namespace fsr = raysynapse::gpu::upscaling::fsr31;
 namespace fs = std::filesystem;
 constexpr unsigned descriptorCount = 128, tableStart = 64, tableWidth = 16;
 constexpr std::array<const char*, 7> stages{

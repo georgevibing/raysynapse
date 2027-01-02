@@ -11,48 +11,48 @@ In your game’s `CMakeLists.txt`, change `GAME_UPSCALING` from `OFF` to `ON`. R
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-Follow the [native build](../engine/device/README.md#try-vulkan) and [paired example](../engine/device/tests/pictures/upscale-tests.cpp). Start with single-sample photometric raster. Check `upscaleState(target)` for each feed. Ship the staged FSR notice.
+Follow the [native build](../raysynapse/device/README.md#try-vulkan) and [paired example](../raysynapse/device/tests/pictures/upscale-tests.cpp). Start with single-sample photometric raster. Check `upscaleState(target)` for each feed. Ship the staged FSR notice.
 
 | Vulkan path | What to expect |
 | --- | --- |
 | Built-in FSR 3.1 | Needs independent blending and D32 depth. Wide storage costs more memory. Selection checks hardware limits, the reported local budget and other views. |
-| Reconstructed effects | Test [thin surfaces and scene readers](../engine/device/tests/pictures/upscale-materials-tests.cpp), [volumes](../engine/device/tests/pictures/upscale-volumes-tests.cpp), [reflections](../engine/device/tests/pictures/upscale-planar-tests.cpp), [virtual geometry](../engine/device/tests/pictures/upscale-clusters-tests.cpp), [ray shadows](../engine/device/tests/pictures/upscale-ray-tests.cpp) or [sky and weather](../engine/device/tests/pictures/upscale-air-tests.cpp) separately. Held clouds can still differ from D3D12. |
-| [Fallbacks](progress.md#vulkan-reconstruction-and-simulation) | Small views can use temporal reconstruction. Disabling jitter can select spatial resizing. Full ray tracing, a custom resolve and cameras without a compatible single-sample profile draw at native size, and `detail` says why. Check [sample switches](../engine/device/tests/pictures/upscale-samples-tests.cpp). |
+| Reconstructed effects | Test [thin surfaces and scene readers](../raysynapse/device/tests/pictures/upscale-materials-tests.cpp), [volumes](../raysynapse/device/tests/pictures/upscale-volumes-tests.cpp), [reflections](../raysynapse/device/tests/pictures/upscale-planar-tests.cpp), [virtual geometry](../raysynapse/device/tests/pictures/upscale-clusters-tests.cpp), [ray shadows](../raysynapse/device/tests/pictures/upscale-ray-tests.cpp) or [sky and weather](../raysynapse/device/tests/pictures/upscale-air-tests.cpp) separately. Held clouds can still differ from D3D12. |
+| [Fallbacks](progress.md#vulkan-reconstruction-and-simulation) | Small views can use temporal reconstruction. Disabling jitter can select spatial resizing. Full ray tracing, a custom resolve and cameras without a compatible single-sample profile draw at native size, and `detail` says why. Check [sample switches](../raysynapse/device/tests/pictures/upscale-samples-tests.cpp). |
 | Refused allocation | The next technique draws. A failed optional raster switch keeps the last submitted picture. Check `heldLastPicture`, `reason`, `detail` and `gpuBytes`. |
 | Vendor runtimes | Both report `backendUnavailable`. |
 
 ### In your C++ loop
 
-Use a photometric raster `Pipeline`. Enable device, assets and animation when adding `engine/`; link `engine::device` and `engine::stage`. Stage upscaling after your other camera and material groups:
+Use a photometric raster `Pipeline`. Enable device, assets and animation when adding `raysynapse/`; link `RaySynapse::device` and `RaySynapse::stage`. Stage upscaling after your other camera and material groups:
 
 ```cmake
-engine_stage_pipeline(game)
-engine_stage_photometric(game)
-engine_stage_output(game)
-engine_stage_upscaling(game)
+raysynapse_stage_pipeline(game)
+raysynapse_stage_photometric(game)
+raysynapse_stage_output(game)
+raysynapse_stage_upscaling(game)
 ```
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 // stage, config, view, light and effects belong to your game.
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.outputPass = true;
-q.upscale = engine::gpu::Upscale{}; // Prepared, starting Off.
-engine::gpu::Pipeline pipeline(stage.scene(), config, q);
-pipeline.setUpscale({.mode = engine::gpu::UpscaleMode::quality});
+q.upscale = raysynapse::gpu::Upscale{}; // Prepared, starting Off.
+raysynapse::gpu::Pipeline pipeline(stage.scene(), config, q);
+pipeline.setUpscale({.mode = raysynapse::gpu::UpscaleMode::quality});
 
 // After the game's edits and animation, before each draw:
 (void)stage.sync(pipeline);
-view.sampling = engine::render::Sampling::temporal;
+view.sampling = raysynapse::render::Sampling::temporal;
 pipeline.draw(view, light, effects, stage.policy());
 const auto state = pipeline.upscaleState();
 ```
 
 Keep Stage alive longer than Pipeline. Settings and state are copies. Dimensions are output pixels; call `resize` when they change and set `view.cut` after a camera jump. Change settings between draws. `setUpscale({})` restores Off. Omitting `q.upscale` prepares nothing; recreate the Pipeline to enable it later.
 
-For experimental Windows vendor upscaling in a source build (`add_subdirectory(engine)`; unavailable in the installed C++ SDK, vcpkg or Conan), configure with `ENGINE_ENABLE_STREAMLINE=ON` for DLSS and/or `ENGINE_ENABLE_FSR_SIGNED=ON` for AMD, and call `engine_stage_upscale_notices(game)` to copy the MIT interface notices beside the executable. Those switches fetch only hash-pinned MIT headers, never DLLs; default builds download nothing. Before constructing Pipeline, supply your game's identity and the absolute packaged `vendor/nvidia` and/or `vendor/amd` folders:
+For experimental Windows vendor upscaling in a source build (`add_subdirectory(raysynapse)`; unavailable in the installed C++ SDK, vcpkg or Conan), configure with `RAYSYNAPSE_ENABLE_STREAMLINE=ON` for DLSS and/or `RAYSYNAPSE_ENABLE_FSR_SIGNED=ON` for AMD, and call `raysynapse_stage_upscale_notices(game)` to copy the MIT interface notices beside the executable. Those switches fetch only hash-pinned MIT headers, never DLLs; default builds download nothing. Before constructing Pipeline, supply your game's identity and the absolute packaged `vendor/nvidia` and/or `vendor/amd` folders:
 
 ```cpp
 config.vendorUpscaling = {
@@ -108,7 +108,7 @@ In the browser, a present `upscale` option starts program preparation in the bac
 
 ### Package a finished Windows game
 
-The stock starter does not enable `ENGINE_ENABLE_STREAMLINE`/`ENGINE_ENABLE_FSR_SIGNED` or set `Config::vendorUpscaling` by default. For a Windows game that enables those source-build switches in `CMakeLists.txt` and passes its identity and `vendor/<provider>/` folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`), put your own complete signed release files (`bin/x64`, never unsigned files from `development`) and notices in `DIR/nvidia/` and/or `DIR/amd/`, then run `./dev package --windows --upscale-runtime DIR`. [The record](engineering/upscaling.md#game-runtime-lock) lists exact names. The first run checks signatures, creates `upscale-runtime.json` automatically and reports its path; later runs compare it and copy each set into `vendor/<provider>/`.
+The stock starter does not enable `RAYSYNAPSE_ENABLE_STREAMLINE`/`RAYSYNAPSE_ENABLE_FSR_SIGNED` or set `Config::vendorUpscaling` by default. For a Windows game that enables those source-build switches in `CMakeLists.txt` and passes its identity and `vendor/<provider>/` folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`), put your own complete signed release files (`bin/x64`, never unsigned files from `development`) and notices in `DIR/nvidia/` and/or `DIR/amd/`, then run `./dev package --windows --upscale-runtime DIR`. [The record](engineering/upscaling.md#game-runtime-lock) lists exact names. The first run checks signatures, creates `upscale-runtime.json` automatically and reports its path; later runs compare it and copy each set into `vendor/<provider>/`.
 
 A changed file stops packaging and names it. Restore the locked file, or check a trusted update, remove the lock and rerun. Failure keeps the last package. RaySynapse ships no vendor DLLs or headers; these files never enter the repository, SDK, npm package or browser build. This summary is not legal advice; read the linked terms before shipping.
 

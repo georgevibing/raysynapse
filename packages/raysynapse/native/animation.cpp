@@ -1,10 +1,10 @@
-// The animation module as the npm package calls it: engine/animation/graph.hpp. ../src/animation.ts owns the public API.
+// The animation module as the npm package calls it: raysynapse/animation/graph.hpp. ../src/animation.ts owns the public API.
 // The renderer gives a skeleton as bytes, and the pose goes back to it as numbers.
 #include "animation.gen.hpp"
 #include "desk.hpp"
 #include "skeleton.hpp"
 
-#include <engine/animation/graph.hpp>
+#include <raysynapse/animation/graph.hpp>
 
 #include <algorithm>
 #include <memory>
@@ -13,7 +13,7 @@
 #include <vector>
 
 namespace {
-using namespace engine::animation;
+using namespace raysynapse::animation;
 using namespace emscripten;
 using package::Address;
 using package::Text;

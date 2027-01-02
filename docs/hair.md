@@ -4,7 +4,7 @@ Give hair two highlights, one white and one in its own colour, and let light tra
 
 ## Turn it on
 
-**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
+**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `raysynapse_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
 
 ### Set up hair
 
@@ -29,15 +29,15 @@ The `roughness` of the material spreads the highlights along the strands. Start 
 
 **The occlusion map says how deep a strand lies.** White is the outside of the hair. Darker strands get less light, and what reaches them has taken more colour on its way. Models with hair cards often have this map.
 
-In a [material library](../engine/materials/README.md#surface-contract) set the same fields. The [hair recipe](recipes/hair.md) sets up a loaded model.
+In a [material library](../raysynapse/materials/README.md#surface-contract) set the same fields. The [hair recipe](recipes/hair.md) sets up a loaded model.
 
 ### Keep the ends smooth
 
 Thin ends of cards flicker in a picture without history. The starter already rebuilds its picture over time. In your own pipeline use this before you create it:
 
 ```cpp
-q.temporalScale = engine::gpu::TemporalScale::native;
-view.sampling = engine::render::Sampling::temporal;
+q.temporalScale = raysynapse::gpu::TemporalScale::native;
+view.sampling = raysynapse::render::Sampling::temporal;
 ```
 
 ## Cost

@@ -13,8 +13,8 @@ import { draco, meshopt } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import { MeshoptEncoder } from 'meshoptimizer';
 import { PNG } from 'pngjs';
-import { importModel } from '../../engine/animation/model.mjs';
-import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../engine/assets/basis.mjs';
+import { importModel } from '../../raysynapse/animation/model.mjs';
+import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../raysynapse/assets/basis.mjs';
 import { exr, fbx, ply, png, quad, text, usda } from '../../tools/format-fixtures.mjs';
 import { bundleImporter } from './importer/bundle.mjs';
 

@@ -6,12 +6,12 @@ Open a console over the picture, type `fog.density 0.02` and see it at once. You
 
 **The console is off by default** because players do not need it. Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, because the console is drawn with them. Then `main.cpp` needs a `Console`, its panel and a `Log`, as [this guide](console.md#turn-it-on) shows.
 
-Include `<engine/input/console-keys.hpp>` and add these members to the game:
+Include `<raysynapse/input/console-keys.hpp>` and add these members to the game:
 
 ```cpp
-engine::render::Log log;
-engine::render::Console console;
-engine::render::ConsolePanel lines{console};
+raysynapse::render::Log log;
+raysynapse::render::Console console;
+raysynapse::render::ConsolePanel lines{console};
 ```
 
 At the end of the constructor, start both and name what may change:
@@ -20,7 +20,7 @@ At the end of the constructor, start both and name what may change:
 log.start(), console.start();
 console.add("sun.height", sunHeight, "Degrees above the ground", {0, 90});
 console.add("grass", grass, "Shows the grass");
-console.command("spawn", "Puts something down: spawn WHAT", [this](engine::render::Console::Words words) {
+console.command("spawn", "Puts something down: spawn WHAT", [this](raysynapse::render::Console::Words words) {
     return words.empty() ? "Say what" : spawn(words[0]);
 });
 ```
@@ -28,7 +28,7 @@ console.command("spawn", "Puts something down: spawn WHAT", [this](engine::rende
 At the start of `update`, give it the keyboard. In `draw`, before `effects.debugDraw = &draws;`, put it on the picture:
 
 ```cpp
-const auto input = engine::input::drive(lines, *host::devices) ? host::Input{} : asked; // Who writes does not walk.
+const auto input = raysynapse::input::drive(lines, *host::devices) ? host::Input{} : asked; // Who writes does not walk.
 lines.draw(draws, {width, height});
 ```
 
@@ -67,7 +67,7 @@ Call `remove` before a variable goes away.
 ### Write to the log
 
 ```cpp
-engine::render::writeLog(engine::render::LogLevel::warning, "guards", "No way to the gate");
+raysynapse::render::writeLog(raysynapse::render::LogLevel::warning, "guards", "No way to the gate");
 ```
 
 The levels are `detail`, `info`, `warning` and `error`. A line that comes again and again is kept once, with a count. `log.pass(...)` hands each new line to your own file or crash report. Until you do so, warnings and errors also go to the standard error output, which in a page is the browser's console.

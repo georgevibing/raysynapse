@@ -3,17 +3,17 @@
 // point in two CPU poses. No GPU depth or motion enters the reference.
 #pragma once
 
-#include <engine/device/pipeline.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/stream.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/stream.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <cmath>
 #include <iomanip>
 #include <sstream>
 
 namespace vectorcheck {
-using namespace engine;
+using namespace raysynapse;
 constexpr int width = 960, height = 540;
 constexpr float scale = 200; // Output pixels per metre in the parallel camera.
 constexpr std::array names{"rigid", "walk", "crowd", "stream", "material"};

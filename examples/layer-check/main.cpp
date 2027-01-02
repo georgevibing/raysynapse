@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Fixed raster coverage control. One independent draw for each sheet.
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
 #include <array>
 #include <cstdint>
@@ -13,7 +13,7 @@
 #endif
 
 namespace {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 constexpr unsigned width = 768, height = 192;
 

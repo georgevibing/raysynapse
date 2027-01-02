@@ -7,8 +7,8 @@
 #include "timeline.hpp"
 #include "world.hpp"
 
-#include <engine/assets/pack.hpp>
-#include <engine/materials/environment.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/materials/environment.hpp>
 
 namespace choir {
 using worlds::Pose, worlds::Tier, worlds::View;

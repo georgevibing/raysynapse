@@ -1,8 +1,8 @@
 #include "clip-player.hpp"
 #include "motion-bounds.hpp"
 #include "scene-fx.hpp"
-#include <engine/render/bindings.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/render/bindings.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cmath>
 #include <cstring>
@@ -51,7 +51,7 @@ struct StubEffects {
 };
 
 struct StubPipeline {
-    const engine::render::Scene* scene = nullptr;
+    const raysynapse::render::Scene* scene = nullptr;
     unsigned drawCalls = 0;
     bool lastCut = false;
     bool lastPackedMotion = false;
@@ -59,8 +59,8 @@ struct StubPipeline {
     uint64_t lastRevision = 0;
     bool reject = false;
 
-    template <class Policy = engine::render::ScenePolicy>
-    void draw(engine::render::ViewInput view, const StubLighting&, const StubEffects& effects,
+    template <class Policy = raysynapse::render::ScenePolicy>
+    void draw(raysynapse::render::ViewInput view, const StubLighting&, const StubEffects& effects,
               Policy&& = Policy{}) {
         if (reject)
             throw std::runtime_error("Draw failed");
@@ -72,8 +72,8 @@ struct StubPipeline {
     }
 };
 
-engine::render::Scene makeStaticTriangleScene() {
-    engine::render::Scene scene;
+raysynapse::render::Scene makeStaticTriangleScene() {
+    raysynapse::render::Scene scene;
     scene.nodes.push_back({.name = "StaticRoot", .parent = -1, .local = glm::mat4(1.0f)});
     scene.materials.push_back({.name = "StaticMat"});
     scene.vertices.push_back({
@@ -110,7 +110,7 @@ engine::render::Scene makeStaticTriangleScene() {
     return scene;
 }
 
-engine::render::ViewInput makeDefaultView(const model_viewer::ModelBounds& bounds) {
+raysynapse::render::ViewInput makeDefaultView(const model_viewer::ModelBounds& bounds) {
     constexpr float kAspect = 16.0f / 9.0f;
     const auto eye =
         model_viewer::orbitEye(bounds, model_viewer::kDefaultYaw, model_viewer::kDefaultPitch, kAspect, 1.0f);
@@ -120,7 +120,7 @@ engine::render::ViewInput makeDefaultView(const model_viewer::ModelBounds& bound
                                                 kAspect, bounds, dist),
         .width = 640u,
         .height = 360u,
-        .sampling = engine::render::Sampling::single,
+        .sampling = raysynapse::render::Sampling::single,
         .jitter = false,
         .cut = false,
     };
@@ -193,15 +193,15 @@ void testRibbonFixtureSceneAndBounds(const std::filesystem::path& ribbon) {
     requireNearVec3(worldBounds.maximum, {4.11f, 1.77f, -1.7f}, 1e-4f, "Translated actor world max mismatch");
 
     // Verify full Renderer<> preparation succeeds on the deformed scene.
-    (void)engine::render::bindMaterials(scene);
+    (void)raysynapse::render::bindMaterials(scene);
     const auto fullBounds = ClipPlayer::sceneBounds(scene);
-    engine::render::Renderer<> renderer(scene);
+    raysynapse::render::Renderer<> renderer(scene);
     const auto& packet = renderer.prepare(makeDefaultView(fullBounds));
     require(packet.opaque.size() == 2u, "Deformed scene draws must remain visible to Renderer");
 }
 
 void testDeterministicLoopingAndOneShot(const std::filesystem::path& ribbon) {
-    engine::render::Scene scene;
+    raysynapse::render::Scene scene;
     ClipPlayer player;
     player.attachRig(scene, ribbon, {.loop = true, .autoplay = true});
 
@@ -218,7 +218,7 @@ void testDeterministicLoopingAndOneShot(const std::filesystem::path& ribbon) {
     const glm::vec3 steppedMax = player.actorLocalMaximum();
     const double steppedTime = player.time();
 
-    engine::render::Scene refScene;
+    raysynapse::render::Scene refScene;
     ClipPlayer refPlayer;
     refPlayer.attachRig(refScene, ribbon, {.loop = true, .autoplay = false});
     require(refPlayer.seek(0.5) && refPlayer.publish(refScene), "Reference seek(0.5) failed");
@@ -250,8 +250,8 @@ void testDeterministicLoopingAndOneShot(const std::filesystem::path& ribbon) {
 }
 
 void testClipSwitchesAndScrub(const std::filesystem::path& ribbon) {
-    engine::render::Scene scene;
-    auto actor = engine::animation::appendActor(scene, ribbon);
+    raysynapse::render::Scene scene;
+    auto actor = raysynapse::animation::appendActor(scene, ribbon);
     // Add a second clip ("lift", duration 1.0 s) that moves the tip +0.5 in Y.
     actor.rig.clips.push_back({
         .name = "lift",
@@ -259,9 +259,9 @@ void testClipSwitchesAndScrub(const std::filesystem::path& ribbon) {
         .tracks =
             {
                 {
-                    .channel = engine::animation::Channel::translation,
+                    .channel = raysynapse::animation::Channel::translation,
                     .target = 1u,
-                    .interpolation = engine::animation::Interpolation::linear,
+                    .interpolation = raysynapse::animation::Interpolation::linear,
                     .times = {0.0f, 1.0f},
                     .values = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.5f, 0.0f, 0.0f}},
                 },
@@ -356,7 +356,7 @@ void testClipSwitchesAndScrub(const std::filesystem::path& ribbon) {
 }
 
 void testCutAndSeekMotionResetThroughPipeline(const std::filesystem::path& ribbon) {
-    engine::render::Scene scene;
+    raysynapse::render::Scene scene;
     ClipPlayer player;
     player.attachRig(scene, ribbon, {.loop = true, .autoplay = true, .packedMotion = true});
 
@@ -432,7 +432,7 @@ void testCutAndSeekMotionResetThroughPipeline(const std::filesystem::path& ribbo
 }
 
 void testValidationAndErrorRecovery(const std::filesystem::path& ribbon) {
-    engine::render::Scene scene;
+    raysynapse::render::Scene scene;
     ClipPlayer player;
     player.attachRig(scene, ribbon);
 
@@ -493,7 +493,7 @@ void testNamedReload(const std::filesystem::path& ribbon) {
     require(player.seek(.5) && player.setPlaying(false) && player.publish(original), "Cannot pause at 25%");
     const auto keep = player.reloadOptions();
     auto stage = makeStaticTriangleScene();
-    auto next = engine::animation::appendActor(stage, ribbon);
+    auto next = raysynapse::animation::appendActor(stage, ribbon);
     next.rig.clips.front().name = "Bend";
     requireThrows([&] { player.attachActor(stage, next, keep); }, "Case-insensitive match accepted");
     next.rig.clips.front().name = "bend";
@@ -531,8 +531,8 @@ void testNamedReload(const std::filesystem::path& ribbon) {
 }
 
 void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
-    engine::render::Scene scene;
-    auto actor = engine::animation::appendActor(scene, ribbon);
+    raysynapse::render::Scene scene;
+    auto actor = raysynapse::animation::appendActor(scene, ribbon);
     actor.rig.clips.clear();
     actor.rig.vertices[0].color.w = 0.5f;
     ClipPlayer player;
@@ -555,7 +555,7 @@ void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
 }
 
 void testMixedRanges(const std::filesystem::path& ribbon) {
-    using namespace engine::render;
+    using namespace raysynapse::render;
     Scene scene;
     scene.nodes.push_back({"Panel"});
     scene.materials.push_back({"Leather"});
@@ -582,7 +582,7 @@ void testMixedRanges(const std::filesystem::path& ribbon) {
     requireThrows([&] { (void)model_viewer::DynamicRange(scene, d.firstDraw, SIZE_MAX, fxStart, SIZE_MAX); },
                   "Overflowing range accepted");
     auto invalid = scene;
-    auto actor = engine::animation::appendActor(invalid, ribbon);
+    auto actor = raysynapse::animation::appendActor(invalid, ribbon);
     auto overlap = actor;
     --overlap.firstVertex;
     const model_viewer::ClipOptions packed{.packedMotion = true, .prefix = dust.range()};
@@ -656,10 +656,10 @@ void testDiskRigFile(const std::filesystem::path& rigPath) {
     ClipPlayer player;
     auto scene = player.loadRig(rigPath);
     require(player.active(), "Disk .rig failed to activate ClipPlayer");
-    (void)engine::render::bindMaterials(scene);
+    (void)raysynapse::render::bindMaterials(scene);
 
     const auto bounds = ClipPlayer::sceneBounds(scene);
-    engine::render::Renderer<> renderer(scene);
+    raysynapse::render::Renderer<> renderer(scene);
     const auto view = makeDefaultView(bounds);
     const auto& packet = renderer.prepare(view);
     require(!packet.opaque.empty() || !packet.transparent.empty(), "Disk .rig produced no rendered draws");
@@ -672,8 +672,8 @@ void testDiskRigFile(const std::filesystem::path& rigPath) {
         require(player.step(scene, 0.25), "Disk .rig step failed");
         if (player.clipName() == "bend" && player.actor()->rig.vertices.size() == 6u) {
             const bool cubic = std::ranges::any_of(player.actor()->rig.clips[0].tracks, [](const auto& track) {
-                return track.channel == engine::animation::Channel::weight &&
-                       track.interpolation == engine::animation::Interpolation::cubic;
+                return track.channel == raysynapse::animation::Channel::weight &&
+                       track.interpolation == raysynapse::animation::Interpolation::cubic;
             });
             // At a quarter second linear interpolation is 1/4 and the GLB's Hermite weight is 5/32.
             const float height = 0.65f + 0.12f * (cubic ? 0.15625f : 0.25f);
@@ -687,8 +687,8 @@ void testDiskRigFile(const std::filesystem::path& rigPath) {
 }
 
 void testMotionBoundsContainmentAndNoSideEffects(const std::filesystem::path& ribbon) {
-    using namespace engine::animation;
-    engine::render::Scene scene;
+    using namespace raysynapse::animation;
+    raysynapse::render::Scene scene;
     scene.nodes.push_back({"Panel"});
     scene.materials.push_back({"Leather"});
     scene.draws.push_back({0, 0, 0, 6, {-.31f, -.2f, 0}, {.31f, .2f, 0}});
@@ -742,7 +742,7 @@ void testMotionBoundsContainmentAndNoSideEffects(const std::filesystem::path& ri
                 player.time() == 0.0 && player.pendingCut() == wasCut && scene.deform.revision == beforeRev &&
                 scene.indices == beforeIndices &&
                 !std::memcmp(scene.vertices.data(), beforeVerts.data(),
-                             beforeVerts.size() * sizeof(engine::render::Vertex)),
+                             beforeVerts.size() * sizeof(raysynapse::render::Vertex)),
             "motionBounds had side effects on player, scene, dust or revision");
 
     const auto& attached = *player.actor();
@@ -800,13 +800,13 @@ void testMotionBoundsContainmentAndNoSideEffects(const std::filesystem::path& ri
         require(player.step(scene, 0.05), "Crossfade step failed");
         requireContained("Crossfade pose escaped motionBounds");
     }
-    require(!std::memcmp(scene.vertices.data(), beforeVerts.data(), dustEnd * sizeof(engine::render::Vertex)),
+    require(!std::memcmp(scene.vertices.data(), beforeVerts.data(), dustEnd * sizeof(raysynapse::render::Vertex)),
             "Dust vertices corrupted during motionBounds test");
     dust.update(scene, {0, 0, 3}, {0, 0, -1}, 0.5f);
 }
 
 void testClipBoundsArithmetic() {
-    using namespace engine::animation;
+    using namespace raysynapse::animation;
     auto check = [](const Rig& rig, const char* message) {
         const auto bounds = clipBounds(rig);
         Player player;
@@ -859,7 +859,7 @@ void testClipBoundsArithmetic() {
 
 void testSurfaceFrames(const std::filesystem::path& ribbon) {
     // Split the ribbon into two interleaved index ranges in actor-local space.
-    using namespace engine;
+    using namespace raysynapse;
     auto setup = [&](bool shared) {
         auto scene = makeStaticTriangleScene();
         auto actor = animation::appendActor(scene, ribbon);
@@ -907,7 +907,7 @@ void testMovingStamp(const std::filesystem::path& ribbon) {
     auto scene = makeStaticTriangleScene();
     ClipPlayer player;
     model_viewer::RigStamp ink{
-        engine::render::fx::DecalBox::fromNormal({0, .32f, .3f}, {0, 0, 1}, {.11f, .09f, .02f}),
+        raysynapse::render::fx::DecalBox::fromNormal({0, .32f, .3f}, {0, 0, 1}, {.11f, .09f, .02f}),
         .001f, {.5f, .05f, .03f}, .4f};
     requireThrows([&] { player.attachRig(scene, ribbon, {.stamp = ink}); },
                   "Stamp without receiver accepted");

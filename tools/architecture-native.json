@@ -1,5 +1,5 @@
 {
-  "engine/device/d3d12/adaptive-resolve.hpp": {
+  "raysynapse/device/d3d12/adaptive-resolve.hpp": {
     "AdaptiveResolve::create": "CheckFeatureSupport",
     "AdaptiveResolve::prepare": "CreateShaderResourceView",
     "AdaptiveResolve::release": "Reset*2",
@@ -7,14 +7,14 @@
     "AdaptiveResolve::show": "DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
     "AdaptiveResolve::written": "ResourceBarrier"
   },
-  "engine/device/d3d12/bend.cpp": {
+  "raysynapse/device/d3d12/bend.cpp": {
     "BendPass::encode": "GetDesc"
   },
-  "engine/device/d3d12/capture.cpp": {
+  "raysynapse/device/d3d12/capture.cpp": {
     "Capture::record": "CopyTextureRegion GetCopyableFootprints GetDesc",
     "Capture::save": "GetDesc"
   },
-  "engine/device/d3d12/context.cpp": {
+  "raysynapse/device/d3d12/context.cpp": {
     "Context::Context": "As*2 CheckFeatureSupport*4 CreateCommandQueue CreateDXGIFactory2 CreateFence D3D12CreateDevice D3D12GetDebugInterface*2 EnableDebugLayer EnumAdapterByGpuPreference EnumWarpAdapter GetDesc1 GetTimestampFrequency Reset SetBreakOnSeverity*2 SetEnableGPUBasedValidation SetPageFaultEnablement",
     "Context::ahead": "Reset*2",
     "Context::allocated": "QueryVideoMemoryInfo",
@@ -40,10 +40,10 @@
     "PassMarks::write": "GetGPUVirtualAddress WriteBufferImmediate",
     "transition": "ResourceBarrier"
   },
-  "engine/device/d3d12/context.hpp": {
+  "raysynapse/device/d3d12/context.hpp": {
     "Context::done": "GetCompletedValue"
   },
-  "engine/device/d3d12/device.cpp": {
+  "raysynapse/device/d3d12/device.cpp": {
     "ForwardAdapter::abandon": "Reset*2",
     "ForwardAdapter::blacken": "ClearRenderTargetView",
     "ForwardAdapter::createCounted": "CreateCommandSignature",
@@ -53,7 +53,7 @@
     "ForwardAdapter::resize": "CreateDepthStencilView",
     "ForwardAdapter::write": "GetDesc"
   },
-  "engine/device/d3d12/display.cpp": {
+  "raysynapse/device/d3d12/display.cpp": {
     "Display::attach": "CreateRenderTargetView GetBuffer",
     "Display::create": "As Attach*2 CreateSwapChainForHwnd Detach MakeWindowAssociation",
     "Display::encode": "CheckColorSpaceSupport SetColorSpace1",
@@ -63,10 +63,10 @@
     "Display::resize": "CreateRenderTargetView Reset ResizeBuffers",
     "viewport": "RSSetScissorRects RSSetViewports"
   },
-  "engine/device/d3d12/display.hpp": {
+  "raysynapse/device/d3d12/display.hpp": {
     "Display::acquire": "GetCurrentBackBufferIndex"
   },
-  "engine/device/d3d12/draws.hpp": {
+  "raysynapse/device/d3d12/draws.hpp": {
     "SceneBindings::apply": "SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView",
     "SceneBindings::bind": "SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootSignature",
     "SceneRecorder::bind": "IASetIndexBuffer IASetVertexBuffers",
@@ -76,7 +76,7 @@
     "SceneRecorder::point": "SetGraphicsRootDescriptorTable",
     "SceneRecorder::program": "SetGraphicsRoot32BitConstants SetPipelineState"
   },
-  "engine/device/d3d12/effects.hpp": {
+  "raysynapse/device/d3d12/effects.hpp": {
     "EffectContext::Bound::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
     "EffectContext::Marks::number": "OMSetStencilRef",
     "EffectContext::Recorder::copy": "CopyBufferRegion*3 CopyTextureRegion*2 GetDesc",
@@ -100,7 +100,7 @@
     "EffectContext::show": "CreateShaderResourceView*2",
     "EffectContext::write": "CreateUnorderedAccessView*2 GetDesc"
   },
-  "engine/device/d3d12/geometry.cpp": {
+  "raysynapse/device/d3d12/geometry.cpp": {
     "Geometry::collect": "GetDesc Reset",
     "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*8 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
     "Geometry::lightViews": "GetDesc*2 GetGPUVirtualAddress*2",
@@ -115,38 +115,38 @@
     "Upload::startFrame": "EndQuery",
     "Upload::submitAndWait": "Reset*2"
   },
-  "engine/device/d3d12/geometry.hpp": {
+  "raysynapse/device/d3d12/geometry.hpp": {
     "Geometry::bind": "IASetIndexBuffer IASetPrimitiveTopology IASetVertexBuffers*4"
   },
-  "engine/device/d3d12/lobes.hpp": {
+  "raysynapse/device/d3d12/lobes.hpp": {
     "SceneColour::views": "CreateShaderResourceView*2"
   },
-  "engine/device/d3d12/map-cost.hpp": {
+  "raysynapse/device/d3d12/map-cost.hpp": {
     "measureMaps": "GetCopyableFootprints GetDescriptorHandleIncrementSize GetResourceAllocationInfo*2"
   },
-  "engine/device/d3d12/material-table.hpp": {
+  "raysynapse/device/d3d12/material-table.hpp": {
     "MaterialTable::copy": "CopyDescriptorsSimple",
     "MaterialTable::make": "CreateShaderResourceView"
   },
-  "engine/device/d3d12/open-sky.hpp": {
+  "raysynapse/device/d3d12/open-sky.hpp": {
     "OpenSkyPass::over": "CreateDepthStencilView OMSetRenderTargets",
     "OpenSkyPass::views": "CreateShaderResourceView"
   },
-  "engine/device/d3d12/overlay.hpp": {
+  "raysynapse/device/d3d12/overlay.hpp": {
     "UploadRing::allocate": "GetGPUVirtualAddress Map"
   },
-  "engine/device/d3d12/page-view.hpp": {
+  "raysynapse/device/d3d12/page-view.hpp": {
     "PageView::copy": "CopyTextureRegion",
     "PageView::turn": "ResourceBarrier"
   },
-  "engine/device/d3d12/particles.cpp": {
+  "raysynapse/device/d3d12/particles.cpp": {
     "ParticleBatch::State::readable": "As*2 GetDesc GetDevice GetHeapProperties",
     "ParticleBatch::State::send": "Close Reset*2",
     "ParticleBatch::State::signature": "Close",
     "ParticleBatch::bind": "GetGPUVirtualAddress*2 SetGraphicsRootShaderResourceView*2",
     "ParticleBatch::draw": "ExecuteIndirect"
   },
-  "engine/device/d3d12/pipeline.cpp": {
+  "raysynapse/device/d3d12/pipeline.cpp": {
     "attached": "GetPrivateData",
     "clearMessages": "As ClearStoredMessages",
     "create": "Reset",
@@ -157,7 +157,7 @@
     "save": "GetBufferPointer GetBufferSize GetCachedBlob",
     "signature": "CreateRootSignature D3D12SerializeRootSignature GetBufferPointer*3 GetBufferSize*2"
   },
-  "engine/device/d3d12/ray-shadows.hpp": {
+  "raysynapse/device/d3d12/ray-shadows.hpp": {
     "RayScene::address": "GetGPUVirtualAddress",
     "RayScene::build": "BuildRaytracingAccelerationStructure CopyResource GetGPUVirtualAddress*3",
     "RayScene::bytes": "GetDesc",
@@ -171,38 +171,38 @@
     "RayShadowPass::prepare": "GetDesc",
     "RayShadowPass::record": "CreateShaderResourceView Dispatch GetDesc*3 GetGPUVirtualAddress*4 ResourceBarrier SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*2 SetComputeRootShaderResourceView*4 SetComputeRootSignature*2 SetComputeRootUnorderedAccessView*3 SetDescriptorHeaps*2 SetPipelineState*4"
   },
-  "engine/device/d3d12/rays.cpp": {
+  "raysynapse/device/d3d12/rays.cpp": {
     "Rays::tryCreate": "BuildRaytracingAccelerationStructure CopyBufferRegion GetGPUVirtualAddress*3 GetResourceAllocationInfo Reset*2",
     "Rays::update": "BuildRaytracingAccelerationStructure*2 GetDesc GetGPUVirtualAddress*4",
     "orderWrites": "ResourceBarrier",
     "sizes": "GetRaytracingAccelerationStructurePrebuildInfo"
   },
-  "engine/device/d3d12/rays.hpp": {
+  "raysynapse/device/d3d12/rays.hpp": {
     "Rays::address": "GetGPUVirtualAddress",
     "Rays::indexAddress": "GetGPUVirtualAddress"
   },
-  "engine/device/d3d12/reflections.hpp": {
+  "raysynapse/device/d3d12/reflections.hpp": {
     "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2",
     "ReflectionView::clearMirror": "ClearDepthStencilView ClearRenderTargetView*2"
   },
-  "engine/device/d3d12/scene-view.hpp": {
+  "raysynapse/device/d3d12/scene-view.hpp": {
     "SceneView::start": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets"
   },
-  "engine/device/d3d12/slot.hpp": {
+  "raysynapse/device/d3d12/slot.hpp": {
     "Slot::begin": "GetDesc Reset*2",
     "Slot::stageVertices": "GetDesc",
     "Slot::updateVertices": "CopyBufferRegion"
   },
-  "engine/device/d3d12/targets.hpp": {
+  "raysynapse/device/d3d12/targets.hpp": {
     "clearTarget": "ClearDepthStencilView ClearRenderTargetView",
     "createTarget": "CreateRenderTargetView",
     "depthStencilView": "CreateDepthStencilView*2 GetDesc",
     "openCommands": "Reset*2"
   },
-  "engine/device/d3d12/terrain-layers.hpp": {
+  "raysynapse/device/d3d12/terrain-layers.hpp": {
     "TerrainLayerSet::views": "CreateShaderResourceView"
   },
-  "engine/device/d3d12/timing.hpp": {
+  "raysynapse/device/d3d12/timing.hpp": {
     "PassTimer::Submission::close": "ResolveQueryData",
     "PassTimer::collect": "GetClockCalibration",
     "PassTimer::open": "CreateQueryHeap",
@@ -210,7 +210,7 @@
     "end": "EndEvent EndQuery",
     "mark": "BeginEvent"
   },
-  "engine/device/d3d12/transport.cpp": {
+  "raysynapse/device/d3d12/transport.cpp": {
     "Pipeline::Impl::attachmentShape": "GetDesc",
     "Pipeline::Impl::clearWindow": "ClearDepthStencilView ClearRenderTargetView",
     "Pipeline::Impl::colorViews": "CreateRenderTargetView CreateShaderResourceView",
@@ -235,22 +235,22 @@
     "StudioTimestamps::create": "CreateQueryHeap",
     "StudioTimestamps::mark": "EndQuery*2 ResolveQueryData"
   },
-  "engine/device/d3d12/upscale-camera.cpp": {
+  "raysynapse/device/d3d12/upscale-camera.cpp": {
     "UpscaleCameras::Impl::launch": "CreateGraphicsPipelineState"
   },
-  "engine/device/d3d12/upscale-part.cpp": {
+  "raysynapse/device/d3d12/upscale-part.cpp": {
     "unfit": "CheckFeatureSupport"
   },
-  "engine/device/d3d12/upscale/amd.cpp": {
+  "raysynapse/device/d3d12/upscale/amd.cpp": {
     "defined": "CreateCommittedResource CreateHeap GetDesc*2 GetDevice*2 GetDeviceRemovedReason GetResourceAllocationInfo QueryInterface*2 Release*6 Reset*2"
   },
-  "engine/device/d3d12/upscale/dlss.cpp": {
+  "raysynapse/device/d3d12/upscale/dlss.cpp": {
     "defined": "Attach Detach"
   },
-  "engine/device/d3d12/upscale/steps.hpp": {
+  "raysynapse/device/d3d12/upscale/steps.hpp": {
     "UpscaleLoans::made": "CreateRenderTargetView"
   },
-  "engine/device/d3d12/upscale/upscale.cpp": {
+  "raysynapse/device/d3d12/upscale/upscale.cpp": {
     "Session::Api::allocate": "CreateCommittedResource GetResourceAllocationInfo Release SetPrivateData",
     "Session::Api::checkDevice": "GetDeviceRemovedReason",
     "Session::Api::deallocate": "GetPrivateData Release",
@@ -261,17 +261,17 @@
     "normalizedError": "GetDesc*6",
     "validImages": "GetDesc*2"
   },
-  "engine/device/d3d12/upscale/vendor-part.cpp": {
+  "raysynapse/device/d3d12/upscale/vendor-part.cpp": {
     "Part::encode": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets RSSetScissorRects RSSetViewports SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState",
     "Part::evaluateVendor": "Close*3 Dispatch GetDeviceRemovedReason Reset*3 SetComputeRoot32BitConstants SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::prepareVendor": "Close CreateShaderResourceView CreateUnorderedAccessView Dispatch GetDeviceRemovedReason GetResourceAllocationInfo Reset SetComputeRootDescriptorTable SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
     "Part::~Part": "GetDeviceRemovedReason"
   },
-  "engine/device/d3d12/view-image.hpp": {
+  "raysynapse/device/d3d12/view-image.hpp": {
     "CardSizes::of": "GetDesc",
     "CardSizes::size": "GetResourceAllocationInfo"
   },
-  "engine/device/d3d12/visibility.hpp": {
+  "raysynapse/device/d3d12/visibility.hpp": {
     "VisibilityPass::bind": "IASetVertexBuffers",
     "VisibilityPass::captureCounts": "CopyBufferRegion",
     "VisibilityPass::create": "CreateCommandSignature CreateComputePipelineState GetGPUVirtualAddress",
@@ -279,10 +279,10 @@
     "VisibilityPass::draw": "ExecuteIndirect",
     "VisibilityPass::upload": "CopyBufferRegion GetDesc*2"
   },
-  "engine/device/vulkan/capture.cpp": {
+  "raysynapse/device/vulkan/capture.cpp": {
     "capture": "vkCmdCopyImageToBuffer vkCmdPipelineBarrier*2"
   },
-  "engine/device/vulkan/context.cpp": {
+  "raysynapse/device/vulkan/context.cpp": {
     "Context::Monitor::read": "As EnumAdapters1 EnumOutputs GetDesc GetDesc1 IsCurrent Reset*3 ref.CreateDXGIFactory1",
     "Context::Monitor::~Monitor": "Reset*2",
     "Context::beginSlot": "vkBeginCommandBuffer vkResetCommandPool",
@@ -304,28 +304,28 @@
     "surfaceFormat": "vkGetPhysicalDeviceFormatProperties*2 vkGetPhysicalDeviceSurfaceFormatsKHR",
     "vsync": "vkAllocateCommandBuffers vkCreateCommandPool vkCreateFence vkCreateSemaphore"
   },
-  "engine/device/vulkan/context.hpp": {
+  "raysynapse/device/vulkan/context.hpp": {
     "Context": "PFN_vkCmdBindVertexBuffers2EXT PFN_vkCmdSetDepthWriteEnableEXT"
   },
-  "engine/device/vulkan/depth-pass.cpp": {
+  "raysynapse/device/vulkan/depth-pass.cpp": {
     "depthOnlyPass": "ref.vkCreateRenderPass",
     "restoreDepth": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/device.cpp": {
+  "raysynapse/device/vulkan/device.cpp": {
     "ForwardAdapter::pass": "vkCmdEndRenderPass",
     "ForwardAdapter::replace": "vkCmdEndRenderPass",
     "Target::Target": "ref.vkCreateImageView"
   },
-  "engine/device/vulkan/diagnostics.cpp": {
+  "raysynapse/device/vulkan/diagnostics.cpp": {
     "@file": "PFN_vkGetInstanceProcAddr",
     "Diagnostics::close": "pfn.destroy",
     "Diagnostics::open": "PFN_vkCmdInsertDebugUtilsLabelEXT PFN_vkCreateDebugUtilsMessengerEXT PFN_vkDestroyDebugUtilsMessengerEXT pfn.create pfn.lookup*3",
     "Diagnostics::pass": "pfn.label"
   },
-  "engine/device/vulkan/diagnostics.hpp": {
+  "raysynapse/device/vulkan/diagnostics.hpp": {
     "Diagnostics": "PFN_vkCmdInsertDebugUtilsLabelEXT PFN_vkDestroyDebugUtilsMessengerEXT PFN_vkGetInstanceProcAddr ref.vkGetInstanceProcAddr"
   },
-  "engine/device/vulkan/draws.hpp": {
+  "raysynapse/device/vulkan/draws.hpp": {
     "SceneRecorder::counted": "vkCmdDrawIndexedIndirect",
     "SceneRecorder::direct": "vkCmdDrawIndexed",
     "SceneRecorder::gathered": "vkCmdBindDescriptorSets vkCmdDrawIndexedIndirect",
@@ -333,7 +333,7 @@
     "SceneRecorder::program": "pfn.setDepthWrite",
     "SceneRecorder::triangles": "vkCmdBindIndexBuffer"
   },
-  "engine/device/vulkan/effects.hpp": {
+  "raysynapse/device/vulkan/effects.hpp": {
     "EffectContext::Marks::number": "vkCmdSetStencilReference",
     "EffectContext::Recorder::close": "vkCmdEndRenderPass",
     "EffectContext::Recorder::copy": "vkCmdCopyBuffer vkCmdCopyBufferToImage vkCmdCopyImage vkCmdPipelineBarrier*2",
@@ -353,7 +353,7 @@
     "EffectContext::marking": "ref.vkCreateRenderPass",
     "EffectContext::sampler": "ref.vkCreateSampler"
   },
-  "engine/device/vulkan/geometry.cpp": {
+  "raysynapse/device/vulkan/geometry.cpp": {
     "Geometry::bind": "vkAllocateDescriptorSets vkUpdateDescriptorSets",
     "Geometry::bindMesh": "vkCmdBindIndexBuffer",
     "Geometry::copyEdits": "vkCmdCopyBuffer vkCmdPipelineBarrier",
@@ -361,7 +361,7 @@
     "Geometry::updateBindings": "vkUpdateDescriptorSets",
     "SceneUpdate::commit": "vkCmdCopyBuffer*2 vkCmdFillBuffer vkCmdPipelineBarrier*2"
   },
-  "engine/device/vulkan/graphics.cpp": {
+  "raysynapse/device/vulkan/graphics.cpp": {
     "allocate": "vkAllocateDescriptorSets",
     "beginPass": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "colorPass": "ref.vkCreateRenderPass",
@@ -379,25 +379,25 @@
     "storageTransition": "vkCmdPipelineBarrier",
     "write": "vkUpdateDescriptorSets"
   },
-  "engine/device/vulkan/graphics.hpp": {
+  "raysynapse/device/vulkan/graphics.hpp": {
     "@file": "ref.vkDestroyDescriptorPool ref.vkDestroyDescriptorSetLayout ref.vkDestroyFramebuffer ref.vkDestroyImageView ref.vkDestroyPipeline ref.vkDestroyPipelineLayout ref.vkDestroyRenderPass ref.vkDestroySampler ref.vkDestroyShaderModule",
     "DrawBindings::bindPipeline": "vkCmdBindPipeline",
     "DrawBindings::bindSet0": "vkCmdBindDescriptorSets",
     "DrawBindings::bindSet1": "vkCmdBindDescriptorSets",
     "DrawBindings::bindSet2": "vkCmdBindDescriptorSets"
   },
-  "engine/device/vulkan/lobes.cpp": {
+  "raysynapse/device/vulkan/lobes.cpp": {
     "CopySets::prepare": "vkUpdateDescriptorSets"
   },
-  "engine/device/vulkan/open-sky.cpp": {
+  "raysynapse/device/vulkan/open-sky.cpp": {
     "OpenSkyPass::over": "vkCmdBindDescriptorSets vkCmdEndRenderPass",
     "createOverlay": "ref.vkCreateRenderPass",
     "share": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/page-marks.cpp": {
+  "raysynapse/device/vulkan/page-marks.cpp": {
     "PageMarks::bind": "vkCmdBindDescriptorSets"
   },
-  "engine/device/vulkan/pages.cpp": {
+  "raysynapse/device/vulkan/pages.cpp": {
     "Pages::Layers::close": "vkCmdEndRenderPass",
     "Pages::Layers::copy": "vkCmdCopyImage",
     "Pages::Layers::open": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdSetScissor vkCmdSetViewport",
@@ -409,12 +409,12 @@
     "depthPass": "ref.vkCreateRenderPass",
     "shadowFilter": "ref.vkCreateSampler"
   },
-  "engine/device/vulkan/particles.cpp": {
+  "raysynapse/device/vulkan/particles.cpp": {
     "ParticleBatch::draw": "vkCmdDrawIndirect",
     "copy": "vkCmdCopyBuffer",
     "visible": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/pass-timing.cpp": {
+  "raysynapse/device/vulkan/pass-timing.cpp": {
     "PassTimer::Queries::Slot": "ref.vkDestroyQueryPool",
     "PassTimer::Queries::Slot::collect": "vkGetQueryPoolResults",
     "PassTimer::create": "ref.vkCreateQueryPool vkGetPhysicalDeviceQueueFamilyProperties*2",
@@ -422,24 +422,24 @@
     "PassTimer::start": "vkCmdResetQueryPool",
     "PassTimer::submit": "vkCmdWriteTimestamp"
   },
-  "engine/device/vulkan/pipeline-cache.cpp": {
+  "raysynapse/device/vulkan/pipeline-cache.cpp": {
     "PipelineCache::open": "pfn.create",
     "PipelineCache::save": "pfn.read*2",
     "PipelineCache::~PipelineCache": "pfn.destroy"
   },
-  "engine/device/vulkan/pipeline-cache.hpp": {
+  "raysynapse/device/vulkan/pipeline-cache.hpp": {
     "PipelineCache": "ref.vkCreatePipelineCache ref.vkDestroyPipelineCache ref.vkGetPipelineCacheData",
     "PipelineCache::Driver": "PFN_vkCreatePipelineCache PFN_vkDestroyPipelineCache PFN_vkGetPipelineCacheData"
   },
-  "engine/device/vulkan/ray-device.cpp": {
+  "raysynapse/device/vulkan/ray-device.cpp": {
     "RayDevice::connect": "vkGetDeviceProcAddr",
     "RayDevice::version": "PFN_vkEnumerateInstanceVersion pfn.enumerate vkGetInstanceProcAddr",
     "RayRequest::enable": "vkEnumerateDeviceExtensionProperties*2 vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceFormatProperties vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties2"
   },
-  "engine/device/vulkan/ray-device.hpp": {
+  "raysynapse/device/vulkan/ray-device.hpp": {
     "RayDevice": "PFN_vkCmdBuildAccelerationStructuresKHR PFN_vkCreateAccelerationStructureKHR PFN_vkDestroyAccelerationStructureKHR PFN_vkGetAccelerationStructureBuildSizesKHR PFN_vkGetAccelerationStructureDeviceAddressKHR PFN_vkGetBufferDeviceAddress"
   },
-  "engine/device/vulkan/ray-scene.cpp": {
+  "raysynapse/device/vulkan/ray-scene.cpp": {
     "Build::measure": "pfn.sizes",
     "RayScene::State::State": "vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceProperties2",
     "RayScene::bind": "vkUpdateDescriptorSets",
@@ -449,24 +449,24 @@
     "address": "pfn.address",
     "order": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/ray-shadow-pass.cpp": {
+  "raysynapse/device/vulkan/ray-shadow-pass.cpp": {
     "Masks::Masks": "ref.vkCreateDescriptorSetLayout",
     "Masks::bind": "vkUpdateDescriptorSets",
     "RayShadowPass::encode": "vkCmdBindDescriptorSets",
     "cutoutObstacle": "vkGetDescriptorSetLayoutSupport",
     "publish": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/ray-transport.cpp": {
+  "raysynapse/device/vulkan/ray-transport.cpp": {
     "RayTransport::State::State": "ref.vkCreateDescriptorSetLayout",
     "RayTransport::State::maps": "vkUpdateDescriptorSets",
     "RayTransport::bind": "vkCmdBindDescriptorSets",
     "obstacle": "vkGetDescriptorSetLayoutSupport"
   },
-  "engine/device/vulkan/reflection.cpp": {
+  "raysynapse/device/vulkan/reflection.cpp": {
     "ReflectionPass::Camera::prepare": "vkUpdateDescriptorSets",
     "ReflectionPass::Camera::rest": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/resources.cpp": {
+  "raysynapse/device/vulkan/resources.cpp": {
     "Buffer::Buffer": "vkBindBufferMemory vkCreateBuffer vkFreeMemory vkGetBufferMemoryRequirements vkMapMemory*2",
     "Buffer::flush": "vkFlushMappedMemoryRanges",
     "Buffer::read": "vkInvalidateMappedMemoryRanges",
@@ -484,58 +484,58 @@
     "hasPureDeviceLocal": "vkGetPhysicalDeviceMemoryProperties",
     "transfer": "vkCmdCopyBufferToImage vkCmdPipelineBarrier*2"
   },
-  "engine/device/vulkan/scatter.cpp": {
+  "raysynapse/device/vulkan/scatter.cpp": {
     "scatterPass": "ref.vkCreateRenderPass"
   },
-  "engine/device/vulkan/scene-view.hpp": {
+  "raysynapse/device/vulkan/scene-view.hpp": {
     "SceneView::close": "vkCmdEndRenderPass",
     "SceneView::open": "vkCmdBindDescriptorSets"
   },
-  "engine/device/vulkan/studio-timer.hpp": {
+  "raysynapse/device/vulkan/studio-timer.hpp": {
     "StudioTimer": "ref.vkDestroyQueryPool",
     "StudioTimer::StudioTimer": "ref.vkCreateQueryPool vkGetPhysicalDeviceQueueFamilyProperties*2",
     "StudioTimer::begin": "vkCmdResetQueryPool",
     "StudioTimer::mark": "vkCmdWriteTimestamp",
     "StudioTimer::sample": "vkGetQueryPoolResults"
   },
-  "engine/device/vulkan/terrain.cpp": {
+  "raysynapse/device/vulkan/terrain.cpp": {
     "TerrainLayers::TerrainLayers": "vkUpdateDescriptorSets"
   },
-  "engine/device/vulkan/thin.cpp": {
+  "raysynapse/device/vulkan/thin.cpp": {
     "ThinForeground::prepare": "vkUpdateDescriptorSets"
   },
-  "engine/device/vulkan/thin.hpp": {
+  "raysynapse/device/vulkan/thin.hpp": {
     "ThinGeometry::bind": "vkCmdBindIndexBuffer"
   },
-  "engine/device/vulkan/transport-passes.cpp": {
+  "raysynapse/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::Camera": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
     "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets vkCmdEndRenderPass*2 vkCmdPipelineBarrier*3",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
-  "engine/device/vulkan/transport.cpp": {
+  "raysynapse/device/vulkan/transport.cpp": {
     "Pipeline::Impl::Impl": "vkGetPhysicalDeviceProperties2"
   },
-  "engine/device/vulkan/upscale-part.cpp": {
+  "raysynapse/device/vulkan/upscale-part.cpp": {
     "maskPass": "ref.vkCreateRenderPass",
     "upscaleLimits": "vkGetPhysicalDeviceProperties2",
     "upscaleTier": "vkGetPhysicalDeviceFormatProperties"
   },
-  "engine/device/webgpu/bend.cpp": {
+  "raysynapse/device/webgpu/bend.cpp": {
     "BendPass::create": "GetLimits",
     "BendPass::encode": "GetSize"
   },
-  "engine/device/webgpu/brief.hpp": {
-    "engine_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
+  "raysynapse/device/webgpu/brief.hpp": {
+    "raysynapse_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
   },
-  "engine/device/webgpu/cull.cpp": {
+  "raysynapse/device/webgpu/cull.cpp": {
     "CullPass::limits": "GetLimits"
   },
-  "engine/device/webgpu/cull.hpp": {
+  "raysynapse/device/webgpu/cull.hpp": {
     "CullPass::supported": "HasFeature"
   },
-  "engine/device/webgpu/device.cpp": {
+  "raysynapse/device/webgpu/device.cpp": {
     "ForwardAdapter::canvas": "CreateView",
     "ForwardAdapter::feed": "CreateTexture CreateView*2",
     "ForwardAdapter::limit": "GetLimits",
@@ -546,7 +546,7 @@
     "ForwardAdapter::send": "OnSubmittedWorkDone",
     "ForwardAdapter::write": "GetSize*4 WriteBuffer"
   },
-  "engine/device/webgpu/draws.hpp": {
+  "raysynapse/device/webgpu/draws.hpp": {
     "SceneRecorder::counted": "DrawIndexedIndirect SetVertexBuffer",
     "SceneRecorder::draw": "DrawIndexed SetVertexBuffer",
     "SceneRecorder::gathered": "DrawIndexedIndirect SetBindGroup SetIndexBuffer",
@@ -554,7 +554,7 @@
     "SceneRecorder::program": "SetPipeline",
     "SceneRecorder::scene": "SetIndexBuffer SetVertexBuffer*2"
   },
-  "engine/device/webgpu/effects.hpp": {
+  "raysynapse/device/webgpu/effects.hpp": {
     "EffectContext::Buffer::~Buffer": "Destroy",
     "EffectContext::Image::~Image": "Destroy",
     "EffectContext::Marks::number": "SetStencilReference",
@@ -587,37 +587,37 @@
     "EffectContext::write": "GetQueue*2 GetSize WriteBuffer*2",
     "sampler": "CreateSampler"
   },
-  "engine/device/webgpu/map-scene.hpp": {
+  "raysynapse/device/webgpu/map-scene.hpp": {
     "MapScene::Submission::finish": "finish"
   },
-  "engine/device/webgpu/next-window.hpp": {
+  "raysynapse/device/webgpu/next-window.hpp": {
     "Grant::ask": "PushErrorScope*2",
     "Grant::close": "PopErrorScope",
     "ScaledPicture::create": "CreateRenderPipeline CreateSampler CreateShaderModule",
     "ScaledPicture::fit": "CreateBindGroup CreateTexture CreateView GetBindGroupLayout",
     "ScaledPicture::show": "Draw End SetBindGroup SetPipeline"
   },
-  "engine/device/webgpu/open-sky.hpp": {
+  "raysynapse/device/webgpu/open-sky.hpp": {
     "OpenSkyPass::over": "End SetBindGroup SetViewport"
   },
-  "engine/device/webgpu/page-view.hpp": {
+  "raysynapse/device/webgpu/page-view.hpp": {
     "PageView::copy": "CopyTextureToTexture"
   },
-  "engine/device/webgpu/particles.mjs": {
+  "raysynapse/device/webgpu/particles.mjs": {
     "createParticleBatch": "beginComputePass createBindGroup createBindGroupLayout createBuffer createCommandEncoder createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups*2 drawIndirect end finish popErrorScope*2 pushErrorScope*2 setBindGroup*2 setPipeline*2 submit writeBuffer*7"
   },
-  "engine/device/webgpu/pictures.hpp": {
+  "raysynapse/device/webgpu/pictures.hpp": {
     "PictureSet::create": "CreateBindGroup CreateBindGroupLayout"
   },
-  "engine/device/webgpu/reflections.hpp": {
+  "raysynapse/device/webgpu/reflections.hpp": {
     "ReflectionImages::destroy": "Destroy"
   },
-  "engine/device/webgpu/retirement.js": {
+  "raysynapse/device/webgpu/retirement.js": {
     "begin": "pushErrorScope",
     "checkScopes": "popErrorScope",
     "retire": "onSubmittedWorkDone"
   },
-  "engine/device/webgpu/scene-pass.cpp": {
+  "raysynapse/device/webgpu/scene-pass.cpp": {
     "@file": "Acquire CreateInstance emscripten_webgpu_get_device",
     "ScenePass::ScenePass": "CreateSampler CreateSurface GetLimits GetQueue",
     "ScenePass::acquire": "GetCurrentTexture",
@@ -640,37 +640,37 @@
     "ScenePass::writeFrame": "WriteBuffer*2",
     "build": "CreateRenderPipeline CreateRenderPipelineAsync",
     "compressionSupport": "Acquire emscripten_webgpu_get_device",
-    "engine_js_own_close": "end",
-    "engine_js_own_open": "destroy end onSubmittedWorkDone",
-    "engine_js_own_retire": "end",
+    "raysynapse_js_own_close": "end",
+    "raysynapse_js_own_open": "destroy end onSubmittedWorkDone",
+    "raysynapse_js_own_retire": "end",
     "support": "HasFeature*3"
   },
-  "engine/device/webgpu/scene-pass.hpp": {
+  "raysynapse/device/webgpu/scene-pass.hpp": {
     "ScenePass::adapterName": "GetAdapterInfo"
   },
-  "engine/device/webgpu/scene-table.hpp": {
+  "raysynapse/device/webgpu/scene-table.hpp": {
     "sceneGroup": "CreateBindGroup"
   },
-  "engine/device/webgpu/scene-view.hpp": {
+  "raysynapse/device/webgpu/scene-view.hpp": {
     "SceneView::close": "End",
     "SceneView::next": "SetBindGroup SetViewport",
     "SceneView::open": "SetBindGroup",
     "SceneView::start": "SetViewport"
   },
-  "engine/device/webgpu/submission-check.hpp": {
+  "raysynapse/device/webgpu/submission-check.hpp": {
     "LeavingImages::begin": "OnSubmittedWorkDone",
     "SubmissionCheck::close": "PopErrorScope",
     "SubmissionCheck::enclose": "PushErrorScope"
   },
-  "engine/device/webgpu/targets.hpp": {
+  "raysynapse/device/webgpu/targets.hpp": {
     "DisplayTarget::destroy": "Destroy*3",
     "TemporalBuffers::destroy": "Destroy"
   },
-  "engine/device/webgpu/terrain-layers.hpp": {
+  "raysynapse/device/webgpu/terrain-layers.hpp": {
     "TerrainLayerSet::create": "CreateBindGroupLayout",
     "TerrainLayerSet::show": "CreateBindGroup"
   },
-  "engine/device/webgpu/timing.hpp": {
+  "raysynapse/device/webgpu/timing.hpp": {
     "PassTimer": "HasFeature",
     "PassTimer::Submission::seal": "ClearBuffer GetQueue WriteBuffer",
     "PassTimer::collect": "ReadMappedRange Unmap",
@@ -678,7 +678,7 @@
     "PassTimer::sent": "ClearBuffer CopyBufferToBuffer CreateCommandEncoder Finish GetQueue MapAsync ResolveQuerySet Submit",
     "beginPass": "BeginComputePass BeginRenderPass"
   },
-  "engine/device/webgpu/transport.cpp": {
+  "raysynapse/device/webgpu/transport.cpp": {
     "Pipeline::Impl::Impl": "CreateSampler*3 GetLimits*2",
     "Pipeline::Impl::buildTargets": "CreateCommandEncoder CreateTexture CreateView*2 End Finish",
     "Pipeline::Impl::configureTargets": "GetLimits",
@@ -701,18 +701,18 @@
     "Pipeline::Impl::writePages": "WriteBuffer*2",
     "passes::warn": "emscripten_log"
   },
-  "engine/device/webgpu/upscale-part.cpp": {
+  "raysynapse/device/webgpu/upscale-part.cpp": {
     "Browser::leaves": "GetQueue",
     "Scope::Scope": "PushErrorScope",
     "Scope::~Scope": "PopErrorScope",
     "UpscaleBridge::prepareSpatial": "CreateView GetHeight GetWidth"
   },
-  "engine/device/webgpu/visibility.mjs": {
+  "raysynapse/device/webgpu/visibility.mjs": {
     "createVisibility": "beginComputePass copyBufferToBuffer createBindGroup createBindGroupLayout createBuffer createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups drawIndexedIndirect end getCompilationInfo setBindGroup setPipeline setVertexBuffer writeBuffer*3"
   },
-  "engine/device/webgpu/watch.hpp": {
+  "raysynapse/device/webgpu/watch.hpp": {
     "Watch::memory": "emscripten_get_heap_size",
-    "engine_gpu_lose": "destroy",
-    "engine_memory_watch": "ref.createBuffer*2 ref.createTexture*2 ref.destroy*2"
+    "raysynapse_gpu_lose": "destroy",
+    "raysynapse_memory_watch": "ref.createBuffer*2 ref.createTexture*2 ref.destroy*2"
   }
 }

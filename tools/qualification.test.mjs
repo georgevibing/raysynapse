@@ -11,7 +11,7 @@ import {verify} from './qualification.mjs';
 const base = '1'.repeat(40), candidate = '4'.repeat(40), adapter = 'NVIDIA GeForce RTX 4090';
 const sha256 = value => hash('sha256', value);
 const input = sha256('scene');
-const site = {path:'engine/old.cpp', text:'copies.submitted(ticket);'};
+const site = {path:'raysynapse/old.cpp', text:'copies.submitted(ticket);'};
 const code = 'void finish() {\n  ' + site.text + '\n}\n';
 const at = seconds => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 
@@ -246,8 +246,8 @@ test('deletion proof names exact text in repository files', async t => {
   const {run, edit} = fixture(t);
   const {path, text} = site;
   for (const sites of [undefined, [], {...site}, [null], [{path}], [{text}], [site, {path, text:' \n'.repeat(20)}],
-    [{path, text:'}'}], [{path, text:'}        // end'}], ...['../old.cpp', 'engine/../engine/old.cpp', './engine/old.cpp',
-      '/engine/old.cpp', 'engine//old.cpp', 'engine/', 'engine\\old.cpp',
+    [{path, text:'}'}], [{path, text:'}        // end'}], ...['../old.cpp', 'raysynapse/../raysynapse/old.cpp', './raysynapse/old.cpp',
+      '/raysynapse/old.cpp', 'raysynapse//old.cpp', 'raysynapse/', 'raysynapse\\old.cpp',
       import.meta.dirname.replaceAll('\\', '/')].map(path => [{path, text}])]) {
     edit('mixed','deletion', proof => { proof.sites = sites; });
     await assert.rejects(run,/at least one removed site|removed site needs/, JSON.stringify(sites));
@@ -261,7 +261,7 @@ test('a transition crosses its removed sites in both directions', async t => {
     [undefined, /both directions/], [[], /both directions/], [[forward], /both directions/],
     [[back, back], /both directions/], [[forward, {...back, direction:'old-to-old'}], /both directions/],
     [[forward, {...back, text:'copies.finished(ticket);'}], /unknown removed site/],
-    [[{...forward, path:'engine/new.cpp'}, back], /unknown removed site/],
+    [[{...forward, path:'raysynapse/new.cpp'}, back], /unknown removed site/],
     [[forward, back, {...site, direction:'old-to-old'}], /unknown removed site/],
     [[forward, back, null], /unknown removed site/]
   ]) {
@@ -296,7 +296,7 @@ test('CLI checks transition and removal commits in Git order', t => {
   const git = (...args) => feed('', ...args);
   git('init','--quiet','--object-format=sha1');
   const blob = content => feed(content,'hash-object','-w','--stdin');
-  const tree = id => feed('040000 tree ' + feed('100644 blob ' + id + '\told.cpp\n','mktree') + '\tengine\n','mktree');
+  const tree = id => feed('040000 tree ' + feed('100644 blob ' + id + '\told.cpp\n','mktree') + '\traysynapse\n','mktree');
   const stub = blob('void finish();\n');
   const without = tree(stub), full = tree(blob(code));
   // The text goes first, then the file. The mixed revision is not the parent of the removal.

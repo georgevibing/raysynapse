@@ -8,13 +8,13 @@
 #include "host/world.hpp"
 #include "shore.hpp"
 
-#include <engine/materials/environment.hpp>
-#include <engine/materials/sky.hpp>
-#include <engine/render/camera-director.hpp>
-#include <engine/render/camera-shots.hpp>
-#include <engine/sound/backend.hpp>
-#include <engine/sound/sound.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/materials/environment.hpp>
+#include <raysynapse/materials/sky.hpp>
+#include <raysynapse/render/camera-director.hpp>
+#include <raysynapse/render/camera-shots.hpp>
+#include <raysynapse/sound/backend.hpp>
+#include <raysynapse/sound/sound.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <algorithm>
 #include <array>
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 namespace {

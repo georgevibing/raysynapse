@@ -7,7 +7,7 @@
 #include "desk.hpp"
 #include "sheet.hpp"
 
-#include <engine/render/debug.hpp>
+#include <raysynapse/render/debug.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -19,7 +19,7 @@
 
 namespace {
 using namespace emscripten;
-using namespace engine::navigation;
+using namespace raysynapse::navigation;
 using package::address, package::given, package::keep, package::Address, package::view, package::bytes, package::array;
 
 package::Row row; // Until the next call that answers with one.
@@ -59,7 +59,7 @@ auto rolls(const val& roll) { // The largest double below 1 is 1 as a float.
 }
 Address drawn(const auto& draw) {
     return package::sheet.draw([&](auto& draws) {
-        engine::render::DebugLines lines;
+        raysynapse::render::DebugLines lines;
         draw(lines), draws.add(lines);
     });
 }

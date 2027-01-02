@@ -2,15 +2,15 @@ cmake_minimum_required(VERSION 3.28)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(ToyTown LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_ASSETS ON)
-set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_TEXT ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_NAVIGATION ON)
-set(ENGINE_BUILD_SAVE ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_TEXT ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_NAVIGATION ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
 set(BUILD_TESTING OFF)
-add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+add_subdirectory("${RAYSYNAPSE_ROOT}/raysynapse" renderer)
 
 # The window, the keyboard and the web page are the starter's. main.cpp and town.hpp are this game.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
@@ -22,20 +22,20 @@ add_executable(toy-town main.cpp)
 target_compile_features(toy-town PRIVATE cxx_std_23)
 target_compile_definitions(toy-town PRIVATE GAME_TITLE="${GAME_TITLE}")
 target_include_directories(toy-town PRIVATE "${starter}")
-target_link_libraries(toy-town PRIVATE engine::device engine::stage engine::text engine::navigation engine::input engine::save)
+target_link_libraries(toy-town PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::navigation RaySynapse::input RaySynapse::save)
 set_target_properties(toy-town PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
-engine_stage_pipeline(toy-town)
-engine_stage_photometric(toy-town)
-engine_stage_output(toy-town)
-engine_stage_hud(toy-town)
-engine_stage_skinning(toy-town)
-engine_stage_bloom(toy-town) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
-engine_stage_focus(toy-town) # raster.hpp asks for it.
-engine_stage_sky(toy-town) # The sky behind the houses.
-engine_stage_reflections(toy-town) # The river, at High.
-engine_stage_contact_shadows(toy-town) # raster.hpp asks for them at Medium and High.
-engine_stage_ray_shadows(toy-town) # raster.hpp asks for them at High, on Windows cards that can trace.
-cmake_language(DEFER CALL engine_stage_diffuse_grid toy-town) # Light that bounces, at Medium and High.
+raysynapse_stage_pipeline(toy-town)
+raysynapse_stage_photometric(toy-town)
+raysynapse_stage_output(toy-town)
+raysynapse_stage_hud(toy-town)
+raysynapse_stage_skinning(toy-town)
+raysynapse_stage_bloom(toy-town) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
+raysynapse_stage_focus(toy-town) # raster.hpp asks for it.
+raysynapse_stage_sky(toy-town) # The sky behind the houses.
+raysynapse_stage_reflections(toy-town) # The river, at High.
+raysynapse_stage_contact_shadows(toy-town) # raster.hpp asks for them at Medium and High.
+raysynapse_stage_ray_shadows(toy-town) # raster.hpp asks for them at High, on Windows cards that can trace.
+cmake_language(DEFER CALL raysynapse_stage_diffuse_grid toy-town) # Light that bounces, at Medium and High.
 
 set(files "${content}/fonts/NotoSans.ttf")
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"

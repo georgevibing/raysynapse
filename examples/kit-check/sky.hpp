@@ -3,10 +3,10 @@
 // A panorama behind the scene on both players: kit-check --sky (docs/sky.md). The pictures are
 // formulas of the direction, so every reading has a value to compare with. baked.mjs reads the shots.
 #include "baked.hpp"
-#include <engine/materials/sky.hpp>
+#include <raysynapse/materials/sky.hpp>
 
 namespace skycheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::Read, bakedcheck::width, bakedcheck::height;
 
 inline constexpr glm::vec3 uniform{.35f, .5f, .7f};
@@ -229,7 +229,7 @@ struct Check {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Camera pass with the whole screen, half of it and none of it showing a 4096 x 2048 picture.
 inline void cost(const std::filesystem::path& shaders) {
     render::MeshBuilder b;

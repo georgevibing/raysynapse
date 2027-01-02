@@ -1,5 +1,5 @@
 // The profiler of a page, behind src/profiler.ts. Built for size.
-#include <engine/render/profile.hpp>
+#include <raysynapse/render/profile.hpp>
 
 #include <emscripten/bind.h>
 
@@ -9,11 +9,11 @@
 #include <vector>
 
 namespace {
-using engine::render::Profiler;
+using raysynapse::render::Profiler;
 
 std::optional<Profiler> profiler;
-std::vector<engine::render::ProfileName> names; // The page keeps the number of each.
-std::list<engine::render::Zone> zones; // Those that are open now, one inside the other.
+std::vector<raysynapse::render::ProfileName> names; // The page keeps the number of each.
+std::list<raysynapse::render::Zone> zones; // Those that are open now, one inside the other.
 
 void profileStart(double target, double hitch, bool hold, unsigned frames, unsigned spans) {
     const Profiler::Settings wanted{.spans = spans, .frames = frames, .target = target, .hitch = hitch, .holdOnHitch = hold};

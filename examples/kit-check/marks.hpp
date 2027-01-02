@@ -11,7 +11,7 @@
 #include "baked.hpp"
 
 namespace markscheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 
 enum Setup { one, four, native, scale67, samples, pages, output, glossy };

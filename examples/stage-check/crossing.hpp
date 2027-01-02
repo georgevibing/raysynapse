@@ -2,10 +2,10 @@
 // Signal Crossing. This host owns the course, controls, art and replay. No
 // device extensions.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/stage/stage.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include "../game/font.hpp"
 #include <array>
@@ -16,7 +16,7 @@
 #include <stdexcept>
 
 namespace crossing {
-using namespace engine;
+using namespace raysynapse;
 using glm::vec3, glm::vec4, glm::mat4;
 using Clock = std::chrono::steady_clock;
 constexpr int ticks = 300;

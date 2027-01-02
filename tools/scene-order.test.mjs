@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const read = name => readFileSync(new URL(`../engine/device/${name}`, import.meta.url), 'utf8')
+const read = name => readFileSync(new URL(`../raysynapse/device/${name}`, import.meta.url), 'utf8')
   .replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, '');
 
 // The body of the frame is written once. An adapter gives its part of a step by name.

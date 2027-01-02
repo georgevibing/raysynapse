@@ -1,4 +1,4 @@
-#include <engine/device/shaders/dielectric.slang>
+#include <raysynapse/device/shaders/dielectric.slang>
 
 static const float level = -.008;
 [[vk::binding(13,0)]] Texture2DMS<float4,4> mirrorImage : register(t13);

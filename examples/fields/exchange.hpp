@@ -1,5 +1,5 @@
 #pragma once
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -13,8 +13,8 @@ constexpr unsigned staged = previous + particles, sums = staged + particles, rec
 
 // Only the resolve needs a fixed layout (the first grid). The compute kernels
 // address local slots and can be reused with another set of slices.
-inline std::span<const engine::gpu::FieldNode> graph() {
-    using namespace engine::gpu;
+inline std::span<const raysynapse::gpu::FieldNode> graph() {
+    using namespace raysynapse::gpu;
     using enum FieldAccess;
     static constexpr FieldRange clear[]{{bins, cells, write}, {sums, 2, write}};
     static constexpr FieldRange deposit[]{
@@ -91,7 +91,7 @@ struct Exchange {
     Reference control;
     std::array<glm::vec4, 1> inputs{};
 
-    engine::gpu::FieldFrame frame(unsigned tick, bool reset, bool pause, bool clear) {
+    raysynapse::gpu::FieldFrame frame(unsigned tick, bool reset, bool pause, bool clear) {
         if (reset) {
             position = rest;
             speed = 0;
@@ -106,11 +106,11 @@ struct Exchange {
         submitted = Clock::now();
         return {.inputs = inputs,
                 .reset = reset || clear,
-                .passes = pause ? std::span<const engine::gpu::FieldNode>{} : graph(),
+                .passes = pause ? std::span<const raysynapse::gpu::FieldNode>{} : graph(),
                 .copy = {pending, report, 1}};
     }
 
-    bool poll(engine::gpu::Pipeline& pipeline, bool movable) {
+    bool poll(raysynapse::gpu::Pipeline& pipeline, bool movable) {
         if (!pending)
             return true;
         if (!pipeline.pollField(pending, {&received, 1})) {

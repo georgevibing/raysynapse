@@ -25,11 +25,11 @@ struct Marks {
     static constexpr float metres = 32.f; // What they cover.
     std::vector<std::uint8_t> ground = std::vector<std::uint8_t>(side * side);
 
-    static void reserve(engine::gpu::Quality& quality) { // Before the pipeline is made.
+    static void reserve(raysynapse::gpu::Quality& quality) { // Before the pipeline is made.
         quality.shaders.push_back("marks");
-        quality.hostPictures = {{.width = side, .height = side, .format = engine::gpu::Picture::r8}};
+        quality.hostPictures = {{.width = side, .height = side, .format = raysynapse::gpu::Picture::r8}};
     }
-    void step(engine::gpu::Pipeline& pipeline, glm::vec3 at, float radius = .25f) {
+    void step(raysynapse::gpu::Pipeline& pipeline, glm::vec3 at, float radius = .25f) {
         const float r = radius / metres * side;
         const glm::vec2 centre = (glm::vec2(at.x, at.z) / metres + .5f) * float(side);
         const glm::ivec2 from = glm::max(glm::ivec2(centre - r), 0), to = glm::min(glm::ivec2(centre + r) + 1, side - 1);
@@ -47,7 +47,7 @@ struct Marks {
 };
 ```
 
-Add `engine_stage_material(game NAME marks SOURCE shaders/marks.slang)` to `CMakeLists.txt`. Call `Marks::reserve(q)` in `prepared()` of `raster.hpp`, after the line that sets `q.shaders`. Give the material of the ground the index of the shader, and call `marks.step(*pipeline, player)` in the update of your game while the player walks.
+Add `raysynapse_stage_material(game NAME marks SOURCE shaders/marks.slang)` to `CMakeLists.txt`. Call `Marks::reserve(q)` in `prepared()` of `raster.hpp`, after the line that sets `q.shaders`. Give the material of the ground the index of the shader, and call `marks.step(*pipeline, player)` in the update of your game while the player walks.
 
 ## What you should see
 

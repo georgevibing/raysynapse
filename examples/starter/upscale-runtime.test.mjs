@@ -279,7 +279,7 @@ test('Windows starter packages include Streamline and AMD MIT interface notices 
   const project = temporary(t), built = player(project);
   const buildDir = join(project, 'out/windows');
   // Case 1: switches OFF/absent -> neither interface notice is added or reported missing.
-  writeFileSync(join(buildDir, 'CMakeCache.txt'), 'ENGINE_ENABLE_STREAMLINE:BOOL=OFF\nENGINE_ENABLE_FSR_SIGNED:BOOL=OFF\n');
+  writeFileSync(join(buildDir, 'CMakeCache.txt'), 'RAYSYNAPSE_ENABLE_STREAMLINE:BOOL=OFF\nRAYSYNAPSE_ENABLE_FSR_SIGNED:BOOL=OFF\n');
   let made = packageWindows(project, 'Plain Game');
   assert(!existsSync(join(made.folder, 'licenses/streamline.txt')));
   assert(!existsSync(join(made.folder, 'licenses/amd-fidelityfx-interface.txt')));
@@ -287,7 +287,7 @@ test('Windows starter packages include Streamline and AMD MIT interface notices 
 
   // Case 2: switches ON with GAME_UPSCALING=OFF (notices in build/licenses/, no --upscale-runtime).
   mkdirSync(join(buildDir, 'licenses'), { recursive: true });
-  writeFileSync(join(buildDir, 'CMakeCache.txt'), 'ENGINE_ENABLE_STREAMLINE:BOOL=ON\nENGINE_ENABLE_FSR_SIGNED:BOOL=ON\nGAME_UPSCALING:BOOL=OFF\n');
+  writeFileSync(join(buildDir, 'CMakeCache.txt'), 'RAYSYNAPSE_ENABLE_STREAMLINE:BOOL=ON\nRAYSYNAPSE_ENABLE_FSR_SIGNED:BOOL=ON\nGAME_UPSCALING:BOOL=OFF\n');
   writeFileSync(join(buildDir, 'licenses/streamline.txt'), 'Streamline MIT license text\n');
   writeFileSync(join(buildDir, 'licenses/amd-fidelityfx-interface.txt'), 'AMD FidelityFX MIT license text\n');
   made = packageWindows(project, 'Vendor Interface Game');
@@ -311,7 +311,7 @@ test('Windows starter packages include Streamline and AMD MIT interface notices 
   // Case 4: browser package never adds Windows vendor interface notices.
   const webBuilt = join(project, 'out/web/player');
   mkdirSync(webBuilt, { recursive: true });
-  writeFileSync(join(project, 'out/web/CMakeCache.txt'), 'ENGINE_ENABLE_STREAMLINE:BOOL=ON\nENGINE_ENABLE_FSR_SIGNED:BOOL=ON\n');
+  writeFileSync(join(project, 'out/web/CMakeCache.txt'), 'RAYSYNAPSE_ENABLE_STREAMLINE:BOOL=ON\nRAYSYNAPSE_ENABLE_FSR_SIGNED:BOOL=ON\n');
   for (const name of ['index.html', 'game.js', 'game.wasm'])
     writeFileSync(join(webBuilt, name), name === 'index.html' ? '<html></html>' : 'invented');
   const webMade = packageWeb(project, 'Web Game');

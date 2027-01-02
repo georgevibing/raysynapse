@@ -3,13 +3,13 @@
 #pragma once
 #include "timeline.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <vector>
 
 namespace meridian {
-using namespace engine;
+using namespace raysynapse;
 
 // The same numbers as in shaders/waves.slang.
 constexpr std::array<vec4, 6> swells{{{.28f, .96f, 4, .050f}, {-.35f, .94f, 6, .036f}, {.62f, .78f, 8, .026f},

@@ -1,7 +1,7 @@
 // The brazier owns its emission pattern, fuel contacts and airborne motion.
 #define PARTICLE_CUSTOM 1
 #define PARTICLE_CUSTOM_FLOW 1
-#include "engine/device/shaders/particles.slang"
+#include "raysynapse/device/shaders/particles.slang"
 
 [[vk::binding(2,0)]] StructuredBuffer<float4> gas : register(t2);
 static const uint WOOD = 2u;

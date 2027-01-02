@@ -14,7 +14,7 @@
 
 namespace {
 using namespace emscripten;
-using namespace engine::input;
+using namespace raysynapse::input;
 using package::address, package::given, package::keep, package::Address, package::Text;
 
 // A device as one number, so a script can compare it and use it as a key. -1 is none.

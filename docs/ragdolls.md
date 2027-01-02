@@ -7,8 +7,8 @@ A hero who is hit flinches and goes on. One who loses the fight lets go, tumbles
 Add [physics](physics.md#use-it). Then make the parts of a model once, and a ragdoll for each character:
 
 ```cpp
-#include <engine/physics/ragdoll.hpp>
-using namespace engine::physics;
+#include <raysynapse/physics/ragdoll.hpp>
+using namespace raysynapse::physics;
 
 const auto parts = partsOf(*stage.rig(model), stage.limbs(model)); // Once for a model.
 Ragdoll doll(world, *stage.rig(model), parts, stage.where(object), {.mass = 80});

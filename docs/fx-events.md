@@ -11,10 +11,10 @@ Give the [CPU particle world](fx-runtime.md) your triangles, still or animated, 
 Build this as `main.cpp` with the [standalone CMake project](fx-runtime.md#emit-from-a-point-and-a-line). The parent travels two metres in one tick. It should hit triangle 0, bounce and produce two children. Expect one depth 0 radius near 0.0983 and two depth 1 radii of 0.02.
 
 ```cpp
-#include <engine/render/fx-runtime.hpp>
+#include <raysynapse/render/fx-runtime.hpp>
 #include <iostream>
 
-namespace fx = engine::render::fx;
+namespace fx = raysynapse::render::fx;
 
 int main() {
     fx::World world({.particles = 32, .emitters = 1, .events = 16, .triangles = 1});
@@ -131,7 +131,7 @@ The samples need equal time spacing and identical topology, from two poses up to
 
 ### Check an imported rig
 
-The [optional native probe](../examples/moving-contact/rig.cpp) takes a compiled [animated mesh](../engine/animation/README.md), a zero-based clip index and a zero-based 60 Hz tick. It compares first contact across 1 to 32 intervals so you can choose a segment count. Replace the file and indices below, and pick a tick with strong rotation.
+The [optional native probe](../examples/moving-contact/rig.cpp) takes a compiled [animated mesh](../raysynapse/animation/README.md), a zero-based clip index and a zero-based 60 Hz tick. It compares first contact across 1 to 32 intervals so you can choose a segment count. Replace the file and indices below, and pick a tick with strong rotation.
 
 ```sh
 cmake -S examples/moving-contact -B out/rig-contact -G Ninja -DCMAKE_BUILD_TYPE=Release -DMOVING_CONTACT_IMPORT=ON

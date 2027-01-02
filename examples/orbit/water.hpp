@@ -5,7 +5,7 @@
 // CPU only and deterministic for equal inputs.
 #pragma once
 
-#include <engine/render/geometry.hpp>
+#include <raysynapse/render/geometry.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -98,7 +98,7 @@ class Water {
     }
 
     // Writes heights, normals and foam into the vertices and returns them.
-    std::span<const engine::render::Vertex> mesh() {
+    std::span<const raysynapse::render::Vertex> mesh() {
         for (int z = 0; z < rows; ++z)
             for (int x = 0; x < columns; ++x) {
                 const auto i = at(x, z);
@@ -116,7 +116,7 @@ class Water {
             }
         return sheet;
     }
-    [[nodiscard]] std::span<const engine::render::Vertex> vertices() const { return sheet; }
+    [[nodiscard]] std::span<const raysynapse::render::Vertex> vertices() const { return sheet; }
     [[nodiscard]] std::span<const std::uint32_t> indices() const { return order; }
     // Largest height and foam, for tests and for a check of rest.
     [[nodiscard]] glm::vec2 peak() const {
@@ -131,7 +131,7 @@ class Water {
     static constexpr float slice = 1.f / 50, pace = 2.7f; // Seconds, and units per second of a wave.
     static constexpr float limit = .34f;
     std::vector<float> height, rate, foam, churn, next, open;
-    std::vector<engine::render::Vertex> sheet;
+    std::vector<raysynapse::render::Vertex> sheet;
     std::vector<std::uint32_t> order;
 
     static std::size_t at(int x, int z) { return std::size_t(z) * columns + std::size_t(x); }

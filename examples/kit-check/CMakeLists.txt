@@ -6,12 +6,12 @@ if(KIT_CHECK_UPSCALING_REFERENCE)
     add_subdirectory(upscaling)
     return()
 endif()
-set(ENGINE_BUILD_DEVICE ON)
-set(ENGINE_BUILD_TEXT ON)
-set(ENGINE_BUILD_INPUT ON)
-set(ENGINE_BUILD_SAVE ON)
-set(ENGINE_BUILD_ASSETS ON)    # With animation: the stage, for the terrain check on a Stage.
-set(ENGINE_BUILD_ANIMATION ON)
+set(RAYSYNAPSE_BUILD_DEVICE ON)
+set(RAYSYNAPSE_BUILD_TEXT ON)
+set(RAYSYNAPSE_BUILD_INPUT ON)
+set(RAYSYNAPSE_BUILD_SAVE ON)
+set(RAYSYNAPSE_BUILD_ASSETS ON)    # With animation: the stage, for the terrain check on a Stage.
+set(RAYSYNAPSE_BUILD_ANIMATION ON)
 set(BUILD_TESTING OFF)
 option(KIT_CHECK_RECORD_INPUTS "Record the opaque --temporal chart's resolve inputs for offline replay" OFF)
 option(KIT_CHECK_THIN_GEOMETRY "Supply local wire widths and two-axis lamp footprints in --temporal" OFF)
@@ -20,7 +20,7 @@ option(KIT_CHECK_RECORD_FOREGROUND "Record scaled --temporal runs with the separ
 if((KIT_CHECK_RECORD_IDENTITIES OR KIT_CHECK_RECORD_FOREGROUND) AND NOT (KIT_CHECK_RECORD_INPUTS AND KIT_CHECK_THIN_GEOMETRY))
     message(FATAL_ERROR "Record identities or foreground with KIT_CHECK_RECORD_INPUTS and KIT_CHECK_THIN_GEOMETRY")
 endif()
-set(kitEngine "${RAYSYNAPSE_ROOT}/engine")
+set(kitEngine "${RAYSYNAPSE_ROOT}/raysynapse")
 if(KIT_CHECK_RECORD_INPUTS)
     if(KIT_CHECK_TEMPORAL_CEILING OR KIT_CHECK_FSR2 OR KIT_CHECK_OUTPUT_HISTORY)
         message(FATAL_ERROR "Record the automatic temporal chart in a separate build without comparison options")
@@ -40,7 +40,7 @@ option(KIT_CHECK_TEMPORAL_CEILING "Capture the spatial reference for kit-check -
 set(KIT_CHECK_CEILING_GRID "8" CACHE STRING "Spatial samples along each axis for KIT_CHECK_TEMPORAL_CEILING (8 or 16)")
 option(KIT_CHECK_FSR2 "Measure AMD FSR 2.2.1 using kit-check --temporal on Windows D3D12" OFF)
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)
-    target_compile_definitions(engine-device PUBLIC ENGINE_STUDIO_BENCHMARK=1)
+    target_compile_definitions(raysynapse-device PUBLIC RAYSYNAPSE_STUDIO_BENCHMARK=1)
 endif()
 
 set(folder "${CMAKE_CURRENT_BINARY_DIR}/player")
@@ -63,7 +63,7 @@ if(KIT_CHECK_RECORD_INPUTS)
     if(KIT_CHECK_RECORD_FOREGROUND)
         target_compile_definitions(kit-check PRIVATE KIT_CHECK_RECORD_FOREGROUND=1)
     endif()
-    target_include_directories(engine-device PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/record")
+    target_include_directories(raysynapse-device PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/record")
 endif()
 if(KIT_CHECK_TEMPORAL_CEILING)
     if(NOT WIN32 OR KIT_CHECK_FSR2 OR KIT_CHECK_OUTPUT_HISTORY)
@@ -86,57 +86,57 @@ if(KIT_CHECK_FSR2)
     target_compile_definitions(kit-check PRIVATE KIT_CHECK_FSR2=1)
 endif()
 set_target_properties(kit-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
-target_link_libraries(kit-check PRIVATE engine::device engine::text engine::stage engine::assets-stream engine::input engine::save)
-engine_stage_forward(kit-check)
-engine_stage_pipeline(kit-check)
-engine_stage_photometric(kit-check DIRECTIONAL_REFINEMENT)
-engine_stage_photometric_cutouts(kit-check)
-engine_stage_differential_motion(kit-check)
-engine_stage_joint_filtering(kit-check)
-engine_stage_indirect_light(kit-check)
-engine_stage_output(kit-check)
-engine_stage_fog(kit-check) # The fog check.
-engine_stage_volumes(kit-check) # The option pairs.
-engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
-engine_stage_focus(kit-check) # kit-check --focus: the layered focus blur.
-engine_stage_outlines(kit-check) # kit-check --marks: outlines around chosen draws.
-engine_stage_reflections(kit-check) # kit-check --reflections: screen-space reflections.
-engine_stage_ambient_occlusion(kit-check) # The occlusion check.
-engine_stage_contact_shadows(kit-check) # kit-check --dense-contact.
-engine_stage_ray_shadows(kit-check) # kit-check --dense-rays.
-engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
-engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
-engine_stage_lobes(kit-check) # The material lobe check (--lobes).
-engine_stage_scatter(kit-check)
-engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.
-engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
-engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
-engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX OCCLUSION)
-engine_stage_material(kit-check NAME sway SOURCE sway.slang VERTEX OCCLUSION) # The grove of kit-check --dense-scene.
-engine_stage_material(kit-check NAME cut SOURCE cut.slang)
-engine_stage_material(kit-check NAME cut_discard SOURCE cut-discard.slang)
-engine_stage_material(kit-check NAME strands SOURCE strands.slang)
-engine_stage_terrain_layers(kit-check) # The terrain check's textured layers.
-engine_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
+target_link_libraries(kit-check PRIVATE RaySynapse::device RaySynapse::text RaySynapse::stage RaySynapse::assets-stream RaySynapse::input RaySynapse::save)
+raysynapse_stage_forward(kit-check)
+raysynapse_stage_pipeline(kit-check)
+raysynapse_stage_photometric(kit-check DIRECTIONAL_REFINEMENT)
+raysynapse_stage_photometric_cutouts(kit-check)
+raysynapse_stage_differential_motion(kit-check)
+raysynapse_stage_joint_filtering(kit-check)
+raysynapse_stage_indirect_light(kit-check)
+raysynapse_stage_output(kit-check)
+raysynapse_stage_fog(kit-check) # The fog check.
+raysynapse_stage_volumes(kit-check) # The option pairs.
+raysynapse_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
+raysynapse_stage_focus(kit-check) # kit-check --focus: the layered focus blur.
+raysynapse_stage_outlines(kit-check) # kit-check --marks: outlines around chosen draws.
+raysynapse_stage_reflections(kit-check) # kit-check --reflections: screen-space reflections.
+raysynapse_stage_ambient_occlusion(kit-check) # The occlusion check.
+raysynapse_stage_contact_shadows(kit-check) # kit-check --dense-contact.
+raysynapse_stage_ray_shadows(kit-check) # kit-check --dense-rays.
+raysynapse_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
+raysynapse_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
+raysynapse_stage_lobes(kit-check) # The material lobe check (--lobes).
+raysynapse_stage_scatter(kit-check)
+raysynapse_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.
+raysynapse_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
+raysynapse_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
+raysynapse_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX OCCLUSION)
+raysynapse_stage_material(kit-check NAME sway SOURCE sway.slang VERTEX OCCLUSION) # The grove of kit-check --dense-scene.
+raysynapse_stage_material(kit-check NAME cut SOURCE cut.slang)
+raysynapse_stage_material(kit-check NAME cut_discard SOURCE cut-discard.slang)
+raysynapse_stage_material(kit-check NAME strands SOURCE strands.slang)
+raysynapse_stage_terrain_layers(kit-check) # The terrain check's textured layers.
+raysynapse_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)
-    engine_stage_material(kit-check NAME still SOURCE still.slang)
+    raysynapse_stage_material(kit-check NAME still SOURCE still.slang)
 endif()
-engine_stage_sky(kit-check) # kit-check --sky.
-engine_stage_material(kit-check NAME plain SOURCE plain.slang OCCLUSION)
-engine_stage_material(kit-check NAME painted SOURCE painted.slang OCCLUSION) # kit-check --painted.
-engine_stage_material(kit-check NAME behind SOURCE behind.slang VERTEX OCCLUSION) # kit-check --behind.
-engine_stage_material(kit-check NAME kept SOURCE kept.slang OCCLUSION LOBES) # kit-check --kept.
-engine_stage_material(kit-check NAME kept_behind SOURCE kept-behind.slang VERTEX OCCLUSION LOBES)
+raysynapse_stage_sky(kit-check) # kit-check --sky.
+raysynapse_stage_material(kit-check NAME plain SOURCE plain.slang OCCLUSION)
+raysynapse_stage_material(kit-check NAME painted SOURCE painted.slang OCCLUSION) # kit-check --painted.
+raysynapse_stage_material(kit-check NAME behind SOURCE behind.slang VERTEX OCCLUSION) # kit-check --behind.
+raysynapse_stage_material(kit-check NAME kept SOURCE kept.slang OCCLUSION LOBES) # kit-check --kept.
+raysynapse_stage_material(kit-check NAME kept_behind SOURCE kept-behind.slang VERTEX OCCLUSION LOBES)
 if(KIT_CHECK_SKY)
-    engine_stage_open_sky(kit-check)
-    engine_stage_weather(kit-check)
+    raysynapse_stage_open_sky(kit-check)
+    raysynapse_stage_weather(kit-check)
     target_compile_definitions(kit-check PRIVATE KIT_CHECK_SKY=1) # Two more setups of --receiver.
     set(own "${RAYSYNAPSE_ROOT}/packages/raysynapse/test-shaders") # Two more that keep their lobes, as a game writes them.
-    engine_stage_material(kit-check NAME frost SOURCE "${own}/frost.slang" LOBES)
-    engine_stage_material(kit-check NAME wall SOURCE "${own}/wall.slang" VERTEX LOBES)
+    raysynapse_stage_material(kit-check NAME frost SOURCE "${own}/frost.slang" LOBES)
+    raysynapse_stage_material(kit-check NAME wall SOURCE "${own}/wall.slang" VERTEX LOBES)
 endif()
-engine_stage_diffuse_grid(kit-check)
-engine_stage_baked_light(kit-check) # kit-check --baked.
+raysynapse_stage_diffuse_grid(kit-check)
+raysynapse_stage_baked_light(kit-check) # kit-check --baked.
 if(MSVC)
     target_compile_options(kit-check PRIVATE /W4 /utf-8 /bigobj)
 endif()
@@ -145,10 +145,10 @@ find_program(KIT_CHECK_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(robot "${CMAKE_CURRENT_BINARY_DIR}/robot.rig")
 add_custom_command(OUTPUT "${robot}"
     COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/robot-uv.mjs" "${starter}/models/robot.glb" "${robot}.glb"
-    COMMAND "${KIT_CHECK_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${robot}.glb" "${robot}"
-    DEPENDS "${starter}/models/robot.glb" "${CMAKE_CURRENT_SOURCE_DIR}/robot-uv.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+    COMMAND "${KIT_CHECK_NODE}" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${robot}.glb" "${robot}"
+    DEPENDS "${starter}/models/robot.glb" "${CMAKE_CURRENT_SOURCE_DIR}/robot-uv.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/animation/pack.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/animation/gltf.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/assets/pack.mjs"
     COMMENT "Packing the starter robot for kit-check --lobes"
     VERBATIM)
 add_custom_target(kit-check-robot DEPENDS "${robot}")
@@ -162,10 +162,10 @@ add_custom_command(OUTPUT "${clusters}/ring.pack" "${clusters}/crown.pack" "${cl
         "${cluster_pages}/ring.pages" "${cluster_pages}/crown.pages" "${cluster_pages}/board.pages"
     COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${clusters}" "${cluster_pages}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/assets/cluster-skin.mjs"
-            "${RAYSYNAPSE_ROOT}/engine/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/geometry.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/cluster-pack.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/assets/cluster-skin.mjs"
+            "${RAYSYNAPSE_ROOT}/raysynapse/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/pack.mjs"
     COMMENT "Making the models of kit-check --clusters and --dense-light"
     VERBATIM)
 add_custom_target(kit-check-clusters DEPENDS "${clusters}/ring.pack")
@@ -194,15 +194,15 @@ add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E cop
 if(WIN32 AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
     add_executable(kit-check-host-shaders EXCLUDE_FROM_ALL host-shaders.cpp)
     set_target_properties(kit-check-host-shaders PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/host-shaders-player")
-    target_link_libraries(kit-check-host-shaders PRIVATE engine::device engine::stage)
-    engine_stage_pipeline(kit-check-host-shaders)
-    engine_stage_hud(kit-check-host-shaders) # Shows a render target.
-    engine_stage_photometric(kit-check-host-shaders)
-    engine_stage_lobes(kit-check-host-shaders)
-    engine_stage_material(kit-check-host-shaders NAME plain SOURCE plain.slang)
-    engine_stage_material(kit-check-host-shaders NAME behind SOURCE behind.slang VERTEX)
-    engine_stage_material(kit-check-host-shaders NAME kept SOURCE kept.slang LOBES)
-    engine_stage_material(kit-check-host-shaders NAME kept_behind SOURCE kept-behind.slang VERTEX LOBES)
+    target_link_libraries(kit-check-host-shaders PRIVATE RaySynapse::device RaySynapse::stage)
+    raysynapse_stage_pipeline(kit-check-host-shaders)
+    raysynapse_stage_hud(kit-check-host-shaders) # Shows a render target.
+    raysynapse_stage_photometric(kit-check-host-shaders)
+    raysynapse_stage_lobes(kit-check-host-shaders)
+    raysynapse_stage_material(kit-check-host-shaders NAME plain SOURCE plain.slang)
+    raysynapse_stage_material(kit-check-host-shaders NAME behind SOURCE behind.slang VERTEX)
+    raysynapse_stage_material(kit-check-host-shaders NAME kept SOURCE kept.slang LOBES)
+    raysynapse_stage_material(kit-check-host-shaders NAME kept_behind SOURCE kept-behind.slang VERTEX LOBES)
     if(MSVC)
         target_compile_options(kit-check-host-shaders PRIVATE /W4 /utf-8)
     endif()
@@ -214,24 +214,24 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     set(bodyModels "${CMAKE_CURRENT_BINARY_DIR}/bodies")
     add_executable(kit-check-bodies bodies.cpp)
     set_target_properties(kit-check-bodies PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${bodyFolder}")
-    target_link_libraries(kit-check-bodies PRIVATE engine::device engine::stage engine::assets-stream)
-    engine_stage_forward(kit-check-bodies)
-    engine_stage_pipeline(kit-check-bodies)
-    engine_stage_photometric(kit-check-bodies)
-    engine_stage_photometric_cutouts(kit-check-bodies)
-    engine_stage_output(kit-check-bodies)
-    engine_stage_skinning(kit-check-bodies)
-    engine_stage_reflections(kit-check-bodies)
-    engine_stage_ray_shadows(kit-check-bodies)
-    engine_stage_contact_shadows(kit-check-bodies)
-    engine_stage_outlines(kit-check-bodies)
-    engine_stage_lobes(kit-check-bodies)
-    engine_stage_material(kit-check-bodies NAME plain SOURCE plain.slang)
-    engine_stage_material(kit-check-bodies NAME kept SOURCE kept.slang OCCLUSION LOBES)
-    engine_stage_material(kit-check-bodies NAME kept_seen SOURCE kept-seen.slang)
-    engine_stage_material(kit-check-bodies NAME kept_behind SOURCE kept-behind.slang VERTEX OCCLUSION LOBES)
-    engine_stage_baked_light(kit-check-bodies)
-    engine_stage_diffuse_grid(kit-check-bodies)
+    target_link_libraries(kit-check-bodies PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::assets-stream)
+    raysynapse_stage_forward(kit-check-bodies)
+    raysynapse_stage_pipeline(kit-check-bodies)
+    raysynapse_stage_photometric(kit-check-bodies)
+    raysynapse_stage_photometric_cutouts(kit-check-bodies)
+    raysynapse_stage_output(kit-check-bodies)
+    raysynapse_stage_skinning(kit-check-bodies)
+    raysynapse_stage_reflections(kit-check-bodies)
+    raysynapse_stage_ray_shadows(kit-check-bodies)
+    raysynapse_stage_contact_shadows(kit-check-bodies)
+    raysynapse_stage_outlines(kit-check-bodies)
+    raysynapse_stage_lobes(kit-check-bodies)
+    raysynapse_stage_material(kit-check-bodies NAME plain SOURCE plain.slang)
+    raysynapse_stage_material(kit-check-bodies NAME kept SOURCE kept.slang OCCLUSION LOBES)
+    raysynapse_stage_material(kit-check-bodies NAME kept_seen SOURCE kept-seen.slang)
+    raysynapse_stage_material(kit-check-bodies NAME kept_behind SOURCE kept-behind.slang VERTEX OCCLUSION LOBES)
+    raysynapse_stage_baked_light(kit-check-bodies)
+    raysynapse_stage_diffuse_grid(kit-check-bodies)
     if(MSVC)
         target_compile_options(kit-check-bodies PRIVATE /W4 /utf-8)
     endif()
@@ -239,11 +239,11 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
             "${bodyModels}/trunk-s.rig" "${bodyModels}/stump-s.pack"
         COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${bodyModels}"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
-                "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs"
-                "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
-                "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
-                "${RAYSYNAPSE_ROOT}/engine/assets/cluster-skin.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/skinned.mjs"
-                "${RAYSYNAPSE_ROOT}/engine/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+                "${RAYSYNAPSE_ROOT}/raysynapse/animation/model.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/animation/gltf.mjs"
+                "${RAYSYNAPSE_ROOT}/raysynapse/animation/pack.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/geometry.mjs"
+                "${RAYSYNAPSE_ROOT}/raysynapse/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/cluster-pack.mjs"
+                "${RAYSYNAPSE_ROOT}/raysynapse/assets/cluster-skin.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/skinned.mjs"
+                "${RAYSYNAPSE_ROOT}/raysynapse/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/raysynapse/assets/pack.mjs"
         COMMENT "Making the models of kit-check-bodies"
         VERBATIM)
     add_custom_target(kit-check-body-models DEPENDS "${bodyModels}/trunk.rig")
@@ -261,37 +261,37 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
         set(refusalFolder "${CMAKE_CURRENT_BINARY_DIR}/refusals-player")
         add_executable(kit-check-refusals refusals.cpp)
         set_target_properties(kit-check-refusals PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${refusalFolder}")
-        target_link_libraries(kit-check-refusals PRIVATE engine::device engine::stage d3d12 dxgi windowscodecs ole32)
-        if(ENGINE_UPSCALE_TESTING)
+        target_link_libraries(kit-check-refusals PRIVATE RaySynapse::device RaySynapse::stage d3d12 dxgi windowscodecs ole32)
+        if(RAYSYNAPSE_UPSCALE_TESTING)
             target_sources(kit-check-refusals PRIVATE vendor-refusals.cpp)
-            target_compile_definitions(kit-check-refusals PRIVATE ENGINE_UPSCALE_TESTING=1
-                $<$<BOOL:${ENGINE_ENABLE_STREAMLINE}>:ENGINE_ENABLE_STREAMLINE=1>
-                $<$<BOOL:${ENGINE_ENABLE_FSR_SIGNED}>:ENGINE_ENABLE_FSR_SIGNED=1>)
+            target_compile_definitions(kit-check-refusals PRIVATE RAYSYNAPSE_UPSCALE_TESTING=1
+                $<$<BOOL:${RAYSYNAPSE_ENABLE_STREAMLINE}>:RAYSYNAPSE_ENABLE_STREAMLINE=1>
+                $<$<BOOL:${RAYSYNAPSE_ENABLE_FSR_SIGNED}>:RAYSYNAPSE_ENABLE_FSR_SIGNED=1>)
             target_link_libraries(kit-check-refusals PRIVATE d3dcompiler user32 bcrypt)
         endif()
-        if(COMMAND engine_stage_upscale_notices)
-            engine_stage_upscale_notices(kit-check-refusals)
+        if(COMMAND raysynapse_stage_upscale_notices)
+            raysynapse_stage_upscale_notices(kit-check-refusals)
         endif()
-        engine_stage_forward(kit-check-refusals)
-        engine_stage_pipeline(kit-check-refusals)
-        engine_stage_hud(kit-check-refusals)
-        engine_stage_photometric(kit-check-refusals)
-        engine_stage_output(kit-check-refusals)
-        engine_stage_upscaling(kit-check-refusals)
-        engine_stage_skinning(kit-check-refusals)
-        engine_stage_reflections(kit-check-refusals)
-        engine_stage_ray_shadows(kit-check-refusals)
-        engine_stage_contact_shadows(kit-check-refusals)
-        engine_stage_ambient_occlusion(kit-check-refusals)
-        engine_stage_outlines(kit-check-refusals)
-        engine_stage_fog(kit-check-refusals)
-        engine_stage_volumes(kit-check-refusals)
-        engine_stage_open_sky(kit-check-refusals)
-        engine_stage_weather(kit-check-refusals)
-        engine_stage_bloom(kit-check-refusals)
-        engine_stage_focus(kit-check-refusals)
-        engine_stage_material(kit-check-refusals NAME painted SOURCE painted.slang OCCLUSION)
-        engine_stage_diffuse_grid(kit-check-refusals)
+        raysynapse_stage_forward(kit-check-refusals)
+        raysynapse_stage_pipeline(kit-check-refusals)
+        raysynapse_stage_hud(kit-check-refusals)
+        raysynapse_stage_photometric(kit-check-refusals)
+        raysynapse_stage_output(kit-check-refusals)
+        raysynapse_stage_upscaling(kit-check-refusals)
+        raysynapse_stage_skinning(kit-check-refusals)
+        raysynapse_stage_reflections(kit-check-refusals)
+        raysynapse_stage_ray_shadows(kit-check-refusals)
+        raysynapse_stage_contact_shadows(kit-check-refusals)
+        raysynapse_stage_ambient_occlusion(kit-check-refusals)
+        raysynapse_stage_outlines(kit-check-refusals)
+        raysynapse_stage_fog(kit-check-refusals)
+        raysynapse_stage_volumes(kit-check-refusals)
+        raysynapse_stage_open_sky(kit-check-refusals)
+        raysynapse_stage_weather(kit-check-refusals)
+        raysynapse_stage_bloom(kit-check-refusals)
+        raysynapse_stage_focus(kit-check-refusals)
+        raysynapse_stage_material(kit-check-refusals NAME painted SOURCE painted.slang OCCLUSION)
+        raysynapse_stage_diffuse_grid(kit-check-refusals)
         if(MSVC)
             target_compile_options(kit-check-refusals PRIVATE /W4 /utf-8 /bigobj)
         endif()
@@ -303,17 +303,17 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
         set(fallbackFolder "${CMAKE_CURRENT_BINARY_DIR}/upscale-fallbacks-player")
         add_executable(kit-check-upscale-fallbacks EXCLUDE_FROM_ALL upscale-fallbacks.cpp)
         set_target_properties(kit-check-upscale-fallbacks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${fallbackFolder}")
-        target_link_libraries(kit-check-upscale-fallbacks PRIVATE engine::device engine::stage d3d12 dxgi user32 bcrypt windowscodecs ole32)
+        target_link_libraries(kit-check-upscale-fallbacks PRIVATE RaySynapse::device RaySynapse::stage d3d12 dxgi user32 bcrypt windowscodecs ole32)
         target_compile_definitions(kit-check-upscale-fallbacks PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE
-            $<$<BOOL:${ENGINE_UPSCALE_TESTING}>:ENGINE_UPSCALE_TESTING=1>
-            $<$<BOOL:${ENGINE_ENABLE_STREAMLINE}>:ENGINE_ENABLE_STREAMLINE=1>
-            $<$<BOOL:${ENGINE_ENABLE_FSR_SIGNED}>:ENGINE_ENABLE_FSR_SIGNED=1>)
-        engine_stage_pipeline(kit-check-upscale-fallbacks)
-        engine_stage_photometric(kit-check-upscale-fallbacks)
-        engine_stage_output(kit-check-upscale-fallbacks)
-        engine_stage_upscaling(kit-check-upscale-fallbacks)
-        if(COMMAND engine_stage_upscale_notices)
-            engine_stage_upscale_notices(kit-check-upscale-fallbacks)
+            $<$<BOOL:${RAYSYNAPSE_UPSCALE_TESTING}>:RAYSYNAPSE_UPSCALE_TESTING=1>
+            $<$<BOOL:${RAYSYNAPSE_ENABLE_STREAMLINE}>:RAYSYNAPSE_ENABLE_STREAMLINE=1>
+            $<$<BOOL:${RAYSYNAPSE_ENABLE_FSR_SIGNED}>:RAYSYNAPSE_ENABLE_FSR_SIGNED=1>)
+        raysynapse_stage_pipeline(kit-check-upscale-fallbacks)
+        raysynapse_stage_photometric(kit-check-upscale-fallbacks)
+        raysynapse_stage_output(kit-check-upscale-fallbacks)
+        raysynapse_stage_upscaling(kit-check-upscale-fallbacks)
+        if(COMMAND raysynapse_stage_upscale_notices)
+            raysynapse_stage_upscale_notices(kit-check-upscale-fallbacks)
         endif()
         if(MSVC)
             target_compile_options(kit-check-upscale-fallbacks PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc)
@@ -323,18 +323,18 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
         add_executable(kit-check-dlss-pc EXCLUDE_FROM_ALL upscaling/dlss-pc.cpp)
         set_target_properties(kit-check-dlss-pc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dlss-pc-player")
         target_include_directories(kit-check-dlss-pc PRIVATE "${starter}" "${CMAKE_CURRENT_SOURCE_DIR}/upscaling")
-        target_link_libraries(kit-check-dlss-pc PRIVATE engine::device engine::stage d3d12 dxgi user32 windowscodecs ole32)
-        engine_stage_upscaling(kit-check-dlss-pc)
+        target_link_libraries(kit-check-dlss-pc PRIVATE RaySynapse::device RaySynapse::stage d3d12 dxgi user32 windowscodecs ole32)
+        raysynapse_stage_upscaling(kit-check-dlss-pc)
         target_compile_definitions(kit-check-dlss-pc PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE
-            $<$<BOOL:${ENGINE_ENABLE_STREAMLINE}>:ENGINE_ENABLE_STREAMLINE=1>)
-        if(ENGINE_ENABLE_STREAMLINE AND TARGET engine-upscale)
-            get_target_property(_kit_dlss_sl_inc engine-upscale INCLUDE_DIRECTORIES)
+            $<$<BOOL:${RAYSYNAPSE_ENABLE_STREAMLINE}>:RAYSYNAPSE_ENABLE_STREAMLINE=1>)
+        if(RAYSYNAPSE_ENABLE_STREAMLINE AND TARGET raysynapse-upscale)
+            get_target_property(_kit_dlss_sl_inc raysynapse-upscale INCLUDE_DIRECTORIES)
             if(_kit_dlss_sl_inc)
                 target_include_directories(kit-check-dlss-pc SYSTEM PRIVATE ${_kit_dlss_sl_inc})
             endif()
         endif()
-        if(COMMAND engine_stage_upscale_notices)
-            engine_stage_upscale_notices(kit-check-dlss-pc)
+        if(COMMAND raysynapse_stage_upscale_notices)
+            raysynapse_stage_upscale_notices(kit-check-dlss-pc)
         endif()
         if(MSVC)
             target_compile_options(kit-check-dlss-pc PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc /bigobj)
@@ -351,29 +351,29 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
         target_sources(kit-check-open-sky PRIVATE faults.cpp)
     endif()
     set_target_properties(kit-check-open-sky PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${skyFolder}")
-    target_link_libraries(kit-check-open-sky PRIVATE engine::device engine::stage)
-    engine_stage_forward(kit-check-open-sky)
-    engine_stage_pipeline(kit-check-open-sky)
-    engine_stage_photometric(kit-check-open-sky)
-    engine_stage_photometric_cutouts(kit-check-open-sky)
-    engine_stage_differential_motion(kit-check-open-sky)
-    engine_stage_joint_filtering(kit-check-open-sky)
-    engine_stage_indirect_light(kit-check-open-sky)
-    engine_stage_output(kit-check-open-sky)
-    engine_stage_bloom(kit-check-open-sky)
-    if(COMMAND engine_stage_open_sky)
-        engine_stage_open_sky(kit-check-open-sky)
-        engine_stage_weather(kit-check-open-sky)
+    target_link_libraries(kit-check-open-sky PRIVATE RaySynapse::device RaySynapse::stage)
+    raysynapse_stage_forward(kit-check-open-sky)
+    raysynapse_stage_pipeline(kit-check-open-sky)
+    raysynapse_stage_photometric(kit-check-open-sky)
+    raysynapse_stage_photometric_cutouts(kit-check-open-sky)
+    raysynapse_stage_differential_motion(kit-check-open-sky)
+    raysynapse_stage_joint_filtering(kit-check-open-sky)
+    raysynapse_stage_indirect_light(kit-check-open-sky)
+    raysynapse_stage_output(kit-check-open-sky)
+    raysynapse_stage_bloom(kit-check-open-sky)
+    if(COMMAND raysynapse_stage_open_sky)
+        raysynapse_stage_open_sky(kit-check-open-sky)
+        raysynapse_stage_weather(kit-check-open-sky)
     endif()
-    engine_stage_fog(kit-check-open-sky)
-    engine_stage_volumes(kit-check-open-sky)
-    engine_stage_reflections(kit-check-open-sky)
-    engine_stage_ambient_occlusion(kit-check-open-sky)
-    engine_stage_contact_shadows(kit-check-open-sky)
-    engine_stage_ray_shadows(kit-check-open-sky)
-    engine_stage_lobes(kit-check-open-sky)
-    engine_stage_diffuse_grid(kit-check-open-sky)
-    engine_stage_material(kit-check-open-sky NAME behind SOURCE behind.slang VERTEX OCCLUSION)
+    raysynapse_stage_fog(kit-check-open-sky)
+    raysynapse_stage_volumes(kit-check-open-sky)
+    raysynapse_stage_reflections(kit-check-open-sky)
+    raysynapse_stage_ambient_occlusion(kit-check-open-sky)
+    raysynapse_stage_contact_shadows(kit-check-open-sky)
+    raysynapse_stage_ray_shadows(kit-check-open-sky)
+    raysynapse_stage_lobes(kit-check-open-sky)
+    raysynapse_stage_diffuse_grid(kit-check-open-sky)
+    raysynapse_stage_material(kit-check-open-sky NAME behind SOURCE behind.slang VERTEX OCCLUSION)
     if(MSVC)
         target_compile_options(kit-check-open-sky PRIVATE /W4 /utf-8)
     endif()
@@ -391,23 +391,23 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
 endif()
 
 # Rain, snow and wet ground in a street: kit-check-weather (weather.cpp), a small player of its own.
-if(COMMAND engine_stage_weather AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
+if(COMMAND raysynapse_stage_weather AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2)
     set(weatherFolder "${CMAKE_CURRENT_BINARY_DIR}/weather-player")
     add_executable(kit-check-weather weather.cpp)
     set_target_properties(kit-check-weather PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${weatherFolder}")
-    target_link_libraries(kit-check-weather PRIVATE engine::device engine::stage)
-    engine_stage_forward(kit-check-weather)
-    engine_stage_pipeline(kit-check-weather)
-    engine_stage_photometric(kit-check-weather)
-    engine_stage_output(kit-check-weather)
-    engine_stage_bloom(kit-check-weather)
-    engine_stage_open_sky(kit-check-weather)
-    engine_stage_weather(kit-check-weather)
-    engine_stage_fog(kit-check-weather)
-    engine_stage_reflections(kit-check-weather)
-    engine_stage_ambient_occlusion(kit-check-weather)
-    engine_stage_lobes(kit-check-weather)
-    engine_stage_material(kit-check-weather NAME plain SOURCE plain.slang OCCLUSION)
+    target_link_libraries(kit-check-weather PRIVATE RaySynapse::device RaySynapse::stage)
+    raysynapse_stage_forward(kit-check-weather)
+    raysynapse_stage_pipeline(kit-check-weather)
+    raysynapse_stage_photometric(kit-check-weather)
+    raysynapse_stage_output(kit-check-weather)
+    raysynapse_stage_bloom(kit-check-weather)
+    raysynapse_stage_open_sky(kit-check-weather)
+    raysynapse_stage_weather(kit-check-weather)
+    raysynapse_stage_fog(kit-check-weather)
+    raysynapse_stage_reflections(kit-check-weather)
+    raysynapse_stage_ambient_occlusion(kit-check-weather)
+    raysynapse_stage_lobes(kit-check-weather)
+    raysynapse_stage_material(kit-check-weather NAME plain SOURCE plain.slang OCCLUSION)
     if(MSVC)
         target_compile_options(kit-check-weather PRIVATE /W4 /utf-8)
     endif()
@@ -423,12 +423,12 @@ if(EMSCRIPTEN AND NOT KIT_CHECK_RECORD_INPUTS)
     set(techniqueFolder "${CMAKE_CURRENT_BINARY_DIR}/techniques-player")
     add_executable(kit-check-techniques techniques.cpp)
     set_target_properties(kit-check-techniques PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${techniqueFolder}")
-    target_link_libraries(kit-check-techniques PRIVATE engine::device engine::stage)
-    engine_stage_pipeline(kit-check-techniques)
-    engine_stage_photometric(kit-check-techniques)
-    engine_stage_output(kit-check-techniques)
-    engine_stage_ray_shadows(kit-check-techniques)
-    engine_stage_upscaling(kit-check-techniques)
+    target_link_libraries(kit-check-techniques PRIVATE RaySynapse::device RaySynapse::stage)
+    raysynapse_stage_pipeline(kit-check-techniques)
+    raysynapse_stage_photometric(kit-check-techniques)
+    raysynapse_stage_output(kit-check-techniques)
+    raysynapse_stage_ray_shadows(kit-check-techniques)
+    raysynapse_stage_upscaling(kit-check-techniques)
     target_link_options(kit-check-techniques PRIVATE -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1
         -sEXPORT_ES6=1 --no-entry -sEXPORTED_RUNTIME_METHODS=UTF8ToString)
     configure_file(techniques.html "${techniqueFolder}/index.html" COPYONLY)

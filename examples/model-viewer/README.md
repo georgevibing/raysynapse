@@ -1,6 +1,6 @@
 # Model Viewer
 
-Standalone Direct3D 12 and WebGPU model viewer on stock RaySynapse (`engine::device`, `engine::assets`) with optional Studio finishing and [Night Line](../night-line/README.md) stage playback. It opens on an original MIT procedural rangefinder camera (`example.pack`) facing `+Z` (`+Y` up, yaw `+0.3` rad, pitch `+0.17` rad) and auto-frames imported models from world-space bounds.
+Standalone Direct3D 12 and WebGPU model viewer on stock RaySynapse (`RaySynapse::device`, `RaySynapse::assets`) with optional Studio finishing and [Night Line](../night-line/README.md) stage playback. It opens on an original MIT procedural rangefinder camera (`example.pack`) facing `+Z` (`+Y` up, yaw `+0.3` rad, pitch `+0.17` rad) and auto-frames imported models from world-space bounds.
 
 Build [Pocket Cosmos](../../docs/drawing.md) from C++ shapes with `--orrery` on Windows or append `?orrery` to the [web viewer](https://raysynapse.com/viewer/?orrery). Use `--orrery --single-draws` or `?orrery&single` to compare individual draws. Open the viewer without arguments to restore the rangefinder. A pack, stage or rig replaces the built-in scene and cannot be combined with this option.
 
@@ -26,7 +26,7 @@ CLI options:
 out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--tone neutral|filmic] [--debug 0..7] [--bloom 0..1] [--exposure EV] [--temperature T] [--contrast C] [--saturation S] [--stage scene.stage] [--rig actor.rig] [--shot-frame N] [--clip-time seconds] [--view yaw pitch zoom light]
 ```
 
-- Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node engine/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../engine/assets/README.md#compile-a-static-gltf-scene)).
+- Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node raysynapse/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../raysynapse/assets/README.md#compile-a-static-gltf-scene)).
 - `--capture path.png` saves one offscreen frame and exits. Paired with `--benchmark`, it prints draw submission timing, not true GPU time.
 - `--no-shadows` is a native-only control that disables shadows.
 
@@ -89,11 +89,11 @@ On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; o
 
 ## Check a model for a game
 
-Games import a `.glb` with [engine/animation/model.mjs](../../engine/animation/model.mjs). Run the same import here to see the model as a game will show it, with its clips, glow and texture mapping.
+Games import a `.glb` with [raysynapse/animation/model.mjs](../../raysynapse/animation/model.mjs). Run the same import here to see the model as a game will show it, with its clips, glow and texture mapping.
 
 ```sh
 pnpm install --frozen-lockfile
-node engine/animation/model.mjs hero.glb out/hero
+node raysynapse/animation/model.mjs hero.glb out/hero
 out/viewer/player/model-viewer.exe out/hero.rig
 ```
 
@@ -110,7 +110,7 @@ Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`
 [Convert a glowing pixel sign](../../docs/engineering/import-report.md#keep-the-lettering-on-a-glowing-sign) when the report warns about lost emission maps. The static viewer warns when it discards extra UV sets and identifies the set it keeps. [Check a mirrored normal map](../../docs/engineering/import-report.md#check-a-normal-map) under a moving light and correct clamped material factors before shipping. [Build the Meridian plate](../../docs/engineering/import-report.md#try-the-meridian-plate) with Blender to compare supplied and generated tangents on the same surface.
 
 - **Supported:** static triangles, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_mesh_quantization`, `KHR_texture_basisu` (KTX2 ETC1S and UASTC), PNG/JPEG images (up to `4096×4096`).
-- **Unsupported / differences from the game importer ([Import support matrix](../../docs/import-support.md)):** external `.gltf` and external URIs are rejected; in-page drop (`web/pack-glb.mjs`) rejects `KHR_draco_mesh_compression`, `EXT_meshopt_compression` and `EXT_texture_webp` by name (the game importer `engine/animation/model.mjs` decodes all three); `SCENE002` keeps **one UV set per primitive** (bake the surface maps onto one UV set with the same transform before export); in-page drop warns on `emissiveTexture` and draws only the uniform `emissiveFactor` (the game importer packs the glow texture pattern into ORM alpha); other optional `KHR_*` extensions warn and fall back to standard PBR; animations, skins, and morphs preview in rest/bind pose (the game importer compiles animated `.rig` packs). The **In a game** section at the top of the viewer's import report always matches the game importer on every fixture.
+- **Unsupported / differences from the game importer ([Import support matrix](../../docs/import-support.md)):** external `.gltf` and external URIs are rejected; in-page drop (`web/pack-glb.mjs`) rejects `KHR_draco_mesh_compression`, `EXT_meshopt_compression` and `EXT_texture_webp` by name (the game importer `raysynapse/animation/model.mjs` decodes all three); `SCENE002` keeps **one UV set per primitive** (bake the surface maps onto one UV set with the same transform before export); in-page drop warns on `emissiveTexture` and draws only the uniform `emissiveFactor` (the game importer packs the glow texture pattern into ORM alpha); other optional `KHR_*` extensions warn and fall back to standard PBR; animations, skins, and morphs preview in rest/bind pose (the game importer compiles animated `.rig` packs). The **In a game** section at the top of the viewer's import report always matches the game importer on every fixture.
 - **Browser requirements:** secure context (`https://`, `localhost`, or `127.0.0.1`, not `file://`) and hardware WebGPU. Software fallback adapters are rejected; uncaptured errors or device loss show a reload curtain.
 
 ## Quality profiles and CMake
@@ -126,4 +126,4 @@ The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal f
 
 Cinematic draws [glass, cloth and brushed metal](../../docs/surfaces.md#glass-cloth-and-brushed-metal) with `Quality::lobes` when the model uses `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` or `_anisotropy` and the lobe programs are staged. The other profiles draw the stock surface. Set `MODEL_VIEWER_VALIDATION=1` to run the Windows viewer with the D3D12 debug layer.
 
-CMake runs `node examples/model-viewer/model.mjs output.pack` from any cwd using `engine/assets/pack.mjs`. For out-of-tree builds pass `-DRAYSYNAPSE_ROOT=/path/to/raysynapse`. See [Engine targets](../../engine/README.md), [Device contract](../../engine/device/README.md), and [MIT License](../../LICENSE).
+CMake runs `node examples/model-viewer/model.mjs output.pack` from any cwd using `raysynapse/assets/pack.mjs`. For out-of-tree builds pass `-DRAYSYNAPSE_ROOT=/path/to/raysynapse`. See [Engine targets](../../raysynapse/README.md), [Device contract](../../raysynapse/device/README.md), and [MIT License](../../LICENSE).

@@ -17,7 +17,7 @@
 #pragma once
 #include "lobes.hpp"
 
-#include <engine/stage/stage.hpp>
+#include <raysynapse/stage/stage.hpp>
 
 #include <fstream>
 #include <iterator>

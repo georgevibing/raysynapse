@@ -5,13 +5,13 @@ Load a TrueType or OpenType font and draw Unicode text over a game. Each charact
 ## Use it
 
 ```cmake
-set(ENGINE_BUILD_TEXT ON)          # Before adding the engine
-target_link_libraries(my_player PRIVATE engine::device engine::text)
-engine_stage_hud(my_player)
+set(RAYSYNAPSE_BUILD_TEXT ON)          # Before adding the engine
+target_link_libraries(my_player PRIVATE RaySynapse::device RaySynapse::text)
+raysynapse_stage_hud(my_player)
 ```
 
 ```cpp
-#include <engine/text/hud.hpp>
+#include <raysynapse/text/hud.hpp>
 
 text::Fonts fonts;
 const auto body = fonts.add(bytes);          // std::span<const std::byte> of a .ttf, .otf or .ttc
@@ -24,7 +24,7 @@ text::draw(hud, fonts, body, u8"Γειά σου! 你好", {32, 24}, {.size = 40}
 pipeline.setHud(hud);
 ```
 
-Positions are pixels from the top left. Multiply sizes by the window scale yourself. `engine::text` does not read files and ships no fonts. The [starter project](../examples/starter/README.md) shows both steps on Windows and the web.
+Positions are pixels from the top left. Multiply sizes by the window scale yourself. `RaySynapse::text` does not read files and ships no fonts. The [starter project](../examples/starter/README.md) shows both steps on Windows and the web.
 
 ### Fit a box
 
@@ -47,15 +47,15 @@ text::draw(hud, fonts, body, message, at, style);
 
 ### Write in any script
 
-Arabic letters join, Hebrew runs from right to left, and the letters of Hindi, Thai or Khmer stack and change places. Link `engine::shaping` and turn it on once:
+Arabic letters join, Hebrew runs from right to left, and the letters of Hindi, Thai or Khmer stack and change places. Link `RaySynapse::shaping` and turn it on once:
 
 ```cmake
-set(ENGINE_BUILD_SHAPING ON)       # Before adding the engine. Brings the text module too.
-target_link_libraries(my_player PRIVATE engine::device engine::shaping)
+set(RAYSYNAPSE_BUILD_SHAPING ON)       # Before adding the engine. Brings the text module too.
+target_link_libraries(my_player PRIVATE RaySynapse::device RaySynapse::shaping)
 ```
 
 ```cpp
-#include <engine/text/shaping.hpp>
+#include <raysynapse/text/shaping.hpp>
 
 fonts.fallback(body, fonts.add(arabicBytes));
 fonts.shape(text::shaper());       // For all fonts, also those added later.
@@ -85,7 +85,7 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 
 - **Memory.** Each loaded face keeps a copy of its file and its glyph geometry. The glyph sheet is one byte per pixel and grows from 1024 to at most 4096 pixels on a side.
 - **First use.** A character is rasterized the first time it is drawn at a size. `measure` does not rasterize.
-- **Other scripts.** `engine::shaping` adds 103 kB to a browser game and nothing to a game without it. A new sentence takes under 0.05 ms. The last 500 are kept, so drawing one again takes a few thousandths of a millisecond.
+- **Other scripts.** `RaySynapse::shaping` adds 103 kB to a browser game and nothing to a game without it. A new sentence takes under 0.05 ms. The last 500 are kept, so drawing one again takes a few thousandths of a millisecond.
 
 ## Limits
 
@@ -95,8 +95,8 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 | --- | --- |
 | Latin, Greek, Cyrillic, Armenian, Georgian | Yes, with kerning |
 | Chinese, Japanese, Korean | Yes, left to right |
-| Arabic, Hebrew, Indic scripts, Thai, Lao, Khmer, Burmese, Tibetan and others | With [`engine::shaping`](#write-in-any-script). Without it `unshaped` counts them |
-| Ligatures and accents as separate characters | With `engine::shaping`. Without it use precomposed accents, for example with `normalize("NFC")` in a build script |
+| Arabic, Hebrew, Indic scripts, Thai, Lao, Khmer, Burmese, Tibetan and others | With [`RaySynapse::shaping`](#write-in-any-script). Without it `unshaped` counts them |
+| Ligatures and accents as separate characters | With `RaySynapse::shaping`. Without it use precomposed accents, for example with `normalize("NFC")` in a build script |
 | Colour emoji, vertical text | Not supported |
 | Variable fonts | Default instance only. In some fonts that is the thinnest weight, so take a static file |
 

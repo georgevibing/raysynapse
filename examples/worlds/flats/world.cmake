@@ -2,9 +2,9 @@
 # WORLD_TARGET and WORLD_SOURCE come from ../CMakeLists.txt. The scripts in author/ make the files:
 # person.py, pack.mjs, tidy.mjs and eyes.mjs for driver.glb, car.mjs for car.glb, set.py and pack.mjs for the others, sky.py
 # for evening.hdr. worlds.exe --world flats --author makes light.env from the sky.
-engine_stage_lobes(${WORLD_TARGET})
-engine_stage_scatter(${WORLD_TARGET})
-engine_stage_sky(${WORLD_TARGET})
+raysynapse_stage_lobes(${WORLD_TARGET})
+raysynapse_stage_scatter(${WORLD_TARGET})
+raysynapse_stage_sky(${WORLD_TARGET})
 foreach(name IN ITEMS driver car trim flare set)
     world_model(${name}.pack ${name}.glb --textures compressed)
 endforeach()

@@ -49,7 +49,7 @@ function splices(adapter, transport) {
 
 test('every splice of the AMD reference build finds its line in the Direct3D 12 backend', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const adapter = read('fsr.cmake'), transport = read('../../engine/device/d3d12/transport.cpp');
+  const adapter = read('fsr.cmake'), transport = read('../../raysynapse/device/d3d12/transport.cpp');
   const lines = splices(adapter, transport);
   assert(lines.some(line => line.startsWith('.frame = ')), 'One splice changes what the resolve reads');
   for (const line of lines) {

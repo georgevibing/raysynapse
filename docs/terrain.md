@@ -4,24 +4,24 @@ Build ground from a grid of heights that your game generates or loads. It draws 
 
 ## Use it
 
-**Terrain is game content.** A new game's level has no heightfield. Supply your own samples to `TerrainModel` and call `update` before synchronising Stage. No tier or Effects switch creates geometry. For layers reserve `engine::gpu::terrainLayersShader` in `q.shaders` in `raster.hpp`, stage `engine_stage_terrain_layers(game)` and call `pipeline.setTerrainLayers(groundMaterial, layers, terrain);`. A single ground material needs none of these. Steep slopes stretch planar textures.
+**Terrain is game content.** A new game's level has no heightfield. Supply your own samples to `TerrainModel` and call `update` before synchronising Stage. No tier or Effects switch creates geometry. For layers reserve `raysynapse::gpu::terrainLayersShader` in `q.shaders` in `raster.hpp`, stage `raysynapse_stage_terrain_layers(game)` and call `pipeline.setTerrainLayers(groundMaterial, layers, terrain);`. A single ground material needs none of these. Steep slopes stretch planar textures.
 
 The chunks are ordinary static draws, so sun cascades, shadow pages, 4× samples, render targets and Stage work unchanged. [Hills](../examples/hills/README.md) walks a robot over generated hills along a painted path.
 
 ### Build terrain from your heights
 
-Link `engine::render`. This needs only GLM and the headers. The heights are yours; the terrain copies them.
+Link `RaySynapse::render`. This needs only GLM and the headers. The heights are yours; the terrain copies them.
 
 ```cpp
-#include <engine/render/renderer.hpp>
-#include <engine/render/terrain.hpp>
+#include <raysynapse/render/renderer.hpp>
+#include <raysynapse/render/terrain.hpp>
 
 #include <cmath>
 #include <iostream>
 #include <vector>
 
 int main() {
-    namespace r = engine::render;
+    namespace r = raysynapse::render;
     // 129 x 129 heights one metre apart, row by row along +x, rows along +z.
     std::vector<float> metres(129 * 129);
     for (int z = 0; z < 129; ++z)
@@ -42,7 +42,7 @@ int main() {
 }
 ```
 
-- **With a [Pipeline](../engine/device/README.md),** create it after the `TerrainScene`, then every frame call `drawn.update(camera, height)` and `drawn.sync(pipeline)` before drawing.
+- **With a [Pipeline](../raysynapse/device/README.md),** create it after the `TerrainScene`, then every frame call `drawn.update(camera, height)` and `drawn.sync(pipeline)` before drawing.
 - **On a [Stage](stage.md),** use `stage::TerrainModel(stage, ground, material)` instead, call `render::checkTerrainDevice(pipeline)` once after making the pipeline, and call `update` before `stage.sync`.
 
 Pass the camera you draw with and the view's height in pixels. Keep the `Terrain`, and the `Scene` or `Stage`, alive and at the same address while they are used.
@@ -90,10 +90,10 @@ drawn.paint(30, 41, 3, 3, path);
 Your weight map blends up to four textured layers: red weighs layer 0, green layer 1, blue layer 2 and alpha layer 3. Each layer is an ordinary material with base colour, normal and ORM maps and its own [`Material::wetting`](rain-and-snow.md#say-how-a-material-takes-water), plus the metres one repeat covers. The map is sampled per pixel, so a 1 m path stays sharp on coarse chunks.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-#include <engine/render/terrain-layers.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/terrain-layers.hpp>
 
-// CMake: engine_stage_terrain_layers(game), and quality.shaders lists gpu::terrainLayersShader.
+// CMake: raysynapse_stage_terrain_layers(game), and quality.shaders lists gpu::terrainLayersShader.
 render::TerrainLayers layers;
 layers.textures = {grassColour, grassNormal, rockColour, rockNormal}; // Caller's images, any count.
 layers.layers.push_back({{.name = "grass", .roughness = .9f, .albedo = 0, .normal = 1, .wetting = render::Wetting::foliage}, 2}); // 2 m a repeat.
@@ -109,7 +109,7 @@ pipeline.paintTerrainLayers(groundMaterial, terrain, column, row, columns, rows)
 
 [Hills](../examples/hills/main.cpp) generates four layers in [ground.hpp](../examples/hills/ground.hpp).
 
-- **Maps.** Every layer has a map of each kind or none does. Maps of one kind share size, mip count and format. Normal and ORM maps must be linear. ORM holds occlusion, roughness and metallic. UASTC needs `ENGINE_BASIS_TRANSCODER`.
+- **Maps.** Every layer has a map of each kind or none does. Maps of one kind share size, mip count and format. Normal and ORM maps must be linear. ORM holds occlusion, roughness and metallic. UASTC needs `RAYSYNAPSE_BASIS_TRANSCODER`.
 - **Weights.** The channels are normalized per pixel; where all are zero layer 0 shows. The weight map may be at most 8,192 samples a side.
 - **The ground's own material.** Its colour, maps, roughness, metalness and `wetting` have no effect under layers. Set them on each layer.
 - **When to call it.** Call `setTerrainLayers` at setup or on a loading screen, and again after recreating the pipeline. Use `paintTerrainLayers` during play.

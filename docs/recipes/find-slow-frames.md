@@ -3,14 +3,14 @@
 Press a key to record, press it again to save the last seconds for a timeline viewer. See [the profiler](../profiler.md).
 
 ```cpp
-#include <engine/render/profile.hpp>
-#include <engine/save/store.hpp>
+#include <raysynapse/render/profile.hpp>
+#include <raysynapse/save/store.hpp>
 
 #include <span>
 #include <string>
 
 struct Recording {
-    engine::render::Profiler profiler;
+    raysynapse::render::Profiler profiler;
 
     // At the start of each update. `pressed` is true in the frame in which the key goes down.
     void frame(bool pressed) {
@@ -19,14 +19,14 @@ struct Recording {
         else if (pressed) {
             profiler.stop();
             const std::string timeline = profiler.trace();
-            engine::save::offerFile("frames.json", std::as_bytes(std::span(timeline)));
+            raysynapse::save::offerFile("frames.json", std::as_bytes(std::span(timeline)));
         }
         profiler.frame();
     }
 
     // Around work of your own.
     static void think() {
-        const engine::render::Zone zone("Think");
+        const raysynapse::render::Zone zone("Think");
     }
 
     // What the last seconds were like, in a line.
@@ -34,7 +34,7 @@ struct Recording {
         const auto last = profiler.summary();
         const auto hitches = profiler.hitches();
         return "99% of the frames under " + std::to_string(last.p99) + " ms, held back by the " +
-               engine::render::describe(last.limit) + (hitches.empty() ? "" : ". " + hitches.back().why());
+               raysynapse::render::describe(last.limit) + (hitches.empty() ? "" : ". " + hitches.back().why());
     }
 };
 ```

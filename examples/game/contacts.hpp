@@ -38,7 +38,7 @@
 #include <vector>
 
 namespace shift::contacts {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 
 // Metres. The floor tiles end at y = 0, the brass tracks at .003 and the route
 // emblem lies at .003. Static films clear all three and stay below the actors.

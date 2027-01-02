@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Sound Walk: a small yard to listen to. The starter's robot rolls over grass, stone and wood past a
 // fire, a hall that echoes, a drone that flies by and a sentry that changes the music. The window,
-// keyboard and web page are the starter's (host/). The sound is engine::sound: docs/sound.md.
+// keyboard and web page are the starter's (host/). The sound is RaySynapse::sound: docs/sound.md.
 #include "host/game.hpp"
 #include "host/state.hpp"
 #include "host/world.hpp"
 #include "raster.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/sound/sound.hpp>
-#include <engine/text/hud.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/sound/sound.hpp>
+#include <raysynapse/text/hud.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 #include <optional>
 #include <string>
 
-using namespace engine;
+using namespace raysynapse;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 namespace {

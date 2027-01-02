@@ -1,5 +1,5 @@
-#include <engine/animation/import.hpp>
-#include <engine/render/fx-runtime.hpp>
+#include <raysynapse/animation/import.hpp>
+#include <raysynapse/render/fx-runtime.hpp>
 
 #include <charconv>
 #include <cmath>
@@ -10,8 +10,8 @@
 #include <string_view>
 #include <vector>
 
-namespace anim = engine::animation;
-namespace fx = engine::render::fx;
+namespace anim = raysynapse::animation;
+namespace fx = raysynapse::render::fx;
 using V = glm::vec3;
 using Mesh = std::vector<fx::Triangle>;
 
@@ -32,7 +32,7 @@ int main(int argc, char** argv) try {
     if (argc != 4)
         throw std::invalid_argument("Usage: moving-contact-rig path.rig clipIndex tickIndex");
     const auto clip = number(argv[2]), tick = number(argv[3]);
-    engine::render::Scene scene;
+    raysynapse::render::Scene scene;
     const auto actor = anim::appendActor(scene, argv[1]);
     const auto& rig = actor.rig;
     if (scene.indices.empty() || scene.indices.size() % 3 || scene.indices.size() / 3 > 65536)

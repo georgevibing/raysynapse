@@ -70,7 +70,7 @@ const mapOf = (l, field) => l[field] ?? -1;
 // A lobe record carries a clear coat as coat (0-1), coatRoughness, coatNormalScale and its maps,
 // only when the material has one.
 export const coatActive = (l) => (l?.coat ?? 0) > 0;
-// Mirrors MaterialLobes::active() in engine/render/lobes.hpp, without the coat.
+// Mirrors MaterialLobes::active() in raysynapse/render/lobes.hpp, without the coat.
 export function lobesActive(l) {
   return l.transmission > 0 || l.ior !== 1.5 || l.sheenColour.some((x) => x !== 0) || l.specular !== 1 ||
     l.specularColour.some((x) => x !== 1) || l.anisotropy > 0 || mapOf(l, 'specularMap') >= 0 ||

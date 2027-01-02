@@ -10,11 +10,11 @@
 // box-filters that into the current-time reference. The scene is grey, so one channel holds
 // all of its light. See temporal.mjs for the limits and docs/lighting-motion.md.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 #ifdef KIT_CHECK_THIN_GEOMETRY
-#include <engine/render/thin.hpp>
+#include <raysynapse/render/thin.hpp>
 #endif
 #ifdef KIT_CHECK_RECORD_INPUTS
 #include "record/input.hpp"
@@ -32,7 +32,7 @@
 #include <string>
 
 namespace temporalcheck {
-using namespace engine;
+using namespace raysynapse;
 namespace fs = std::filesystem;
 // The view, in pixels, and the reference margin: the pan moves 0.375 pixels a frame and turns
 // back after 60 frames, 22.5 pixels.
@@ -635,7 +635,7 @@ struct Check {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Indicative GPU cost: kit-check --temporal-cost in a build with -DKIT_CHECK_COST=ON. The camera
 // walks sideways past a wall at 1920 x 1080. The second view hangs 2,304 turned cards before it,
 // so about a fifth of the pixels are next to an outline that moves against what is behind it.

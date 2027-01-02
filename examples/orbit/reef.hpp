@@ -10,8 +10,8 @@
 #include "wake.hpp"
 #include "water.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/glm.hpp>
@@ -29,7 +29,7 @@
 #include <vector>
 
 namespace tidal::art {
-using namespace engine::render;
+using namespace raysynapse::render;
 using glm::mat4;
 using glm::vec3;
 using glm::vec4;

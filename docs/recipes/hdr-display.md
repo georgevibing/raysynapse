@@ -3,20 +3,20 @@
 Request HDR presentation between frames with `Pipeline::setOutput()` and inspect `Pipeline::output()` for active peak nits or SDR fallback reason.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 #include <string>
 
-// Call between frames (requires Quality::outputPass = true and engine_stage_output in CMake).
-inline void configureHdrOutput(engine::gpu::Pipeline& pipeline, bool wantHdr, float paperWhiteNits = 203.f) {
-    engine::gpu::Output request;
-    request.hdr = wantHdr ? engine::gpu::Hdr::available : engine::gpu::Hdr::off;
+// Call between frames (requires Quality::outputPass = true and raysynapse_stage_output in CMake).
+inline void configureHdrOutput(raysynapse::gpu::Pipeline& pipeline, bool wantHdr, float paperWhiteNits = 203.f) {
+    raysynapse::gpu::Output request;
+    request.hdr = wantHdr ? raysynapse::gpu::Hdr::available : raysynapse::gpu::Hdr::off;
     request.paperWhite = paperWhiteNits; // ITU-R BT.2408 diffuse white & HUD level (80..1000 nits).
     request.peak = 0.f;                  // Zero follows the display's reported peak (or 1000 nits).
     pipeline.setOutput(request);
 }
 
-inline std::string describeOutput(const engine::gpu::Pipeline& pipeline) {
-    const engine::gpu::OutputState state = pipeline.output();
+inline std::string describeOutput(const raysynapse::gpu::Pipeline& pipeline) {
+    const raysynapse::gpu::OutputState state = pipeline.output();
     if (state.hdr)
         return "HDR (" + state.format + ", peak " + std::to_string(int(state.peak)) + " nits)";
     return state.reason.empty() ? "SDR (" + state.format + ")" : "SDR: " + state.reason;

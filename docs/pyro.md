@@ -13,7 +13,7 @@ Open [the live study](https://raysynapse.com/last-coal/?hearth&scatter&refractio
 ### Run one step
 
 1. **Allocate** two velocity buffers, two scalar buffers and two pressure buffers. Use the same cell count in all six. Supply the constants below. Start at tick 1.
-2. **Step.** Call `engine::device::flow::step(8, submit)`. The callback receives the kernel and the two **read** slots. Bind each write slot to the opposite buffer in its pair. Dispatch each axis with the cell count divided by 8, 4 and 4 respectively, rounding up. Complete the writes before the next dependent dispatch.
+2. **Step.** Call `raysynapse::device::flow::step(8, submit)`. The callback receives the kernel and the two **read** slots. Bind each write slot to the opposite buffer in its pair. Dispatch each axis with the cell count divided by 8, 4 and 4 respectively, rounding up. Complete the writes before the next dependent dispatch.
 3. **Draw** from velocity and scalar slot 0. Render as many views as needed. Advance once per simulation tick. On pause keep reading the finished buffers.
 
 The grid is Y-up with cubic cells. The linear index is `x + nx * (y + ny * z)`. Sample scalar values at `origin.xyz + (cell + 0.5) * grid.w`. At 64 × 128 × 64 with spacing 0.0125 m the domain spans 0.8 × 1.6 × 0.8 m.

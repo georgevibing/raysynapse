@@ -1,11 +1,11 @@
 // Independent passive transport control. See docs/flow.md for the translation command.
-#include <engine/device/flow.hpp>
+#include <raysynapse/device/flow.hpp>
 #include <bit>
 #include <stdexcept>
 #include <vector>
 #include "flow-cpu.hpp"
 
-namespace flow = engine::device::flow;
+namespace flow = raysynapse::device::flow;
 
 static void require(bool valid) {
     if (!valid)

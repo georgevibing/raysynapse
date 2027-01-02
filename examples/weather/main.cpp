@@ -1,11 +1,11 @@
 // Rain, snow, dust, fog and fire through the CPU Renderer. Every number, colour,
 // texture and placement below belongs to this host. On Windows, configure with
 // -DWEATHER_CAPTURE=ON to also write one PNG per effect with --capture <directory>.
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
-#include <engine/render/weather.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
+#include <raysynapse/render/weather.hpp>
 #ifdef WEATHER_CAPTURE
-#include <engine/device/device.hpp>
+#include <raysynapse/device/device.hpp>
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
@@ -25,7 +25,7 @@
 #include <vector>
 
 namespace {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 namespace weather = render::weather;
 
 constexpr unsigned width = 1280, height = 720;
@@ -331,7 +331,7 @@ std::vector<char> readImage(const fs::path& path) {
 
 // The forward device fogs each pixel by its distance, so CPU fog stays off.
 void capture(const fs::path& directory) {
-    namespace gpu = engine::gpu;
+    namespace gpu = raysynapse::gpu;
     // Never mix with earlier captures. A failed run could leave old files that look new.
     if (fs::exists(directory) && (!fs::is_directory(directory) || !fs::is_empty(directory)))
         throw std::invalid_argument("--capture needs a new or empty directory, received " +

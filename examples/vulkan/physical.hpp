@@ -2,7 +2,7 @@
 #pragma once
 
 #include "../model-viewer/scene_view.hpp"
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
 #ifndef VULKAN_OFFSCREEN
 #include <SDL3/SDL.h>
@@ -12,8 +12,8 @@
 #endif
 
 namespace cosmos {
-namespace gpu = engine::gpu;
-namespace render = engine::render;
+namespace gpu = raysynapse::gpu;
+namespace render = raysynapse::render;
 
 class Physical {
   public:

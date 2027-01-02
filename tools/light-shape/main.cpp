@@ -1,4 +1,4 @@
-// Runs engine/device/shaders/light-shape.slang on the CPU: what a surface gets from the light that a probe keeps, against
+// Runs raysynapse/device/shaders/light-shape.slang on the CPU: what a surface gets from the light that a probe keeps, against
 // the sum over all directions. The first three of 64 normals point up, sideways and down.
 #include <algorithm>
 #include <cmath>

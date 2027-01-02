@@ -2,14 +2,14 @@
 #pragma once
 // Body shade on both players: kit-check --shade (docs/body-shade.md). Two bodies made of capsules
 // stand over a white floor and in front of a white wall. Nothing draws them, so every reading can
-// be compared with the CPU formulas of engine/render/body-shade.hpp. baked.mjs reads the shots.
+// be compared with the CPU formulas of raysynapse/render/body-shade.hpp. baked.mjs reads the shots.
 // Last come the contact shadows of lamps (docs/contact-shadows.md): three small boxes on the three floors
 // and a bracket at a lamp, all of them missing in the shadow maps.
 #include "baked.hpp"
-#include <engine/render/body-shade.hpp>
+#include <raysynapse/render/body-shade.hpp>
 
 namespace shadecheck {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::Read, bakedcheck::width, bakedcheck::height;
 inline constexpr float albedo = .5f, wallZ = -2;
 inline constexpr glm::vec3 ambient{.6f, .5f, .4f}, up{0, 1, 0}, out{0, 0, 1};
@@ -511,7 +511,7 @@ struct Check {
     }
 };
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Indicative GPU cost: kit-check --shade-cost in a build with -DKIT_CHECK_COST=ON. A floor that
 // fills 1920 x 1080, bare and under 32 lamps that all reach it. Bodies of 13 capsules stand out of
 // view, spread over the picture, and so close together that every pixel lies in reach of them all.

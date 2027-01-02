@@ -1,8 +1,8 @@
 #pragma once
 
 #include "scene_view.hpp"
-#include <engine/assets/pack.hpp>
-#include <engine/render/renderer.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/renderer.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cmath>
 #include <iostream>
@@ -30,8 +30,8 @@ template <class Fn> void requireThrows(Fn&& fn, const char* message) {
     throw std::runtime_error(message);
 }
 
-inline engine::render::Scene makeBoxScene(glm::vec3 offset, glm::vec3 scale, float rotYRad = 0.0f) {
-    engine::render::Scene scene;
+inline raysynapse::render::Scene makeBoxScene(glm::vec3 offset, glm::vec3 scale, float rotYRad = 0.0f) {
+    raysynapse::render::Scene scene;
     scene.nodes.push_back({.name = "Root", .parent = -1, .local = glm::translate(glm::mat4(1.0f), offset)});
     glm::mat4 childLocal = glm::rotate(glm::mat4(1.0f), rotYRad, glm::vec3(0.0f, 1.0f, 0.0f));
     childLocal = glm::scale(childLocal, scale);
@@ -137,13 +137,13 @@ inline void testBoundsAndAutoFit() {
             require(std::abs(ndc.x) <= 1.0f && std::abs(ndc.y) <= 1.0f && ndc.z >= 0.0f && ndc.z <= 1.0f,
                     "Auto-fitted corner clipped outside frustum");
         }
-        // Validate against engine::render::Renderer<>::prepare.
-        engine::render::Renderer<> renderer(scene);
+        // Validate against raysynapse::render::Renderer<>::prepare.
+        raysynapse::render::Renderer<> renderer(scene);
         const auto& packet = renderer.prepare({
             .camera = cam,
             .width = 640u,
             .height = static_cast<unsigned>(std::llround(640.0f / aspect)),
-            .sampling = engine::render::Sampling::single,
+            .sampling = raysynapse::render::Sampling::single,
             .jitter = false,
         });
         require(!packet.opaque.empty(), "Auto-fitted model was culled by Renderer");
@@ -303,7 +303,7 @@ inline void testCliAndAssetFailure() {
             (void)parseCli(2, argv);
         },
         "Unknown flag was accepted");
-    requireThrows([] { (void)engine::assets::loadScene("nonexistent-model-viewer-test-file.pack"); },
+    requireThrows([] { (void)raysynapse::assets::loadScene("nonexistent-model-viewer-test-file.pack"); },
                   "Missing scene pack did not throw");
 
     // Benchmark percentile summary over 60 unsorted samples (1.0 .. 60.0 ms).

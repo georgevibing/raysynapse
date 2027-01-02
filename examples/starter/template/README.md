@@ -129,7 +129,7 @@ Each package holds a `licenses/` folder with the licence texts of the renderer a
 
 A package is replaced only by a complete one. If the web player lacks a file its page loads, such as `game.data`, the command names it and keeps the last package. Run `./dev build --web`, with `--clean` if the file stays missing, then `./dev package` again.
 
-For optional signed runtime files in a finished Windows game, follow [the packaging instructions](https://raysynapse.com/docs/upscaling/#package-a-finished-windows-game); `./dev package --windows --upscale-runtime DIR` copies verified files into `vendor/<provider>/` and creates their lock automatically. The starter template does not wire vendor runtimes by default: enable `ENGINE_ENABLE_STREAMLINE` or `ENGINE_ENABLE_FSR_SIGNED` in a source build's `CMakeLists.txt` and pass those folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`).
+For optional signed runtime files in a finished Windows game, follow [the packaging instructions](https://raysynapse.com/docs/upscaling/#package-a-finished-windows-game); `./dev package --windows --upscale-runtime DIR` copies verified files into `vendor/<provider>/` and creates their lock automatically. The starter template does not wire vendor runtimes by default: enable `RAYSYNAPSE_ENABLE_STREAMLINE` or `RAYSYNAPSE_ENABLE_FSR_SIGNED` in a source build's `CMakeLists.txt` and pass those folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`).
 
 ### Put the web folder online
 

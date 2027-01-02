@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-export const rules = read('engine/device/raster-options.def');
-export const pipeline = read('engine/device/pipeline.hpp');
+export const rules = read('raysynapse/device/raster-options.def');
+export const pipeline = read('raysynapse/device/pipeline.hpp');
 
 function fields(header, owner) {
   const block = header.split('struct ' + owner + ' {')[1]?.split('\n};')[0];

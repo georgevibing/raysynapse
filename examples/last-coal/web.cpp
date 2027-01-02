@@ -37,7 +37,7 @@ EMSCRIPTEN_KEEPALIVE unsigned lightGroups() {
 EMSCRIPTEN_KEEPALIVE const void* prepare() {
     mesh = coal::brazier();
     unsigned idx = 0;
-    engine::device::flow::step(8, [&](auto dispatch) {
+    raysynapse::device::flow::step(8, [&](auto dispatch) {
         passes[idx++] = unsigned(dispatch.pass) * 4 + dispatch.field * 2 + dispatch.pressure;
     });
     return passes.data();

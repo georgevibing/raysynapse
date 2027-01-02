@@ -1,5 +1,5 @@
-#include <engine/render/fx-runtime.hpp>
-#include <engine/render/trail.hpp>
+#include <raysynapse/render/fx-runtime.hpp>
+#include <raysynapse/render/trail.hpp>
 
 #include <array>
 #include <cmath>
@@ -18,7 +18,7 @@
 #endif
 
 namespace {
-namespace fx = engine::render::fx;
+namespace fx = raysynapse::render::fx;
 constexpr unsigned capacity = 4096;
 fx::World world;
 fx::Handle source;

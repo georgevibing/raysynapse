@@ -15,14 +15,14 @@ New C++ and Slang code follows this page and the [C++ Core Guidelines](https://i
 - **Make wrong use hard.** Options go in a struct with defaults. Prefer an enum to a `bool` argument. Each kind of handle has its own type, and a stale one is refused.
 - **Separate bugs, failures and ordinary outcomes.** `assert` what only a bug of ours can break. It is active in [Debug builds](../../ARCHITECTURE.md#a-test) only, so it never replaces a check. Check a caller's input before any work starts. Throw for wrong input, a failed setup and a lost device, and keep the last good state. Return what ordinary play can meet, such as the handle of a removed object or a file that is not ready.
 - **Write an error for the person who reads it.** Name the call, setting or file, the value it got, the allowed range and what to do. When the system refused something, add its reason.
-- **Keep headers small and self-contained.** A header compiles on its own and starts with `#pragma once`. A source file includes its own header first. Longer function bodies go in the source file, except in templates and in `engine::render`, which is header-only. No `using namespace` in a header.
+- **Keep headers small and self-contained.** A header compiles on its own and starts with `#pragma once`. A source file includes its own header first. Longer function bodies go in the source file, except in templates and in `RaySynapse::render`, which is header-only. No `using namespace` in a header.
 - **Keep the steady frame free of hitches.** It creates no pipeline and reuses its buffers. It waits for the GPU only when all frames in flight are in use. What a first use costs is documented. A public class says which thread may call it.
 
 ## Functions
 
 - **One job for each function, one statement on each line.** Past about 60 lines, look for a part that deserves its own name. Do not chain expressions with the comma operator or nest `?:`.
 - **Let the compiler check it.** Use `const`, `constexpr`, `enum class` and `static_assert`, and initialize every variable. Use `auto` where the line shows the type or where the type cannot be written.
-- **Use a macro only when the language has no other way.** In C++ it starts with `ENGINE_`. An `#ifdef` changes a public type only for native handles.
+- **Use a macro only when the language has no other way.** In C++ it starts with `RAYSYNAPSE_`. An `#ifdef` changes a public type only for native handles.
 
 ## Comments and numbers
 

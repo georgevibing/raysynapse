@@ -66,7 +66,7 @@ export function buildNightLine({
   run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, ...opts }),
 } = {}) {
   const root = realpathSync(resolve(repoRoot));
-  const [station, stage, compiler] = ['examples/night-line/station.py', 'examples/night-line/night-line.stage', 'engine/assets/compile.mjs'].map((f) => join(root, ...f.split('/')));
+  const [station, stage, compiler] = ['examples/night-line/station.py', 'examples/night-line/night-line.stage', 'raysynapse/assets/compile.mjs'].map((f) => join(root, ...f.split('/')));
   for (const f of [station, stage, compiler]) if (!assertFileOrMissing(f)) throw new Error(`Missing required file: ${f}`);
 
   const targetOut = resolve(root, outDir ?? join('out', 'night-line'));

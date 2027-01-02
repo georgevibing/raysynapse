@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <engine/render/decal-binding.hpp>
-#include <engine/render/geometry.hpp>
+#include <raysynapse/render/decal-binding.hpp>
+#include <raysynapse/render/geometry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -19,8 +19,8 @@ namespace tidal::art {
 // One flexible mesh pair for the whole school. Each animal still flaps its
 // own wing nodes. The current travels along the fins in local coordinates.
 class MantaWings {
-    using Geometry = engine::render::Geometry;
-    using Vertex = engine::render::Vertex;
+    using Geometry = raysynapse::render::Geometry;
+    using Vertex = raysynapse::render::Vertex;
     using Index = std::uint32_t;
     using Vec = glm::vec3;
     static constexpr float amplitude = .116f;
@@ -28,7 +28,7 @@ class MantaWings {
         Vec sine, cosine; // Height, d(height)/dx, d(height)/dz.
     };
     std::array<Geometry, 2> rest;
-    std::array<engine::render::fx::DecalBinding, 2> marks;
+    std::array<raysynapse::render::fx::DecalBinding, 2> marks;
     std::array<std::size_t, 2> starts{};
     std::vector<Wave> waves;
     std::vector<Vertex> live;
@@ -48,7 +48,7 @@ class MantaWings {
     }
 
     void bind(unsigned i, Vec center, glm::vec2 half, float roll, Vec tint, float lift) {
-        namespace fx = engine::render::fx;
+        namespace fx = raysynapse::render::fx;
         fx::DecalSpec spec;
         spec.box = fx::DecalBox::fromNormal(center, {0, 1, 0}, Vec(half, .055f), {0, 0, -1}, roll);
         spec.minNormalDot = .45f; // Only the dorsal triangles.
@@ -85,7 +85,7 @@ class MantaWings {
         return vertices().subspan(i ? rest[0].vertices.size() : 0, rest.at(i).vertices.size());
     }
     [[nodiscard]] std::span<const Index> indices(unsigned i) const { return rest.at(i).indices; }
-    [[nodiscard]] const engine::render::fx::Geometry& mark(unsigned i) const { return marks.at(i).geometry(); }
+    [[nodiscard]] const raysynapse::render::fx::Geometry& mark(unsigned i) const { return marks.at(i).geometry(); }
     [[nodiscard]] std::size_t markStart(unsigned i) const { return starts.at(i); }
 
     bool pose(float seconds) {
@@ -119,7 +119,7 @@ class MantaWings {
 
     // Called once after static construction. One shared index range per wing,
     // with the two stencils following the skin in the right-hand draw.
-    void appendTo(engine::render::Scene& scene, std::span<const Index> roots, Index skin, Index patterned) const {
+    void appendTo(raysynapse::render::Scene& scene, std::span<const Index> roots, Index skin, Index patterned) const {
         const auto first = static_cast<Index>(scene.vertices.size());
         scene.vertices.insert(scene.vertices.end(), live.begin(), live.end());
         for (unsigned side = 0; side < 2; ++side) {

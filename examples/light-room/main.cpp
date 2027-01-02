@@ -4,7 +4,7 @@
 #include "host/state.hpp"
 #include <optional>
 
-using namespace engine;
+using namespace raysynapse;
 using Key = host::Key;
 using Light = gpu::DiffuseLight;
 

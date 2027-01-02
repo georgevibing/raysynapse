@@ -48,6 +48,6 @@ if (link) {
     '-sASSERTIONS=1', '-sENVIRONMENT=web', '-o', 'upscaling-replay.mjs');
 } else {
   args.push('-c', ...['examples/kit-check/upscaling/replay.test.cpp', 'examples/kit-check/upscaling/recorded.cpp',
-    'engine/device/upscaling/plan.cpp', 'engine/device/webgpu/scene-pass.cpp'].map(file => resolve(root, file)));
+    'raysynapse/device/upscaling/plan.cpp', 'raysynapse/device/webgpu/scene-pass.cpp'].map(file => resolve(root, file)));
 }
 run(link ? 'link' : 'compile', 'em++', args);

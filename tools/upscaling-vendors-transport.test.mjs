@@ -40,19 +40,19 @@ function compileAndRun(name, sources, defines = [], includeDirs = []) {
 }
 
 test('portable vendor selection order and every UpscaleReason pass strict C++23 compilation', { timeout: 180000 }, () => {
-  const dir = join(root, 'engine/device/upscaling');
+  const dir = join(root, 'raysynapse/device/upscaling');
   const out = compileAndRun('vendor-plan', [join(dir, 'vendor-plan-tests.cpp'), join(dir, 'plan.cpp')]);
   assert.match(out, /vendor selection: all contracts passed/);
 });
 
 test('TransportOwner validates settings, enforces startup/shutdown order and handles AMD-only without proxy attach', { timeout: 180000 }, () => {
-  const upscaleDir = join(root, 'engine/device/d3d12/upscale');
+  const upscaleDir = join(root, 'raysynapse/device/d3d12/upscale');
   const harnessDir = join(root, 'out/upscaling-vendors/transport-owner-src');
   mkdirSync(harnessDir, { recursive: true });
   const harness = join(harnessDir, 'transport-owner-test.cpp');
   writeFileSync(harness, `// Generated portable test for TransportOwner.
-#include "engine/device/d3d12/upscale/transport-owner.hpp"
-#include "engine/device/device.hpp"
+#include "raysynapse/device/d3d12/upscale/transport-owner.hpp"
+#include "raysynapse/device/device.hpp"
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -64,8 +64,8 @@ struct ID3D12Device {};
 struct IDXGISwapChain3 {};
 
 namespace {
-using namespace engine::gpu;
-using namespace engine::gpu::d3d12::upscale::vendor;
+using namespace raysynapse::gpu;
+using namespace raysynapse::gpu::d3d12::upscale::vendor;
 
 void require(bool ok, const char* msg) { if (!ok) throw std::runtime_error(msg); }
 
@@ -97,7 +97,7 @@ void testValidation() {
     expectInvalid({.engineVersion = nulVersion}, "engineVersion");
 }
 
-#ifndef ENGINE_UPSCALE_TESTING
+#ifndef RAYSYNAPSE_UPSCALE_TESTING
 void testProductionStubs() {
     const auto abs = std::filesystem::temp_directory_path();
     VendorUpscaling cfg{.projectId = "7ba1e635-941b-4ff0-b84e-cf64b36bd29e", .engineVersion = "1.0",
@@ -246,7 +246,7 @@ void testLifecycle() {
 int main() {
     try {
         testValidation();
-#ifndef ENGINE_UPSCALE_TESTING
+#ifndef RAYSYNAPSE_UPSCALE_TESTING
         testProductionStubs();
         std::cout << "TransportOwner production tests passed\\n";
 #else
@@ -275,13 +275,13 @@ int main() {
   }
   const prod = compileAndRun('transport-owner-prod', sources, [], includes);
   assert.match(prod, /TransportOwner production tests passed/);
-  const testing = compileAndRun('transport-owner-testing', sources, ['ENGINE_UPSCALE_TESTING=1'], includes);
+  const testing = compileAndRun('transport-owner-testing', sources, ['RAYSYNAPSE_UPSCALE_TESTING=1'], includes);
   assert.match(testing, /TransportOwner lifecycle tests passed/);
 });
 
 test('upscale-vendor.slang compiles cleanly for SM 6.5 and matches vendor-part root registers', { timeout: 60000 }, (t) => {
-  const shader = join(root, 'engine/device/shaders/upscaling/upscale-vendor.slang');
-  const part = readFileSync(join(root, 'engine/device/d3d12/upscale/vendor-part.cpp'), 'utf8');
+  const shader = join(root, 'raysynapse/device/shaders/upscaling/upscale-vendor.slang');
+  const part = readFileSync(join(root, 'raysynapse/device/d3d12/upscale/vendor-part.cpp'), 'utf8');
   const slangSource = readFileSync(shader, 'utf8');
   // Pure source and root-register contracts always run, even without slangc.
   assert.match(slangSource, /parameters\.jitter/);
@@ -310,14 +310,14 @@ test('upscale-vendor.slang compiles cleanly for SM 6.5 and matches vendor-part r
 });
 
 test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay consistent', () => {
-  const partHeader = readFileSync(join(root, 'engine/device/d3d12/upscale-part.hpp'), 'utf8');
-  const vendorPart = readFileSync(join(root, 'engine/device/d3d12/upscale/vendor-part.cpp'), 'utf8');
-  const steps = readFileSync(join(root, 'engine/device/d3d12/upscale/steps.hpp'), 'utf8');
-  const viewPart = readFileSync(join(root, 'engine/device/passes/upscale-view.hpp'), 'utf8');
-  const transport = readFileSync(join(root, 'engine/device/d3d12/transport.cpp'), 'utf8');
-  const contextHeader = readFileSync(join(root, 'engine/device/d3d12/context.hpp'), 'utf8');
-  const contextSource = readFileSync(join(root, 'engine/device/d3d12/context.cpp'), 'utf8');
-  const displaySource = readFileSync(join(root, 'engine/device/d3d12/display.cpp'), 'utf8');
+  const partHeader = readFileSync(join(root, 'raysynapse/device/d3d12/upscale-part.hpp'), 'utf8');
+  const vendorPart = readFileSync(join(root, 'raysynapse/device/d3d12/upscale/vendor-part.cpp'), 'utf8');
+  const steps = readFileSync(join(root, 'raysynapse/device/d3d12/upscale/steps.hpp'), 'utf8');
+  const viewPart = readFileSync(join(root, 'raysynapse/device/passes/upscale-view.hpp'), 'utf8');
+  const transport = readFileSync(join(root, 'raysynapse/device/d3d12/transport.cpp'), 'utf8');
+  const contextHeader = readFileSync(join(root, 'raysynapse/device/d3d12/context.hpp'), 'utf8');
+  const contextSource = readFileSync(join(root, 'raysynapse/device/d3d12/context.cpp'), 'utf8');
+  const displaySource = readFileSync(join(root, 'raysynapse/device/d3d12/display.cpp'), 'utf8');
   const refusals = readFileSync(join(root, 'examples/kit-check/vendor-refusals.cpp'), 'utf8');
   const workflow = readFileSync(join(root, '.github/workflows/upscaling.yml'), 'utf8');
 
@@ -421,11 +421,11 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.match(refusals, /openSkyState\(\)\.cloudsComing/);
   assert.match(refusals, /effectsWidth = 384, effectsHeight = 216/);
   assert.match(refusals, /Upscale cloud constants/);
-  assert.match(workflow, /"examples\/kit-check"[^\n]*"-DENGINE_ENABLE_STREAMLINE=ON"/);
-  assert.match(workflow, /"examples\/kit-check"[^\n]*"-DENGINE_ENABLE_FSR_SIGNED=ON"/);
-  assert.match(workflow, /"examples\/kit-check"[^\n]*"-DENGINE_UPSCALE_TESTING=ON"/);
-  assert(!/"examples\/starter\/template"[^\n]*ENGINE_UPSCALE_TESTING/.test(workflow),
-    'starter template must not enable ENGINE_UPSCALE_TESTING');
+  assert.match(workflow, /"examples\/kit-check"[^\n]*"-DRAYSYNAPSE_ENABLE_STREAMLINE=ON"/);
+  assert.match(workflow, /"examples\/kit-check"[^\n]*"-DRAYSYNAPSE_ENABLE_FSR_SIGNED=ON"/);
+  assert.match(workflow, /"examples\/kit-check"[^\n]*"-DRAYSYNAPSE_UPSCALE_TESTING=ON"/);
+  assert(!/"examples\/starter\/template"[^\n]*RAYSYNAPSE_UPSCALE_TESTING/.test(workflow),
+    'starter template must not enable RAYSYNAPSE_UPSCALE_TESTING');
   assert(!workflow.includes('Check vendor upscaling transport with WARP'),
     'vendor scenes belong in the refusals matrix, not a separate step inside direct3d12');
   for (const scene of ['vendor-startup', 'vendor-amd', 'vendor-prepare', 'vendor-encode', 'vendor-lost',

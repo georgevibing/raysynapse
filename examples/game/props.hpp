@@ -8,10 +8,10 @@
 #include "font.hpp"
 #include "parcel-label.hpp"
 
-#include <engine/animation/animation.hpp>
-#include <engine/render/fx.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/animation/animation.hpp>
+#include <raysynapse/render/fx.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -27,8 +27,8 @@
 #include <vector>
 
 namespace shift::props {
-namespace render = engine::render;
-namespace anim = engine::animation;
+namespace render = raysynapse::render;
+namespace anim = raysynapse::animation;
 using Builder = render::MeshBuilder;
 using MaterialId = Builder::MaterialId;
 using NodeId = Builder::NodeId;

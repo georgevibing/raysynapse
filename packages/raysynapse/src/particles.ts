@@ -1,4 +1,4 @@
-// Rain, snow, fire, sparks, trails and marks: engine/render/weather.hpp, fx-runtime.hpp, trail.hpp and fx.hpp under the
+// Rain, snow, fire, sparks, trails and marks: raysynapse/render/weather.hpp, fx-runtime.hpp, trail.hpp and fx.hpp under the
 // same names. Import it from 'raysynapse/particles'. It downloads its own small module and draws into a renderer.
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';

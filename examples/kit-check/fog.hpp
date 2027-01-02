@@ -3,11 +3,11 @@
 // beside them. check.mjs --fog compares the two. Every limit below was fixed before the first
 // run, and every check has a control shot that must fail it.
 #pragma once
-#include <engine/device/pipeline.hpp>
-#include <engine/render/atmosphere.hpp>
-#include <engine/render/medium.hpp>
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/render/atmosphere.hpp>
+#include <raysynapse/render/medium.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +23,7 @@
 #include <vector>
 
 namespace fogcheck {
-using namespace engine;
+using namespace raysynapse;
 constexpr unsigned width = 960, height = 540;
 constexpr unsigned tile = 8, slices = 64;
 constexpr float pi = std::numbers::pi_v<float>;
@@ -1102,7 +1102,7 @@ inline void Check::makeShots() {
     });
 }
 
-#ifdef ENGINE_STUDIO_BENCHMARK
+#ifdef RAYSYNAPSE_STUDIO_BENCHMARK
 // Indicative GPU cost: kit-check --fog-cost in a build with -DKIT_CHECK_COST=ON. The player's
 // view of the slit room at 1672x941, lit by the sun, for each grid. The fog's compute passes
 // fall inside the light phase on D3D12 and its sky draw inside the scene phase. The GPU is

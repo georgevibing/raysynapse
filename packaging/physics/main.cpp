@@ -1,11 +1,11 @@
-#include <engine/physics/character.hpp>
-#include <engine/physics/physics.hpp>
+#include <raysynapse/physics/character.hpp>
+#include <raysynapse/physics/physics.hpp>
 
 #include <cmath>
 #include <cstdio>
 
 int main() {
-    using namespace engine::physics;
+    using namespace raysynapse::physics;
     World world;
     world.add(box({40, 1, 40}), {.at = {0, -.5f, 0}, .motion = Motion::still});
     const auto crate = world.add(box({1, 1, 1}), {.at = {0, 5, 0}, .mass = 20});

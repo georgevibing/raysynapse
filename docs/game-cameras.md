@@ -4,11 +4,11 @@ Give your game a camera that trails the player, turns with the mouse or stick, s
 
 ## Turn it on
 
-A new game has this in `views.hpp`. Drag, or move the right stick, to look around. `WASD` moves the player as the camera sees it, C picks a camera of the level and backtick flies. In your own loop link `engine::render` and include one header.
+A new game has this in `views.hpp`. Drag, or move the right stick, to look around. `WASD` moves the player as the camera sees it, C picks a camera of the level and backtick flies. In your own loop link `RaySynapse::render` and include one header.
 
 ```cpp
-#include <engine/render/camera-director.hpp>
-namespace cam = engine::camera;
+#include <raysynapse/render/camera-director.hpp>
+namespace cam = raysynapse::camera;
 
 enum class View { play, aim, scene };
 cam::Subject hero;
@@ -26,8 +26,8 @@ cameras.step(seconds);
 
 // For each picture.
 const cam::Frame shot = cameras.frame(width, height);
-const engine::render::ViewInput view{.camera = shot.camera, .width = width, .height = height,
-                                     .sampling = engine::render::Sampling::temporal, .shot = shot.number};
+const raysynapse::render::ViewInput view{.camera = shot.camera, .width = width, .height = height,
+                                     .sampling = raysynapse::render::Sampling::temporal, .shot = shot.number};
 ```
 
 Stop offering a camera to end it. Then the next best one takes over. Pass `shot.number` on, because a new number tells the renderer that the picture cut. Edges, shadows and exposure then start again together.
@@ -98,8 +98,8 @@ Walls and focus count from the subject, not from the middle. [A recipe](recipes/
 Tell the director what is in the way. It returns how far a ray gets. Leave out the player, or the camera sits in its back.
 
 ```cpp
-cameras.walls = [&](const engine::render::Ray& ray) {
-    const auto hit = stage.pick(ray, [&](engine::stage::Object o) { return o != player; });
+cameras.walls = [&](const raysynapse::render::Ray& ray) {
+    const auto hit = stage.pick(ray, [&](raysynapse::stage::Object o) { return o != player; });
     return hit ? hit->distance : ray.distance;
 };
 ```

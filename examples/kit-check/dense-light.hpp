@@ -6,14 +6,14 @@
 #include "baked.hpp"
 
 #include <chrono>
-#include <engine/assets/pack.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/assets/pack.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <fstream>
 #include <iostream>
 #include <numeric>
 
 namespace denselight {
-using namespace engine;
+using namespace raysynapse;
 using bakedcheck::width, bakedcheck::height;
 using glm::vec3;
 

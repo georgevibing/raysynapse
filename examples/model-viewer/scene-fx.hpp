@@ -1,9 +1,9 @@
 #pragma once
 
 #include "dynamic-range.hpp"
-#include <engine/render/fx.hpp>
-#include <engine/render/roughness.hpp>
-#include <engine/render/visibility.hpp>
+#include <raysynapse/render/fx.hpp>
+#include <raysynapse/render/roughness.hpp>
+#include <raysynapse/render/visibility.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -19,9 +19,9 @@ namespace model_viewer {
 // The motes own the first dynamic span. An opaque rig may follow them.
 struct SceneEffects {
   private:
-    using Scene = engine::render::Scene;
-    using Geometry = engine::render::fx::Geometry;
-    engine::render::fx::EmitterSpec dust{};
+    using Scene = raysynapse::render::Scene;
+    using Geometry = raysynapse::render::fx::Geometry;
+    raysynapse::render::fx::EmitterSpec dust{};
     DynamicRange motes_;
     static constexpr unsigned count = 256;
     // This example expects a flat panel. Bound the pairwise overlap check
@@ -127,8 +127,8 @@ struct SceneEffects {
 
     // Linear RGB artwork. Reduce the linear pixels in place before encoding
     // each mip. Both original textures have power-of-two dimensions.
-    static engine::render::Texture texture(const char* name, unsigned w, unsigned h, auto pixel) {
-        engine::render::Texture t{name, w, h, 0, engine::render::Format::srgb8, {}};
+    static raysynapse::render::Texture texture(const char* name, unsigned w, unsigned h, auto pixel) {
+        raysynapse::render::Texture t{name, w, h, 0, raysynapse::render::Format::srgb8, {}};
         std::vector<glm::vec4> pixels(w * h);
         for (unsigned y = 0; y < h; ++y)
             for (unsigned x = 0; x < w; ++x)
@@ -184,7 +184,7 @@ struct SceneEffects {
     }
 
     static Geometry label(const Scene& scene, glm::vec3 center) {
-        namespace fx = engine::render::fx;
+        namespace fx = raysynapse::render::fx;
         fx::DecalSpec spec;
         spec.box = fx::DecalBox::fromNormal(center, {0, 0, 1}, {.085f, .045f, .004f});
         spec.minNormalDot = .99f;
@@ -199,7 +199,7 @@ struct SceneEffects {
             const auto& d = scene.draws[i];
             if (!visible.at(d.node) || scene.materials.at(d.material).blend)
                 continue;
-            const auto bounds = engine::render::worldBounds(d.minimum, d.maximum, scene.nodes[d.node].world);
+            const auto bounds = raysynapse::render::worldBounds(d.minimum, d.maximum, scene.nodes[d.node].world);
             if (glm::any(
                     glm::greaterThan(glm::abs(bounds.center - center), bounds.half + spec.box.halfExtent)))
                 continue;
@@ -211,14 +211,14 @@ struct SceneEffects {
         throw std::invalid_argument("No flat receiver at the luggage plate position");
     }
 
-    static Geometry motes(const engine::render::fx::EmitterSpec& emitter, glm::vec3 eye, glm::vec3 forward,
+    static Geometry motes(const raysynapse::render::fx::EmitterSpec& emitter, glm::vec3 eye, glm::vec3 forward,
                           float time) {
         if (!(time >= 0.f))
             throw std::invalid_argument("Expected nonnegative scene time");
         // Prewarm for one lifetime. At 32 births/s with an 8s lifetime there
         // are always exactly 256 quads, including at a birth/death boundary.
         auto mesh =
-            engine::render::fx::buildParticles(emitter, time + 8.f, {eye, forward, {0, 1, 0}, false, true});
+            raysynapse::render::fx::buildParticles(emitter, time + 8.f, {eye, forward, {0, 1, 0}, false, true});
         if (mesh.vertices.size() != count * 4)
             throw std::logic_error("Particle count changed");
         // The birth and expiry bands remain completely invisible.
@@ -238,7 +238,7 @@ struct SceneEffects {
     [[nodiscard]] std::size_t liveCount() const { return motes_.vertexCount() / 4; }
 
     void prepare(Scene& scene, glm::vec3 decalCenter, glm::vec3 emitterCenter, bool varnish = false) {
-        namespace fx = engine::render::fx;
+        namespace fx = raysynapse::render::fx;
         if (scene.deform.firstDraw != UINT32_MAX || scene.deform.firstVertex != UINT32_MAX ||
             scene.deform.revision)
             throw std::invalid_argument("Scene effects require an unused deformation range");
@@ -263,11 +263,11 @@ struct SceneEffects {
         cloud.minimum = emitterCenter - half;
         cloud.maximum = emitterCenter + half;
 
-        engine::render::Material brass{"Enamel luggage plate"};
+        raysynapse::render::Material brass{"Enamel luggage plate"};
         brass.metallic = .35f;
         brass.roughness = .33f;
         brass.albedo = static_cast<int>(scene.textures.size());
-        engine::render::Material glow{"Dust in light"};
+        raysynapse::render::Material glow{"Dust in light"};
         glow.emissive = {2.1f, 1.35f, .61f};
         glow.blend = true;
         glow.albedo = brass.albedo + 1;
@@ -295,10 +295,10 @@ struct SceneEffects {
             }));
             if (varnish) {
                 const auto& base = scene.textures[brass.albedo];
-                engine::render::Texture orm{"Luggage 07 varnish", base.width, base.height, base.levels,
-                                            engine::render::Format::rgba8, {}};
+                raysynapse::render::Texture orm{"Luggage 07 varnish", base.width, base.height, base.levels,
+                                            raysynapse::render::Format::rgba8, {}};
                 orm.bytes.assign(base.bytes.size(), 255);
-                engine::render::applyRoughnessMask(orm, coverage, .6f);
+                raysynapse::render::applyRoughnessMask(orm, coverage, .6f);
                 brass.orm = static_cast<int>(scene.textures.size());
                 scene.textures.push_back(std::move(orm));
             }

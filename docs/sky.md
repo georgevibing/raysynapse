@@ -4,7 +4,7 @@ Put a panorama behind your scene. Clouds, stars or a painted dusk fill the backg
 
 ## Turn it on
 
-**A sky picture is off** because it is your content. Add `engine_stage_sky(game)` to CMakeLists.txt. In `raster.hpp` include `engine/materials/sky.hpp`, add `inline engine::materials::SkyPicture picture;` above `quality` and write `if (picture.levels) q.sky = &picture;` after `q.shaders = looks::shaders;` in `prepared`. Fill `picture` as shown below. Leave it empty to return to one colour.
+**A sky picture is off** because it is your content. Add `raysynapse_stage_sky(game)` to CMakeLists.txt. In `raster.hpp` include `raysynapse/materials/sky.hpp`, add `inline raysynapse::materials::SkyPicture picture;` above `quality` and write `if (picture.levels) q.sky = &picture;` after `q.shaders = looks::shaders;` in `prepared`. Fill `picture` as shown below. Leave it empty to return to one colour.
 
 In `main.cpp` of the [starter](../examples/starter/README.md), make the light and the picture from one file. This replaces the line with `host::makeSky()`.
 
@@ -26,22 +26,22 @@ list(APPEND files "${content}/dusk.hdr")
 
 ### Use your own loop
 
-Stage the program with `engine_stage_sky(my_game)` beside `engine_stage_photometric(my_game)`. Any array of linear RGB colours works, so you can draw the sky in code.
+Stage the program with `raysynapse_stage_sky(my_game)` beside `raysynapse_stage_photometric(my_game)`. Any array of linear RGB colours works, so you can draw the sky in code.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
-#include <engine/materials/sky.hpp>
+#include <raysynapse/device/pipeline.hpp>
+#include <raysynapse/materials/sky.hpp>
 
-namespace mat = engine::materials;
+namespace mat = raysynapse::materials;
 
 mat::Panorama dusk = mat::loadRadianceHdr("dusk.hdr"); // Or set width, height and pixels yourself.
 mat::turnPanorama(dusk, glm::radians(90.f));           // Before both calls, so light and picture agree.
 const auto light = mat::bakeEnvironment(dusk.width, dusk.height, dusk.pixels, 128, 128);
 const auto picture = mat::makeSkyPicture(dusk);
 
-engine::gpu::Quality q{.photometric = true, .environment = &light};
+raysynapse::gpu::Quality q{.photometric = true, .environment = &light};
 q.sky = &picture; // Both are borrowed while the pipeline is created.
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 ```
 
 ### Lay out the picture
@@ -71,9 +71,9 @@ A larger file looks sharper. A view of 60 degrees across shows a sixth of the wi
 
 ## When it fails
 
-- **`Missing shader sky-...`.** Call `engine_stage_sky(game)`, then rebuild and relink the player.
+- **`Missing shader sky-...`.** Call `raysynapse_stage_sky(game)`, then rebuild and relink the player.
 - **`Quality::sky requires Quality::environment`.** Bake the light from the same picture with `bakeEnvironment`.
 - **`A sky picture has 4 to 8192 columns and 2 to 4096 rows`.** Export a smaller panorama. Some phones and laptops allow a browser no more.
-- **`dusk.hdr: ...`.** The message names what is wrong with the file. Only Radiance `.hdr` panoramas with RGB colours load. Convert an OpenEXR one with `node engine/assets/exr.mjs dusk.exr dusk.hdr`.
+- **`dusk.hdr: ...`.** The message names what is wrong with the file. Only Radiance `.hdr` panoramas with RGB colours load. Convert an OpenEXR one with `node raysynapse/assets/exr.mjs dusk.exr dusk.hdr`.
 - **The background is a plain colour.** `Quality::sky` was not set when the pipeline was created, or the camera is orthographic.
 - **Shadows fall towards the sun in the picture.** Turn the picture before both calls, or change `Lighting::direction`.

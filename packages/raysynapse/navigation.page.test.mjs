@@ -2,7 +2,7 @@
 // Pathfinding with the finished package in real browsers. No GPU needed.
 //   make npm
 //   PLAYWRIGHT_PATH=<folder of playwright-core> RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/navigation.page.test.mjs
-// ENGINE_NAVIGATION_BROWSERS names others than chromium, such as chromium,firefox.
+// RAYSYNAPSE_NAVIGATION_BROWSERS names others than chromium, such as chromium,firefox.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,7 +10,7 @@ import { extname, join, resolve } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, ENGINE_NAVIGATION_BROWSERS = 'chromium' } = process.env;
+const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, RAYSYNAPSE_NAVIGATION_BROWSERS = 'chromium' } = process.env;
 const skip = !PLAYWRIGHT_PATH || !RAYSYNAPSE_PACKAGE ? 'Set PLAYWRIGHT_PATH and RAYSYNAPSE_PACKAGE' : false;
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm' };
 // What docs/typescript.md tells a strict page to allow.
@@ -39,7 +39,7 @@ map.finish();
 postMessage(map.bake());
 `;
 
-for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')) describe(name, { skip }, () => {
+for (const name of skip ? ['no browser'] : RAYSYNAPSE_NAVIGATION_BROWSERS.split(',')) describe(name, { skip }, () => {
   let server, browser, tab;
   const logs = [], run = (code, value) => tab.evaluate(code, value);
   before(async () => {

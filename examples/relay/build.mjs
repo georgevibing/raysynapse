@@ -22,7 +22,7 @@ function run(cmd, ...args) {
 
 const dest = process.argv[2] ?? 'out/relay-models';
 const source = join(import.meta.dirname, 'instrument.py');
-const compiler = join(import.meta.dirname, '../../engine/animation/compile.mjs');
+const compiler = join(import.meta.dirname, '../../raysynapse/animation/compile.mjs');
 const hash = createHash('sha256').update(readFileSync(source)).digest('hex');
 const stamp = join(dest, 'instrument.sha256');
 const rigs = ['relay', 'spare'];

@@ -1,6 +1,6 @@
 #pragma once
 // Player-facing wording shared by the starter and the model viewer. The renderer owns selection.
-#include <engine/device/upscaling.hpp>
+#include <raysynapse/device/upscaling.hpp>
 
 #include <array>
 #include <string>
@@ -11,12 +11,12 @@ namespace host::upscaling {
 inline constexpr std::array modes{"Off", "Native anti-aliasing", "Quality", "Balanced", "Performance", "Ultra Performance"};
 inline constexpr std::array techniques{"Automatic", "NVIDIA DLSS", "AMD runtime", "Built-in FSR", "Temporal reconstruction"};
 // Only choices shipped in this player belong here. Their visibility still comes from support.
-inline constexpr std::array menuTechniques{engine::gpu::UpscaleTechnique::automatic,
-    engine::gpu::UpscaleTechnique::dlss, engine::gpu::UpscaleTechnique::fsrRuntime,
-    engine::gpu::UpscaleTechnique::fsr, engine::gpu::UpscaleTechnique::temporal};
-inline bool offered(engine::gpu::UpscaleTechnique choice, const engine::gpu::UpscaleSupport& support) {
-    using enum engine::gpu::UpscaleTechnique;
-    const engine::gpu::UpscaleAvailability* entry = nullptr;
+inline constexpr std::array menuTechniques{raysynapse::gpu::UpscaleTechnique::automatic,
+    raysynapse::gpu::UpscaleTechnique::dlss, raysynapse::gpu::UpscaleTechnique::fsrRuntime,
+    raysynapse::gpu::UpscaleTechnique::fsr, raysynapse::gpu::UpscaleTechnique::temporal};
+inline bool offered(raysynapse::gpu::UpscaleTechnique choice, const raysynapse::gpu::UpscaleSupport& support) {
+    using enum raysynapse::gpu::UpscaleTechnique;
+    const raysynapse::gpu::UpscaleAvailability* entry = nullptr;
     switch (choice) {
     case automatic: return true;
     case dlss: entry = &support.dlss; break;
@@ -24,22 +24,22 @@ inline bool offered(engine::gpu::UpscaleTechnique choice, const engine::gpu::Ups
     case fsr: entry = &support.fsr; break;
     case temporal: entry = &support.temporal; break;
     }
-    if (!entry || entry->reason == engine::gpu::UpscaleReason::backendUnavailable ||
-        entry->reason == engine::gpu::UpscaleReason::notBuilt)
+    if (!entry || entry->reason == raysynapse::gpu::UpscaleReason::backendUnavailable ||
+        entry->reason == raysynapse::gpu::UpscaleReason::notBuilt)
         return false;
-    if ((choice == dlss || choice == fsrRuntime) && entry->reason == engine::gpu::UpscaleReason::notPrepared)
+    if ((choice == dlss || choice == fsrRuntime) && entry->reason == raysynapse::gpu::UpscaleReason::notPrepared)
         return false;
     return true;
 }
-inline unsigned techniqueMask(const engine::gpu::UpscaleSupport& support,
-                              std::span<const engine::gpu::UpscaleTechnique> choices = menuTechniques) {
+inline unsigned techniqueMask(const raysynapse::gpu::UpscaleSupport& support,
+                              std::span<const raysynapse::gpu::UpscaleTechnique> choices = menuTechniques) {
     unsigned mask = 0;
     for (auto choice : choices) if (offered(choice, support)) mask |= 1u << unsigned(choice);
     return mask;
 }
 inline constexpr auto changeFailed = "Could not change upscaling. Choose another mode or reload the player.";
-inline const char* active(engine::gpu::UpscaleActive value) {
-    using enum engine::gpu::UpscaleActive;
+inline const char* active(raysynapse::gpu::UpscaleActive value) {
+    using enum raysynapse::gpu::UpscaleActive;
     switch (value) {
     case off: return "Off";
     case dlss: return "NVIDIA DLSS";
@@ -52,8 +52,8 @@ inline const char* active(engine::gpu::UpscaleActive value) {
     }
     return "Unknown technique";
 }
-inline const char* reason(engine::gpu::UpscaleReason value) {
-    using enum engine::gpu::UpscaleReason;
+inline const char* reason(raysynapse::gpu::UpscaleReason value) {
+    using enum raysynapse::gpu::UpscaleReason;
     switch (value) {
     case none: return "No fallback needed";
     case notPrepared: return "Upscaling was not prepared";
@@ -89,9 +89,9 @@ inline const char* reason(engine::gpu::UpscaleReason value) {
     }
     return "Unknown fallback reason";
 }
-inline bool matches(engine::gpu::UpscaleTechnique requested, engine::gpu::UpscaleActive actual) {
-    using enum engine::gpu::UpscaleTechnique;
-    using A = engine::gpu::UpscaleActive;
+inline bool matches(raysynapse::gpu::UpscaleTechnique requested, raysynapse::gpu::UpscaleActive actual) {
+    using enum raysynapse::gpu::UpscaleTechnique;
+    using A = raysynapse::gpu::UpscaleActive;
     switch (requested) {
     case automatic: return true;
     case dlss: return actual == A::dlss;
@@ -101,13 +101,13 @@ inline bool matches(engine::gpu::UpscaleTechnique requested, engine::gpu::Upscal
     }
     return false;
 }
-inline std::string summary(const engine::gpu::UpscaleState& state) {
-    if (state.requested.mode == engine::gpu::UpscaleMode::off) return "Off";
+inline std::string summary(const raysynapse::gpu::UpscaleState& state) {
+    if (state.requested.mode == raysynapse::gpu::UpscaleMode::off) return "Off";
     std::string text = active(state.active);
     if (state.width && state.height && state.outputWidth && state.outputHeight)
         text += ", " + std::to_string(state.width) + " x " + std::to_string(state.height) + " to " +
                 std::to_string(state.outputWidth) + " x " + std::to_string(state.outputHeight);
-    if (!matches(state.requested.technique, state.active) && state.reason != engine::gpu::UpscaleReason::none &&
+    if (!matches(state.requested.technique, state.active) && state.reason != raysynapse::gpu::UpscaleReason::none &&
         unsigned(state.requested.technique) < techniques.size()) {
         text += ". ";
         text += techniques[unsigned(state.requested.technique)];

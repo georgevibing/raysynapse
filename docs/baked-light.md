@@ -4,23 +4,23 @@ A street full of lamps can keep its soft bounce, dark doorways and lamp shadows 
 
 ## Turn it on
 
-**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `engine_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Set `bounceLight` to `false` there and remove `engine_stage_diffuse_grid` from CMakeLists.txt, because a pipeline takes one of the two. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
+**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `raysynapse_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Set `bounceLight` to `false` there and remove `raysynapse_stage_diffuse_grid` from CMakeLists.txt, because a pipeline takes one of the two. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
 
 ### Give each vertex its light
 
 `Scene::baked` follows the order of `Scene::vertices`. It may be shorter. Vertices past its end see all of the sky and every lamp, and receive no bounce.
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
-engine::gpu::Quality q{.photometric = true};
+raysynapse::gpu::Quality q{.photometric = true};
 q.bakedLight = true;
 
 scene.baked.resize(scene.vertices.size());
 for (std::size_t i = 0; i < scene.vertices.size(); ++i)
-    scene.baked[i] = engine::render::bakeLight(bounce[i], sky[i], lamps[i]);
+    scene.baked[i] = raysynapse::render::bakeLight(bounce[i], sky[i], lamps[i]);
 
-engine::gpu::Pipeline pipeline(scene, config, q);
+raysynapse::gpu::Pipeline pipeline(scene, config, q);
 ```
 
 `bounce`, `sky` and `lamps` are your own arrays, read from the file your tool wrote.
@@ -38,7 +38,7 @@ Leave direct light out of `bounce`. The renderer still draws the sun and the lam
 Set the channel on the light. The renderer multiplies that lamp by the stored share.
 
 ```cpp
-engine::render::lights::Light lamp;
+raysynapse::render::lights::Light lamp;
 lamp.position = {2, 3, 0};
 lamp.range = 8;
 lamp.intensity = {40, 28, 16};
@@ -53,15 +53,15 @@ Four channels do not limit you to four lamps. Lamps whose ranges never meet can 
 Characters, doors and repeated copies take one value for the whole draw. Look it up where the object stands, from a grid of points your tool baked, and set it in your policy. The value also says which side the light comes from, so a head under an open sky is bright on top and a face turns warm towards a shop window.
 
 ```cpp
-struct Policy : engine::render::ScenePolicy {
-    std::vector<engine::render::BakedSides> places; // One per draw. Fill it before you draw.
-    void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
+struct Policy : raysynapse::render::ScenePolicy {
+    std::vector<raysynapse::render::BakedSides> places; // One per draw. Fill it before you draw.
+    void configure(unsigned id, const raysynapse::render::Material&, raysynapse::render::DrawStyle& style) const {
         style.baked = places[id].light;
         style.bakedLean = places[id].lean; // Leave it out to light every side alike.
     }
 };
 // At each point your tool measures a small white surface that faces +x, -x, +y, -y, +z and -z.
-policy.places[id] = engine::render::bakeSides(bounce, sky, lamps); // std::array of six, six, and vec4
+policy.places[id] = raysynapse::render::bakeSides(bounce, sky, lamps); // std::array of six, six, and vec4
 pipeline.draw(view, light, fx, policy);
 ```
 
@@ -106,7 +106,7 @@ Send the same vertex edit to the pipeline as for a change to the vector. The acc
 
 Packed storage keeps one value for each uniform block of up to 4,096 vertices. Other blocks use eight bytes per row with all lamps open and twelve otherwise, plus the page table. An edit can expand one block. `scene.packedBaked.storageBytes()` reports the packed allocation sizes. Conversion temporarily holds both copies. Uploads read the same values through bounded scratch storage.
 
-On the CPU, `appendStatic` leaves a missing tail implicit. It fills a gap only when another mesh brings baked values. WebGPU and Vulkan unpack in blocks and fill gaps with neutral rows. Neither needs a second full CPU copy. The [paired controls](../engine/device/tests/pictures/baked-tests.cpp) edit a visible quad across a page boundary and check the neutral tail.
+On the CPU, `appendStatic` leaves a missing tail implicit. It fills a gap only when another mesh brings baked values. WebGPU and Vulkan unpack in blocks and fill gaps with neutral rows. Neither needs a second full CPU copy. The [paired controls](../raysynapse/device/tests/pictures/baked-tests.cpp) edit a visible quad across a page boundary and check the neutral tail.
 
 The stream takes 12 bytes per vertex. On Direct3D 12 and on Vulkan with `VK_EXT_extended_dynamic_state`, a mesh collection with at least 65,536 vertices and all four lamp channels fully open uses 8 bytes per vertex plus one shared value. The first edit that shades a lamp allocates and fills the remaining 4 bytes per vertex. Each camera program also gets one more variant to download or package. A marked lamp costs nothing on a pixel where its share is 0, so a closed room can draw faster than without the bake. Moving objects and the side their light comes from add no memory. The [measured times](engineering/how-it-works.md#baked-static-light) are in the engineering record.
 
@@ -125,7 +125,7 @@ The stream takes 12 bytes per vertex. On Direct3D 12 and on Vulkan with `VK_EXT_
 An out-of-range row throws before a write. If allocation fails during conversion or a row change, the previous data remains available. Keep drawing that version and retry when there is space.
 
 - **`Scene::baked needs Quality::bakedLight`.** The scene has values and the pipeline would ignore them. Turn the setting on or clear the array.
-- **`Missing shader baked-...`.** Call `engine_stage_baked_light(game)` last, then rebuild and relink the player.
+- **`Missing shader baked-...`.** Call `raysynapse_stage_baked_light(game)` last, then rebuild and relink the player.
 - **`Quality::bakedLight` is refused with another setting.** Turn off `diffuseGrid`, `indirectSurfaces`, `sampleCutouts`, `jointFiltering`, `differentialMotion` and `directionalRefinement`, and use `Tracing::raster`. See the [compatibility table](game-api.md#which-features-work-together).
 - **`Baked bounce must lie in ...`** or a sky share is refused. The message names the value or the entry. Correct your tool's output and create the pipeline again. A refused edit keeps the last good frame.
 - **`Baked sky share must lie in [0, 1]` from `bakeSides`.** Divide each reading by what the same surface gets from the whole sky, and clamp the noise above 1.

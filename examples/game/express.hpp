@@ -10,8 +10,8 @@
 
 #include "props.hpp"
 
-#include <engine/render/mesh.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/mesh.hpp>
+#include <raysynapse/render/primitives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@
 #include <vector>
 
 namespace shift::express {
-namespace render = engine::render;
+namespace render = raysynapse::render;
 using props::at;
 using props::pi;
 using props::scaled;

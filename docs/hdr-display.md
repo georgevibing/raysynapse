@@ -9,15 +9,15 @@ The [starter](../examples/starter/template/main.cpp) asks for `Hdr::available` a
 - **Windows.** Turn on **Use HDR** under Settings, System, Display, then run the starter with `./dev start` and press **5**. The HUD reads `5  HDR 445 nits peak` on a display that reports 445 nits. Bright sky and specular highlights get brighter while the robot's diffuse colours and the HUD stay as they were. Drag the window to an SDR display and the line changes to the reason within half a second.
 - **Browser.** In Chromium on an HDR display, open the starter page and press **5**. The line reads `5  HDR 1000 nits peak`, or `5  SDR. The browser reports a standard dynamic range display`.
 
-- **Vulkan.** Automatic HDR requires an HWND on a monitor in HDR mode and an FP16 scRGB swapchain. Physical HDR monitor presentation on Vulkan remains unverified. Other host surfaces and offscreen captures stay in SDR in automatic mode. Choose `Hdr::always` for an offscreen scRGB capture. A surface that cannot present that format refuses the forced request. If the swapchain loses scRGB during a display change, the renderer skips the incompatible presentation and checks again before the next frame, including its first offscreen view. If forced HDR is still unavailable, select SDR with `pipeline.setOutput({})` after the `std::invalid_argument` and retry. Use `output().reason` to diagnose automatic fallback. See the [output check](../engine/device/tests/pictures/output-tests.cpp).
+- **Vulkan.** Automatic HDR requires an HWND on a monitor in HDR mode and an FP16 scRGB swapchain. Physical HDR monitor presentation on Vulkan remains unverified. Other host surfaces and offscreen captures stay in SDR in automatic mode. Choose `Hdr::always` for an offscreen scRGB capture. A surface that cannot present that format refuses the forced request. If the swapchain loses scRGB during a display change, the renderer skips the incompatible presentation and checks again before the next frame, including its first offscreen view. If forced HDR is still unavailable, select SDR with `pipeline.setOutput({})` after the `std::invalid_argument` and retry. Use `output().reason` to diagnose automatic fallback. See the [output check](../raysynapse/device/tests/pictures/output-tests.cpp).
 
 In your own loop, reserve the output pass and ask for HDR:
 
 ```cpp
-#include <engine/device/pipeline.hpp>
+#include <raysynapse/device/pipeline.hpp>
 
 gpu::Quality quality{.photometric = true};
-quality.outputPass = true; // Required for HDR. Stage engine_stage_output(game) in CMake.
+quality.outputPass = true; // Required for HDR. Stage raysynapse_stage_output(game) in CMake.
 gpu::Pipeline pipeline(scene, config, quality);
 pipeline.setOutput({.hdr = gpu::Hdr::available}); // Between frames, any time.
 
@@ -62,7 +62,7 @@ The browser maps display value 1 to its own SDR white, so there `paperWhite` cha
 ## When it fails
 
 - **A field is rejected.** `setOutput` throws `std::invalid_argument` naming the field. It never throws because a display lacks HDR: read `output().reason` instead.
-- **`Output::hdr requires Quality::outputPass`.** Create the pipeline with `Quality::outputPass` and stage `engine_stage_output`.
+- **`Output::hdr requires Quality::outputPass`.** Create the pipeline with `Quality::outputPass` and stage `raysynapse_stage_output`.
 - **`Draw or present the window before changing the output`.** `setOutput` cannot be called while a batch is open. Call it between frames.
 - **The window or the graphics card refuses the change.** `setOutput` throws what Windows or the driver said, and the old output stays. Go on drawing, or ask again.
 - **The display loses HDR.** Turning Windows HDR off or dragging the window to an SDR display switches back to 8-bit sRGB within 30 frames, and `output().reason` says why.

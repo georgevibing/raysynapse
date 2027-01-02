@@ -1,11 +1,11 @@
 #pragma once
 // Everything that the scene mixes with what lies behind it, and reflections.
-#include <engine/render/fx.hpp>
-#include <engine/render/primitives.hpp>
+#include <raysynapse/render/fx.hpp>
+#include <raysynapse/render/primitives.hpp>
 #include <array>
 
 namespace upscaleBlend {
-using namespace engine;
+using namespace raysynapse;
 
 // Replaced before each Pipeline, including each of the three pictures of one scene.
 inline std::vector<stage::Object> objects;
