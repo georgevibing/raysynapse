@@ -113,8 +113,9 @@ Picture bytesOf(const fs::path& path) { // And removes the capture.
 }
 
 struct Game {
-    explicit Game(const Lab& owner, gpu::Quality choice = lasting(), void* window = nullptr)
-        : lab(owner), quality(std::move(choice)), scene(gpu::test::receiverAndBlocker()) {
+    explicit Game(const Lab& owner, gpu::Quality choice = lasting(), void* window = nullptr,
+                  render::Scene world = gpu::test::receiverAndBlocker())
+        : lab(owner), quality(std::move(choice)), scene(std::move(world)) {
         auto config = lab.config;
         config.window = window;
         view = gpu::test::camera(config);
@@ -911,7 +912,9 @@ void eachRefused(const Lab& lab, const std::string& what, const std::function<vo
     quality.reflectionPlanes = {&wall, 1};
     auto shine = effects;
     shine.reflections = 1;
-    Game game(lab, quality), plain(lab, quality);
+    auto mirror = gpu::test::receiverAndBlocker();
+    mirror.materials[0].roughness = .1f;
+    Game game(lab, quality, nullptr, mirror), plain(lab, quality, nullptr, mirror);
     before(game), before(plain);
     const auto step = [&](unsigned i) {
         game.draw(i % frames, shine), plain.draw(i % frames, shine);
@@ -938,7 +941,11 @@ void eachRefused(const Lab& lab, const std::string& what, const std::function<vo
         ++again;
         change(plain);
         for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
-        if (lacks()) {
+        const bool lacked = lacks();
+#ifdef ENGINE_VULKAN
+        require(lacked, "Refusal " + std::to_string(made) + " shows neither as an error nor in the state");
+#endif
+        if (lacked) {
             for (unsigned i = 0; i <= gpu::passes::visibility::MemoryWait::pause; ++i) game.draw(i % frames, shine), plain.draw(i % frames, shine);
             require(!lacks(), "What refusal " + std::to_string(made) + " took from the view did not return");
             ++returned;
@@ -955,7 +962,7 @@ void eachRefused(const Lab& lab, const std::string& what, const std::function<vo
     for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
     same(game.picture(), plain.picture(), ("The picture with " + what).c_str());
     const auto shown = game.pipeline->reflectionState().technique;
-    require(shown != gpu::ReflectionTechnique::off, "There are no reflections with " + what);
+    require(shown == gpu::ReflectionTechnique::planar, "No mirror is drawn with " + what);
     say("Refused each of %u parts of %s, %u without an error, %u of those returned after a pause, with reflections: %s", made, what.c_str(), again, returned,
         gpu::reflectionName(shown));
 }

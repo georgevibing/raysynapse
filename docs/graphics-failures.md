@@ -38,7 +38,7 @@ A browser always checks. Its errors go to the same log.
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-A capture, resize, resource upload or readback can be the first call to report a stopped device. Catch `DeviceLost` around the render loop and its resource changes. The first report stays available through `Pipeline::lost()` until you destroy the pipeline. Later GPU operations on it throw the same report. A lost window surface raises `VulkanSurfaceLost` separately. Recreate the surface and renderer on a live window.
+A capture, resize, resource upload or readback can be the first call to report a stopped device. Catch `DeviceLost` around the render loop and its resource changes. The first report stays available through `Pipeline::lost()` until you destroy the pipeline. A lost window surface raises `VulkanSurfaceLost` separately. Recreate the surface and renderer on a live window.
 
 Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. It cannot identify the command that stopped the GPU.
 
@@ -46,7 +46,7 @@ Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and 
 
 ### Try it
 
-`pipeline->loseDevice()` ends the graphics device as a failing driver would, without harm. In [Physics Yard](../examples/physics-yard/README.md), open the console with **F1** and type `lose-device`.
+`pipeline->loseDevice()` ends the graphics device as a failing driver would. In [Physics Yard](../examples/physics-yard/README.md), open the console with **F1** and type `lose-device`.
 
 ### Go on after a failure
 
@@ -54,11 +54,11 @@ Every frame throws now, and so do changes such as `setTargets`. Destroy every `P
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again next frame. Without a [temporal scale](lighting-motion.md) ambient occlusion and fog go on. `Pipeline::resize` and `setOutput` throw there, and the old size or output stays.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A refused [mirror](reflections.md) or finer history does not make `resize` or `selectViews` throw: read `reflectionState().missingMirrorBytes` and `temporalState().technique`. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again next frame. Without a [temporal scale](lighting-motion.md) ambient occlusion and fog go on. `Pipeline::resize` and `setOutput` throw there, and the old size or output stays.
 
 ### Resize without memory in a browser
 
-A browser says after the frame whether it had memory for a larger window. Until then, for a few frames, the scene, also when [upscaled](upscaling.md), keeps the earlier size and shows scaled. Your HUD already has the new size.
+A browser says after the frame whether it had memory for a larger window. Until then the scene, also when [upscaled](upscaling.md), keeps the earlier size and shows scaled. Your HUD already has the new size.
 
 After a refusal the earlier size stays and nothing throws. The log and the state say why:
 
