@@ -25,6 +25,24 @@ The programs of the graphics card are in [shaders](engine/device/shaders), one S
 
 **Whose file is it?** The list at the top of [architecture.mjs](tools/architecture.mjs) names an owner for each file in `passes`. The [native groups](tools/architecture-groups.json) say for each file of an adapter why it is there, which shared code decides for it and what tests it.
 
+## What a build needs
+
+The renderer and the work around it have five kinds of dependencies. A project needs only the rows that it uses, and no other row may depend on the last one.
+
+| Kind | Examples | Who needs it |
+|---|---|---|
+| The renderer and its SDK | A C++23 compiler, CMake and GLM | Every game. [engine/render](engine/render) needs nothing else |
+| A graphics API and its shaders | The Windows SDK, Vulkan or Emscripten, and Slang. A browser build also takes Node | A game that draws. The finished game and the SDK hold compiled programs |
+| Optional modules for play | Jolt in [physics](docs/physics.md), the sound readers, the upscalers of vendors. Also a small network that runs in a game, such as the [reader of mouth shapes](docs/speech.md) | A game that links the module |
+| Tools of the starter, the examples and contributors | Node, pnpm, Blender, Python for Conan and for the assets of an example | Anyone who builds the starter or an example, or changes the renderer |
+| Offline authoring | PyTorch, CUDA, motion models, data sets, training and evaluation | No build, test, package or player. It has [a repository of its own](https://github.com/georgevibing/raysynapse-authoring/blob/f52516240edf0ded955fde2ea7125e116af61d77/ARCHITECTURE.md) |
+
+**Only finished data comes from offline authoring.** It is checked in as source, such as [mouth-weights.inc](engine/sound/mouth-weights.inc) or the [clips of a character](examples/game/clerk-motion.md), and the code that reads it stays here. No build, test or script fetches that repository, and there is no submodule.
+
+- Bring new data in by hand, with the tests of the code that reads it. Name the commit of the authoring repository in the message. The [record](https://github.com/georgevibing/raysynapse-authoring/blob/f52516240edf0ded955fde2ea7125e116af61d77/ARCHITECTURE.md#records) there names the commit here.
+- Credit what it was trained on in [NOTICES.md](NOTICES.md), and in a file that every package with the data carries, as [speech.txt](engine/sound/third-party/speech.txt) does.
+- A script that builds the assets of an example stays beside the example. So does a Blender script that fits movement to a rig.
+
 ## Find the place for a change
 
 | I want to | Start here |
@@ -38,6 +56,7 @@ The programs of the graphics card are in [shaders](engine/device/shaders), one S
 | Add a public call | [A public call](#a-public-call) |
 | Use something that only one graphics API has | [Something that only one API can do](#something-that-only-one-api-can-do) |
 | Support another graphics API | [Another graphics API](#another-graphics-api) |
+| Train a network, or make data with a model | [What a build needs](#what-a-build-needs) |
 | Test a change | [A test](#a-test) |
 | Find out why a frame crashes, looks wrong or stops the graphics card | [Find a fault](#find-a-fault) |
 
@@ -357,8 +376,9 @@ A layer uses only what [the table](#the-layers) allows, and a public header incl
 - A playable example uses only what a game can use. What is missing there is a gap of the renderer.
 - Include a private header from a source file, never from an installed one. [install.cmake](engine/cmake/install.cmake) lists what the SDK leaves out.
 - An optional module costs nothing until a game links it: no download, no build time and no work in a frame. Game assets, tools and test files stay outside what a game links.
+- No build, test or package needs a training framework, a checkpoint or a data set. [What a build needs](#what-a-build-needs) says where they belong.
 
-**Checked by** the architecture test, which follows the includes, the [boundary test](tools/boundary.test.mjs) and the [installed SDK](packaging/test.cmake), which is moved and then used by a fresh project.
+**Checked by** the architecture test, which follows the includes and finds training frameworks and checkpoints in what the repository imports, declares, installs or fetches. It does not know what an ordinary download is for, so look at new ones in review. Also by the [boundary test](tools/boundary.test.mjs) and the [installed SDK](packaging/test.cmake), which is moved and then used by a fresh project.
 
 ### ARC-02 · One decision per feature
 

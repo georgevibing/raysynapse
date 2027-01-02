@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { adapterPrograms, additions, exceptions, groups, nativeAdditions, platformPlaces, sources, violations } from './architecture.mjs';
+import { adapterPrograms, additions, buildFiles, exceptions, groups, nativeAdditions, offlineLearning, platformPlaces, sources, violations } from './architecture.mjs';
 
 const read = file => readFileSync(resolve(import.meta.dirname, '..', file), 'utf8').replaceAll('\r\n', '\n');
 const files = sources();
@@ -51,6 +51,64 @@ test('ARC-01: installed adapter headers keep their complete include chain', () =
   assert.deepEqual(inspect(), []);
   sources[0][1] = 'install(DIRECTORY renamed DESTINATION include)';
   assert.ok(inspect().some(line => line.includes('identify the SDK header installation')));
+});
+
+test('ARC-01: no build, test or package needs a training framework, a checkpoint or a data set',
+  { skip: !existsSync(resolve(import.meta.dirname, '../.git')) && 'needs a Git checkout' }, () => {
+    const all = buildFiles();
+    for (const file of ['CMakeLists.txt', 'Makefile', 'package.json', 'packaging/conan/conanfile.py', 'ports/raysynapse/vcpkg.json', '.github/workflows/ci.yml'])
+      assert.ok(all.has(file), 'Missing build input ' + file);
+    assert.deepEqual(offlineLearning(all), []);
+  });
+
+test('ARC-01: offline machine learning is found where it is used, and not where it is only named', () => {
+  for (const [file, text, found] of [
+    ['tools/voice/train.py', 'import numpy as np\nimport torch\n', 'imports torch'],
+    ['tools/voice/train.py', 'import json, torch', 'imports torch'],
+    ['tools/voice/train.py', 'import sys; import torch', 'imports torch'],
+    ['tools/voice/net.py', 'if True:\n    from torch.nn import functional as F', 'imports torch'],
+    ['examples/new/author/take.py', 'import huggingface_hub', 'imports huggingface_hub'],
+    ['tools/voice/fetch.py', 'rows = load_dataset("speech")', 'fetches with or from load_dataset'],
+    ['tools/voice/requirements.txt', 'numpy==2.5.5\ntorch==2.16.0', 'depends on torch'],
+    ['tools/voice/requirements.in', 'torch', 'depends on torch'],
+    ['tools/voice/pyproject.toml', 'dependencies = ["numpy", "torch>=2"]', 'depends on torch'],
+    ['package.json', '{"dependencies": {"torch": "1.0.0"}}', 'depends on torch'],
+    ['ports/raysynapse/vcpkg.json', '{"dependencies": ["glm", "libtorch"]}', 'depends on torch'],
+    ['packaging/conan/conanfile.py', 'self.requires("libtorch/2.4.0")', 'depends on torch'],
+    ['engine/CMakeLists.txt', 'find_package(Torch REQUIRED)', 'depends on Torch'],
+    ['.github/workflows/ci.yml', '      - run: pip install --quiet numpy torch==2.16.0', 'installs torch'],
+    ['.github/workflows/ci.yml', '          pip install \\\n            numpy torch', 'installs torch'],
+    ['tools/setup.mjs', "run('python', ['-m', 'pip', 'install', 'torch']);", 'installs torch'],
+    ['tools/setup.sh', 'hf download someone/model --local-dir out', 'fetches with or from hf download'],
+    ['engine/cmake/model.cmake', 'file(DOWNLOAD https://example.com/a/net.safetensors net)', 'fetches with or from https://example.com/a/net.safetensors'],
+    ['tools/fetch.mjs', "get('https://www.example.pt/a/net.pt?download=true')", 'fetches with or from https://www.example.pt/a/net.pt'],
+    ['engine/CMakeLists.txt', 'find_package(TensorFlow REQUIRED)', 'depends on TensorFlow'],
+    ['engine/sound/mouth.pt', '', 'is a checkpoint'],
+    ['.gitmodules', '\turl = https://github.com/georgevibing/raysynapse-authoring.git', 'fetches with or from raysynapse-authoring'],
+    ['package.json', '{"dependencies": {"authoring": "github:georgevibing/raysynapse-authoring"}}', 'fetches with or from raysynapse-authoring'],
+    ['CMakeLists.txt', 'GIT_REPOSITORY https://github.com/georgevibing/raysynapse-authoring)', 'fetches with or from raysynapse-authoring'],
+    ['.github/workflows/ci.yml', '          repository: georgevibing/raysynapse-authoring', 'fetches with or from raysynapse-authoring'],
+    ['tools/setup.sh', 'curl -O https://raw.githubusercontent.com/georgevibing/raysynapse-authoring/main/speech/net.py', 'fetches with or from raysynapse-authoring'],
+  ]) assert.deepEqual(offlineLearning(new Map([[file, text]])).map(line => line.split('. Offline')[0]), ['ARC-01 ' + file + ': ' + found]);
+  for (const [file, text] of [
+    ['examples/game/author/props.py', '# A torch is a flashlight.\nimport bpy\ntorch = bpy.data.objects["torch"]'],
+    ['examples/game/game.mjs', "const torch = scene.add('torch'); // Not keras"],
+    ['examples/game/game.mjs', 'const lamp = mesh(uv); scene.add("torch");'],
+    ['examples/game/author/scene.py', 'from props import lamp, torch'],
+    ['examples/game/scene.json', '{"items": ["lamp", "torch"], "torch": 3}'],
+    ['examples/first-words/sources.json', '{"address": "https://huggingface.co/datasets/someone/voices"}'], // A recording that a scene plays.
+    ['examples/new/sources.json', '{"address": "https://www.example.pt/rain.ogg"}'], // A server in Portugal.
+    ['tools/fetch.sh', 'curl -O https://www.example.pt/sons/chuva.ogg https://example.pt'],
+    ['engine/sound/headphones.py', '"""pip install numpy scipy pyfive"""\nimport numpy as np'],
+    ['engine/sound/CMakeLists.txt', 'add_library(engine-sound mouth.cpp) # Runs a network that was trained with torch.'],
+    ['ports/raysynapse/vcpkg.json', '{"dependencies": ["onnxruntime", "tensorflow-lite"]}'], // They only run finished networks.
+    ['engine/CMakeLists.txt', 'find_package(TensorFlowLite REQUIRED)\nfind_package(tensorflow-lite)\nfind_package(tensorflow_lite)'],
+    ['docs/map.mjs', "const link = 'https://github.com/georgevibing/raysynapse-authoring/blob/0123/speech/README.md';"],
+    ['docs/map.mjs', "const row = ['Authoring', 'https://github.com/georgevibing/raysynapse-authoring'];"],
+    ['examples/new/links.json', '{"url": "https://github.com/georgevibing/raysynapse-authoring"}'],
+    ['.github/ISSUE_TEMPLATE/config.yml', '    url: https://github.com/georgevibing/raysynapse-authoring/issues'],
+    ['.github/workflows/ci.yml', '          pip install conan==2.35.0\n          # torch is not needed here'],
+  ]) assert.deepEqual(offlineLearning(new Map([[file, text]])), [], file);
 });
 
 test('ARC-01: an optional module keeps its private headers out of the installed ones', () => {

@@ -1,4 +1,4 @@
-// Made by tools/mouth/export.py from LibriSpeech, Common Voice and DEMAND, see tools/mouth/README.md. Do not edit. 28708 bytes.
+// Made by speech/export.py of https://github.com/georgevibing/raysynapse-authoring from LibriSpeech, Common Voice and DEMAND. Do not edit. 28708 bytes.
 constexpr unsigned BANDS = 28, AHEAD = 8; // AHEAD: frames of 10 ms that a shape waits for.
 constexpr double LOW = 80, HIGH = 7200; // Hertz.
 constexpr unsigned FIRST = 8, SECOND = 16, WIDTH = 80, BITS = 4;

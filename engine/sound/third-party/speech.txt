@@ -9,7 +9,10 @@ LibriSpeech Alignments, by Loren Lugosch
   Creative Commons Attribution 4.0 International
 DEMAND, by Joachim Thiemann, Nobutaka Ito and Emmanuel Vincent
   https://zenodo.org/records/1227121
-  Creative Commons Attribution 4.0 International
+  Its record states two licences:
+  Creative Commons Attribution 4.0 International, in the licence field
+  Creative Commons Attribution-ShareAlike 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/,
+  in the description and in the document that comes with it
 Common Voice 17, by Mozilla and its speakers, https://commonvoice.mozilla.org
   Creative Commons CC0 1.0 Universal
 VoxCommunis Corpus, by Emily Ahn and Eleanor Chodroff, https://huggingface.co/datasets/pacscilab/VoxCommunis

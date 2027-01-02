@@ -20,7 +20,7 @@ A short first-person game at the Night Line ticket counter. The same [gameplay h
 | Outline the counter, lever axes and lantern | `--pipeline --lines` | `?pipeline&lines` |
 | Simple renderer, also the local default | `--forward` | `?forward` |
 
-On Windows try `./dev.cmd game -- --pipeline`. For WebGPU use `./dev game --web -- pipeline`. Press **F** and move the beam across the bars. Press **V** to keep an eye on the clerk while the monitor carries a third live view. **T** adds dust and haze. The display stays sharp when **1**, **2**, **3** or **0** changes render scale. The [station finishes](surfaces.md) are shared by both players. The clerk keeps the same [motion clips](author/kimodo/README.md).
+On Windows try `./dev.cmd game -- --pipeline`. For WebGPU use `./dev game --web -- pipeline`. Press **F** and move the beam across the bars. Press **V** to keep an eye on the clerk while the monitor carries a third live view. **T** adds dust and haze. The display stays sharp when **1**, **2**, **3** or **0** changes render scale. The [station finishes](surfaces.md) are shared by both players. The clerk keeps the same [motion clips](clerk-motion.md).
 
 The new path is experimental. It requires the Pipeline and photometric shaders in addition to the forward and HUD programs. Rebuild both players after an update. A failed request reports the error. Remove `--pipeline` and the dependent options to recover. Try `--low-power` or `?pipeline&low-power` to prefer another adapter. Check the name printed by Windows or verify the actual device in the [hardware comparison](measure/README.md).
 
@@ -291,7 +291,7 @@ blender -b --factory-startup --python-exit-code 1 --python examples/game/author/
 
 Review `out/edited.hpp` before copying it over `examples/game/clerk-clips.hpp`. Rebuild both players and check a walk, a stop and the glove against the visor. If Blender cannot find an action, check its spelling and first slot, or regenerate the file from the original header. A round trip through Blender can change the last bit of a normalized quaternion.
 
-For a new performance, [generate Kimodo takes](author/kimodo/README.md) first. From the repository root with the three selected JSON files in `out/clerk-takes`, run
+For a new performance, put three files of [landmarks](clerk-motion.md#bake-your-own-movement) in `out/clerk-takes`. From the repository root run
 
 ```powershell
 blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/crew out/new-clips.hpp out/new-clerk.blend --takes out/clerk-takes --contact 88

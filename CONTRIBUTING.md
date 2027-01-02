@@ -24,7 +24,7 @@ Develop each renderer feature for [all three backends](docs/engineering/decision
 Fork the repository, create a branch from `main` and keep the change focused. A small documentation fix can go straight to a pull request.
 
 1. For a behavior change, update the affected [guide](docs/engineering/documentation.md#guides), runnable example and test together. Explain how to try it, what to expect, limits and how to undo it. Add a line under **Unreleased** in the [changelog](CHANGELOG.md) for what somebody who updates would notice: a new feature, a repaired fault, or a changed call, default, file format or picture. Name the replacement for anything that breaks. Work on the inside, tests and tools needs no line.
-2. Keep `engine/` usable on its own with GLM as the only dependency of `engine::render`. Keep optional modules off by default. Put application logic in the host or example.
+2. Keep `engine/` usable on its own with GLM as the only dependency of `engine::render`. Keep optional modules off by default. Put application logic in the host or example. Training scripts and motion models go to the [authoring repository](https://github.com/georgevibing/raysynapse-authoring).
 3. Keep builds under `out/`. Remove credentials and private data from logs and captures. Share only material you can publish. Pin new dependencies by hash and record third-party dependencies and assets in [NOTICES.md](NOTICES.md).
 4. Open the pull request against `main`. Link any related issue, describe the result and list checks you ran or could not run. Contributions use the [MIT license](LICENSE).
 

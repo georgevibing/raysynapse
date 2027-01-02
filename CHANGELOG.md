@@ -102,10 +102,12 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - A [fire or smoke](docs/volumes.md) with more than 16 movers in its box follows the 16 with the most effect. It followed the first 16 of the list. `VolumeState::moversSkipped` counts the others.
 - `WeatherLook::brightness` and `WeatherLook::veil` have no upper limit. [Outlines](docs/outlines.md) can be up to 254 pixels wide, where it was 16.
 - Errors of `Finish`, `Effects`, outlines, scene buffers, textures and shader files name the field or the file, the value and the range.
+- The scripts that trained the [mouth shapes](docs/speech.md) and generated the [clerk's movement](examples/game/clerk-motion.md) have [a repository of their own](https://github.com/georgevibing/raysynapse-authoring). The data, the library and the games stay as they are.
 
 ### Fixed
 
 - The [profiler](docs/profiler.md) left out parts of some frames that draw more than one view, for example a screen in the scene. On Direct3D 12 and Vulkan the time of the graphics card was too low there, and in a browser it was too low or missing. It adds up the views now, so your numbers can rise although nothing got slower. [The limits](docs/profiler.md#limits) say when a view still has no time.
+- An installed SDK with sound also has the credits for the recordings behind the mouth shapes as `licenses/speech.txt`, and the vcpkg port has them in `copyright`. Before, they stood only in `NOTICES.md`. The credit for DEMAND names both licences that its record states.
 - `Picker::raycast`, `Picker::linear` and `render::raycast` could report a hit on a flat wall beside the ray when the ray lay exactly in the plane of the wall.
 - In a browser `Pipeline::outlineState()` counted [outlines](docs/outlines.md) that were not in the picture yet because their programs still compiled. It reports none until they draw.
 - On Vulkan `VolumeState::layerScale` keeps the last value that was drawn when there is no memory for the [smoke](docs/volumes.md), as on Direct3D 12 and in a browser.

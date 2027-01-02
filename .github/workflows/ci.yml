@@ -871,6 +871,7 @@ jobs:
             --downloads-root="$RUNNER_TEMP/downloads" --x-install-root="$RUNNER_TEMP/modules" \
             --x-buildtrees-root="$RUNNER_TEMP/buildtrees" --x-packages-root="$RUNNER_TEMP/packages"
           test -f "$RUNNER_TEMP"/modules/*/share/raysynapse/licenses/physics.txt
+          test -f "$RUNNER_TEMP"/modules/*/share/raysynapse/licenses/speech.txt
 
       - name: Build and consume the Conan recipe
         shell: bash

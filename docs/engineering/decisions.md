@@ -6,6 +6,10 @@ The maintainers' decisions for the whole project, newest first. Each is one shor
 
 **1 January 2027.** RaySynapse is in alpha. A wrong default, limit or guess is replaced, not kept for older callers. A public type, default, unit or signature can change in any alpha, and the changelog names each change with its replacement. [The release guide](../releases.md#public-c-api-stability-0x) has the rule for each channel. Turning on a new technique by default is a separate question, because it changes what every game costs. The maintainers decide that for each technique.
 
+## Offline learning has a repository of its own
+
+**1 January 2027.** Training, the preparation of data sets and motion models belong in [georgevibing/raysynapse-authoring](https://github.com/georgevibing/raysynapse-authoring). Finished data, such as the table for mouth shapes or the clips of a character, is checked in here with its credit, the code that reads it and its tests. No build, test or package of the renderer needs PyTorch, a checkpoint, a data set or that repository. [What a build needs](../../ARCHITECTURE.md#what-a-build-needs) says where each kind of work belongs, and [Offline authoring](offline-authoring.md) has the alternatives and the way back.
+
 ## The website has a repository of its own
 
 **31 December 2026.** [raysynapse.com](https://raysynapse.com/) is built in [georgevibing/raysynapse.com](https://github.com/georgevibing/raysynapse.com). The guides, their map, the API reference, the install commands and the browser games stay here. Decisions about the site's look and content belong to that repository. Links use the address `https://raysynapse.com/`.

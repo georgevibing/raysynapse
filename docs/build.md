@@ -1,6 +1,6 @@
 # Build and install
 
-For a native C++23 application, [install the CMake SDK](distribution.md#direct-cmake-and-fetchcontent) or [add the engine from source](#integrate-with-cmake). Both work without Node.js. The game starter, web build and authoring tools have separate prerequisites.
+For a native C++23 application, [install the CMake SDK](distribution.md#direct-cmake-and-fetchcontent) or [add the engine from source](#integrate-with-cmake). Both work without Node.js. The game starter, web build and asset tools have separate prerequisites. No build needs PyTorch or CUDA. [What a build needs](../ARCHITECTURE.md#what-a-build-needs) lists who needs what.
 
 [Open the hosted viewer](https://raysynapse.com/viewer/) for a quick look. Download the [release and checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) to work locally.
 

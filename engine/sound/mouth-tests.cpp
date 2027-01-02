@@ -1,5 +1,5 @@
 // Mouth shapes for synthetic sound: silence, noise, vowels, closed lips and invalid input. The accuracy on recorded speech is
-// measured in tools/mouth, with recordings that are not in the repository.
+// measured in the repository that trains the weights, see mouth.cpp.
 #include "mouth.hpp"
 
 #include <algorithm>

@@ -1,6 +1,6 @@
 // Three stages: resampling to 16 kHz, log energies of 28 mel bands at 100 frames per second, and a small convolutional
-// network that maps them to mouth shapes. tools/mouth trains the weights. listen.py and net.py there implement the same
-// steps.
+// network that maps them to mouth shapes. The weights are trained in the folder speech of
+// https://github.com/georgevibing/raysynapse-authoring. listen.py and net.py there implement the same steps.
 #include "mouth.hpp"
 
 #include <algorithm>

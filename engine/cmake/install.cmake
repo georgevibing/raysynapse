@@ -39,8 +39,9 @@ install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         REGEX "device/(d3d12|webgpu)/(open-sky|fog|contact-shadows|sky|reflections|targets|view-image|terrain-layers|next-window)[.]hpp$" EXCLUDE
         REGEX "device/vulkan/(test-scene|test-sky|hdr-tests|light-surfaces|reflection|depth-pass|page-marks|open-sky|terrain)[.]hpp$" EXCLUDE
         REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|navigation/(air|map|notes|overview|sort|test-scenes|tile|walkers).hpp$|text/test-font.hpp$" EXCLUDE)
-if(TARGET engine-sound) # The library contains stb_vorbis and dr_mp3.
+if(TARGET engine-sound) # The library contains stb_vorbis, dr_mp3 and a table trained on recordings.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
+    install(FILES sound/third-party/speech.txt DESTINATION "${_rs_data}/licenses")
 endif()
 if(TARGET engine-physics) # The library contains Jolt Physics.
     install(FILES "${jolt_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME physics.txt)

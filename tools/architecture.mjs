@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A source-only check. Compiled dependencies, installed files, shader reflection
-// and actual device traces are separate checks. No Git or build tree required.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+// and actual device traces are separate checks. No build tree is required, and Git only for buildFiles.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -623,6 +624,47 @@ export function violations(files, entries = exceptions, passOwners = owners,
   }
   for (const name of pending) report('ARC-08', name, 'remove the stale exception');
   return problems;
+}
+
+// Training networks and generating data with a model happen in the authoring repository. A build, a test or a package
+// of this one needs no training framework, no checkpoint and no data set. This reads what a file imports, declares,
+// installs or fetches, never a word by itself: a flashlight may be called torch, and a library that runs a finished
+// network in a game is an optional module like any other.
+const frameworks = 'torch|torchvision|torchaudio|pytorch[-_]lightning|tensorflow|keras|jax|jaxlib|flax|transformers|diffusers|deepspeed|huggingface[-_]hub|kimodo';
+const naming = text => new RegExp(text.replace('NAME', '(' + frameworks + ')'), 'gm');
+const checkpoint = /\.(?:pt|pth|ckpt|safetensors)$/i;
+const manifest = /(?:^|\/)(?:requirements[^/]*\.(?:txt|in)|requirements\/[^/]+\.txt|(?:uv|poetry)\.lock|pyproject\.toml|Pipfile|package\.json|vcpkg\.json|conanfile\.(?:py|txt))$/i;
+const buildText = /\.(?:cmake|ya?ml|sh|ps1|cmd|bat|py|[cm]?[jt]s|json|toml)$|(?:^|\/)(?:CMakeLists\.txt|Makefile|Dockerfile|dev|\.gitmodules)$/i;
+const learningRules = [
+  [/\.py$/i, naming(String.raw`(?:^|;)[ \t]*(?:from[ \t]+|import[ \t]+(?:[\w.]+(?:[ \t]+as[ \t]+\w+)?[ \t]*,[ \t]*)*)NAME\b`), 'imports'],
+  [manifest, naming(String.raw`(?:^[ \t]*|["'])(?:lib)?NAME(?:["'/=<>~!@[ \t]|$)`), 'depends on'],
+  [/\.cmake$|CMakeLists\.txt$/i, /\bfind_package\s*\(\s*(torch|tensorflow(?![-_]?lite)\w*|jax)\b/gi, 'depends on'],
+  [buildText, naming(String.raw`\b(?:pip3?|uv|conda|mamba|poetry)["', \t]+(?:pip["', \t]+)?(?:install|add|create)\b.*[\s"']NAME(?![\w/-])`), 'installs'],
+  [buildText, /\b((?:hf|huggingface-cli)\s+download|load_dataset|snapshot_download|hf_hub_download|download\.pytorch\.org)\b/gi, 'fetches with or from'],
+  // The ending of a path. Without a path it is a country, as in https://www.example.pt.
+  [buildText, /(https?:\/\/[^\s"'`\/]+\/[^\s"'`]+\.(?:pt|pth|ckpt|safetensors))(?![\w.\/-])/gi, 'fetches with or from'],
+  // A link for a reader is fine.
+  [buildText, /^(?=[ \t]*url\b|.*(?:\bgit\b|GIT_REPOSITORY|\brepository:|\bgithub:|\braw\.|\bcodeload\.|\/archive\/|\/releases\/)).*?\b(raysynapse-authoring)\b(?!\/(?:blob|tree|commit|issues)\b)/gim, 'fetches with or from'],
+];
+export function offlineLearning(files) {
+  const problems = [];
+  for (const [file, text] of files) {
+    const report = issue => problems.push('ARC-01 ' + file + ': ' + issue + '. Offline machine learning belongs in the authoring repository, see ARCHITECTURE.md');
+    if (checkpoint.test(file)) report('is a checkpoint');
+    const code = text.replace(/\\\n\s*/g, ' ').replace(/\.(?:[cm]?[jt]s|json)$/i.test(file) ? /^[ \t]*\/\/.*$/gm : /(?<=^|[ \t])#.*$/gm, '');
+    for (const [where, pattern, does] of learningRules)
+      if (where.test(file)) for (const name of new Set([...code.matchAll(pattern)].map(match => match[1]))) report(does + ' ' + name);
+  }
+  return problems;
+}
+
+// What Git knows or would add, so that an old build or an environment that Git ignores does not count.
+// This check and its test hold examples of what they refuse.
+export function buildFiles() {
+  const names = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
+  return new Map([...new Set(names.split('\0'))]
+    .filter(file => [buildText, manifest, checkpoint].some(kind => kind.test(file)) && !/^tools\/architecture(?:\.test)?\.mjs$/.test(file) && existsSync(resolve(root, file)))
+    .map(file => [file, checkpoint.test(file) ? '' : read(file)]));
 }
 
 export function additions(base, current) {
