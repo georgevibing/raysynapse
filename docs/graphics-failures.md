@@ -68,7 +68,7 @@ if (!shown.imagesReason.empty())
     tellPlayer(shown.imagesReason); // The scene draws at shown.width x shown.height.
 ```
 
-Scaling needs one small image more. When that is refused too, the window is empty until there is room.
+When the small image for scaling is refused too, the window is empty until there is room.
 
 The renderer asks again after 300 views, after a scene edit, and at once for another size. `selectViews` keeps the earlier history and reflections in the same way, and `selectRaster` the earlier shadow pages.
 
@@ -88,7 +88,7 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
 - **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md).
-- **Going on after a frame without memory works on Windows only.** In a browser only [size, view profile, shadow pages, finer history](#resize-without-memory-in-a-browser) and [render targets](display.md#when-it-fails) keep the earlier images. A refused image of [bloom](finish.md), [focus](game-optics.md), [outlines](outlines.md) or [soft skin](skin.md) ends the `Pipeline`, also after a resize.
+- **Going on after a frame without memory works on Windows only.** In a browser only [size, view profile, shadow pages, finer history](#resize-without-memory-in-a-browser) and [render targets](display.md#when-it-fails) keep the earlier images. A refused image of [bloom](finish.md), [focus](game-optics.md), [outlines](outlines.md), [soft skin](skin.md) or `Linear display` before [exposure](exposure.md) ends the `Pipeline`, also after a resize.
 - **Nothing is sent.** Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.

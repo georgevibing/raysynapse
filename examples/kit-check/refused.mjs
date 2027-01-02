@@ -53,7 +53,8 @@ const CASES = {
 };
 
 // Runs in the page before its own script. `watched` has the labels to refuse for each function that makes something. A plan
-// has the numbers of the first and the last request to refuse, or in `each` how many of each label.
+// has the numbers of the first and the last request to refuse, or in `each` how many of each label. `late` has the frames
+// until the answer for a label comes, and `broken` the label of a pass that is wrong in the first frame.
 function hook(watched) {
   const destroy = GPUBuffer.prototype.destroy, owned = new WeakMap(), push = GPUDevice.prototype.pushErrorScope, pop = GPUDevice.prototype.popErrorScope, scopes = [];
   const small = Object.assign(document.createElement('canvas'), { width: 960, height: 540 }).getContext('2d', { willReadFrequently: true });
@@ -67,15 +68,24 @@ function hook(watched) {
   GPUDevice.prototype.pushErrorScope = function (kind) { scopes.push({ kind }); return push.call(this, kind); };
   GPUDevice.prototype.popErrorScope = function () {
     const scope = scopes.pop();
-    return pop.call(this).then((error) => error ?? (scope?.refused ? new GPUOutOfMemoryError('Refused by the check') : null));
+    return pop.call(this).then(async (error) => {
+      while (window.frames.length < scope?.until) await new Promise((done) => { setTimeout(done, 1); });
+      return error ?? (scope?.refused ? new GPUOutOfMemoryError('Refused by the check') : null);
+    });
+  };
+  const begin = GPUCommandEncoder.prototype.beginRenderPass;
+  GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
+    if (window.plan.broken && desc.label === window.plan.broken && !window.frames.length) this.popDebugGroup(); // There is none.
+    return begin.call(this, desc);
   };
   for (const [create, labels] of Object.entries(watched)) {
     const make = GPUDevice.prototype[create], images = create === 'createTexture';
     GPUDevice.prototype[create] = function (desc) {
       if (!labels.includes(desc.label)) return make.call(this, desc);
-      const scope = scopes.findLast((one) => one.kind === 'out-of-memory'), nth = window.asks.length + 1, { each = {} } = window.plan;
+      const scope = scopes.findLast((one) => one.kind === 'out-of-memory'), nth = window.asks.length + 1, { each = {}, late = {} } = window.plan;
       const refused = (nth >= window.plan.from && nth <= window.plan.to) || each[desc.label]-- > 0;
       window.asks.push({ label: desc.label, size: images ? [desc.size.width, desc.size.height, desc.size.depthOrArrayLayers].join(' x ') : desc.size, frame: window.frames.length, refused, scoped: Boolean(scope) });
+      if (late[desc.label]) for (const one of scopes) one.until = window.frames.length + late[desc.label];
       if (nth === window.plan.lose) queueMicrotask(() => this.destroy()); // After this frame has asked.
       if (!refused) {
         const made = make.call(this, desc);
@@ -401,16 +411,18 @@ async function targets(page, out, failures) {
 }
 
 // The browser refuses images while the window gets another size. Until those of the new size are granted the scene draws into
-// a picture of the earlier size, from the frame on that asks for it, and this one asks first. When only this picture is refused, the window is empty
-// until the new images are there. Without those the earlier size stays, and without both the window is empty until the page
-// asks again. A white glyph in the HUD goes to the graphics card in the first frame of the first new size.
+// a picture of the earlier size, from the frame on that asks for it, and this one asks first. When only this picture is
+// refused, the window is empty until the new images are there. Without those the earlier size stays, and without both the
+// window is empty until the page asks again. A white glyph in the HUD goes to the graphics card in the first frame of the
+// first new size. Each frame that a run with `like` shows has to look like the same frame of that other run. Every run has a
+// page of its own, so a broken one leaves no errors to the next.
 async function windows(open, browser, out, failures) {
   const FIRST = [1920, 1080], SECOND = [1600, 900], THIRD = [1280, 720], SMALL = 'Window at an earlier size', LARGE = 'Camera light';
-  const page = await visitCost(open, browser, { createTexture: [SMALL, LARGE] });
   const MEMORY = `The graphics card has ${REASON} for`, LATE = `${MEMORY} a window of 1600 x 900. `;
   const NO_PICTURE = `${MEMORY} the scene of 1920 x 1080 in a window of another size. The window stays empty`;
-  const SETTLED = 24; // Frames after which the history of a run does not show when it began.
-  // The steps are [size, requests to refuse, frames]. `empty` has the most frames without a picture in all of them together.
+  const SETTLED = 24; // Frames at the end in which no window may be empty, unless the run never gets its images.
+  const drag = (each) => Array.from({ length: 24 }, (_, i) => [[1904 - 16 * i, 1071 - 9 * i], i ? null : each, i < 23 ? 1 : 40]);
+  // The steps are [size, requests to refuse, frames]. `empty` has the fewest and the most frames without a picture.
   const runs = [
     { name: 'granted', steps: [[SECOND, {}, 40]], width: 1600, empty: [0, 0], said: 0 },
     { name: 'the earlier picture refused', steps: [[SECOND, { [SMALL]: 1 }, 40]], width: 1600, empty: [1, ANSWER], said: [0, 1], like: 'granted' },
@@ -419,59 +431,76 @@ async function windows(open, browser, out, failures) {
     { name: 'both refused, then another size', steps: [[SECOND, { [SMALL]: 1, [LARGE]: 1 }, 10], [THIRD, {}, 40]], width: 1280, empty: [10, 10], said: 2 },
     { name: 'both refused, then a rest', steps: [[SECOND, { [SMALL]: 1, [LARGE]: 1 }, PAUSE + 40]], width: 1600, empty: [PAUSE / 2, PAUSE + ANSWER], said: 2 },
     { name: 'the earlier picture refused, then the first size', steps: [[SECOND, { [SMALL]: 1 }, 1], [FIRST, {}, 40]], width: 1920, empty: [1, 1], said: 0 },
-    { name: 'dragged', steps: Array.from({ length: 24 }, (_, i) => [[1904 - 16 * i, 1071 - 9 * i], {}, i < 23 ? 1 : 40]), width: 1536, empty: [0, 0], said: 0 },
-    { name: 'dragged, two earlier pictures refused', steps: Array.from({ length: 24 }, (_, i) => [[1904 - 16 * i, 1071 - 9 * i], i ? null : { [SMALL]: 2 }, i < 23 ? 1 : 40]), width: 1536, empty: [1, 2 * ANSWER], said: [0, 2], like: 'dragged' },
+    { name: 'dragged', steps: drag({}), width: 1536, empty: [0, 0], said: 0 },
+    { name: 'dragged, two earlier pictures refused', steps: drag({ [SMALL]: 2 }), width: 1536, empty: [1, 2 * ANSWER], said: [0, 2], like: 'dragged' },
+    { name: 'granted late', steps: [[SECOND, {}, 40]], late: { [SMALL]: 5, [LARGE]: 8 }, width: 1600, empty: [0, 0], said: 0, like: 'granted' },
+    { name: 'the earlier picture refused late', steps: [[SECOND, { [SMALL]: 1 }, 40]], late: { [SMALL]: 5 }, width: 1600, empty: [1, 6], said: 0, like: 'granted' },
+    { name: 'both refused late, after the first size is back', steps: [[SECOND, { [SMALL]: 1, [LARGE]: 1 }, 2], [FIRST, null, 40]], late: { [SMALL]: 6, [LARGE]: 6 }, width: 1920, empty: [2, 2], said: 0 },
+    // An error that has nothing to do with the picture still counts.
+    { name: 'granted, with a fault in the HUD', steps: [[SECOND, {}, 4]], broken: 'HUD', fails: 'WebGPU rejected a view update' },
   ];
-  await page.evaluate(() => {
-    window.said = [], window.say = window.errors.push, window.runs = {};
-    window.errors.push = (text) => (text.includes('too little free memory') ? window.said.push(text) : window.say.call(window.errors, text)); // The log.
-  });
-  for (const { name, steps, width, empty: [fewest, most], said, reason = '', like } of runs) {
-    const run = await page.evaluate(async ({ name, steps, like, settled }) => {
+  const kept = {}; // The frames of a run as strings with one character for each colour of a block.
+  for (const { name, steps, late, broken, fails, width, empty: [fewest, most] = [], said, reason = '', like } of runs) {
+    const page = await visitCost(open, browser, { createTexture: [SMALL, LARGE] });
+    const run = await page.evaluate(async ({ steps, late, broken, keep }) => {
+      const said = [], say = window.errors.push;
+      window.errors.push = (text) => (text.includes('too little free memory') ? said.push(text) : say.call(window.errors, text)); // The log.
       let threw = '';
       try {
-        window.plan = { from: 0, to: 0 };
         window.costGroup(1, 3);
         window.costOpen(1, 0, false, true);
         for (let i = 0; i < 4; ++i) await window.costFrame();
         await window.programs();
-        window.asks = [], window.frames = [], window.said.length = 0;
+        window.asks = [], window.frames = [];
         for (const [size, each, frames] of steps) {
-          if (each) window.plan = { from: 0, to: 0, each };
+          if (each) window.plan = { from: 0, to: 0, each, late, broken };
           window.costResize(...size);
           for (let i = 0; i < frames; ++i) await window.costFrame();
         }
       } catch (error) { threw = String(error.message).slice(0, 300); }
-      const frames = window.runs[name] = window.frames, others = window.runs[like] ?? frames;
+      const { frames, asks, errors } = window;
       // The glyph has four by five whole blocks.
-      const glyph = (frame) => Math.min(...Array.from({ length: 20 }, (_, i) => frame.subarray(3 * (120 * (8 + Math.floor(i / 4)) + 109 + (i % 4))).slice(0, 3)).flatMap((block) => [...block]));
-      const empty = frames.map((frame) => Math.max(...frame) <= 1), shown = frames.filter((_, i) => !empty[i]);
-      const strays = frames.slice(-8).map((frame, k) => { // The share of the blocks that differ from the same frame of the other run.
-        const other = others[frames.length - 8 + k];
-        let over = 0;
-        for (let b = 0; b < frame.length; b += 3) over += [0, 1, 2].some((c) => Math.abs(frame[b + c] - other?.[b + c]) > 16) ? 1 : 0;
-        return (300 * over) / frame.length;
-      });
+      const glyph = (frame) => Math.min(...Array.from({ length: 20 }, (_, i) => 3 * (120 * (8 + Math.floor(i / 4)) + 109 + (i % 4))).flatMap((at) => [...frame.subarray(at, at + 3)]));
       return {
-        ...(threw ? {} : window.costWindowState()), threw, count: frames.length, empty: empty.filter(Boolean).length, late: empty.slice(-settled).some(Boolean), dark: shown.filter((frame) => glyph(frame) < 250).length,
-        strays: Math.max(...strays), asks: window.asks, said: [...window.said], errors: window.errors.splice(0).map((text) => text.slice(0, 300)),
+        ...(threw ? {} : window.costWindowState()), threw, asks, said, errors: errors.map((text) => text.slice(0, 300)), glyphs: frames.map(glyph),
+        empty: frames.map((frame) => Math.max(...frame) <= 1), frames: keep ? frames.map((frame) => String.fromCharCode(...frame.map(Math.round))) : [],
       };
-    }, { name, steps, like, settled: SETTLED });
-    const wrong = [], count = steps.reduce((sum, [, , frames]) => sum + frames, 0), [least, last] = [said].flat();
+    }, { steps, late, broken, keep: Boolean(like) || runs.some((other) => other.like === name) });
+    const title = `a window of another size, ${name}`, frames = run.empty.length;
+    const report = (right, text) => {
+      console.log(`${right ? '' : 'WRONG '}${title}: ${text}`);
+      return right;
+    };
+    if (fails) {
+      const text = `${frames} frames, then ${run.threw.split('\n')[0] || 'no error'}`;
+      if (!report(run.asks[0]?.label === SMALL && run.threw.includes(fails) && frames === 1, text)) failures.push(`${title}: ${text}`);
+      await page.close();
+      continue;
+    }
+    kept[name] = run.frames;
+    // The largest share of the blocks of a frame that differ from the same frame of the other run.
+    const strays = run.frames.map((frame, i) => {
+      const other = kept[like]?.[i];
+      let over = 0;
+      if (like && !run.empty[i]) for (let b = 0; b < frame.length; b += 3) over += [0, 1, 2].some((c) => !(Math.abs(frame.charCodeAt(b + c) - other?.charCodeAt(b + c)) <= 16)) ? 1 : 0;
+      return (300 * over) / frame.length;
+    }), stray = Math.max(0, ...strays);
+    const wrong = [], count = steps.reduce((sum, [, , many]) => sum + many, 0), [least, last] = [said].flat();
+    const empty = run.empty.filter(Boolean).length, dark = run.glyphs.filter((glyph, i) => !run.empty[i] && glyph < 250).length;
     if (run.threw || run.errors.length) wrong.push(`errors: ${run.threw || run.errors[0]}`);
-    if (run.count !== count) wrong.push(`${run.count} of ${count} frames`);
+    if (frames !== count) wrong.push(`${frames} of ${count} frames`);
     if (run.width !== width) wrong.push(`the scene is ${run.width} wide, not ${width}`);
-    if (run.reason !== reason) wrong.push(`the reason is "${run.reason}"`);
-    if (run.empty < fewest || run.empty > most || (run.late && most < count)) wrong.push(`${run.empty} empty frames, not ${fewest} to ${most}`);
-    if (run.dark) wrong.push(`the glyph is missing in ${run.dark} frames`);
-    if (run.strays > .1) wrong.push(`the last frames stray in ${run.strays.toFixed(2)}% of their blocks`);
+    if (!run.threw && run.reason !== reason) wrong.push(`the reason is "${run.reason}"`);
+    if (empty < fewest || empty > most || (most < count && run.empty.slice(-SETTLED).some(Boolean))) wrong.push(`${empty} empty frames, not ${fewest} to ${most}`);
+    if (dark) wrong.push(`the glyph is missing in ${dark} frames`);
+    if (stray > .1) wrong.push(`a frame strays from "${like}" in ${stray.toFixed(2)}% of its blocks`);
     if (run.said.length < least || run.said.length > (last ?? least)) wrong.push(`the log has ${run.said.length} lines: ${run.said}`);
-    if (run.asks[0]?.label !== SMALL || run.asks.some((one) => !one.scoped)) wrong.push(`requests: ${JSON.stringify(run.asks)}`);
+    if (run.asks[0]?.label !== SMALL || run.asks.some((one) => !one.scoped)) wrong.push(`requests: ${JSON.stringify(run.asks.slice(0, 4))}`);
     writeFileSync(join(out, `window-${name.replace(/[^a-z]+/g, '-')}.png`), await page.locator('#view').screenshot());
-    console.log(`${wrong.length ? 'WRONG ' : ''}a window of another size, ${name}: ${run.empty} of ${run.count} frames empty, the scene ${run.width} wide, ${run.asks.length} requests, ${run.strays.toFixed(2)}% stray. ${run.reason}`);
-    if (wrong.length) failures.push(`a window of another size, ${name}: ${wrong.join('. ')}`);
+    if (!report(!wrong.length, `${empty} of ${frames} frames empty, the scene ${run.width} wide, ${run.asks.length} requests${like ? `, up to ${stray.toFixed(2)}% stray` : ''}. ${run.reason ?? ''}`))
+      failures.push(`${title}: ${wrong.join('. ')}`);
+    await page.close();
   }
-  await page.close();
 }
 
 export async function check(serve, players, out, only) {

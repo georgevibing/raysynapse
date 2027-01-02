@@ -1250,10 +1250,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 }
                 break;
             case Late::Step::drop:
-                if (answer == Late::Answer::no)
-                    refuseNext();
-                else
+                if (answer == Late::Answer::yes)
                     leaving.begin(queue);
+                else if (wanted != shape()) // Otherwise the game has what it wants again, and nothing is missing.
+                    refuseNext();
                 discardNext();
                 break;
             }

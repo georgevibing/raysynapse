@@ -195,7 +195,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
     const makes = [...text.matchAll(/^.*\bmakeNext\(\w+\);.*$/gm)].map(([line]) => line.trim());
     assert.deepEqual(makes, ['windowImages.observe(gpu, [&] { makeNext(false); });', 'nextWindow.grant.ask(gpu, [&] { makeNext(true); });']);
     assert.match(body('void checkEdits() const {'), /windowImages\.check\(/);
-    assert.match(body('case Late::Step::drop:'), /if \(answer == Late::Answer::no\)\s*refuseNext\(\);\s*else\s*leaving\.begin\(queue\);\s*discardNext\(\);/, 'No refusal without a reason');
+    assert.match(body('case Late::Step::drop:'), /if \(answer == Late::Answer::yes\)\s*leaving\.begin\(queue\);\s*else if \(wanted != shape\(\)\)\s*refuseNext\(\);\s*discardNext\(\);/, 'No refusal without a reason');
     assert.match(text, /!nextWindow\.grant\.asked\(\)\s*\? leaving \|\| nextTargets\.grant\.asked\(\) \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
     assert.match(body('case Late::Step::take:'), /^case Late::Step::take:\s*leaving\.begin\(queue\);/);
     // A canvas is empty after it changed its size. An upscaler that starts again there would leave it empty.
@@ -206,6 +206,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
   check(source);
   assert.throws(() => check(source.replace('nextWindow.grant.ask(gpu, [&] { makeNext(true); });', 'makeNext(true);')));
   assert.throws(() => check(source.replace('refuseNext();\n', '')));
+  assert.throws(() => check(source.replace('else if (wanted != shape())', 'else')), 'A refusal of a size that nobody wants any more');
   assert.throws(() => check(source.replace('leaving || nextTargets.grant.asked() ? Late::Answer::later : ', '')));
   assert.throws(() => check(source.replace('take:\n                leaving.begin(queue);', 'take:')));
   assert.throws(() => check(source.replace(/: nextUpscale\(\)\s*\? Late::Answer::yes\s*: Late::Answer::later/, ': Late::Answer::yes')));

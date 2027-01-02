@@ -88,9 +88,21 @@ With this and the repair of the sky all 47 picture sets were drawn again on an R
 
 The small image now asks before the large ones, together with its bind group. Until the answer the commands that need it go in a submission of their own, after those of the scene. A failure of that one costs the picture and the histories that it would have written, and the next view starts them again. The window is empty until the new size or the small image is granted, and `imagesReason` says so.
 
-The [kit check](../examples/kit-check/README.md) plays nine runs with `check.mjs --refused`, at 1920 x 1080 and 1600 x 900. The small image alone refused leaves 1 empty frame, and the large ones alone refused leave none. With both refused the window stays empty until another size or 300 views later. Without the repair seven of the nine runs fail, and the two without a refusal pass. In a run of 42 frames with three granted resizes every frame is the same as before the repair, compared by the mean colours of 8 x 8 blocks at 960 x 540.
+The [kit check](../examples/kit-check/README.md) plays thirteen runs with `check.mjs --refused`, most of them from 1920 x 1080 to 1600 x 900, each on a page of its own. The small image alone refused leaves 1 empty frame, and the large ones alone refused leave none. With both refused the window stays empty until another size or 300 views later. Without the repair each of the eight runs that refuse the small image stops after its first frame. Four others draw right there, but ask for the small image last. In five runs every frame that is shown was compared with the same frame of a run with enough memory, and no 8 x 8 block at 960 x 540 differs by more than 16 codes. In a run of 42 frames with three granted resizes every frame is the same as before the repair, compared by the mean colours of 8 x 8 blocks at 960 x 540.
 
-**Open.** The refusal comes from the check and not from a full card. An HDR canvas, upscaling, and a host pass over the window during a refused resize are covered by reading and source tests alone. The images of bloom, focus, outlines and soft skin still have no answer. The check refused one of focus by hand, and the pipeline ended as the [guide](graphics-failures.md#limits) says.
+**Late answers.** The check also holds answers back. No run has an error.
+
+| Case | Empty frames |
+|---|---|
+| Both granted, the small image after 5 frames and the large ones after 8 | 0 |
+| The small image refused after 5 frames, the large ones granted at once | 1 |
+| Both refused after 6 frames, with the first size back after 2 | 2 |
+
+In the last case the log said that the window of 1600 x 900 had no memory, although nobody wanted that size any more. It says nothing now.
+
+**A fault beside the image.** An error in the commands that need the small image does not count when that image was refused. With the image granted it still does: a fault in the pass of the HUD, in the frame that asks, is thrown by the next draw. With an excuse that always holds, only this run of the thirteen fails.
+
+**Open.** The refusal comes from the check and not from a full card. An HDR canvas, upscaling, and a host pass over the window during a refused resize are covered by reading and source tests alone. The images of bloom, focus, outlines and soft skin and `Linear display`, the picture before exposure, still have no answer. One of focus and `Linear display` were refused by hand, and the pipeline ended both times as the [guide](graphics-failures.md#limits) says.
 
 ## Keep the open sky after a view that was never sent
 
