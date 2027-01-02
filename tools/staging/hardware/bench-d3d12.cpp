@@ -290,10 +290,7 @@ class NativeBench final : public Bench {
             check(gpu.device->CreateQueryHeap(&queries, IID_PPV_ARGS(&gpu.clock)), "Create query heap");
         }
     }
-    ~NativeBench() {
-        // Never free memory that the queue still reads. A removed device has stopped.
-        while (gpu.fence->GetCompletedValue() < gpu.serial && SUCCEEDED(gpu.device->GetDeviceRemovedReason())) Sleep(1);
-    }
+    ~NativeBench() { finish(); }
 
     std::string name() const override { return gpu.name; }
     bool shares() const override { return true; }
@@ -481,6 +478,11 @@ class NativeBench final : public Bench {
         const D3D12_RANGE nothing{};
         source.resource->Unmap(0, &nothing);
         return true;
+    }
+
+    void finish() noexcept override {
+        // A removed device has stopped.
+        while (gpu.fence->GetCompletedValue() < gpu.serial && SUCCEEDED(gpu.device->GetDeviceRemovedReason())) Sleep(1);
     }
 
   private:

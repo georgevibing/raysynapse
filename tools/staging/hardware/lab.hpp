@@ -146,6 +146,14 @@ class Frame {
         lease.begin(lab.domain());
         pins.push_back(commands);
     }
+    // A check that fails leaves its work on the GPU. Without this wait the GPU would use freed objects.
+    ~Frame() {
+        if (!commands || !serial) return;
+        witness::open();
+        lab.bench->finish();
+    }
+    Frame(const Frame&) = delete;
+    Frame& operator=(const Frame&) = delete;
     template<class Ref, class T> void retain(const Named<Ref, T>& item) {
         lease.retain(item.import);
         keep(item.object);

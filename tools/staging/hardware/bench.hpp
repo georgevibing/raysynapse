@@ -93,6 +93,8 @@ class Bench {
     virtual void present(Surface&) = 0;
     [[nodiscard]] virtual std::uint64_t completed() = 0;             // Newest serial that the GPU finished.
     [[nodiscard]] virtual bool read(Words&, std::span<std::byte>) = 0; // False while a browser maps it.
+    // Waits for everything that was submitted. A browser cannot wait and keeps the objects that the GPU still uses.
+    virtual void finish() noexcept {}
 
     [[nodiscard]] rhi::Domain domain() const { return session.domain(); }
     [[nodiscard]] static rhi::Footprint footprint(rhi::Extent size) {

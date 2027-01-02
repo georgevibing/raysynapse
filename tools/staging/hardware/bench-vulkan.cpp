@@ -422,9 +422,7 @@ class NativeBench final : public Bench {
             check(vkCreateQueryPool(gpu->device, &queries, nullptr, &gpu->clock), "Create query pool");
         }
     }
-    ~NativeBench() {
-        if (!pending.empty()) vkQueueWaitIdle(gpu->queue);
-    }
+    ~NativeBench() { finish(); }
 
     std::string name() const override { return gpu->properties.deviceName; }
     bool shares() const override { return true; }
@@ -643,6 +641,9 @@ class NativeBench final : public Bench {
     bool read(Words& words, std::span<std::byte> out) override {
         std::memcpy(out.data(), dynamic_cast<NativeWords&>(words).mapped, out.size());
         return true;
+    }
+    void finish() noexcept override {
+        if (!pending.empty()) vkQueueWaitIdle(gpu->queue);
     }
 
   private:
