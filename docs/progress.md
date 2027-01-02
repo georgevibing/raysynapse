@@ -68,6 +68,19 @@ The first shared version needed 0.14 ms more processor time in the district on D
 
 **Not measured yet.** The time to the first picture in a browser with the new order of requests, the shadow pages by themselves, the refused window size on a full card, and a run of all profiles with the validation layers.
 
+## A few different pixels between two runs on Vulkan
+
+2 January 2027. Rendering. In 7 of 236 passes of Meridian on Vulkan, each of which stored many pictures, 5 to 30 pixels of a picture differed from the usual one. Most differ by 1/255 and the largest step is 17/255. It was an RTX 4090 at 1672 x 941 with 4 samples and [ray-traced shadows](ray-traced-shadows.md). The version before the shared effects showed none in 183 passes, with the same shader.
+
+**Likely cause.** The driver compiles a shader again while the program runs, with constants of the frame built in. It may then round in another order, and whether a ray hits the edge of a leaf can depend on the last bit of its origin. With the size of the picture written into the [edge pass](../engine/device/shaders/ray-shadows.slang) as a number, 22 of 43 such pixels get exactly the other colour. Which program the driver used in the seven passes was not seen, nor why only one version showed them.
+
+**Two repairs did not hold.** The test writes the constants of a frame into the shader as numbers. No pixel may change.
+
+- **`precise` on the calculations of a ray.** With the size as a number 1,198 pixels in five pictures change, because of a division by the size.
+- **`precise` on every sum and product, and no division by a constant.** The processor supplies the quotients and the sides of the disc of the sun. In five pictures of Meridian no pixel changes, on Direct3D 12 and Vulkan. The mean distance from a picture with 512 rays for each pixel stays within 0.4% of that of today, and all 110 pictures of the three ray checks stay the same. In a scene with a sun and four lamps four of five views hold on Vulkan. In the fifth, an orthographic one, 144 pixels change, 15 by more than 1/255 and at most by 9/255.
+
+The second repair would also have changed some 11,000 pixels in the five pictures of Meridian, by up to 115/255, for a fault that nobody sees. So the shader stays as it is. The other lamp scenes and the time of the second repair were not measured. The [parked entry](roadmap.md#parked-issues) says when to look again.
+
 ## Go on when a browser has no memory for a history or a target
 
 1 January 2027. Rendering. Two refusals of memory ended the pipeline in a browser, although everything that was on the screen was still there.
