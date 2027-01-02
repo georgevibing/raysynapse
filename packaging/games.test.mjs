@@ -117,7 +117,7 @@ test("The Last Coal brings its shaders, its volume and its licensed sound", () =
 });
 
 test("each world is one download within its budget and brings its player", async () => {
-  for (const name of ["player.mjs","unpack.mjs","pace.mjs","support.js"]) assert.ok(statSync(output+"worlds/"+name).size>0,name);
+  for (const name of ["player.mjs","unpack.mjs","support.js"]) assert.ok(statSync(output+"worlds/"+name).size>0,name);
   // Download budgets in MiB. Worlds on the landing page have a smaller one than scenes behind their own link.
   for (const [id,limit] of [["choir",25],["heliopause",25],["meridian",25],["flats",40]]) {
     const sizes = ["world.js","world.wasm","world.data"].map(name=>statSync(output+"worlds/"+id+"/"+name).size);

@@ -94,7 +94,7 @@ for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","graph.mjs"
   } else copyFileSync(src,dest);
 }
 for (const id of worlds) mkdirSync(output+"/worlds/"+id, {recursive:true});
-for (const file of ["player.mjs","unpack.mjs","pace.mjs","support.js",...worlds.flatMap(id=>["world.js","world.wasm","world.data"].map(name=>id+"/"+name))]) {
+for (const file of ["player.mjs","unpack.mjs","support.js",...worlds.flatMap(id=>["world.js","world.wasm","world.data"].map(name=>id+"/"+name))]) {
   copyFileSync("out/worlds-web/player/"+file,output+"/worlds/"+file);
 }
 for(const file of ["player.mjs","index.html"]) {
