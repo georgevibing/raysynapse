@@ -141,8 +141,8 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false,0,128},{1024,.06f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output,true,320},' +
-    '{2048,.06f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320,true}' ||
+  if (levels !== '{512,0,false,0,128,0,0,0,false,{},History::output},{1024,.06f,true,3,1024,40,0,.01f,false,{},History::output,true,320},' +
+    '{2048,.06f,true,4,1024,80,0,.01f,true,{},History::automatic,true,320,true}' ||
       !starter.includes('switchQuality = false'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];

@@ -53,11 +53,10 @@ async function openDevice() {
     const adapter = await navigator.gpu.requestAdapter({powerPreference: "high-performance"})
     if (!adapter)
         throw new PlayerError("No graphics adapter", "Enable hardware acceleration and update the graphics driver.")
-    // A first guess only. The measurement in pace.mjs moves on from it.
+    // The start. pacer() changes the step from measured frames.
     const {vendor = "", isFallbackAdapter: fallback = false} = adapter.info ?? {}
-    const {tier} = kit.startTier({fallback, limits: adapter.limits, ...kit.computer(navigator), touch})
-    const shared = /^(apple|intel|qualcomm|arm|img)/.test(vendor) // These share memory with the processor.
-    budget = tier === "high" ? shared ? kit.TIERS.medium.pixels : Infinity : kit.TIERS[tier].pixels
+    const {tier} = kit.startTier({fallback, limits: adapter.limits, ...kit.computer(navigator)})
+    budget = kit.firstBudget(tier, /^(apple|intel|qualcomm|arm|img)/.test(vendor)) // These share memory with the processor.
     const opened = await adapter.requestDevice({label: "Tidal Relay"})
     opened.lost.then(lost => {
         if (lost.reason !== "destroyed")
@@ -87,12 +86,12 @@ function fitCanvas() {
     status.quality = {mode: pace ? "auto" : "fixed", step: pace?.step ?? 0, steps: pace ? steps.length : 1,
         scale: +share.toFixed(3), width, height, reason}
 }
-// Automatic resolution starts with the first guess for this device.
+// Automatic resolution starts with the size that suits the graphics adapter.
 function startPace() {
     const size = fullSize()
     steps = kit.ladder(full = size.width * size.height)
-    pace = kit.pacer({tuner: kit.tuner, steps, step: kit.firstStep(steps, budget)})
-    reason = "first guess for this device"
+    pace = kit.pacer({steps, step: kit.firstStep(steps, budget)})
+    reason = "start for this graphics adapter"
 }
 const REASONS = {
     slow: "frames came late",

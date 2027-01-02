@@ -6,7 +6,7 @@ Keep fine edges steadier while the camera moves. An optional filter remembers fo
 
 Omit `Quality::upscale` for this filter. See [upscaling](upscaling.md) for mode selection. [Native scheduling](../examples/sponza-gi/README.md#time-a-native-grid-camera) optimizes contact reads and solid shadows on D3D12. Opt in separately.
 
-**Rebuilt detail is on at Medium and High.** Two values near the end of a row in `raster.hpp` choose it, `Scale::native, History::output` at Medium and `Scale::native, History::automatic` at High. To turn it off, write `Scale::off` in that row. To draw a smaller scene, write `Scale::percent67`. Low keeps the original image filter. The starter uses temporal antialiasing on every tier while you walk.
+**Rebuilt detail is on at every level.** `steps` in `host/resolution.hpp` holds the size of the scene: `Scale::native` at High, `Scale::percent67` at Medium and `Scale::percent50` at Low. Each row of `raster.hpp` names the history, `History::output` at Low and Medium and `History::automatic` at High. To turn rebuilding off for a preset, write `Scale::off` in all of its `steps`.
 
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 
@@ -14,7 +14,7 @@ Medium and High already give you sun cascades, automatic exposure, subtle bloom 
 
 ### Try it in a game
 
-Open the [starter yard](../examples/starter/README.md) and walk past the robot. Look at its outline when you turn and at the ground it uncovers. Repeat it at each setting in [raster.hpp](../examples/starter/template/raster.hpp). Change only the `TemporalScale` of the row and rebuild with `./dev check --all --json` in the game folder.
+Open the [starter yard](../examples/starter/README.md) and walk past the robot. Look at its outline when you turn and at the ground it uncovers. Repeat it at each setting in [host/resolution.hpp](../examples/starter/template/host/resolution.hpp). Change only the `Scale` of the first row and rebuild with `./dev check --all --json` in the game folder.
 
 | `TemporalScale` | Scene at 1920 × 1080 | What draws |
 | --- | --- | --- |

@@ -387,7 +387,7 @@ hit();
 
 `npx raysynapse shot --profile` lists the longest passes. The usual causes, first the most common:
 
-1. **Too many pixels.** `'auto'` lowers the level by itself. Test with `quality: 'medium'` too.
+1. **Too many pixels.** `'auto'` lowers the resolution and the level by itself. Test with `quality: 'medium'` too.
 2. **Many lamps with a large `range`.** Give each lamp the smallest one that looks right.
 3. **Thousands of separate models.** Merge what never moves, and `spawn` one model many times.
 4. **Fog.** `pipeline: { fogTile: 16 }` makes its grid coarser.

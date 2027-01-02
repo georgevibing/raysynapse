@@ -27,6 +27,19 @@ enum class Key : unsigned {
 enum class Preset : unsigned { low, medium, high };
 // The quality in use. The platform file sets it before createGame and before Game::choose.
 inline Preset preset = Preset::high;
+// Size of the scene in the picture, from the table in resolution.hpp. Automatic quality changes it between frames.
+// Create the renderer with this Quality::temporalScale, as raster.hpp does, so that text keeps every pixel.
+using Scale = engine::gpu::TemporalScale;
+inline Scale sceneScale = Scale::native;
+// Draws the scene at sceneScale from the next frame on. For a renderer made without a temporal scale the host makes the
+// whole picture smaller instead. See pictureShare() in resolution.hpp.
+inline void resizeScene(engine::gpu::Pipeline& pipeline) {
+    auto views = pipeline.requestedViews(); // A browser can still be waiting for the images of the last change.
+    if (views.temporalScale == Scale::off || views.temporalScale == sceneScale)
+        return;
+    views.temporalScale = sceneScale;
+    pipeline.selectViews(views);
+}
 // Pinned locale for deterministic automated captures (default "en-US").
 inline std::string locale = "en-US";
 // True in automated runs, which are silent. The platform file sets it before createGame.
@@ -160,9 +173,9 @@ class Game {
     // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser. Override it to replay a
     // game deterministically in a test.
     virtual Input script(unsigned frame);
-    // The active host::preset changed. Select prepared settings for this level.
-    // A game that does not override this keeps the quality it started with.
-    virtual void choose() {}
+    // The active host::preset changed, and host::sceneScale with it. Select prepared settings for this level.
+    // A game that does not override this changes only the size of the scene.
+    virtual void choose() { resizeScene(renderer()); }
     // Escape or the start button of a gamepad was pressed. Return true when the game handled it, for example by
     // closing a panel or opening a menu. Otherwise Escape closes the window on Windows; a web page cannot close
     // itself. Called once per press, before the update of that frame. Alt+F4 and the close button always close.

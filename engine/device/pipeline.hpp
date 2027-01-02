@@ -1116,6 +1116,8 @@ class Pipeline final {
     // frames later, once the memory is granted. viewProfile() returns the profile in use.
     void selectViews(const ViewProfile& profile);
     [[nodiscard]] const ViewProfile& viewProfile() const noexcept { return activeViews; }
+    // The profile of the last selectViews(). Differs from viewProfile() only while a browser has not granted its memory.
+    [[nodiscard]] const ViewProfile& requestedViews() const noexcept { return wantedViews; }
     // Between frames on the render thread. Settings are copied; the scene and output size
     // are unchanged. Off restores the saved ViewProfile. The same request does nothing;
     // the newest request is prepared before the next view's commands are recorded.

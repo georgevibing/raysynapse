@@ -56,6 +56,22 @@ const drawn = without ? '' : await puppet();
 
 for (const name of without ? ['no graphics card'] : ['chromium']) describe(name, { skip: without }, () => {
   const { logs, run } = without ? {} : pages(name, game, { timeout: 75000, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])], files: { 'yard.glb': join(starter, 'levels/yard.glb'), 'robot.glb': join(starter, 'models/robot.glb'), 'puppet.glb': drawn } });
+  test('every quality level fills the display, and low and medium scale up a smaller scene', async () => {
+    const got = await run(async () => {
+      const { renderer, errors } = await open(), out = { errors }, box = canvas.getBoundingClientRect();
+      renderer.start(), await renderer.ready;
+      for (const level of ['low', 'high', 'medium']) {
+        renderer.setQuality(level), await wait(700);
+        const { temporal, width, height } = renderer.stats;
+        out[level] = [temporal.scale, width - Math.round(box.width * devicePixelRatio), height - Math.round(box.height * devicePixelRatio), temporal.width / width];
+      }
+      await renderer.dispose();
+      return out;
+    });
+    for (const [level, scale, share] of [['low', 'percent50', 0.5], ['medium', 'percent67', 0.67], ['high', 'native', 1]])
+      assert.deepEqual(got[level].slice(0, 3), [scale, 0, 0], level), near(got[level][3], share, 0.01, level);
+    assert.deepEqual(got.errors, []);
+  });
   test('a level has its nodes, lamps, cameras and sun, is solid, and leaves', async () => {
     const got = await run(async () => {
       const { renderer, errors, floor } = await open(), { createWorld, LevelBodies } = await import('./lib/physics.js');

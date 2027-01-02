@@ -1,5 +1,6 @@
 #pragma once
 #include "host/hud.hpp"
+#include "host/resolution.hpp"
 #include "host/upscaling.hpp"
 #include "looks.hpp"
 
@@ -19,7 +20,7 @@ inline constexpr bool bounceLight = true;
 inline bool bounces() { return bounceLight && !switchQuality && host::preset != host::Preset::low; }
 
 // Renderer settings of each host::Preset: low, medium, high. Tune them for the game. host::preset is the active
-// one. The host also limits the pixel count. See host/web/support.js and host/resolution.hpp.
+// one. The size of the picture and of the scene for each preset is in host/resolution.hpp.
 struct Level {
     unsigned shadowMap; // Pixels along a side. Levels with cascades read their pages instead.
     float bloom;        // Strength of bloom from 0 to 1, as Finish::bloom of the pyramid filter. Zero skips the pass.
@@ -51,11 +52,8 @@ struct Level {
     // engine_stage_ambient_occlusion(game) and OCCLUSION to each engine_stage_material in CMakeLists.txt. See
     // docs/ambient-occlusion.md.
     engine::gpu::AmbientOcclusion occlusion{};
-    // Temporal resolution. native renders every pixel and keeps thin lines stable. percent67 and percent50
-    // render a smaller scene and reconstruct the full image. off is the plain resolve. The history per view
-    // takes 16 bytes a pixel for output, and 80 for automatic where that fits. Only the history of the active
-    // level is in memory. See docs/lighting-motion.md.
-    engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off;
+    // What the temporal resolve keeps of earlier frames. It takes 16 bytes a pixel per view for output, and 80 for
+    // automatic where that fits. Only the history of the active level is in memory. See docs/lighting-motion.md.
     engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic;
     // Screen-space contact shadows of the sun, for detail below the resolution of the shadow map. Read
     // rendering.contactShadows after a scene draw. See docs/contact-shadows.md.
@@ -67,15 +65,13 @@ struct Level {
     // shadow maps and contact shadows above. Read rendering.rayShadows. See docs/ray-traced-shadows.md.
     bool rayShadows = false;
 };
-using Scale = engine::gpu::TemporalScale;
 using History = engine::gpu::TemporalHistory;
-// Low, medium and high. Write Scale::off in a row to draw it with the plain resolve. Write false
-// after .01f in the last row to turn its reflections off. The last values are contact shadows, the
-// metres that sun shadows reach, and shadows from rays.
+// Low, medium and high. Write false after .01f in the last row to turn its reflections off. The last values are
+// contact shadows, the metres that sun shadows reach, and shadows from rays.
 inline constexpr Level levels[]{
-    {512, 0, false, 0, 128},
-    {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320},
-    {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}};
+    {512, 0, false, 0, 128, 0, 0, 0, false, {}, History::output},
+    {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, History::output, true, 320},
+    {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, History::automatic, true, 320, true}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -100,7 +96,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.upscale = engine::gpu::Upscale{}; // Prepared, off; the player's menu chooses the mode.
 #endif
     q.focusBlur = true;  // No cost until a camera sets lens.stop. See docs/game-optics.md.
-    q.temporalScale = level().detail;
+    q.temporalScale = host::sceneScale;
     q.temporalHistory = level().history;
     q.bloomPyramid = level().bloom > 0;
     q.sunCascades = level().cascades;
@@ -173,6 +169,8 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
 #ifdef ENGINE_STUDIO_BENCHMARK
     q.benchmark = true;
 #endif
+    if (q.temporalScale == host::Scale::off)
+        q.temporalScale = host::preparedScale();
     for (const auto& entry : levels) {
         q.shadowPages = std::max(q.shadowPages, entry.cascades + (entry.sunReach > 0 ? engine::render::shadows::WIDE_MAPS : 0u));
         q.pageSize = std::max(q.pageSize, entry.pageSize);
@@ -180,8 +178,6 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
         q.ambientOcclusion |= entry.occlusion.enabled;
         q.contactShadows |= entry.contactShadows;
         q.rayShadows |= entry.rayShadows;
-        if (q.temporalScale == engine::gpu::TemporalScale::off)
-            q.temporalScale = entry.detail;
         if (entry.fogTile)
             q.fogTile = q.fogTile ? std::min(q.fogTile, entry.fogTile) : entry.fogTile;
     }
@@ -196,7 +192,7 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
 }
 
 inline void select(engine::gpu::Pipeline& pipeline) {
-    pipeline.selectViews({level().detail, level().history, level().reflections && pipeline.hasScreenReflections()});
+    pipeline.selectViews({host::sceneScale, level().history, level().reflections && pipeline.hasScreenReflections()});
     pipeline.selectRaster(pipeline.rasterProfile(), level().cascades, level().sunDistance, level().pageSize,
                           level().sunReach, sunPoolMiB());
 }

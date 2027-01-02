@@ -104,4 +104,7 @@ if (!raster.includes(table) || !raster.includes('bool bounceLight = false;') || 
     (returns && !raster.includes('fx.indirect = 1;')) || !cmake.includes('engine_stage_hud(game)'))
   throw Error('Starter settings changed. Update the Meridian overlay in create.mjs.');
 put('raster.hpp',raster);
+// Plain pixels at every preset, as the control for the rebuilt ones.
+const sizes=load('host/resolution.hpp');
+put('host/resolution.hpp',off ? sizes.replaceAll(/Scale::(?:native|percent67|percent50),/g,'Scale::off,') : sizes);
 console.log('Meridian',mode,game);

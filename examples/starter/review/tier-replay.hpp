@@ -14,8 +14,7 @@ inline void tierReplay(Game& game, unsigned frame, unsigned width, unsigned heig
     const auto next = sequence[frame < 360 ? frame / 120 : frame <= 390 ? (frame - 360) % 3 : 0];
     const bool change = next != preset;
     if (change) {
-        preset = next;
-        game.choose();
+        apply(game, steps[firstStep(next)]);
 #ifndef __EMSCRIPTEN__
         // Negative control only in the starter. This recreates all shader pipelines.
         std::size_t length = 0;

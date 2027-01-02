@@ -60,7 +60,7 @@ node examples/starter/review/tiers.mjs out/district-web/player --play district -
 
 Each row prints the middle and 95th percentile frame interval, the longest one, the share of frames over one and a half refreshes, CPU time and GPU time. Above the rows are the canvas and scene sizes, the technique in use, `rendering.imageBytes`, the time to the first frame and the download. The JSON adds the GPU time of every pass.
 
-- `--quality auto` plays like a person and reports what the page picks and when it steps down.
+- `--quality auto` plays like a person and reports what the page picks and each change of step.
 - `--crowd` with `--quality auto` fills the view first, to see where Auto settles when it stays busy.
 - `--quality switch` changes the preset with the quality box while the player walks. It prints the longest frame of each change, the least lit share of any frame and the distance walked.
 - `--minutes 10` keeps playing and then measures again. Use it on a computer without a fan.

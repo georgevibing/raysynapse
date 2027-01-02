@@ -59,10 +59,15 @@ await renderer.setSky('/dusk.hdr'); // Or .exr.
 renderer.setQuality('medium');
 ```
 
-The options are those of C++, so [the feature guides](features.md) hold here too: `Effects::fog` there is `renderer.effects.fog` here. `low`, `medium` and `high` are the levels of the [C++ starter](../examples/starter/README.md). `'auto'`, the default, picks one for the device and goes lower when frames take too long.
+The options are those of C++, so [the feature guides](features.md) hold here too: `Effects::fog` there is `renderer.effects.fog` here. `low`, `medium` and `high` are the levels of the [C++ starter](../examples/starter/README.md). `'auto'`, the default, picks one for the device. While `renderer.start` draws, it changes the resolution of the scene, down and up, to hold the frame rate. It lowers the level only when that is not enough, and `setQuality('auto')` begins again.
+
+A phone or tablet gets `medium` at most. So do graphics that share the memory of the processor, as in many laptops and Macs. The package does not measure their speed, because it cannot know when your scene is complete. If your game is light, offer `setQuality('high')` in a menu.
+
+The canvas has every pixel of the display, up to 14.7 million. Only the last step of `'auto'` takes 67% of each side. With `pipeline: { temporalScale: 'off' }` the canvas gets smaller instead of the scene.
 
 | | `low` | `medium` | `high` |
 | --- | --- | --- | --- |
+| Size of the scene before it is [scaled up](lighting-motion.md) | 50% of each side | 67% of each side | 100% |
 | Sun shadows | One map around the camera | Up to 40 m, and coarse ones far beyond | Up to 80 m, and coarse ones far beyond |
 | Contact shadows, bounce light, bloom | No | Yes | Yes |
 | Coat, cloth sheen, hair and skin | Simple | Yes | Yes |

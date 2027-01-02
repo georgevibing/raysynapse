@@ -148,9 +148,9 @@ constexpr Entry entries[]{
 endforeach()
 
 if(EMSCRIPTEN)
-    # The page side. Automatic resolution is Tidal Relay's, with the frame check of the starter.
+    # The page side. Automatic quality is the starter's.
     set(page "${CMAKE_CURRENT_SOURCE_DIR}/player.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/unpack.mjs"
-        "${RAYSYNAPSE_ROOT}/examples/orbit/pace.mjs" "${RAYSYNAPSE_ROOT}/examples/starter/template/host/web/support.js"
+        "${RAYSYNAPSE_ROOT}/examples/starter/template/host/web/support.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/index.html")
     add_custom_target(worlds-page ALL
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${player}"

@@ -16,7 +16,7 @@ import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels, modelsOf, refreshModels, requireActions, settingsOf } from './publish.mjs';
 import { importLevelForGame } from './import.mjs';
 import { buildYard } from './yard.mjs';
-import { check, largeLimits, suggest, tuner } from './template/host/web/support.js';
+import { check, largeLimits, suggest } from './template/host/web/support.js';
 import { basisTestSkipReason } from '../../engine/assets/basis.mjs';
 import { bundledTools, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
@@ -562,37 +562,6 @@ test('the page asks for the limits of the adapter and starts without them where 
   assert.equal((await start(() => true)).ok, false);
 });
 
-test('late frames lower the quality and it never goes back up', () => {
-  // Frame times as a page would measure them: fast, slow, and a recording with a hidden tab.
-  const play = (tune, times) => times.map((ms) => tune.frame(ms)).filter(Boolean);
-  const steady = (ms, frames) => Array.from({ length: frames }, (_, i) => ms + (i % 3) - 1);
-  assert.deepEqual(play(tuner('high'), steady(7, 2000)), [], 'A fast device keeps its quality');
-  const slow = tuner('high');
-  assert.deepEqual(play(slow, steady(40, 135)).map((step) => step.preset), ['medium'], 'One step after 45 skipped and 90 measured frames');
-  assert.deepEqual(play(slow, steady(40, 134)), [], 'The lower preset is measured in full before the next step');
-  assert.deepEqual(play(slow, steady(40, 1)).map((step) => step.preset), ['low']);
-  assert.deepEqual([play(slow, steady(40, 2000)).length, slow.done], [0, true], 'Low is the last step');
-  // A preset that has held survives a busy moment of two groups. Three in a row lower it.
-  const settles = tuner('high');
-  assert.deepEqual(play(settles, [...steady(33, 135), ...steady(12, 135), ...steady(60, 180), ...steady(12, 90)]).map((step) => step.preset), ['medium']);
-  assert.deepEqual(play(settles, steady(60, 269)), []);
-  assert.deepEqual(play(settles, steady(60, 1)).map((step) => step.preset), ['low']);
-  // The middle frame is fast here, but one frame in four misses 60 a second. The second group says so.
-  const mixed = (every, frames) => Array.from({ length: frames }, (_, i) => (i % every ? 16.7 : 33.3));
-  assert.deepEqual(play(tuner('high'), mixed(4, 224)), []);
-  assert.deepEqual(play(tuner('high'), mixed(4, 225)).map((step) => [step.preset, step.median, Math.round(step.late * 100)]), [['medium', 16.7, 26]]);
-  // A long frame now and then changes nothing, however long the game runs.
-  assert.deepEqual(play(tuner('high'), mixed(30, 20000)), []);
-  // A hidden tab or a restart of the renderer starts the count again.
-  const paused = tuner('medium');
-  assert.deepEqual(play(paused, [...steady(40, 130), 900, ...steady(40, 134)]), []);
-  assert.deepEqual(play(paused, steady(40, 1)).map((step) => Math.round(step.median)), [40]);
-  // The player's choice ends it, and low has nowhere to go.
-  const chosen = tuner('high');
-  chosen.stop();
-  assert.deepEqual([play(chosen, steady(40, 500)).length, play(tuner('low'), steady(90, 500)).length], [0, 0]);
-});
-
 test('the page starts with a quality that fits what the device reports', () => {
   const desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
   const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
@@ -606,24 +575,33 @@ test('the page starts with a quality that fits what the device reports', () => {
   assert.equal(preset({ adapter: card(''), agent: desktop }), 'medium');
   // A weak device starts low whatever its graphics are called.
   assert.equal(preset({ adapter: card('nvidia', { isFallbackAdapter: true }), agent: desktop }), 'low');
-  assert.equal(preset({ adapter: card('apple'), agent: phone }), 'low');
-  assert.equal(preset({ adapter: card('nvidia'), agent: desktop, touch: true }), 'low');
+  assert.equal(preset({ adapter: card('apple'), agent: phone }), 'medium');
+  assert.equal(preset({ adapter: card('apple'), agent: phone, memory: 4 }), 'low');
   assert.equal(preset({ adapter: card('nvidia'), agent: desktop, memory: 4 }), 'low');
   assert.equal(preset({ adapter: card('nvidia'), agent: desktop, memory: 8 }), 'high');
   assert.equal(preset({}), 'medium');
   for (const device of [{ adapter: card('nvidia'), agent: desktop }, { adapter: card('apple'), agent: phone }, {}])
     assert.match(suggest(device).reason, /\.$/, 'Every choice says why');
-  // The address, then an earlier choice, come before the guess. Each preset reaches the game by number.
+  // The address, then an earlier choice, come before the guess.
   const host = readFileSync(join(template, 'host/web/host.js'), 'utf8');
   const large = { maxTextureDimension2D: 16384, maxBufferSize: 2 ** 30 };
   for (const vendor of ['apple', 'nvidia', '']) {
-    assert.equal(preset({ adapter: { info: { vendor }, limits: large } }), 'high');
     assert.equal(preset({ adapter: { info: { vendor }, limits: { ...large, maxTextureDimension2D: 8192 } } }), 'medium');
     assert.equal(preset({ adapter: { info: { vendor }, limits: large }, cores: 2 }), 'low');
   }
-  assert.match(host, /tune = .*mode === 'auto' .*tuner/);
-  assert.match(readFileSync(join(template, 'host/game.hpp'), 'utf8'), /enum class Preset : unsigned \{ low, medium, high \}/);
-  assert.match(host, /const PRESETS = \['low', 'medium', 'high'\]/);
+  // Graphics that share the memory of the processor report large limits too. They start at Medium, and a measurement may
+  // choose High. A phone stays at Medium, and after a start that failed the device stays below that preset.
+  const range = (vendor, more) => { const { preset, highest } = suggest({ adapter: { info: { vendor }, limits: large }, ...more }); return [preset, highest]; };
+  for (const vendor of ['nvidia', 'amd', '']) assert.deepEqual(range(vendor), ['high', 'high'], vendor);
+  for (const vendor of ['apple', 'intel', 'qualcomm']) assert.deepEqual(range(vendor), ['medium', 'high'], vendor);
+  assert.deepEqual(range('apple', { touch: true }), ['medium', 'medium']);
+  assert.deepEqual(range('apple', { touch: true, memory: 4 }), ['low', 'low']);
+  assert.deepEqual(range('nvidia', { limit: 'medium' }), ['medium', 'medium']);
+  assert.deepEqual(range('apple', { limit: 'low' }), ['low', 'low']);
+  assert.match(host, /if \(quality\.mode === 'auto'\) automatic\(\);/);
+  // Page and game read the steps from one table.
+  assert.match(host, /table = JSON\.parse\(runtime\.UTF8ToString\(runtime\._qualitySteps\(\)\)\)/);
+  assert.match(host, /_startGame\(canvas\.width, canvas\.height, quality\.step,/);
 });
 
 test('the file a developer edits stays short', () => {

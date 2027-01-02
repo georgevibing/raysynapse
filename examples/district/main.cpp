@@ -3,6 +3,7 @@
 // that shows another camera, and a quality switch. The window, keyboard and web page are the
 // starter's host. Everything about this level is in this file.
 #include "host/game.hpp"
+#include "host/resolution.hpp"
 #include "host/state.hpp"
 #include "host/world.hpp"
 
@@ -44,18 +45,17 @@ constexpr float radius = speed / turning;
 constexpr unsigned crowdSize = 120, crowdStep = 6, churn = 30; // The crowd arrives a few robots a frame.
 constexpr unsigned feedWidth = 480, feedHeight = 270;
 // What each host::Preset draws: low, medium, high. The camera feed and the page pool are the same.
-// The main view has the share of the window's size named first. Detail and history are explained in
-// docs/lighting-motion.md. Only the chosen level's view and history are in memory.
+// host/resolution.hpp has the size of the scene for each preset. The history is explained in docs/lighting-motion.md.
+// Only the chosen level's history is in memory.
 struct Level {
     const char* name;
-    unsigned numerator, denominator, indirectGrid;
+    unsigned indirectGrid;
     float bloom;
-    gpu::TemporalScale detail = gpu::TemporalScale::off;
-    gpu::TemporalHistory history = gpu::TemporalHistory::automatic;
+    gpu::TemporalHistory history;
 };
-constexpr Level levels[]{{"low", 2, 3, 2, 0},
-                         {"medium", 1, 1, 2, 0, gpu::TemporalScale::native, gpu::TemporalHistory::output},
-                         {"high", 1, 1, 4, .06f, gpu::TemporalScale::native, gpu::TemporalHistory::automatic}};
+constexpr Level levels[]{{"low", 2, 0, gpu::TemporalHistory::output},
+                         {"medium", 2, 0, gpu::TemporalHistory::output},
+                         {"high", 4, .06f, gpu::TemporalHistory::automatic}};
 
 // DISTRICT=cpu,burst in the environment, or ?district=cpu,burst in the browser.
 //   cpu      Pose the characters on the CPU, to compare with the GPU.
@@ -297,7 +297,7 @@ class District final : public host::Game {
     void select(host::Preset next) {
         const auto old = std::exchange(shown, next);
         const auto use = [&] {
-            pipeline->selectViews({level().detail, level().history, wet});
+            pipeline->selectViews({host::sceneScale, level().history, wet});
             pipeline->selectRaster(pipeline->rasterProfile(), 3, 90, 1024, 0,
                                    shown == host::Preset::high ? render::shadows::SUN_POOL_MIB : 0);
             if (window.x)
@@ -415,9 +415,8 @@ class District final : public host::Game {
     void resize(unsigned width, unsigned height) {
         window = {width, height};
         // The sky colour as the last field lets Windows clear each view the fast way.
-        const auto scaled = [&](unsigned n) { return std::max(n * level().numerator / level().denominator, 16u); };
         const std::array wanted{gpu::RenderTarget{feedWidth, feedHeight, screen, skyColour},
-                                gpu::RenderTarget{scaled(width), scaled(height), UINT32_MAX, skyColour}};
+                                gpu::RenderTarget{width, height, UINT32_MAX, skyColour}};
         if (wanted == targets)
             return;
         pipeline->resize(width, height);
@@ -484,9 +483,7 @@ class District final : public host::Game {
         quality.diffuseGrid = probes;
         quality.ambientOcclusion = traced;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
-        for (const auto& entry : levels) // Prepare the programs of every level. select() keeps one level's images.
-            if (quality.temporalScale == gpu::TemporalScale::off)
-                quality.temporalScale = entry.detail;
+        quality.temporalScale = host::preparedScale(); // Programs of every level. select() keeps one level's images.
         quality.screenReflections = wet;
         // The asphalt covers the whole grid. Pavements and roofs are above this plane.
         const gpu::ReflectionPlane asphalt[]{{.center = {48, 0, 48},
@@ -497,7 +494,7 @@ class District final : public host::Game {
         if (wet)
             quality.reflectionPlanes = asphalt;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
-        pipeline->selectViews({level().detail, level().history, wet});
+        pipeline->selectViews({host::sceneScale, level().history, wet});
         if (bounce)
             pipeline->setIndirectSurfaces(std::span(&lamp, 1));
         stage.setTextureSupport(pipeline->compressionSupport());
@@ -569,7 +566,7 @@ class District final : public host::Game {
         time += seconds;
 
         if (input.pressed(host::Key::enter)) // High, medium, low and back to high.
-            select(host::Preset((unsigned(shown) + 2) % 3));
+            host::apply(*this, host::steps[host::firstStep(host::Preset((unsigned(shown) + 2) % 3))]);
         if (input.pressed(host::Key::space))
             wear((cloth + 1) % 3);
         if (input.pressed(host::Key::digit1)) {

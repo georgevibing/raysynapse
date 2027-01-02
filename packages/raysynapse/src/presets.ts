@@ -15,14 +15,48 @@ export interface Preset {
   readonly reflections: boolean;
   /** Light that bounces off the scene, from probes. */
   readonly bounceLight: boolean;
-  readonly scale: Quality['temporalScale'];
   readonly history: Quality['temporalHistory'];
 }
 export const levels: Readonly<Record<Level, Preset>> = {
-  low: { shadowMap: 512, bloom: 0, cascades: 0, pageSize: 128, sunDistance: 0, sunReach: 0, contactShadows: false, reflections: false, bounceLight: false, scale: 'off', history: 'automatic' },
-  medium: { shadowMap: 1024, bloom: 0.06, cascades: 3, pageSize: 1024, sunDistance: 40, sunReach: 320, contactShadows: true, reflections: false, bounceLight: true, scale: 'native', history: 'output' },
-  high: { shadowMap: 2048, bloom: 0.06, cascades: 4, pageSize: 1024, sunDistance: 80, sunReach: 320, contactShadows: true, reflections: true, bounceLight: true, scale: 'native', history: 'automatic' },
+  low: { shadowMap: 512, bloom: 0, cascades: 0, pageSize: 128, sunDistance: 0, sunReach: 0, contactShadows: false, reflections: false, bounceLight: false, history: 'output' },
+  medium: { shadowMap: 1024, bloom: 0.06, cascades: 3, pageSize: 1024, sunDistance: 40, sunReach: 320, contactShadows: true, reflections: false, bounceLight: true, history: 'output' },
+  high: { shadowMap: 2048, bloom: 0.06, cascades: 4, pageSize: 1024, sunDistance: 80, sunReach: 320, contactShadows: true, reflections: true, bounceLight: true, history: 'automatic' },
 };
+
+/** A level with the resolution at which it draws. */
+export interface Step {
+  readonly level: Level;
+  /** Resolution of the scene relative to the canvas. */
+  readonly scale: Quality['temporalScale'];
+  /** Resolution of the canvas relative to the display. */
+  readonly share: number;
+  /** Frames a second that the step should reach, where the display shows as many. */
+  readonly rate: number;
+  /** Work of the graphics card relative to the first step. */
+  readonly work: number;
+}
+/**
+ * The steps of `quality: 'auto'` from the best picture to the cheapest, as `steps` in examples/starter/template/host/resolution.hpp.
+ * A level chosen by name draws with its first step.
+ */
+export const steps: readonly Step[] = [
+  { level: 'high', scale: 'native', share: 1, rate: 120, work: 1 },
+  { level: 'high', scale: 'percent67', share: 1, rate: 60, work: 0.6 },
+  { level: 'medium', scale: 'percent67', share: 1, rate: 60, work: 0.47 },
+  { level: 'medium', scale: 'percent50', share: 1, rate: 60, work: 0.35 },
+  { level: 'low', scale: 'percent50', share: 1, rate: 60, work: 0.25 },
+  { level: 'low', scale: 'percent50', share: 0.67, rate: 60, work: 0.11 },
+];
+export const firstStep = (level: Level): number => steps.findIndex((step) => step.level === level);
+/** The best step that `'auto'` returns to during play. A higher level would change what the player sees. */
+export const topOf = (at: number): number => firstStep(steps[at]!.level);
+/** Size of the canvas relative to the display. Without a temporal scale the canvas gets smaller instead of the scene. */
+export const canvasShare = ({ scale, share }: Step, scales: boolean): number => share * (scales ? 1 : scale === 'percent67' ? 0.67 : scale === 'percent50' ? 0.5 : 1);
+/** The steps as autoSteps() of device-support.js reads them. */
+export const stepTable = (scales: boolean) => steps.map((step) => ({ preset: step.level, picture: canvasShare(step, scales), rate: step.rate, work: step.work }));
+/** Most pixels of a canvas. Its images take 54 bytes a pixel, and a browser has 768 MiB for all views. As `mostPixels` in host/resolution.hpp. */
+export const mostPixels = ((768 - 8) * 2 ** 20) / 54;
+
 export const sunMap = levels.low.shadowMap;
 
 /** Pages that `sunReach` takes. WIDE_MAPS in engine/render/shadow-pages.hpp. */

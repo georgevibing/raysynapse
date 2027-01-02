@@ -4,6 +4,7 @@ import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { fittingStep } from '../starter/template/host/web/support.js';
 import { rows } from './flats/author/rows.mjs';
 import { shrink } from './shrink.mjs';
 import { PIECE, unpack } from './unpack.mjs';
@@ -52,10 +53,13 @@ test('a file that was not packed stays as it is, a damaged one is refused', asyn
   await assert.rejects(unpack(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.length)), /damaged/);
 });
 
-// The page finds these two files beside player.mjs. Here they still lie in their own folders.
+// The step for a measured frame, with the costs of the film. See fittingStep() in support.js.
+const fitting = (steps, at, ms) => fittingStep(steps.map(step => step.cost), at, ms);
+
+// The page finds support.js beside player.mjs. Here it is still in its own folder.
 async function player() {
-  const places = { './pace.mjs': '../orbit/pace.mjs', './support.js': '../starter/template/host/web/support.js' };
-  const hooks = registerHooks({ resolve: (name, context, next) => next(places[name] && context.parentURL?.endsWith('player.mjs') ? new URL(places[name], import.meta.url).href : name, context) });
+  const support = new URL('../starter/template/host/web/support.js', import.meta.url).href;
+  const hooks = registerHooks({ resolve: (name, context, next) => next(name === './support.js' && context.parentURL?.endsWith('player.mjs') ? support : name, context) });
   const module = await import('./player.mjs');
   hooks.deregister();
   return module;
@@ -79,17 +83,18 @@ test('loading reports its progress, also where the server packs the file once mo
 });
 
 test('the first level follows from a measured frame', async () => {
-  const { fittingStep, stepsFrom } = await player();
+  const { stepsFrom } = await player();
   const steps = stepsFrom(1, 1920 * 1080), low = steps.findIndex(step => step.tier === 0), last = steps.length - 1;
-  assert.equal(fittingStep(steps, low, 4), 0); // A fast GPU leaves the simple level.
-  assert.equal(fittingStep(steps, low, 14), low); // It keeps up, but has no room for more.
-  assert.equal(fittingStep(steps, low, 18), last);
-  assert.equal(fittingStep(steps, low, 90), last); // No step fits. Use the cheapest.
-  assert.equal(fittingStep(steps, 0, 14), 0);
-  assert.ok(fittingStep(steps, 0, 20) > 0);
-  for (const ms of [0, NaN, undefined]) assert.equal(fittingStep(steps, low, ms), low); // Nothing was measured.
+  assert.equal(fitting(steps, low, 4), 0); // A fast GPU leaves the simple level.
+  assert.equal(fitting(steps, low, 14), low); // It keeps up, but has no room for more.
+  assert.equal(fitting(steps, low, 18), low + 1);
+  assert.equal(fitting(steps, low, 24), last);
+  assert.equal(fitting(steps, low, 90), last); // No step fits. Use the cheapest.
+  assert.equal(fitting(steps, 0, 14), 0);
+  assert.ok(fitting(steps, 0, 20) > 0);
+  for (const ms of [0, NaN, undefined]) assert.equal(fitting(steps, low, ms), low); // Nothing was measured.
   for (let ms = 1, before = 0; ms < 60; ++ms) {
-    const step = fittingStep(steps, low, ms);
+    const step = fitting(steps, low, ms);
     assert.ok(step >= before, `A slower card never gets more at ${ms} ms`);
     before = step;
   }
@@ -105,15 +110,14 @@ test('a second visit starts at the step of the first', async () => {
   assert.equal(sameStep(steps, { tier: 0, share: .1, cost: 1 }), steps.length - 1);
 });
 
-test('the film never goes above the measured level, and does not leave the simple one', async () => {
-  const { fittingStep, highestStep, stepsFrom } = await player();
-  const full = 1920 * 1080, steps = stepsFrom(2, full), low = steps.findIndex(step => !step.tier);
+test('the film never goes above the measured level or to a better tier', async () => {
+  const { highestStep, stepsFrom } = await player();
+  const full = 1920 * 1080, steps = stepsFrom(2, full);
   steps.forEach((step, at) => {
-    const highest = highestStep(steps, at, Infinity);
-    assert.equal(highest, step.tier ? 0 : low); // Without a measurement only the simple level holds it.
+    assert.equal(highestStep(steps, at, Infinity), steps.findIndex(other => other.tier === step.tier)); // Nothing was measured.
     for (const ms of [4, 9.5, 14, 30]) {
-      const chosen = fittingStep(steps, at, ms), limit = Math.max(steps[chosen].cost, step.cost * 12 / ms);
-      assert.equal(highestStep(steps, chosen, limit), steps[chosen].tier ? chosen : Math.max(chosen, low), `step ${at}, ${ms} ms`);
+      const chosen = fitting(steps, at, ms), limit = Math.max(steps[chosen].cost, step.cost * 12 / ms);
+      assert.equal(highestStep(steps, chosen, limit), chosen, `step ${at}, ${ms} ms`);
     }
   });
   // A smaller window has room for a higher share at the same cost.

@@ -3,12 +3,18 @@
 #include "host/world.hpp"
 #include "host/resolution.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 static void check(bool ok, const char* message) {
@@ -20,6 +26,120 @@ static void write(const fs::path& path, const std::string& bytes) {
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out.close();
     check(bool(out), "Could not write fixture");
+}
+// Plays seconds of frames on a display of hz. cost is the milliseconds of a frame at the first step. fixed is the part
+// that no step makes shorter. Returns the steps in the order in which they were chosen.
+static std::vector<unsigned> play(host::Pace& pace, float seconds, float hz, float cost, float fixed = 0) {
+    std::vector<unsigned> chosen;
+    const float refresh = 1000 / hz;
+    for (float time = 0; time < seconds * 1000;) {
+        const float work = std::max(fixed, cost * host::steps[pace.step()].work);
+        const float ms = std::ceil(work / refresh - .001f) * refresh;
+        time += ms;
+        if (pace.frame(ms))
+            chosen.push_back(pace.step());
+    }
+    return chosen;
+}
+static void checkQuality() {
+    using R = host::Preset;
+    using Steps = std::vector<unsigned>;
+    static_assert(host::firstStep(R::high) == 0 && host::firstStep(R::medium) == 2 && host::firstStep(R::low) == 4);
+    for (const auto& step : host::steps) { // Each step takes less time than the one above it.
+        check(step.picture > 0 && step.picture <= 1 && step.rate >= 60, "A step has an unusable size or rate");
+        check(&step == host::steps || (step.work < (&step - 1)->work && step.preset <= (&step - 1)->preset), "Steps are out of order");
+    }
+    for (const auto preset : {R::low, R::medium, R::high}) // A chosen preset has the pixels of the window.
+        check(host::steps[host::firstStep(preset)].picture == 1, "A preset draws fewer pixels than the window has");
+    check(host::renderSize(3840, 2160) == std::pair{3840u, 2160u}, "A 4K window must keep its pixels");
+    check(host::renderSize(2160, 3840, .5f) == std::pair{1080u, 1920u}, "A share applies to each side");
+    check(host::renderSize(16384, 4096) == std::pair{8192u, 2048u}, "A picture stays inside the texture limit");
+    check(host::renderSize(4, 4, .67f) == std::pair{16u, 16u}, "A picture keeps the smallest size");
+    const double most = host::mostPixels(std::nullopt); // As in a browser.
+    check(host::renderSize(5120, 2880, 1, most) == std::pair{5120u, 2880u}, "A 5K window must keep its pixels");
+    const auto [width, height] = host::renderSize(6016, 3384, 1, most);
+    check(width > 5000 && double(width) * height * 54 <= double(engine::gpu::detail::targetBudget), "The images of a 6K window must fit the memory");
+    check(host::renderSize(6016, 3384, 1, host::mostPixels(4ull << 30)) == std::pair{6016u, 3384u}, "With free memory a 6K window keeps its pixels");
+
+    host::Pace fast(0, 120);
+    check(play(fast, 60, 120, 7).empty(), "A fast card keeps High at 120 Hz");
+    host::Pace middle(0, 120);
+    check(play(middle, 300, 120, 12) == Steps{1, 0, 1}, "High gives up one step for 120 frames a second and tries again once");
+    host::Pace limited(0, 120);
+    check(play(limited, 60, 120, 5, 15) == Steps{1, 0}, "The step returns where fewer pixels do not help");
+    host::Pace paced(0, 60); // The processor takes 24 ms, which the display shows as one and two refreshes in turn.
+    unsigned changes = 0;
+    for (unsigned i = 0; i < 7200; ++i) // Three minutes. The second try comes after one.
+        changes += paced.frame(i % 2 ? 1000 / 30.f : 1000 / 60.f);
+    check(changes == 4 && paced.step() == 0, "A processor that sets the pace must not make the quality swing");
+    host::Pace usual(0, 60);
+    check(play(usual, 60, 60, 12).empty(), "The same card keeps High at 60 Hz");
+    host::Pace slow(0, 60);
+    check(play(slow, 8, 60, 40) == Steps{1, 3}, "A slow card draws a smaller scene, then the first lower preset that fits");
+    check(play(slow, 60, 60, 12) == Steps{2}, "Once it is fast again, the scene gets its size back and the preset stays");
+    host::Pace guess(2, 60);
+    check(play(guess, 60, 60, 12).empty() && guess.step() == 2, "Auto never goes up to another preset during play");
+    host::Pace steep(0, 60);
+    check(play(steep, 5, 60, 25) == Steps{1} && play(steep, 60, 60, 25) == Steps{0, 1}, "A step that fails is tried once");
+    check(play(steep, 300, 60, 25).empty(), "A step that failed is not tried again");
+    steep.resize(60);
+    check(play(steep, 60, 60, 25) == Steps{0, 1}, "Another window size allows one more try");
+    host::Pace upscaled(0, 60); // A smaller scene changes nothing then.
+    upscaled.upscaling(true);
+    check(play(upscaled, 60, 60, 25) == Steps{4} && upscaled.step() == 4, "With an upscaler Auto goes on to the next preset");
+    upscaled.upscaling(false);
+    check(upscaled.step() == 4, "The preset stays when the player turns the upscaler off");
+    host::Pace smaller(1, 60);
+    smaller.upscaling(true);
+    check(smaller.step() == 1, "An upscaler changes no step");
+    smaller.upscaling(false);
+    check(smaller.step() == 1, "The size of the scene stays when the player turns the upscaler off");
+    host::Pace paused(0, 60);
+    for (unsigned i = 0; i < 1000; ++i) { // Programs compile, or the window is minimized.
+        paused.pause();
+        check(!paused.frame(200), "A frame after a pause counts");
+    }
+    check(!paused.frame(5000) && !paused.frame(5000) && paused.step() == 0, "Two long gaps are not a slow card");
+}
+// Plays the frame times of pace.txt, as reach.test.mjs does with pacer() of the browser page.
+static void checkSameRules() {
+    std::ifstream file(fs::path(__FILE__).parent_path() / "pace.txt");
+    std::optional<host::Pace> pace;
+    std::vector<std::pair<unsigned, unsigned>> chosen;
+    unsigned frame = 0, runs = 0;
+    for (std::string line; std::getline(file, line);) {
+        std::istringstream words(line);
+        std::string word;
+        words >> word;
+        if (word == "display") {
+            float hz = 60;
+            unsigned first = 0;
+            words >> hz >> first;
+            pace.emplace(first, hz);
+            pace->upscaling(bool(words >> word));
+            chosen.clear();
+            frame = 0;
+        } else if (word == "frames") {
+            unsigned times = 0;
+            words >> times;
+            std::vector<float> list;
+            for (float ms = 0; words >> ms;)
+                list.push_back(ms);
+            for (; times; --times)
+                for (const float ms : list) {
+                    ++frame;
+                    if (pace->frame(ms))
+                        chosen.emplace_back(frame, pace->step());
+                }
+        } else if (word == "changes") {
+            std::vector<std::pair<unsigned, unsigned>> expected;
+            unsigned at = 0, step = 0;
+            for (char colon = 0; words >> at >> colon >> step;)
+                expected.emplace_back(at, step);
+            check(chosen == expected, ("Other steps than in pace.txt, run " + std::to_string(++runs)).c_str());
+        }
+    }
+    check(runs == 9, "pace.txt was not read");
 }
 int main(int argc, char** argv) try {
     using R = host::Preset;
@@ -38,10 +158,8 @@ int main(int argc, char** argv) try {
     static_assert(host::chooseResolution(0) == R::low);
     static_assert(host::chooseResolution(1ull << 30) == R::medium);
     static_assert(host::chooseResolution(4ull << 30) == R::high);
-    check(host::renderSize(3840, 2160, R::low) == std::pair{1280u, 720u}, "Low cap changed");
-    check(host::renderSize(2560, 1440, R::medium) == std::pair{1920u, 1080u}, "Medium cap changed");
-    check(host::renderSize(2160, 3840, R::high) == std::pair{1440u, 2560u}, "Portrait cap changed");
-    check(host::renderSize(320, 180, R::medium) == std::pair{320u, 180u}, "Small windows must stay small");
+    checkQuality();
+    checkSameRules();
     check(argc == 3, "Usage: starter-reload <compiled robot.pack> <new directory>");
     const auto data = host::readFile(argv[1]);
     check(!data.empty(), "Use the starter's compiled robot.pack");

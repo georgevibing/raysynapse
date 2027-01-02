@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -191,9 +192,22 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     config.markPasses = true; // Lets a crash report name the active pass.
     config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
+    host::sceneScale = host::steps[host::firstStep(host::preset)].scene;
     host::locale = options.locale.empty() ? "en-US" : options.locale;
     host::quiet = options.smoke || options.tour || !options.script.empty();
-    auto game = host::createGame(config, folder / "content");
+    std::unique_ptr<host::Game> game;
+    try {
+        game = host::createGame(config, folder / "content");
+    } catch (const engine::gpu::NoMemory& error) {
+        if (options.quality || host::quiet)
+            throw;
+        std::cerr << error.what() << ". Auto tries Medium.\n";
+    }
+    if (!game) {
+        host::preset = host::Preset::medium;
+        host::sceneScale = host::steps[host::firstStep(host::preset)].scene;
+        game = host::createGame(config, folder / "content");
+    }
     if (!options.resume.empty())
         game->restore(host::Live::saved(options.resume));
     std::cout << game->renderer().adapter() << std::endl;
@@ -242,12 +256,14 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(handle, message, key, data);
 }
 
-// Only switch when the effective preset changes.
-void selectQuality(host::Game& game, host::Preset choice) {
-    if (host::preset != choice) {
-        host::preset = choice;
-        game.choose();
-    }
+// Refresh rate in Hz of a display. 60 where Windows does not report one.
+float refreshRate(HMONITOR monitor) {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    const bool known = GetMonitorInfoW(monitor, &info) && EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode);
+    return known && mode.dmDisplayFrequency > 1 ? float(mode.dmDisplayFrequency) : 60.f; // 0 and 1 mean the default rate.
 }
 
 const wchar_t* tierName(host::Preset choice) {
@@ -257,6 +273,13 @@ const wchar_t* tierName(host::Preset choice) {
     case host::Preset::high: return L"High";
     default: return L"Auto";
     }
+}
+// The quality in use, for example "Medium 3840x2160, scene at 67%". An upscaler has a size of its own.
+std::wstring describe(const engine::gpu::Pipeline& renderer, unsigned width, unsigned height) {
+    const bool sized = renderer.viewProfile().temporalScale != host::Scale::off && !host::upscales(renderer);
+    const auto scene = sized ? host::percent(host::sceneScale) : 100;
+    return std::wstring(tierName(host::preset)) + L" " + std::to_wstring(width) + L"x" + std::to_wstring(height) +
+           (scene < 100 ? L", scene at " + std::to_wstring(scene) + L"%" : L"");
 }
 
 void play(const Options& options) {
@@ -297,10 +320,12 @@ void play(const Options& options) {
     SetMenu(window.handle, menu);
 #endif
     window.quality = options.quality;
-    const auto suggested = host::chooseResolution(game->renderer().localMemoryHeadroom());
-    unsigned lastWidth = 0, lastHeight = 0;
-    auto lastChoice = window.quality;
-    std::string lastUpscale;
+    const auto headroom = game->renderer().localMemoryHeadroom();
+    const double most = host::mostPixels(headroom);
+    const auto suggested = std::max(host::firstStep(host::chooseResolution(headroom)), host::firstStep(host::preset));
+    std::optional<host::Pace> pace; // Automatic quality. Empty while the player has chosen a preset.
+    std::tuple<HMONITOR, unsigned, unsigned> area{};
+    std::wstring lastTitle;
     host::Live live(options.live);
     // After a restart by ./dev, restore the window placement without taking the focus from the
     // editor.
@@ -332,10 +357,26 @@ void play(const Options& options) {
         const auto width = unsigned(rect.right), height = unsigned(rect.bottom);
         if (std::min(width, height) < host::minimumSize) {
             WaitMessage(); // Minimized.
+            if (pace)
+                pace->pause();
             continue;
         }
-        auto choice = window.quality.value_or(suggested);
-        selectQuality(*game, choice);
+        const auto monitor = MonitorFromWindow(window.handle, MONITOR_DEFAULTTONEAREST);
+        const bool moved = std::exchange(area, {monitor, width, height}) != std::tuple{monitor, width, height};
+        if (window.quality)
+            pace.reset();
+        else if (!pace)
+            pace.emplace(suggested, refreshRate(monitor));
+        else if (moved)
+            pace->resize(refreshRate(monitor));
+        if (pace)
+            pace->upscaling(host::upscales(game->renderer()));
+        if (pace && game->renderer().compiling())
+            pace->pause();
+        else if (pace && !options.tour) // A tour draws every frame at the same step.
+            pace->frame(seconds * 1000);
+        auto quality = window.quality ? host::firstStep(*window.quality) : pace->step();
+        host::apply(*game, host::steps[quality]);
 #ifdef GAME_UPSCALING
         if (const auto command = std::exchange(window.upscaleCommand, 0u)) {
             auto request = game->renderer().upscaleState().requested;
@@ -378,19 +419,16 @@ void play(const Options& options) {
             game->update(input, step);
         }
         // The game may change the preset itself or refuse this one. Keep its choice, like F5-F8.
-        if (host::preset != choice)
-            window.quality = choice = host::preset;
-        const auto [w, h] = host::renderSize(width, height, choice);
-        if (w != lastWidth || h != lastHeight || window.quality != lastChoice || upscaleText != lastUpscale) {
-            const auto title = widen(GAME_TITLE) + (window.quality ? L" | " : L" | Auto ") + tierName(choice) +
-                               L" " + std::to_wstring(w) + L"x" + std::to_wstring(h) + L" | F5-F8" +
-                               (upscaleText.empty() ? L"" : L" | " + widen(upscaleText));
-            SetWindowTextW(window.handle, title.c_str());
-            lastWidth = w;
-            lastHeight = h;
-            lastChoice = window.quality;
-            lastUpscale = upscaleText;
+        if (host::preset != host::steps[quality].preset) {
+            window.quality = host::preset;
+            quality = host::firstStep(host::preset);
         }
+        const auto [w, h] = host::renderSize(width, height, host::pictureShare(host::steps[quality], game->renderer()), most);
+        const auto title = widen(GAME_TITLE) + (window.quality ? L" | " : L" | Auto ") + describe(game->renderer(), w, h) + L" | F5-F8" +
+                           (upscaleText.empty() ? L"" : L" | " + widen(upscaleText));
+        if (title != lastTitle)
+            SetWindowTextW(window.handle, title.c_str());
+        lastTitle = title;
         game->draw(w, h);
         live.drawn();
         host::keepSettings();
@@ -478,9 +516,10 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
     auto size = std::pair{options.width, options.height};
     if (options.qualitySet) {
         const auto choice = options.quality.value_or(host::chooseResolution(game->renderer().localMemoryHeadroom()));
-        selectQuality(*game, choice);
-        size = host::renderSize(options.width, options.height, choice);
-        std::wcout << tierName(choice) << " " << size.first << "x" << size.second << std::endl;
+        const auto& step = host::steps[host::firstStep(choice)];
+        host::apply(*game, step);
+        size = host::renderSize(options.width, options.height, host::pictureShare(step, game->renderer()));
+        std::wcout << describe(game->renderer(), size.first, size.second) << std::endl;
     }
     if (!options.frames.empty())
         fs::create_directories(options.frames);
@@ -558,8 +597,9 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
     auto size = std::pair{runOpts.width, runOpts.height};
     if (options.qualitySet) {
         const auto choice = options.quality.value_or(host::chooseResolution(game->renderer().localMemoryHeadroom()));
-        selectQuality(*game, choice);
-        size = host::renderSize(runOpts.width, runOpts.height, choice);
+        const auto& step = host::steps[host::firstStep(choice)];
+        host::apply(*game, step);
+        size = host::renderSize(runOpts.width, runOpts.height, host::pictureShare(step, game->renderer()));
     }
     const fs::path outDir = options.outDir.empty() ? fs::current_path() : options.outDir;
     fs::create_directories(outDir);

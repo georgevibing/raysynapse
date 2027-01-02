@@ -183,7 +183,8 @@ async function starter(kind) {
   const {page,requests}=await openPage(kind);
   try {
     await page.evaluate(async()=>{
-      const m=window.runtime;if(!m._startGame(1920,1080,0,1,1))throw Error(m.UTF8ToString(m._gameFailure()));
+      const m=window.runtime,low=JSON.parse(m.UTF8ToString(m._qualitySteps())).findIndex(step=>step.preset==='low');
+      if(!m._startGame(1920,1080,low,1,1))throw Error(m.UTF8ToString(m._gameFailure()));
       while(m._preparingGame())await new Promise(done=>setTimeout(done,4));
     });
     const pictures=[];

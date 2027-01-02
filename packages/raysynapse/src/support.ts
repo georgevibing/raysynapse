@@ -25,7 +25,7 @@ async function open(): Promise<{ support: Support; started: Started | null }> {
   if (typeof navigator === 'undefined') return fail('unsupported', 'RaySynapse draws in a browser. Call it from code that runs in the page, not on the server');
   const agent = navigator.userAgent;
   const found: Checked = await check({ gpu: navigator.gpu, secure: globalThis.isSecureContext, agent });
-  const { preset, reason } = suggest({ adapter: found.adapter, agent, ...computer(navigator), touch: globalThis.matchMedia?.('(pointer: coarse)').matches });
+  const { preset, reason } = suggest({ adapter: found.adapter, touch: globalThis.matchMedia?.('(pointer: coarse)').matches, ...computer(navigator) });
   const support = Object.freeze({ ok: found.ok, slow: found.slow === true, title: found.title, steps: Object.freeze([...found.steps]), quality: preset, reason });
   return { support, started: found.ok ? { device: found.device!, adapter: found.adapter!, support } : null };
 }

@@ -10,7 +10,7 @@ Every type of the [`raysynapse` package](typescript.md), as your editor shows it
 /** What {@link createRenderer} takes. Only `canvas` is required. */
 export interface RendererOptions {
     readonly canvas: HTMLCanvasElement;
-    /** `'auto'` picks a level for the device and lowers it when frames take too long. @defaultValue 'auto' */
+    /** `'auto'` picks a level for the device. While `start` draws, it changes the resolution of the scene to hold the frame rate, and lowers the level only when that is not enough. @defaultValue 'auto' */
     readonly quality?: Level | 'auto';
     /** The sky and its light. By default a clear day lights the scene in front of the plain colour `lighting.clear`. */
     readonly sky?: SkySource;

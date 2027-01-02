@@ -22,6 +22,6 @@ External documentation checked 20 December 2026. Each link points to the relevan
 
 ## Limits
 
-**Can you ship to a phone?** You can serve the [WebGPU package](../examples/starter/README.md) over HTTPS. Test the actual browser and device with the touch controls at Low. Without WebGPU or a suitable adapter, the player gives guidance before downloading the game payload. For a native Android app, try the [Vulkan Android recipe](../examples/vulkan/README.md#android), which still needs a local Android toolchain and physical phone testing. Console builds are unavailable. The desktop measurements do not establish phone performance.
+**Can you ship to a phone?** You can serve the [WebGPU package](../examples/starter/README.md) over HTTPS. Test the actual browser and device with the touch controls at each quality. Without WebGPU or a suitable adapter, the player gives guidance before downloading the game payload. For a native Android app, try the [Vulkan Android recipe](../examples/vulkan/README.md#android), which still needs a local Android toolchain and physical phone testing. Console builds are unavailable. The desktop measurements do not establish phone performance.
 
 There is no general water or vegetation system. [Meridian](../examples/meridian/README.md) shows the stock path. Read [which effects can run together](game-api.md#which-features-work-together) before designing a room around glass, mirrors and indirect light.

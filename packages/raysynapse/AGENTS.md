@@ -19,7 +19,7 @@ It draws with WebGPU only. Every option is typed, and an error says what to chan
 - **Colours are linear light.** `[0.5, 0.5, 0.5]` looks brighter than `#808080`. `base`, `tint` and vertex colours stop at 1. For something that shines set `emissive` in the material or `glow` on a copy, up to thousands.
 - **Set fields directly.** `renderer.effects.fog.extinction = 0.01` counts from the next frame. There is no `update()` to call.
 - **`renderer.start(callback)` draws by itself** after your callback. Do not call `render` too.
-- **The level changes what draws.** `quality: 'auto'` picks `low`, `medium` or `high`, and may go down on a slow device. Bounce light draws from `medium`, mirrors on flat ground only at `high`, whatever you set. `shot` keeps the best level of this computer. Look at `--quality low` once too, for players with less.
+- **The level changes what draws.** `quality: 'auto'` picks `low`, `medium` or `high`. When frames are slow it lowers the resolution, then the level. Bounce light draws from `medium`, mirrors on flat ground only at `high`, whatever you set. `shot` keeps the level that `'auto'` picks for this computer. Look at `--quality low` once too, for players with less.
 - **Textures share 512 MB.** One picture of 1024 x 1024 takes 6 MB, and a `dress` has three. The same picture on many models counts once. Draw signs into one large canvas, or make small ones small.
 - **The exposure adapts** and evens out brightness, at every level. To make the whole picture brighter use `effects.exposure.compensation`, in steps of the camera dial. More lamps only change the balance.
 - **`setSky`, `load`, `setTexture` and the `create…` functions return promises.** Load at the start, not in the frame.

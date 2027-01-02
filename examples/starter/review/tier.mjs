@@ -27,7 +27,7 @@ edit('raster.hpp', source => {
   const fogged = source.replace('4, 1024, 80, 0, .01f', '4, 1024, 80, 8, .01f');
   if (!compose) return fogged;
   const setup = [
-    'q.temporalScale = level().detail;',
+    'q.temporalScale = host::sceneScale;',
     'q.sceneSamples = ' + (four ? 4 : 1) + ';',
     'static const engine::gpu::ReflectionPlane paving[]{{.center = {0, 0, 0}, .normal = {0, 1, 0},',
     '                                                   .tangent = {1, 0, 0}, .halfExtent = {14, 14},',
@@ -35,10 +35,11 @@ edit('raster.hpp', source => {
     'q.reflectionPlanes = paving;',
     'q.reflectionTechnique = engine::gpu::ReflectionTechnique::' + (screen ? 'screen' : 'automatic') + ';',
   ];
-  const row = '80, 8, .01f, true, {.enabled = true}, engine::gpu::TemporalScale::' + (native ? 'native' : 'percent67') + '}};';
-  return fogged.replace(/80, 8, \.01f[^;]*\}\};/, row).replace('q.temporalScale = level().detail;', setup.join('\n    '));
+  const row = '80, 8, .01f, true, {.enabled = true}}};';
+  return fogged.replace(/80, 8, \.01f[^;]*\}\};/, row).replace('q.temporalScale = host::sceneScale;', setup.join('\n    '));
 });
 if (compose) {
+  if (!native) edit('host/resolution.hpp', source => source.replace('{Preset::high, Scale::native,', '{Preset::high, Scale::percent67,'));
   edit('CMakeLists.txt', source => source
     .replace('engine_stage_fog(game)', 'engine_stage_fog(game)\nengine_stage_ambient_occlusion(game)')
     .replaceAll(/engine_stage_material\(game [^)]*\)/g, call => call.slice(0, -1) + ' OCCLUSION)'));

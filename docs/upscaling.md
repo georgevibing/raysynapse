@@ -6,7 +6,7 @@ Draw a smaller scene and rebuild it at the screen’s size to save drawing work.
 
 ### In the starter
 
-In your game’s `CMakeLists.txt`, change `GAME_UPSCALING` from `OFF` to `ON`. Run `./dev --web --clean` for the browser or `./dev --clean` on Windows. The clean build applies the changed setting. The menu gains a mode and technique, starting at Off. See [the starter](../examples/starter/README.md).
+In your game’s `CMakeLists.txt`, change `GAME_UPSCALING` from `OFF` to `ON`. Run `./dev --web --clean` for the browser or `./dev --clean` on Windows. The menu gains a mode and technique, starting at Off. See [the starter](../examples/starter/README.md).
 
 <a id="experimental-vulkan"></a>
 ### Vulkan
@@ -63,7 +63,7 @@ config.vendorUpscaling = {
 };
 ```
 
-Each folder contains the [packaged runtime lock](#package-a-finished-windows-game). Empty paths load nothing. DLSS needs a stable nonzero UUID and engine version, or a nonzero assigned `applicationId`. Construct this Pipeline before any other D3D12 or DXGI use; its own startup order is automatic. The caller still owns the window and loop.
+Each folder contains the [packaged runtime lock](#package-a-finished-windows-game). Empty paths load nothing. DLSS needs a stable nonzero UUID and engine version, or a nonzero assigned `applicationId`. Construct this Pipeline before any other D3D12 or DXGI use; its own startup order is automatic.
 
 ### In TypeScript
 
@@ -96,6 +96,8 @@ Mode chooses how much scene detail to draw; technique chooses how to rebuild it.
 | Performance | A smaller scene again |
 | Ultra Performance | The smallest scene and greatest detail loss |
 
+With [Auto](reach.md#what-auto-does-during-play) or `quality: 'auto'`, a slow card gets a lower quality preset, and the mode keeps its scene size.
+
 Automatic chooses a supported technique. Read `support` to fill the list; hide choices with `backendUnavailable` or `notBuilt`, and hide `dlss` and `fsrRuntime` when their reason is `notPrepared` (vendor runtimes are configured only at Pipeline creation). The viewer requires Cinematic quality.
 
 Show what draws and its sizes first. The `modes` of a technique hold the sizes that it draws. Explain a fallback only for an explicit choice that could not draw. While Off, say “Off”. Keep `detail` in the developer console or JSON state, not in player messages.
@@ -106,7 +108,7 @@ In the browser, a present `upscale` option starts program preparation in the bac
 
 ### Package a finished Windows game
 
-The stock starter does not enable `ENGINE_ENABLE_STREAMLINE`/`ENGINE_ENABLE_FSR_SIGNED` or set `Config::vendorUpscaling` by default. For a Windows game that enables those source-build switches in `CMakeLists.txt` and passes its identity and `vendor/<provider>/` folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`), put your own complete signed release files (`bin/x64`, never unsigned files from `development`) and notices in `DIR/nvidia/` and/or `DIR/amd/`, then run `./dev package --windows --upscale-runtime DIR`. [The record](engineering/upscaling.md#game-runtime-lock) lists exact names. The first run checks signatures, creates `upscale-runtime.json` automatically and reports its path; later runs compare it and copy each set into `vendor/<provider>/`. No hashes need typing.
+The stock starter does not enable `ENGINE_ENABLE_STREAMLINE`/`ENGINE_ENABLE_FSR_SIGNED` or set `Config::vendorUpscaling` by default. For a Windows game that enables those source-build switches in `CMakeLists.txt` and passes its identity and `vendor/<provider>/` folders in `Config::vendorUpscaling` (for example in `host/windows.cpp`), put your own complete signed release files (`bin/x64`, never unsigned files from `development`) and notices in `DIR/nvidia/` and/or `DIR/amd/`, then run `./dev package --windows --upscale-runtime DIR`. [The record](engineering/upscaling.md#game-runtime-lock) lists exact names. The first run checks signatures, creates `upscale-runtime.json` automatically and reports its path; later runs compare it and copy each set into `vendor/<provider>/`.
 
 A changed file stops packaging and names it. Restore the locked file, or check a trusted update, remove the lock and rerun. Failure keeps the last package. RaySynapse ships no vendor DLLs or headers; these files never enter the repository, SDK, npm package or browser build. This summary is not legal advice; read the linked terms before shipping.
 
@@ -121,7 +123,7 @@ Rebuilding the image takes time and memory, even when the smaller scene costs le
 
 A browser downloads the extra shaders only when your game prepares upscaling. TypeScript fetches those for the cameras your game uses; `./dev package --web` stores them in one small file. See [download sizes](engineering/upscaling.md#shader-download-size).
 
-Check `Pipeline::memory()` too. Compare frame times with Off in your game. See the [Windows results](engineering/upscaling.md#windows-dlss).
+Check `Pipeline::memory()` and compare frame times with Off. See the [Windows results](engineering/upscaling.md#windows-dlss).
 
 ## Limits
 

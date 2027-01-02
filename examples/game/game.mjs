@@ -228,16 +228,15 @@ function showTechniques() {
 }
 // Automatic resolution, by the rules of the starter. The first step is a guess for this device.
 function startPace({info, limits}) {
-    const touch = matchMedia("(pointer: coarse)").matches
-    const {tier} = kit.startTier({fallback: info.isFallbackAdapter, limits, ...kit.computer(navigator), touch})
+    const {tier} = kit.startTier({fallback: info.isFallbackAdapter, limits, ...kit.computer(navigator)})
     const shared = /^(apple|intel|qualcomm|arm|img)/.test(info.vendor ?? "") // These share memory with the processor.
-    const budget = tier === "high" ? shared ? kit.TIERS.medium.pixels : Infinity : kit.TIERS[tier].pixels
+    const budget = kit.firstBudget(tier, shared)
     const [width, height] = sizedCanvas(...measure(), limit)
     setSteps(width * height)
     // Start light unless the device looks fast. Climbing back takes a few smooth seconds.
     const first = budget === Infinity ? 0 : Math.max(lightest(), kit.firstStep(steps, budget))
-    pace = kit.pacer({tuner: kit.tuner, steps, step: first})
-    reason = "first guess for this device"
+    pace = kit.pacer({steps, step: first})
+    reason = "start for this graphics adapter"
 }
 let queue = null, waiting = false, wait = 0, waits = []
 function keepPace(interval) {
@@ -248,7 +247,7 @@ function keepPace(interval) {
         // The full look costs several times as much, which the pixel counts do not say. Stay
         // on the lighter one unless the graphics card is done early.
         const usual = [...waits].sort((a, b) => a - b)[waits.length >> 1] ?? 0
-        if (usual > EARLY) pace = kit.pacer({tuner: kit.tuner, steps, step: change.step + 1})
+        if (usual > EARLY) pace = kit.pacer({steps, step: change.step + 1})
         else reason = REASONS.room
     } else if (change) reason = REASONS[change.reason]
     if (waiting) return

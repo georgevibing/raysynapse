@@ -166,8 +166,8 @@ function probe(plan) {
       return result;
     }
     if (plan.auto) {
-      // Ordinary play. The page picks a preset and may lower it.
-      await until(() => game.frames > 3);
+      // Ordinary play. The page measures a quality step behind the cover and changes it from measured frames.
+      await until(() => game.frames > 3 && document.getElementById('cover').hidden);
       result.firstFrame = round(performance.now());
       result.started = structuredClone(game.resolution);
       const target = performance.now() + plan.auto * 1000, held = ['KeyW', 'KeyD', 'KeyS', 'KeyA'];
@@ -182,8 +182,8 @@ function probe(plan) {
         }
       }
       for (let k = 0; performance.now() < target; ++k) {
-        if (game.resolution.tier !== (result.steps.at(-1)?.tier ?? result.started.tier))
-          result.steps.push({ tier: game.resolution.tier, seconds: round(performance.now() / 1000), reason: game.resolution.reason });
+        if (game.resolution.step !== (result.steps.at(-1) ?? result.started).step)
+          result.steps.push({ tier: game.resolution.tier, step: game.resolution.step, scene: game.resolution.scene, seconds: round(performance.now() / 1000), reason: game.resolution.reason });
         const code = plan.game === 'district' ? (k % 4 === 3 ? 'KeyA' : 'KeyW') : held[k % 4];
         window.dispatchEvent(new KeyboardEvent('keydown', { code }));
         await new Promise((go) => setTimeout(go, 750));
@@ -295,8 +295,8 @@ export function line(r) {
   if (r.error) return `${r.name}: FAILED ${r.error}`;
   if (r.switches) return `${r.name}:\n` + r.switches.map((s, i) =>
     `    ${s.from} to ${s.to}, ${r.switches.findIndex((o) => o.to === s.to) === i ? 'first' : 'later'} visit: longest frame ${s.longest} ms (${s.before} before, ${s.after} after), least lit share ${s.lit}, moved ${s.moved} m`).join('\n');
-  if (r.resolution) return `${r.name}: Auto started at ${r.started.tier} and holds ${r.resolution.tier} at ${r.resolution.width} x ${r.resolution.height}, ${r.frameMs} ms. ` +
-    r.steps.map((step) => `${step.tier} after ${step.seconds} s: ${step.reason}`).join(' ');
+  if (r.resolution) return `${r.name}: Auto started at ${r.started.tier} and holds ${r.resolution.tier} at ${r.resolution.width} x ${r.resolution.height}, scene at ${r.resolution.scene}%, ${r.frameMs} ms. ` +
+    r.steps.map((step) => `${step.tier}, scene at ${step.scene}%, after ${step.seconds} s: ${step.reason}`).join(' ');
   const mib = (r.rendering.imageBytes / 2 ** 20).toFixed(1);
   const row = (kind, all) => Object.entries(all).map(([name, s]) =>
     `    ${kind} ${name.padEnd(5)} ${String(s.median).padStart(7)} ms, p95 ${s.p95}, longest ${s.longest}, late ${(s.late * 100).toFixed(1)}%, cpu ${s.cpu}, gpu ${s.gpu ?? '-'} p95 ${s.gpu95 ?? '-'}`);

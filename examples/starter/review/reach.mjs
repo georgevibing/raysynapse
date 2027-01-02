@@ -91,17 +91,21 @@ for (const name of asked.length ? asked : ['chromium', 'firefox', 'webkit']) {
     await first.page.screenshot({ path: join(out, `${name}-low.png`) });
     await first.context.close();
 
-    // The address can name a quality, and a large window draws fewer pixels at the lower ones.
+    // The address can name a quality. Each one keeps the pixels of the display and the lower ones draw a smaller scene.
     const wide = { context: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 } };
-    const pixels = {};
+    const drawn = {};
     for (const quality of ['low', 'medium', 'high']) {
       const run = await open(browser, `?quality=${quality}`, wide);
       assert.equal((await run.game()).quality, quality);
-      pixels[quality] = await run.page.evaluate(() => document.getElementById('view').width * document.getElementById('view').height);
+      const { width, height, scene } = (await run.game()).resolution;
+      assert.deepEqual([width, height], [3840, 2160], `${quality} keeps the pixels of the display`);
+      const { rendering } = await run.page.evaluate(() => window.game.snapshot());
+      assert.equal(rendering.internalSize.width, Math.ceil(width * scene / 100), `${quality} draws the scene at ${scene}%`);
+      drawn[quality] = scene;
       await run.context.close();
     }
-    assert(pixels.low < pixels.medium && pixels.medium < pixels.high, `Lower presets draw fewer pixels: ${JSON.stringify(pixels)}`);
-    console.log(`${name}: in a 1920 by 1080 window at two pixels a point, low draws ${pixels.low}, medium ${pixels.medium} and high ${pixels.high} pixels.`);
+    assert(drawn.low < drawn.medium && drawn.medium < drawn.high, `Lower presets draw a smaller scene: ${JSON.stringify(drawn)}`);
+    console.log(`${name}: in a 1920 by 1080 window at two pixels a point, low draws the scene at ${drawn.low}%, medium at ${drawn.medium}% and high at ${drawn.high}%.`);
 
     // Without WebGPU: a clear message before anything large downloads.
     const none = await open(browser, '', { before: () => Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }) });

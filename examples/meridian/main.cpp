@@ -408,7 +408,7 @@ public:
                                  .time = time,
                                  // Without rebuilt detail the survey cameras keep their fixed pixels.
                                  .sampling = world.view && !flight.active() && !raster::temporalOnly &&
-                                                     raster::level().detail == raster::Scale::off
+                                                     host::sceneScale == host::Scale::off
                                                  ? render::Sampling::single
                                                  : render::Sampling::temporal};
     scenery.update(world.stage, camera, h, outdoors);

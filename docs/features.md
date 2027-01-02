@@ -19,13 +19,13 @@ For an existing C++ project, [install the SDK](distribution.md) and pick the mod
 
 | Select | Sun shadows | Bounce light | Fine detail | Exposure and bloom | Materials |
 |---|---|---|---|---|---|
-| Low · F6 | One 512² map | None | Original image filter | Manual, no bloom | Same as Medium, with a softer shadow edge on [skin](skin.md) in place of the blur. 1280 × 720 cap |
-| Medium · F7 | Three 1024² cascades to 40 m | [Probes](indirect-light.md) | [Rebuilt](lighting-motion.md), smaller history | Automatic, pyramid 0.06 | Glass, cloth, brushed metal, car paint, skin, eyes and hair when present |
-| High · F8 | Four 1024² cascades to 80 m | Probes | Rebuilt, larger history where it fits | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
+| Low · F6 | One 512² map | None | [Rebuilt](lighting-motion.md) from 50% of each side, smaller history | Manual, no bloom | Same as Medium, with a softer shadow edge on [skin](skin.md) in place of the blur |
+| Medium · F7 | Three 1024² cascades to 40 m | [Probes](indirect-light.md) | Rebuilt from 67% of each side, smaller history | Automatic, pyramid 0.06 | Glass, cloth, brushed metal, car paint, skin, eyes and hair when present |
+| High · F8 | Four 1024² cascades to 80 m | Probes | Rebuilt at full size, larger history where it fits | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
 
-Each choice is one value in a row of [raster.hpp](../examples/starter/template/raster.hpp). `Scale::off` turns rebuilt detail off and `false` turns reflections off. `bounceLight` above the rows turns bounce light off. Only the chosen tier's history, reflection images and shadow pages are in memory.
+Each choice is one value in a row of [raster.hpp](../examples/starter/template/raster.hpp), and `false` turns reflections off. The size of the scene stands in [host/resolution.hpp](../examples/starter/template/host/resolution.hpp), where `Scale::off` turns rebuilt detail off. `bounceLight` above the rows turns bounce light off. Only the chosen tier's history, reflection images and shadow pages are in memory.
 
-F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. Start with Low on a phone. Without a WebGPU adapter the page explains how to recover before downloading game data.
+F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. [Auto](reach.md#how-the-start-is-chosen) measures the graphics card in a browser and gives a phone Medium at most. Without a WebGPU adapter the page explains how to recover before downloading game data.
 
 **What does High cost?** At 1920 × 1080 on an RTX 4090, [Meridian](../examples/meridian/README.md#compare-the-tiers) took 2.35 ms median through submission on Windows and 2.4 ms in Chromium. First draws took 68 and 55 ms. The level uses 94 m reach. A new game's cost depends on its content. Individual GPU figures below are indicative D3D12 measurements at 1672 × 941 on that card. Workloads differ, so do not sum them.
 

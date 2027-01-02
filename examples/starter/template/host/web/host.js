@@ -1,24 +1,27 @@
 // Canvas, quality and frame loop for the browser. The game is in main.cpp and reads keys, mouse, gamepads and
 // touch itself. See ../input.hpp.
-import { check, computer, suggest, tuner, pickQuality, progress, renderSize, qualityLabel, TIERS } from './support.js';
+import { autoSteps, check, computer, labelOf, measureStep, pacer, pickQuality, progress, qualityLabel, refreshRate, renderSize, startLimit, stepOf, suggest } from './support.js';
 
 const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
-// In the order of host::Preset in game.hpp. raster.hpp holds the shadow and bloom settings.
-const PRESETS = ['low', 'medium', 'high'];
-const SAVED = 'quality:' + location.pathname, SLOW = 'quality.slow:' + location.pathname;
+const total = Number(params.get('smoke')), record = params.has('record'), scripted = record || params.get('script') === '1';
+const live = !(total > 0 || scripted); // A player plays.
+// What the page stores: the choice of the player, and the note about a start. See startLimit().
+const SAVED = 'quality:' + location.pathname, NOTE = 'quality.start:' + location.pathname;
 let quality, auto;
+let table = []; // The quality steps of the game, best first. See host/resolution.hpp.
+let steps = [], upscaling = false; // Those that Auto uses, and whether an upscaler draws. See autoSteps().
 // Read by automated checks. state ends at "done" or "failed".
 const status = (window.game = { state: 'loading', frames: 0, error: '', quality: 'high', frameMs: 0 });
 // Input of the last frame.
 Object.defineProperty(status, 'input', { get: () => (runtime?._inputGame ? JSON.parse(runtime.UTF8ToString(runtime._inputGame())) : {}) });
 
-let runtime, device, limit = 8192;
-let tune = null; // Lowers the quality when frames are late. Disabled once the player chooses a preset.
+let runtime, device, limit = 8192, most = Infinity; // Longest side and most pixels of the picture.
+let pace = null; // Automatic quality. Null behind the cover, once the player chooses a preset, and in scripted runs.
 let snapshotWaiters = []; // Pending live window.game.snapshot() calls observed on the next frame.
-// Number of completed frames before the cover is removed.
+// Number of completed frames before the cover is removed, at the start and after a change behind the cover.
 const WARM = 3;
-let covered = true;
+let covered = true, warm = WARM;
 // An open sky generates its clouds during the first frames. The cover stays until they are ready, for at most two
 // seconds.
 let patience = 0;
@@ -37,8 +40,13 @@ const prepared = () => new Promise((done) => {
   wait();
 });
 
-function fail(text, steps = []) {
+// What to do after an error of the graphics device. The next visit starts lower if the error came during the start.
+const AGAIN = ['Reload the page.', 'If it happens again, choose a lower quality at the top right or add ?quality=low to the address.',
+  'Close other tabs and programs that use the graphics card.'];
+// graphics says that the error came from the graphics device. The note about the start then stays.
+function fail(text, steps = [], graphics = false) {
   if (status.state === 'failed') return;
+  if (!graphics) started();
   status.state = 'failed';
   status.error = text;
   if (runtime?._gameFailurePhase) status.failurePhase = runtime.UTF8ToString(runtime._gameFailurePhase());
@@ -84,31 +92,38 @@ Object.defineProperty(status, 'textures', {
 
 // The quality name stays available to existing hosts. Resolution adds the reason and actual pixel size.
 function report() {
-  const { mode, tier } = quality;
-  const reason = mode === 'manual' ? 'Chosen by the player or address.' :
-    mode === 'fixed' ? 'Fixed for the scripted run.' : (quality.reason ?? auto.reason);
+  const { mode, tier, step } = quality;
+  const reason = quality.reason ?? (mode === 'manual' ? 'Chosen by the player or address.' :
+    mode === 'fixed' ? 'Fixed for the scripted run.' : auto.reason);
   status.quality = tier;
-  status.resolution = { mode, tier, width: canvas.width, height: canvas.height, auto: auto.preset, reason };
+  const scene = upscaling ? null : table[step].scene; // The upscaler has a size of its own.
+  status.resolution = { mode, tier, step, width: canvas.width, height: canvas.height, scene, auto: auto.preset, reason };
   const box = document.getElementById('quality');
   if (!box) return;
   const list = document.getElementById('tier');
   if (list.options.length) {
-    list.options[0].textContent = `Auto (${TIERS[mode === 'auto' ? tier : auto.preset].label})`;
+    list.options[0].textContent = `Auto (${labelOf(mode === 'auto' ? tier : auto.preset)})`;
     list.value = mode === 'manual' ? tier : 'auto';
   }
   box.title = document.getElementById('why').textContent = qualityLabel(status.resolution) + '. ' + reason;
-  document.getElementById('size').textContent = `${canvas.width} × ${canvas.height}`;
+  document.getElementById('size').textContent = `${canvas.width} × ${canvas.height}${scene && scene < 100 ? ` · ${scene}%` : ''}`;
 }
 
+let shown = 0; // Pixels of the whole display area.
 function fit() {
-  const box = canvas.getBoundingClientRect();
-  const size = renderSize({ width: box.width, height: box.height, ratio: window.devicePixelRatio || 1, tier: quality.tier, limit });
+  const { width, height } = canvas.getBoundingClientRect(), box = { width, height, ratio: window.devicePixelRatio || 1, limit };
+  const full = renderSize(box), pixels = full.width * full.height;
+  if (Math.abs(pixels - shown) > shown * 0.02) {
+    shown = pixels;
+    pace?.resize(works());
+  }
+  const size = renderSize({ ...box, share: table[quality.step].picture, most });
   if (canvas.width === size.width && canvas.height === size.height) return;
   Object.assign(canvas, size);
   report();
 }
 
-// Storage can be unavailable in private browsing. Choices and measurements are stored per game.
+// Storage can be unavailable in private browsing. Both entries are stored per game.
 function stored(key, value) {
   try {
     if (value === undefined) return localStorage.getItem(key);
@@ -120,26 +135,106 @@ function stored(key, value) {
   return null;
 }
 
+// A note is in the storage from the start of a preset until five seconds of play, or until the player leaves. It stays
+// where the page ended by itself, and the next visit then starts at a lower preset. A hidden page has no note, because it
+// can wait for hours while another page of the game reads it.
+const today = Math.floor(Date.now() / 864e5); // The day of this visit, counted from 1970.
+let starting = '', played = 0; // The preset until then, and its milliseconds of play.
+let ceiling = null; // The result of startLimit(). Stored with the day of the failed start until the player chooses a quality.
+let dropped = ''; // The saved choice of the player, if the last start at it failed.
+const writeNote = () => stored(NOTE, starting && !document.hidden ? `${starting}? ${today}` : ceiling ? `${ceiling.preset} ${ceiling.day}` : '');
+function starts(tier) {
+  starting = tier;
+  played = 0;
+  writeNote();
+}
+function started() {
+  if (!starting) return;
+  starting = '';
+  writeNote();
+}
+
 function apply(next) {
-  const changed = next.tier !== quality.tier;
+  const changed = next.step !== quality.step;
   quality = next;
-  fit();
-  report();
-  if (changed && !runtime._chooseQuality(PRESETS.indexOf(next.tier))) return fail(failure());
+  if (changed && !runtime._chooseQuality(next.step)) return fail(failure());
+  follow();
+  report(); // The next frame calls fit(). A canvas that gets another size is empty until something draws.
   last = 0;
   recent = [];
+}
+// The preset that the game draws. It can refuse the one above or choose one itself, and that one is then fixed.
+function follow() {
+  if (upscaling !== !!runtime._upscales()) {
+    steps = autoSteps(table, (upscaling = !upscaling));
+    if (pace) automatic();
+    report();
+  }
+  const tier = runtime.UTF8ToString(runtime._activePreset());
+  if (tier === quality.tier) return;
+  quality = { mode: 'manual', tier, step: stepOf(table, tier), reason: 'Chosen by the game.' };
+  pace = null;
+  if (!runtime._chooseQuality(quality.step)) return fail(failure());
+  report();
+}
+
+// Starts the game at the step in `quality`.
+async function start() {
+  if (status.state === 'failed') return; // The graphics device was lost during the download.
+  if (live) starts(quality.tier);
+  fit();
+  report();
+  if (!runtime._startGame(canvas.width, canvas.height, quality.step, params.get('textures') === 'uncompressed' ? 1 : 0, live ? 0 : 1)) return fail(failure());
+  // Without a smaller scene the picture gets smaller instead.
+  if (!runtime._scalesScene()) table = table.map((row) => ({ ...row, picture: row.picture * row.scene / 100, scene: 100 }));
+  steps = autoSteps(table, upscaling);
+  fit();
+  await prepared();
+}
+
+const pacing = () => ({ rates: steps.map((step) => step.rate), display: refreshRate(ticks) });
+const works = () => steps.map((step) => step.work);
+const placeOf = (row) => steps.findLastIndex(({ at }) => at <= row); // The place of a row of the table in `steps`.
+// Auto measures the graphics card behind the cover and goes to the step that fits. A better one than the first guess is
+// measured too.
+let measures = 0;
+async function chooseStep() {
+  const before = quality, from = placeOf(before.step), top = measures++ ? from : placeOf(stepOf(table, auto.highest));
+  const draw = () => { if (!runtime._stepGame(0, canvas.width, canvas.height)) throw Error(failure()); };
+  const { step: to, ms } = await measureStep(device, draw, works(), from, { ...pacing(), top });
+  if (status.state !== 'playing') return;
+  if (to >= from) measures = 2;
+  if (to !== from && quality === before) {
+    const step = steps[to].at, tier = table[step].preset, reason = `A frame took ${Math.round(ms * 10) / 10} ms on the graphics card at ${labelOf(before.tier)}.`;
+    auto = { ...auto, preset: tier, reason };
+    if (starting) starts(tier);
+    apply({ mode: 'auto', tier, step });
+    if (status.state !== 'playing') return;
+    warm = status.frames + WARM;
+  }
+  requestAnimationFrame(frame);
+}
+// During play only the size of the scene goes up again. Another preset would change what the player sees, and some games
+// stop for it.
+function automatic() {
+  const top = (at) => placeOf(stepOf(table, table[steps[at].at].preset));
+  pace = pacer({ ...pacing(), steps: works(), step: placeOf(quality.step), top, often: 0.05 });
 }
 
 function menu() {
   const list = document.getElementById('tier');
-  list.replaceChildren(new Option('Auto', 'auto'), ...Object.entries(TIERS).map(([tier, { label }]) => new Option(label, tier)));
+  list.replaceChildren(new Option('Auto', 'auto'), ...['high', 'medium', 'low'].map((tier) => new Option(labelOf(tier), tier)));
   list.addEventListener('change', () => {
     const next = pickQuality({ query: list.value, auto: auto.preset });
-    tune = next.mode === 'auto' ? tuner(next.tier) : null;
-    stored(SAVED, next.mode === 'manual' ? next.tier : '');
-    if (next.mode === 'auto') stored(SLOW, '');
+    next.step = stepOf(table, next.tier);
     document.getElementById('hint').hidden = true;
+    pace = null;
+    ceiling = null;
+    starts(next.tier);
     apply(next);
+    if (status.state !== 'playing') return;
+    stored(SAVED, quality.mode === 'manual' ? quality.tier : '');
+    if (quality.mode === 'auto') automatic();
     canvas.focus({ preventScroll: true });
   });
   document.getElementById('quality').hidden = false;
@@ -190,9 +285,10 @@ function listen() {
     if (box && event.pointerType === 'touch') box.hidden = false;
     if (box) document.getElementById('hint').hidden = true;
   }, true);
-  // Exclude the time in the background from the game clock.
-  for (const type of ['blur', 'pagehide']) window.addEventListener(type, () => { last = 0; });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) last = 0; });
+  // Exclude the time in the background from the game clock and from the automatic quality.
+  const leave = () => { last = 0; pace?.pause(); };
+  for (const type of ['blur', 'pagehide']) window.addEventListener(type, leave);
+  document.addEventListener('visibilitychange', leave);
   if (document.getElementById('quality')) menu();
 }
 
@@ -202,22 +298,47 @@ function say(text) {
   line.hidden = false;
   setTimeout(() => { if (line.textContent === text) line.hidden = true; }, 8000);
 }
+// Refresh rate of the display: the times of the last callbacks while the page loads. See refreshRate().
+const ticks = [];
+function tick(now) {
+  if (status.state !== 'loading') return;
+  if (ticks.push(now) > 240) ticks.shift();
+  requestAnimationFrame(tick);
+}
+// Milliseconds from the submission of the last measured frame to the end of its GPU work.
+let gpu = 0, measuring = false;
+function timeGpu() {
+  if (!pace || measuring) return;
+  measuring = true;
+  const sent = performance.now();
+  device.queue.onSubmittedWorkDone().then(() => { gpu = performance.now() - sent; measuring = false; }, () => {});
+}
+const WHY = {
+  slow: (ms) => `frames took ${Math.round(ms * 10) / 10} ms`,
+  room: () => 'the graphics card has time to spare',
+  limited: () => 'a lower quality did not shorten the frames',
+};
 let last = 0, recent = [];
 function frame(now) {
   if (status.state !== 'playing') return;
-  if (preparing(now)) return (last = 0), void requestAnimationFrame(frame); // The canvas keeps the last frame.
+  if (preparing(now)) { // The canvas keeps the last frame.
+    last = 0;
+    pace?.pause();
+    return void requestAnimationFrame(frame);
+  }
   const seconds = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
-  // Late frames can lower the quality, which the page reports. It is never raised automatically.
-  const lower = last && !document.hidden ? tune?.frame(now - last) : null;
+  const change = last && !document.hidden ? pace?.frame(now - last, gpu) : null;
+  gpu = 0;
   // game.frameMs is the median frame time of the last 120 frames, for reports from other devices.
   if (last && recent.push(now - last) === 120) status.frameMs = Math.round(recent.sort((a, b) => a - b)[60] * 10) / 10, recent = [];
-  if (lower) {
-    const why = lower.median > 25 ? `frames took ${Math.round(lower.median)} ms` : `${Math.round(lower.late * 100)}% of the frames came late`;
-    apply({ mode: 'auto', tier: lower.preset, reason: `Lowered because ${why}.` });
-    stored(SLOW, lower.preset);
+  if (starting && last && (played += Math.min(250, now - last)) > 5000) started();
+  if (change) {
+    const { reason, ms } = change, { at: step } = steps[change.step], before = quality.tier, tier = table[step].preset, why = WHY[reason](ms);
+    apply({ mode: 'auto', tier, step, reason: `${reason === 'slow' ? 'Lowered' : 'Raised'} because ${why}.` });
     if (status.state !== 'playing') return;
     requestAnimationFrame(frame);
-    say(`Quality lowered to ${lower.preset}, because ${why}. Change it at the top right.`);
+    // A change of the scene size alone appears only in the quality box.
+    if (quality.tier !== before) say(`Quality ${reason === 'slow' ? 'lowered' : 'raised'} to ${tier}, because ${why}. Change it at the top right.`);
     return;
   }
   last = now;
@@ -227,18 +348,23 @@ function frame(now) {
   const ok = runtime._stepGame(seconds, canvas.width, canvas.height);
   if (captureState) runtime._observeGameState(0);
   if (!ok) return fail(failure());
+  follow();
+  timeGpu();
   reportUpscale(now);
   if (captureState) {
     const snap = JSON.parse(runtime.UTF8ToString(runtime._stateGame()));
     for (const waiter of snapshotWaiters.splice(0)) waiter.resolve(snap);
   }
-  if (++status.frames < WARM || !covered) return void requestAnimationFrame(frame);
+  if (++status.frames < warm || !covered) return void requestAnimationFrame(frame);
   last = 0; // The game clock does not advance behind the cover, and the wait does not count as a slow frame.
   if (cloudsComing(now)) return void requestAnimationFrame(frame);
+  if (quality.mode === 'auto' && measures < 2) return void chooseStep().catch((error) => fail(error.message));
   covered = false;
   device.queue.onSubmittedWorkDone().then(() => {
     if (status.state !== 'playing') return;
     document.getElementById('cover').hidden = true;
+    if (quality.mode === 'auto') automatic();
+    if (dropped) say(`The last start at ${labelOf(dropped)} failed, so that choice is no longer saved. Change the quality at the top right.`);
     requestAnimationFrame(frame);
   });
 }
@@ -301,13 +427,21 @@ async function boot() {
     document.getElementById('download').hidden = !document.getElementById('download').getAttribute('href');
     return fail(support.title, support.steps);
   }
-  const total = Number(params.get('smoke')), record = params.has('record'), scripted = record || params.get('script') === '1';
-  auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, ...computer(navigator),
-    touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
-  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 || scripted });
-  if (quality.mode === 'auto' && quality.tier !== auto.preset)
-    quality.reason = 'Frames were slow at a higher quality on an earlier visit.';
-  tune = quality.mode === 'auto' ? tuner(quality.tier) : null;
+  if (live) {
+    stored('quality.slow:' + location.pathname, ''); // Stored by 0.1.0-alpha.14 and earlier.
+    const saved = pickQuality({ stored: stored(SAVED) });
+    ceiling = startLimit(stored(NOTE), today);
+    if (saved.mode === 'manual' && ceiling?.failed === saved.tier) { // The page does not choose that preset again by itself.
+      dropped = saved.tier;
+      stored(SAVED, '');
+    }
+    const leaves = () => { if (status.state !== 'failed') started(); };
+    window.addEventListener('pagehide', leaves);
+    document.addEventListener('visibilitychange', () => { if (starting && status.state !== 'failed') writeNote(); });
+  }
+  auto = suggest({ adapter: support.adapter, touch: matchMedia('(pointer: coarse)').matches, limit: ceiling?.preset, ...computer(navigator) });
+  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), auto: auto.preset, smoke: !live });
+  requestAnimationFrame(tick);
   status.adapter = { vendor: support.adapter.info?.vendor ?? '', architecture: support.adapter.info?.architecture ?? '',
     description: support.adapter.info?.description ?? '' };
   device = support.device;
@@ -317,9 +451,9 @@ async function boot() {
     await null; // Let the device-lost handler of the renderer run first.
     const report = runtime?._lostGame ? JSON.parse(runtime.UTF8ToString(runtime._lostGame())) : null;
     status.deviceLost = { reason, message, report };
-    fail(`The graphics device was lost (reason: ${reason}). Reload the page.${message ? ' ' + message : ''}`);
+    fail(`The graphics device was lost (reason: ${reason}). Reload the page.${message ? ' ' + message : ''}`, AGAIN.slice(1), true);
   });
-  device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message));
+  device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message, AGAIN, true));
   limit = Math.min(limit, device.limits.maxTextureDimension2D);
   const bar = document.getElementById('bar');
   // The models and fonts are most of the download. The program streams in parallel.
@@ -327,15 +461,14 @@ async function boot() {
   bar.removeAttribute('value'); // Initialising: indeterminate progress.
   runtime = await create({ canvas, preinitializedWebGPUDevice: device, getPreloadedPackage: () => data,
     printErr: (line) => line && console.error(line) });
-  fit();
-  report();
+  table = JSON.parse(runtime.UTF8ToString(runtime._qualitySteps()));
+  most = runtime._pictureLimit();
+  quality.step = stepOf(table, quality.tier);
   if (runtime.FS) {
     const loc = params.get('locale') || 'en-US';
     try { runtime.FS.writeFile('/locale.txt', loc); } catch {}
   }
-  const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
-  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed, total > 0 || scripted ? 1 : 0)) throw Error(failure());
-  await prepared();
+  await start();
   if (status.state === 'failed') return;
   // ./dev --web injects a script that replaces saved files in the running game through this property.
   Object.defineProperty(status, 'runtime', { value: runtime });

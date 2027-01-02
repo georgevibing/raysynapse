@@ -30,7 +30,7 @@ On Windows PowerShell use `./dev.cmd`. Stop with Ctrl+C, then run `./dev --web` 
 | **C** | Cycle through front, floor strip, doorway and behind the tall block. The doorway view looks back from the unlit room. |
 | **Backtick** | Fly from the current view with WASD, Q/E and drag. Press again to return. |
 
-On Windows F5 chooses Auto and F6–F8 choose Low, Medium and High. Use the quality menu in the browser. Changing tiers selects reduced shared lighting at Low, shared at Medium or automatic at High. Use the number keys to compare techniques at the same resolution. These settings belong to [this game](main.cpp).
+On Windows F5 chooses Auto and F6–F8 choose Low, Medium and High. Use the quality menu in the browser. Changing tiers selects reduced shared lighting at Low, shared at Medium or automatic at High. Medium also draws the picture at 67% of each side and Low at 50%, because the room has no temporal scale. Use the number keys to compare techniques at the same resolution. These settings belong to [this game](main.cpp).
 
 In a fixed view, flick the browser stick right to change camera, left to move the light, up to toggle the character or down to switch between off and the current quality. Tap Space to move the block. The front view widens in portrait. Use 16:9 for the reference framing.
 

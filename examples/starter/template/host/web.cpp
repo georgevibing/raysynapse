@@ -4,6 +4,7 @@
 #include "keep.hpp"
 #include "live.hpp"
 #include "record.hpp"
+#include "resolution.hpp"
 #include "state.hpp"
 #include "upscaling.hpp"
 #include <engine/render/console.hpp>
@@ -28,6 +29,7 @@ std::string message, failurePhase;
 std::string stateJson, textureJson, inputJson;
 unsigned taps = 0, frameCount = 0, lastWidth = 0, lastHeight = 0;
 double elapsedSeconds = 0;
+const host::Step& stepAt(unsigned step) { return host::steps[std::min<std::size_t>(step, std::size(host::steps) - 1)]; }
 host::Live live; // Inactive until ./dev's page script calls liveGame.
 
 template <class Body> int guarded(const char* phase, Body&& body) {
@@ -47,13 +49,29 @@ template <class Body> int guarded(const char* phase, Body&& body) {
 } // namespace
 
 extern "C" {
-// preset is 0, 1 or 2 for low, medium and high. forceUncompressed != 0 forces RGBA8 fallback. quiet != 0 plays no sound.
-EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset, int forceUncompressed, int quiet) {
+// The table of quality steps in resolution.hpp, as JSON. Ready before startGame. scene is in percent of each side.
+EMSCRIPTEN_KEEPALIVE const char* qualitySteps() {
+    static std::string text;
+    text = "[";
+    for (const auto& step : host::steps)
+        text += std::string(text.size() > 1 ? "," : "") + "{\"preset\":\"" + host::presetName(step.preset) +
+                "\",\"scene\":" + std::to_string(host::percent(step.scene)) + ",\"picture\":" + std::to_string(step.picture) +
+                ",\"rate\":" + std::to_string(step.rate) + ",\"work\":" + std::to_string(step.work) + "}";
+    text += "]";
+    return text.c_str();
+}
+// Most pixels of the picture. Ready before startGame.
+EMSCRIPTEN_KEEPALIVE double pictureLimit() {
+    return host::mostPixels(std::nullopt);
+}
+// step is a row of that table. forceUncompressed != 0 forces RGBA8 fallback. quiet != 0 plays no sound.
+EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned step, int forceUncompressed, int quiet) {
     return guarded("createGame", [&] {
         engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
         config.forceUncompressedTextures = forceUncompressed != 0;
-        host::preset = host::Preset(std::min(preset, 2u));
+        host::preset = stepAt(step).preset;
+        host::sceneScale = stepAt(step).scene;
         host::quiet = quiet != 0;
         if (std::ifstream locFile("/locale.txt"); locFile) {
             std::string tag;
@@ -102,12 +120,21 @@ EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {
 EMSCRIPTEN_KEEPALIVE int cloudsComing() {
     return game && game->renderer().openSkyState().cloudsComing;
 }
-// Applies a quality preset chosen by the player. The previous profile stays active if the selection fails.
-EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
-    return guarded("Game::choose", [&] {
-        host::preset = host::Preset(std::min(preset, 2u));
-        game->choose();
-    });
+// Applies a row of the table of quality steps. A game that refuses its preset keeps the one it had.
+EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned step) {
+    return guarded("Game::choose", [&] { host::apply(*game, stepAt(step)); });
+}
+// The preset that the game draws.
+EMSCRIPTEN_KEEPALIVE const char* activePreset() {
+    return host::presetName(host::preset);
+}
+// 0 where the renderer has no temporal scale. The picture then gets smaller instead of the scene.
+EMSCRIPTEN_KEEPALIVE int scalesScene() {
+    return game && game->renderer().viewProfile().temporalScale != host::Scale::off;
+}
+// 1 while an upscaler draws. Automatic quality then has no use for a smaller scene.
+EMSCRIPTEN_KEEPALIVE int upscales() {
+    return game && host::upscales(game->renderer());
 }
 // A rejected request leaves the game and the last valid request unchanged.
 EMSCRIPTEN_KEEPALIVE int chooseUpscale(unsigned mode, unsigned technique) {

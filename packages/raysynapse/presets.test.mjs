@@ -5,9 +5,11 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { build } from 'esbuild';
+import { autoSteps } from '../../examples/starter/template/host/web/support.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const raster = readFileSync(join(root, 'examples/starter/template/raster.hpp'), 'utf8').replace(/\/\/.*/g, '');
+const resolution = readFileSync(join(root, 'examples/starter/template/host/resolution.hpp'), 'utf8').replace(/\/\/.*/g, '');
 const load = async (file) => {
   const { outputFiles } = await build({ entryPoints: [join(import.meta.dirname, file)], bundle: true, write: false, format: 'esm', logLevel: 'error' });
   return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
@@ -39,11 +41,41 @@ test('the levels have the numbers of raster.hpp', () => {
   });
   assert.equal(rows.length, 3);
   ['low', 'medium', 'high'].forEach((level, i) => {
-    const { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, detail, history, fogTile } = rows[i];
-    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, bounceLight: given(/bool bounceLight = (\w+);/) && level !== 'low', scale: detail, history }, level);
+    const { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, history, fogTile } = rows[i];
+    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, bounceLight: given(/bool bounceLight = (\w+);/) && level !== 'low', history }, level);
     assert.equal(Object.fromEntries(presets.effectsOf(level, 2))['finish.bloom'], bloom, level);
     assert.equal(fogTile, 0, 'The starter now has fog. Give presets.ts the same');
   });
+});
+
+test('automatic quality has the steps of resolution.hpp', () => {
+  const table = resolution.match(/Step steps\[\]\s*\{([\s\S]*?)\};/);
+  assert.ok(table, 'resolution.hpp no longer has Step steps[]. Compare it with packages/raysynapse/src/presets.ts and update this test');
+  const rows = [...table[1].matchAll(/\{([^{}]*)\}/g)].map(([, row]) => {
+    const [level, scale, share, rate, work, ...rest] = row.split(',').map(value);
+    assert.deepEqual(rest, [], row);
+    return { level, scale, share, rate, work };
+  });
+  assert.deepEqual(presets.steps, rows);
+  for (const level of ['high', 'medium', 'low']) assert.deepEqual(presets.steps[presets.firstStep(level)], rows.find((row) => row.level === level), level);
+  assert.deepEqual(rows.map((_, at) => presets.topOf(at)), [0, 0, 2, 2, 4, 4], 'No level goes up during play');
+  const memory = resolution.match(/value_or\(0\), (\d+) \* MiB\) - (\d+) \* MiB\) \/ (\d+)/);
+  assert.ok(memory, 'mostPixels of resolution.hpp has changed. Compare it with packages/raysynapse/src/presets.ts and update this test');
+  const [, all, kept, bytes] = memory.map(Number);
+  assert.equal(presets.mostPixels, (all - kept) * 2 ** 20 / bytes);
+  assert.deepEqual(rows.map((row) => presets.canvasShare(row, true)), rows.map((row) => row.share));
+  assert.deepEqual(rows.slice(0, 4).map((row) => presets.canvasShare(row, false)), [1, 0.67, 0.67, 0.5]);
+});
+
+test('while an upscaler draws, automatic quality changes only the level', () => {
+  const levels = (scales, upscaling) => autoSteps(presets.stepTable(scales), upscaling).map(({ at }) => at);
+  assert.deepEqual(levels(true, false), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(levels(true, true), [0, 2, 4, 5]);
+  assert.deepEqual(levels(false, true), [0, 1, 2, 3, 4, 5], 'Without a temporal scale each step has a smaller canvas');
+  // The renderer makes the controller again when an upscaler begins or ends.
+  const renderer = readFileSync(join(import.meta.dirname, 'src/renderer.ts'), 'utf8');
+  assert.match(renderer, /if \(this\.#pace && this\.#upscaling !== this\.#upscales\) this\.#keepPace\(\);\s*const change = /);
+  assert.match(renderer, /autoSteps\(stepTable\(this\.#quality\.temporalScale !== 'off'\), this\.#upscaling\)/);
 });
 
 test('the effects of every level are the same', () => {

@@ -34,14 +34,14 @@ For the same delivery on Windows, run `out/orbit/player/orbit.exe --flex --size 
 
 ## Stay smooth in the browser
 
-The browser player measures its frames and changes how many pixels it draws. Full size is the window at up to twice its CSS size, at most 2560 × 1440 pixels. The steps are 100, 75, 56 and 42 percent of those pixels and never fewer than 960 × 540. The page stretches the picture, so the view, the controls and the place of every word stay the same.
+The browser player measures its frames and changes how many pixels it draws. Full size is every pixel of the window. The steps are 100, 75, 56 and 42 percent of those pixels, further ones down to 1.6 million pixels on a large display, and never fewer than 960 × 540. The page stretches the picture, so the view, the controls and the place of every word stay the same.
 
-- **Down** · Below about 50 frames per second for about a second, it goes one step down. Loading, one long frame and a hidden tab do not count.
+- **Down** · It aims at 60 frames per second. When more than a fifth of the frames come late, it goes one step down within about a second. Loading, one long frame and a hidden tab do not count.
 - **Up** · After six seconds with room to spare it goes one step up. A step that then misses is not tried again until the window changes size, so the picture does not swing.
 - **Slow displays** · If fewer pixels change nothing, the display, a power saver or the processor sets the pace. The player then returns to the size it had.
 - **Start** · A device that shares memory with its processor starts at a middle size in a large window. The measurement decides from there.
 
-Read the active step in `window.tidalRelay.quality`. It holds `mode`, `step`, `steps`, `scale`, `width`, `height` and the `reason` for the last change. Add `?scale=1` to keep full size, or a number down to 0.25 for a fixed share of each side. Scripted runs always use full size unless `scale` is set. [pace.mjs](pace.mjs) makes the decision with the frame check of the [starter](../../docs/reach.md), and `node --test examples/orbit/pace.test.mjs` tries it with made-up displays. The Windows player always draws at the window's size.
+Read the active step in `window.tidalRelay.quality`. It holds `mode`, `step`, `steps`, `scale`, `width`, `height` and the `reason` for the last change. Add `?scale=1` to keep full size, or a number down to 0.25 for a fixed share of each side. Scripted runs always use full size unless `scale` is set. [pace.mjs](pace.mjs) has the sizes, and the [automatic quality](../../docs/reach.md#what-auto-does-during-play) of the starter chooses between them. `node --test examples/orbit/pace.test.mjs` tries both with simulated displays. The Windows player always draws at the window's size.
 
 ## Rules worth knowing
 

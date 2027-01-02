@@ -36,7 +36,7 @@ test('Generate each lighting choice into an existing marked project without Blen
   for (const name of ['.raysynapse','shaders','levels','host']) mkdirSync(join(dir, name));
   for (const name of ['.raysynapse/meridian','levels/meridian.glb']) writeFileSync(join(dir, name), '');
   const starter = read(resolve(import.meta.dirname, 'template/raster.hpp'));
-  assert.match(starter, /Scale::native, History::automatic, true, 320, true\}/);
+  assert.match(starter, /History::automatic, true, 320, true\}/);
   const generate = name => execFileSync(process.execPath, [join(example, 'create.mjs'), dir, name, '--reuse-level']);
   for (const name of ['off','mirror','mist','return','glass']) {
     generate(name);
@@ -62,6 +62,7 @@ test('Generate each lighting choice into an existing marked project without Blen
     const last = source => [...source.matchAll(/^    \{.*?(\w+::\w+,.*)\}/gm)].map(row => row[1].replaceAll(' ', ''));
     assert.deepEqual(last(table), name === 'off' ? [] : last(starter));
     assert.match(read(join(dir,'host/hud.hpp')), /for \(const auto& line : lines\)/);
+    assert.equal(/\{Preset::high, Scale::native, /.test(read(join(dir,'host/resolution.hpp'))), name !== 'off', 'off draws plain pixels');
   }
   assert.throws(() => generate('all'), /glass\|mist/);
 });

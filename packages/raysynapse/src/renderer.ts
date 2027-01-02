@@ -1,7 +1,7 @@
 import { Camera, type Look } from './camera.js';
 import { Cameras } from './cameras.js';
 import { Debug } from './debug.js';
-import { renderSize, tuner } from './device-support.js';
+import { autoSteps, pacer, refreshRate, renderSize, type Pacer } from './device-support.js';
 import { fail, RaySynapseError } from './errors.js';
 import { components } from './math.js';
 import { Native, preload } from './native.js';
@@ -9,7 +9,7 @@ import { readImage, type Pixels } from './images.js';
 import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
 import { assign, makeView, replace, snapshot } from './options.js';
-import { bouncesWith, daylight, effectsOf, levels, look, reserved, wideMaps } from './presets.js';
+import { bouncesWith, canvasShare, daylight, effectsOf, firstStep, levels, look, mostPixels, reserved, steps, stepTable, topOf, wideMaps } from './presets.js';
 import { Profiler, readMemory, type MemoryReport } from './profiler.js';
 import { forget, register } from './registry.js';
 import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
@@ -23,7 +23,7 @@ import { download } from './wasm.js';
 /** What {@link createRenderer} takes. Only `canvas` is required. */
 export interface RendererOptions {
   readonly canvas: HTMLCanvasElement;
-  /** `'auto'` picks a level for the device and lowers it when frames take too long. @defaultValue 'auto' */
+  /** `'auto'` picks a level for the device. While `start` draws, it changes the resolution of the scene to hold the frame rate, and lowers the level only when that is not enough. @defaultValue 'auto' */
   readonly quality?: Level | 'auto';
   /** The sky and its light. By default a clear day lights the scene in front of the plain colour `lighting.clear`. */
   readonly sky?: SkySource;
@@ -272,8 +272,14 @@ export class Renderer {
   #meters = true;
   #rests = false; // Frames play without a picture, and a cut among them waits for the next picture.
   #cutWaits = false;
-  #level: Level;
-  #auto: ReturnType<typeof tuner> | null;
+  #at: number; // Index in `steps`.
+  #auto: boolean;
+  #pace: Pacer | null = null;
+  #upscaling = false;
+  #autoSteps: ReturnType<typeof autoSteps> = []; // The entries of `steps` that `#pace` uses.
+  readonly #upscaler: Structs['UpscaleState'];
+  #pixels = 0; // Of the whole picture on the display, without the share of a step.
+  #frames: readonly number[] = []; // Times of animation frames before the first picture, for the rate of the display.
   #sun: SunShadows = {};
   #follows = false;
   #shadeDistance = 0;
@@ -327,6 +333,7 @@ export class Renderer {
       return makeView(native, struct, () => (this.#disposed ? fail('disposed', 'This renderer was disposed. Make a new one with createRenderer') : at), name, touch);
     };
     this.#quality = root('Quality', 'quality');
+    this.#upscaler = makeView(native, 'UpscaleState', () => native.run('state', 'upscale'), 'UpscaleState');
     this.effects = root('Effects', 'effects');
     this.lighting = root('Lighting', 'lighting');
     this.view = root('ViewSettings', 'view');
@@ -339,8 +346,8 @@ export class Renderer {
     this.debug = new Debug({ native, camera: this.camera, aspect: () => this.#width / this.#height, touch });
     this.#penumbra = this.effects.penumbra;
     const asked = options.quality ?? 'auto';
-    this.#level = asked === 'auto' ? started.support.quality : asked;
-    this.#auto = asked === 'auto' ? tuner(this.#level) : null;
+    this.#at = firstStep(asked === 'auto' ? started.support.quality : asked);
+    this.#auto = asked === 'auto';
     if (options.budget) {
       assign(makeView(native, 'Budget', () => native.run('root', 'budget'), 'budget'), options.budget);
       native.run('useBudget');
@@ -398,12 +405,19 @@ export class Renderer {
     owners.set(canvas, ending);
     const abort = (): void => { ending.ending = true; };
     signal?.addEventListener('abort', abort, { once: true });
+    const frames: number[] = [];
     let started: Started | null = null, native: Native | null = null, renderer: Renderer | null = null;
     try {
       await before?.done;
       signal?.throwIfAborted();
       started = await takeDevice();
       signal?.throwIfAborted();
+      const tick = (now: number): void => {
+        if (ending.ending || (renderer && renderer.#started)) return;
+        if (frames.push(now) > 240) frames.shift();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
       const draws = options.sky !== null && (options.skyOptions?.visible ?? options.sky !== undefined);
       const level = options.quality === undefined || options.quality === 'auto' ? started.support.quality : options.quality;
       preload(groupsFor({ ...reserved, diffuseGrid: bouncesWith(options.pipeline) && levels[level].bounceLight, ...options.pipeline } as Partial<Quality>, draws), assetBase);
@@ -420,6 +434,7 @@ export class Renderer {
       renderer = new Renderer(options, started, native, ending);
       register(renderer);
       renderer.#finished = finished;
+      renderer.#frames = frames;
       await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, assetBase, signal);
       // Clouds belong to a pipeline, and a second pipeline would recompute them visibly. The first one therefore
       // reserves everything.
@@ -730,9 +745,9 @@ export class Renderer {
   setQuality(level: Level | 'auto'): void {
     this.#alive();
     if (level !== 'auto' && !Object.hasOwn(levels, level)) fail('option', `setQuality takes 'auto', 'low', 'medium' or 'high', not '${String(level)}'`);
-    const next = level === 'auto' ? this.support.quality : level;
-    this.#auto = level === 'auto' ? tuner(next) : null;
-    this.#useLevel(next);
+    this.#auto = level === 'auto';
+    this.#useStep(firstStep(level === 'auto' ? this.support.quality : level));
+    if (this.#started) this.#keepPace();
   }
   /** Change the distance of the sun shadows. Omitted fields follow the quality level. */
   setSunShadows(settings: SunShadows): void {
@@ -778,8 +793,9 @@ export class Renderer {
     if (!this.#started) return;
     const passed = this.#last ? now - this.#last : 0, seconds = Math.min(0.1, passed / 1000);
     this.#last = now;
-    const slower = passed > 0 && !this.#preparing ? this.#auto?.frame(passed) : null;
-    if (slower) this.#useLevel(slower.preset);
+    if (this.#pace && this.#upscaling !== this.#upscales) this.#keepPace();
+    const change = passed > 0 && !this.#preparing ? this.#pace?.frame(passed) : null;
+    if (change) this.#useStep(this.#autoSteps[change.step]!.at);
     this.#time += seconds;
     this.profiler._frame();
     this.profiler.measure('Game', () => this.#callback?.(seconds, this.#time));
@@ -824,6 +840,7 @@ export class Renderer {
     if (this.canvas.height !== height) this.canvas.height = height;
     this.#width = width;
     this.#height = height;
+    if (!this.#watch) this.#measure(width * height);
   }
   /** Reset the temporal history after a change that should not blend in. For a camera jump use `camera.cut()`. */
   resetHistory(): void { this.#alive(); if (this.#started) this.#native.run('resetHistory'); }
@@ -967,15 +984,25 @@ export class Renderer {
     const [first, second] = path.split('.') as [string, string?], target = (second ? (this.effects as unknown as Record<string, unknown>)[first] : this.effects) as Record<string, unknown>;
     target[second ?? first] = value;
   }
-  #useLevel(next: Level): void {
-    // Keep fields that the game changed since the last level was applied.
+  get #level(): Level { return steps[this.#at]!.level; }
+  /** True while an upscaler draws, which sets the size of the scene itself. */
+  get #upscales(): boolean { return this.#quality.upscale !== null && this.#upscaler.active !== 'off'; }
+  #keepPace(): void {
+    this.#upscaling = this.#upscales;
+    const list = this.#autoSteps = autoSteps(stepTable(this.#quality.temporalScale !== 'off'), this.#upscaling);
+    const place = (step: number): number => list.findLastIndex(({ at }) => at <= step);
+    this.#pace = this.#auto ? pacer({ steps: list.map(({ work }) => work), rates: list.map(({ rate }) => rate), step: place(this.#at), top: (at) => place(topOf(list[at]!.at)), display: refreshRate(this.#frames), often: 0.05 }) : null;
+  }
+  #useStep(next: number): void {
+    if (next === this.#at) return;
+    // Keep fields that the game changed since the last step was applied.
     const old = effectsOf(this.#level, this.#penumbra, this.#bounce);
-    effectsOf(next, this.#penumbra, this.#bounce).forEach(([path, value], i) => {
+    effectsOf(steps[next]!.level, this.#penumbra, this.#bounce).forEach(([path, value], i) => {
       const [first, second] = path.split('.') as [string, string?], group = this.effects as unknown as Record<string, unknown>;
       const now = second ? (group[first] as Record<string, unknown>)[second] : group[first], before = old[i]![1];
       if (now === before || (typeof now === 'number' && Math.fround(now) === Math.fround(before as number))) this.#setEffect(path, value);
     });
-    this.#level = next;
+    this.#at = next;
     if (this.#watch) this.#fit();
     if (this.#started) this.#select();
   }
@@ -985,7 +1012,7 @@ export class Renderer {
     const distance = cascades ? (this.#sun.distance ?? preset.sunDistance) : 0, wanted = this.#sun.reach ?? preset.sunReach;
     // The far maps need their own atlas pages and at least one cascade.
     const reach = cascades && wanted > distance && cascades + wideMaps <= pages ? wanted : 0;
-    this.#native.run('select', cascades, distance, reach, preset.pageSize, index('TemporalScale', preset.scale), index('TemporalHistory', preset.history), preset.reflections);
+    this.#native.run('select', cascades, distance, reach, preset.pageSize, index('TemporalScale', steps[this.#at]!.scale), index('TemporalHistory', preset.history), preset.reflections);
     this.#touched = true;
   }
 
@@ -1002,9 +1029,17 @@ export class Renderer {
     this.#watch = new ResizeObserver(() => { if (!this.#disposed && !this.#lost) this.#fit(); });
     this.#watch.observe(canvas);
   }
+  // Another size changes what every step costs, so steps that failed may be tried again.
+  #measure(pixels: number): void {
+    if (Math.abs(pixels - this.#pixels) <= this.#pixels * 0.02) return;
+    this.#pixels = pixels;
+    this.#pace?.resize(this.#autoSteps.map(({ work }) => work));
+  }
   #fit(): void {
-    const { width, height } = this.canvas.getBoundingClientRect();
-    const size = renderSize({ width, height, ratio: globalThis.devicePixelRatio, tier: this.#level, limit: this.#limit });
+    const { width, height } = this.canvas.getBoundingClientRect(), ratio = globalThis.devicePixelRatio;
+    this.#measure(width * height * ratio ** 2);
+    const share = canvasShare(steps[this.#at]!, this.#quality.temporalScale !== 'off');
+    const size = renderSize({ width, height, ratio, share, limit: this.#limit, most: mostPixels });
     if (size.width === this.#width && size.height === this.#height && this.canvas.width === size.width && this.canvas.height === size.height) return;
     this.resize(size.width, size.height);
     // Setting the size clears the canvas. Draw in the same task to avoid an empty frame.
@@ -1029,6 +1064,7 @@ export class Renderer {
       this.#native.run('adopt');
       this.#started = true;
       this.#select();
+      this.#keepPace();
       this.#first.settle();
     } catch (error) {
       this.#first.broke(error);
@@ -1082,6 +1118,7 @@ export class Renderer {
     } finally {
       this.#preparing = false;
       this.#touched = true;
+      this.#pace?.pause();
     }
   }
   /** Run a change right before the next picture, or now when no loop is running. */

@@ -1,0 +1,75 @@
+# Frame times and the quality steps that follow from them. pacer() in template/host/web/support.js and Pace in
+# template/host/resolution.hpp have to choose the same. ../reach.test.mjs and reload.cpp play this list.
+#   display HZ STEP        a new run on such a display, from this step of the table in resolution.hpp
+#   display HZ STEP upscaling   the same while an upscaler sets the size of the scene
+#   frames TIMES MS...     these frame times, TIMES times
+#   changes FRAME:STEP...  the steps of the run, each with the number of the frame that decided it
+
+# A slow card. Later the card is fast, then the processor is slow for a while.
+display 60 0
+frames 43 45
+frames 26 30
+frames 760 16.7
+frames 200 33.3
+frames 300 16.7
+changes 43:1 69:3 429:2 889:3 914:2
+
+# The processor sets the pace from the start. Later it takes longer, and the next try comes after four times as many groups.
+display 60 0
+frames 200 16.7 33.4
+frames 300 60
+changes 60:1 87:0 634:1 657:0
+
+# The browser or the driver stops at 60 frames a second on a faster display.
+display 120 0
+frames 80 16.7
+frames 715 8.4
+frames 500 16.7
+frames 200 8.4
+changes 80:1 795:0 825:1 1185:0
+
+# A hidden page, two long gaps, and then a very slow device.
+display 60 2
+frames 100 16.7
+frames 1 5000
+frames 100 16.7
+frames 2 400
+frames 100 16.7
+frames 23 400
+frames 22 100
+frames 400 16.7
+changes 326:3 348:5 708:4
+
+# An upscaler sets the size of the scene, so the next step is another preset. A slow card, which is fast later.
+display 60 0 upscaling
+frames 100 33.3
+frames 60 25
+frames 500 16.7
+changes 91:4 116:5 530:4
+
+# The same with a processor that sets the pace. No preset helps, so the first one returns.
+display 60 0 upscaling
+frames 400 33.3
+changes 91:4 116:5 141:0
+
+# The same with a heavy scene of four seconds. It does not cost the preset.
+display 60 0 upscaling
+frames 200 16.7
+frames 120 33.3
+frames 300 16.7
+changes
+
+# A slow game does not wait longer: after five seconds of late frames the preset goes.
+display 60 0 upscaling
+frames 200 16.7
+frames 70 90
+frames 500 16.7
+changes 260:5
+
+# The processor sets the pace at the start, and the graphics card later. The second try comes after one minute and helps.
+# Then the card is fast.
+display 60 0
+frames 200 33.3
+frames 1960 30
+frames 700 16.7
+changes 51:1 76:0 2149:1 2860:0

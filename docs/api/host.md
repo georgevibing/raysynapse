@@ -9,6 +9,9 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical key positions on a US keyboard. input.hpp maps most of them to gamepad buttons too.
 - `enum class host::Preset : unsigned { low, medium, high }` — Quality preset.
 - `inline Preset host::preset = Preset::high` — The quality in use.
+- `using host::Scale = engine::gpu::TemporalScale` — Size of the scene in the picture, from the table in resolution.hpp. Automatic quality changes it between frames. Create the renderer with this Quality::temporalScale, as raster.hpp does, so that text keeps every pixel.
+- `inline Scale host::sceneScale = Scale::native`
+- `inline void host::resizeScene(engine::gpu::Pipeline& pipeline)` — Draws the scene at sceneScale from the next frame on.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `inline bool host::quiet = false` — True in automated runs, which are silent.
 - `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
@@ -30,9 +33,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
 - `inline constexpr bool raster::bounceLight = true` — Bounce light, and less sky light in covered places, at Medium and High.
 - `inline bool raster::bounces()`
-- `using raster::Scale = engine::gpu::TemporalScale`
 - `using raster::History = engine::gpu::TemporalHistory`
-- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320}, {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}}` — Low, medium and high. The last values are contact shadows, the metres that sun shadows reach, and shadows from rays.
+- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128, 0, 0, 0, false, {}, History::output}, {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, History::output, true, 320}, {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, History::automatic, true, 320, true}}` — Low, medium and high. The last values are contact shadows, the metres that sun shadows reach, and shadows from rays.
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunPoolMiB()`
@@ -85,7 +87,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual void draw(unsigned width, unsigned height) = 0`
 - `virtual engine::gpu::Pipeline& renderer() = 0`
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
-- `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
+- `virtual void choose()` — The active host::preset changed, and host::sceneScale with it. A game that does not override this changes only the size of the scene.
 - `virtual bool escape()` — Escape or the start button of a gamepad was pressed.
 - `virtual void leave()` — The player closes the game or switches to another tab.
 - `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
@@ -186,7 +188,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void json(std::string_view name, std::string_view value)` — A part that writes its own JSON, for example engine::sound::Mixer::json().
 - `std::string finish() const`
 
-### `raster::Level` — Renderer settings of each host::Preset: low, medium, high. The host also limits the pixel count.
+### `raster::Level` — Renderer settings of each host::Preset: low, medium, high.
 - `unsigned shadowMap` — Pixels along a side. Levels with cascades read their pages instead.
 - `float bloom` — Strength of bloom from 0 to 1, as Finish::bloom of the pyramid filter. Zero skips the pass.
 - `bool autoExposure` — Metered exposure with temporal adaptation.
@@ -197,8 +199,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float fogExtinction = 0`
 - `bool reflections = false` — Reflections on glossy surfaces. See docs/reflections.md for limits.
 - `engine::gpu::AmbientOcclusion occlusion{}` — Ambient occlusion of sky and bounce light. Off by default to limit the frame time on small machines.
-- `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — Temporal resolution. native renders every pixel and keeps thin lines stable. percent67 and percent50 render a smaller scene and reconstruct the full image. off is the plain resolve. The history per view takes 16 bytes a pixel for output, and 80 for automatic where that fits.
-- `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic`
+- `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic` — What the temporal resolve keeps of earlier frames. It takes 16 bytes a pixel per view for output, and 80 for automatic where that fits.
 - `bool contactShadows = false` — Screen-space contact shadows of the sun, for detail below the resolution of the shadow map.
 - `float sunReach = 0` — Static objects cast sun shadows up to this distance from the camera, in metres. Zero ends them at `sunDistance`.
 - `bool rayShadows = false` — Ray-traced shadows from the exact geometry.

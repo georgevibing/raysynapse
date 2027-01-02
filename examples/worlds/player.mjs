@@ -7,8 +7,7 @@
 //   scene.draw(t, pose)      one frame. Without a pose the camera follows the route
 //   scene.close()            stops and gives the device back
 //   scene.state()            what is drawn and how, for tools
-import { pacer } from './pace.mjs';
-import { computer, startTier, tuner } from './support.js';
+import { computer, measureStep, pacer, sharesMemory, startTier } from './support.js';
 import { unpack } from './unpack.mjs';
 
 export const worlds = ['choir', 'heliopause', 'meridian', 'flats'];
@@ -16,7 +15,7 @@ const TIERS = ['low', 'medium', 'high'];
 const COST = [.3, .55, 1]; // Approximate relative cost of a pixel in each tier.
 const SMALLEST = 640 * 360;
 const OFTEN = .04; // The share of late frames that is accepted for a few seconds of a film.
-const KEEPS = 15, FITS = 12; // GPU milliseconds up to which a step is kept, and up to which a higher one is allowed.
+const FITS = 12; // GPU milliseconds up to which a higher step is allowed during the film.
 // The most expensive second of each film. The first seconds of 'flats film' cost more, but run at the size that its
 // lamps need.
 const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8, flats: 6, 'flats film': 11 };
@@ -34,18 +33,11 @@ export function stepsFrom(tier, full) {
   return steps;
 }
 
-// The step to start with, when the graphics card needed ms for a frame of the step at.
-export function fittingStep(steps, at, ms) {
-  if (!(ms > 0)) return at;
-  const found = steps.findIndex((step, i) => ms * step.cost / steps[at].cost <= (i === at ? KEEPS : FITS));
-  return found < 0 ? steps.length - 1 : found;
-}
-
 // The highest step that the film may go back up to from the step at. limit is the cost that the measurement allows.
-// Leaving the simple level stops the picture for up to 0.6 seconds, so only the next start does that.
+// A better tier changes what the player sees and can stop the picture for up to 0.6 seconds, so only the next start uses it.
 export function highestStep(steps, at, limit) {
   const fits = steps.findIndex(step => step.cost <= limit * 1.001);
-  return Math.max(fits < 0 ? steps.length - 1 : fits, steps[at].tier ? 0 : steps.findIndex(step => !step.tier));
+  return Math.max(fits < 0 ? steps.length - 1 : fits, steps.findIndex(step => step.tier === steps[at].tier));
 }
 
 // The step of an earlier visit. In a window of another size, the first one that costs no more.
@@ -130,18 +122,16 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     signal?.throwIfAborted();
 
     // Initial estimate for this device. Measured frames adjust it.
-    const { vendor = '', isFallbackAdapter = false } = adapter.info ?? {};
-    const guess = TIERS.indexOf(startTier({ fallback: isFallbackAdapter, limits: adapter.limits, ...computer(navigator),
-      touch: matchMedia('(pointer:coarse)').matches }).tier);
-    const shared = /^(apple|intel|qualcomm|arm|img)/i.test(vendor); // Integrated GPUs, which share memory with the processor.
+    const guess = TIERS.indexOf(startTier({ fallback: adapter.info?.isFallbackAdapter, limits: adapter.limits, ...computer(navigator) }).tier);
+    const shared = sharesMemory(adapter.info);
     const fixed = options.quality !== undefined || options.scale !== undefined;
     let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;
-    let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'first guess for this device';
+    let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'start for this graphics adapter';
     const measure = () => page.width * page.height;
     const played = options.variant ? `${id} ${options.variant}` : id, known = settled.get(played);
     // The cost of a film varies. The measurement covers its most expensive second, so no step above it is allowed.
     let limit = known?.limit ?? Infinity, needed = known?.needed ?? 0;
-    const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step, often: OFTEN, top: at => highestStep(steps, at, limit) }); };
+    const begin = step => { pace = pacer({ steps: steps.map(step => step.cost), step, often: OFTEN, top: at => highestStep(steps, at, limit) }); };
     if (!fixed) {
       steps = stepsFrom(tier, measure());
       // Most of these devices need the simple level. A faster one leaves it before the film starts.
@@ -204,30 +194,18 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       const sent = performance.now();
       device.queue.onSubmittedWorkDone().then(() => { wait = performance.now() - sent; waiting = false; }, () => {});
     }
-    // GPU time of the most expensive second. The first frames still fill memory, and other programs can delay some of
-    // them, so the faster ones count.
-    async function measured() {
-      const times = [], begun = performance.now();
-      for (let i = 0; i < 28 && (times.length < 4 || performance.now() - begun < 400); ++i) {
-        render(DEAREST[played] ?? DEAREST[id], 0);
-        const sent = performance.now();
-        await device.queue.onSubmittedWorkDone();
-        alive();
-        if (i > 3) times.push(performance.now() - sent);
-      }
-      return times.sort((a, b) => a - b)[times.length >> 2];
-    }
     if (guessed) {
       const shown = canvas.style.visibility;
       canvas.style.visibility = 'hidden'; // Hide the canvas during the measurement.
       try {
-        let ms = await measured();
-        // Measure a second time before the quality is lowered.
-        if (fittingStep(steps, pace.step, ms) > pace.step) ms = Math.min(ms, await measured());
-        const step = fittingStep(steps, pace.step, ms);
-        if (ms > 0) limit = Math.max(steps[step].cost, steps[pace.step].cost * FITS / ms);
-        needed = ms;
-        reason = 'measured before the start';
+        const dearest = () => { alive(); render(DEAREST[played] ?? DEAREST[id], 0); };
+        const { step, ms } = await measureStep(device, dearest, steps.map(step => step.cost), pace.step);
+        alive();
+        if (ms > 0) {
+          limit = Math.max(steps[step].cost, steps[pace.step].cost * FITS / ms);
+          needed = ms;
+          reason = 'measured before the start';
+        }
         if (step !== pace.step) {
           begin(step);
           fit();
