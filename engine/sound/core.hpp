@@ -215,12 +215,12 @@ struct Report : Snapshot {
 
     // Takes the words of Core::report() after the first one. Returns how many belong to it.
     std::size_t read(std::span<const std::uint32_t> words) {
-        std::memcpy(static_cast<Snapshot*>(this), words.data(), sizeof(Snapshot));
+        std::memcpy(static_cast<void*>(static_cast<Snapshot*>(this)), words.data(), sizeof(Snapshot));
         words = words.subspan(sizeof(Snapshot) / 4);
         mixed.assign(words.begin(), words.begin() + (voices + 31) / 32);
         watched.resize(watching);
         if (watching)
-            std::memcpy(watched.data(), words.data() + mixed.size(), watching * sizeof(Watched));
+            std::memcpy(static_cast<void*>(watched.data()), words.data() + mixed.size(), watching * sizeof(Watched));
         return sizeof(Snapshot) / 4 + mixed.size() + watching * sizeof(Watched) / 4;
     }
 };

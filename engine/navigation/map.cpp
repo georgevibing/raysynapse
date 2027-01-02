@@ -1209,7 +1209,7 @@ std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::by
         }
         if (rest < olderHead)
             return fail("It is cut off or empty.");
-        std::memcpy(&head, bytes.data() + at, olderHead);
+        std::memcpy(static_cast<void*>(&head), bytes.data() + at, olderHead);
         if (std::memcmp(head.magic, magic, 4))
             return fail("It was not made by Map::bake().");
         if (head.version != fileVersion && head.version != 3)

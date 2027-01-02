@@ -1690,7 +1690,7 @@ void farStart() {
     const auto& sent = recorder->sent;
     for (std::size_t at = 0; at < sent.size(); at += 1 + (sent[at] & 0xFFFF))
         if (core::Op(sent[at] >> 16) == core::Op::start)
-            std::memcpy(&start, sent.data() + at + 1, sizeof start);
+            std::memcpy(static_cast<void*>(&start), sent.data() + at + 1, sizeof start);
     check(start.from == 7200, "the start is not cut: " + std::to_string(start.from));
 
     core::Core core;

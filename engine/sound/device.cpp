@@ -125,7 +125,7 @@ class Device final : public Backend {
                     shelf.drop(job.sound, job.version);
                     continue;
                 }
-                now.loaded = {job.sound, job.version};
+                now.loaded = {job.sound, job.version, {}};
                 try {
                     if (!job.file.path.empty())
                         now.loaded.problem = readFile(job.file.path, job.file.bytes);
