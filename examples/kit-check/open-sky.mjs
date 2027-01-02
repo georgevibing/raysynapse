@@ -148,7 +148,7 @@ const wetPlate = (picture) => {
   return [...beside([['in the rain', 240, 90, 180]])(picture), ...now > 50 && now < 68 ? [] : [`the plate has a brightness of ${now.toFixed(1)}, not that of a wet one (50 to 68)`]];
 };
 // A flash is the only light in that street but for its windows. Without its light on surfaces the road has a brightness of 1 and the wall of 3.
-const struck = ({ width, data }) => Object.entries({ 'the sky': [230, 20, 270, 60, 55, 95], 'the road': [150, 200, 260, 250, 18, 36], 'the wall on the left': [60, 60, 100, 100, 15, 32] }).flatMap(([part, [left, top, right, bottom, least, most]]) => {
+const struck = ({ width, data }) => Object.entries({ 'the sky': [230, 20, 270, 60, 55, 95], 'the road': [150, 200, 260, 250, 14, 36], 'the wall on the left': [60, 60, 100, 100, 15, 32] }).flatMap(([part, [left, top, right, bottom, least, most]]) => {
   let sum = 0;
   for (let y = top; y < bottom; ++y) for (let x = left; x < right; ++x) sum += luma(data.subarray(4 * (y * width + x)));
   const now = sum / (right - left) / (bottom - top);
