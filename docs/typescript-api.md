@@ -4903,7 +4903,8 @@ export interface OutputState {
     readonly height: number;
     /**
      * Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an
-     * earlier size or with the render targets of an earlier setTargets. Empty otherwise.
+     * earlier size or with the render targets of an earlier setTargets, or why its window is empty.
+     * Empty otherwise.
      */
     readonly imagesReason: string;
 }

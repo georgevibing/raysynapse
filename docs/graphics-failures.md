@@ -42,7 +42,7 @@ A capture, resize, resource upload or readback can be the first call to report a
 
 Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. It cannot identify the command that stopped the GPU.
 
-Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the log. Errors also throw at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer first. If instance creation fails, check the layer and extensions.
+Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the log. Errors also throw at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer first.
 
 ### Try it
 
@@ -54,7 +54,7 @@ Every frame throws now, and so do changes such as `setTargets`. Destroy every `P
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again next frame. Once there is room, the picture is as it would have been. Without a [temporal scale](lighting-motion.md) ambient occlusion and fog go on. `Pipeline::resize` and `setOutput` throw there, and the old size or output stays.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again next frame. Without a [temporal scale](lighting-motion.md) ambient occlusion and fog go on. `Pipeline::resize` and `setOutput` throw there, and the old size or output stays.
 
 ### Resize without memory in a browser
 
@@ -67,6 +67,8 @@ const auto shown = pipeline->output();
 if (!shown.imagesReason.empty())
     tellPlayer(shown.imagesReason); // The scene draws at shown.width x shown.height.
 ```
+
+Scaling needs one small image more. When that is refused too, the window is empty until there is room.
 
 The renderer asks again after 300 views, after a scene edit, and at once for another size. `selectViews` keeps the earlier history and reflections in the same way, and `selectRaster` the earlier shadow pages.
 
@@ -85,8 +87,8 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 ## Limits
 
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
-- **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md). The steps have the same names there.
-- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [size, view profile, shadow pages, finer history](#resize-without-memory-in-a-browser) and [render targets](display.md#when-it-fails) wait.
+- **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md).
+- **Going on after a frame without memory works on Windows only.** In a browser only [size, view profile, shadow pages, finer history](#resize-without-memory-in-a-browser) and [render targets](display.md#when-it-fails) keep the earlier images. A refused image of [bloom](finish.md), [focus](game-optics.md), [outlines](outlines.md) or [soft skin](skin.md) ends the `Pipeline`, also after a resize.
 - **Nothing is sent.** Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.
@@ -96,13 +98,14 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 - **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md).
 - **`The graphics card has too little free memory for ...` in a browser.** The game [goes on with less](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
 - **`WebGPU refused the images of the window` or `the shadow pages`.** The first ones of a new `Pipeline` did not fit. Choose a smaller size.
+- **`WebGPU rejected a view update`.** Mostly an effect found no memory in a browser. Make a new `Pipeline`, smaller or with a lower [quality](reach.md).
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
 - **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise [report it](https://github.com/georgevibing/raysynapse/issues).
 - **`... still holds its lost device`.** Destroy every `Pipeline` of the lost device first. A library of your game can hold it too.
 - **The report has no step on Windows.** `markPasses` was off, or the card cannot mark its work.
-- **It took longer than Windows allows.** Look for a loop without an end in your own shader, or for a setting that is too high for this card. Then lower the [quality](reach.md).
+- **It took longer than Windows allows.** Look for an endless loop in your own shader, or lower the [quality](reach.md).
 - **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
-- **`The graphics driver refused ... Its surfaces may be missing`.** A confirmed refusal skips the affected surfaces in both direct and GPU-culled draws. Other materials can still draw. Make the named shader shorter, or turn off a setting that its material uses. Wait with the first frame until `pipeline->compiling()` is 0, as the starter does. A program that is needed sooner and refused stops the graphics card.
+- **`The graphics driver refused ... Its surfaces may be missing`.** Only surfaces of that program are missing. Make the named shader shorter, or turn off a setting that its material uses. Wait with the first frame until `pipeline->compiling()` is 0, as the starter does. A program that is needed sooner and refused stops the graphics card.
 - **`memory access out of bounds` in a browser.** In a build of your own the stack may be too small. Link with [`-sSTACK_SIZE=1048576`](../engine/device/webgpu/README.md#browser-startup-and-lifetime), as the starter does.
 - **`The software adapter of this Windows has no Shader Model 6.5`.** Use a newer Windows.
-- **`The software adapter cannot draw material lobes together with shadow pages`.** This is a warning, and the game goes on with [plainer surfaces](surfaces.md#limits). To see the full look with `--software`, leave out `Quality::sunCascades` and `Quality::sunDistance`. One sun map then draws the shadows.
+- **`The software adapter cannot draw material lobes together with shadow pages`.** This is a warning, and the game goes on with [plainer surfaces](surfaces.md#limits). To see the full look with `--software`, leave out `Quality::sunCascades` and `Quality::sunDistance`.

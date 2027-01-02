@@ -399,7 +399,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `std::string reason` — Why HDR was requested and not used. Empty otherwise.
 - `unsigned width = 0` — The size the scene is drawn at before it is shown, in pixels.
 - `unsigned height = 0`
-- `std::string imagesReason` — Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an earlier size or with the render targets of an earlier setTargets. Empty otherwise.
+- `std::string imagesReason` — Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an earlier size or with the render targets of an earlier setTargets, or why its window is empty. Empty otherwise.
 
 ### `engine::gpu::RayShadows` — Rays find what stands between a pixel and its light, so a shadow is as fine as the mesh that throws it.
 - `bool enabled = false`

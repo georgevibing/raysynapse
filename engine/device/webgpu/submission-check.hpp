@@ -26,16 +26,23 @@ class SubmissionCheck {
     // Buffers, textures and query sets can run out of memory, and pipelines can also fail inside the browser.
     template<class Make>
     void observe(const wgpu::Device& device, Make make) {
-        enclose(device, filters, make);
+        enclose(device, filters, make, never);
     }
     // Every view ends here, and each scope costs it time. WebGPU has validation errors alone for finishing an
     // encoder and submitting its commands. Make nothing in `send` that observe() has to watch.
     template<class Send>
     void submit(const wgpu::Device& device, Send send) {
-        enclose(device, std::span(filters).template last<1>(), send);
+        submit(device, send, never);
+    }
+    // For commands that need an image which the browser can still refuse. An error asks `excused` first, when it arrives. With
+    // true it does not count, and the owner has to do without what the commands would have made.
+    template<class Send, class Excused>
+    void submit(const wgpu::Device& device, Send send, Excused excused) {
+        enclose(device, std::span(filters).template last<1>(), send, excused);
     }
 
   private:
+    static bool never() { return false; }
     static constexpr wgpu::ErrorFilter filters[]{wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::OutOfMemory,
                                                   wgpu::ErrorFilter::Validation};
     struct Failure {
@@ -45,8 +52,8 @@ class SubmissionCheck {
     };
     std::shared_ptr<Failure> failure;
 
-    template<class Work>
-    void enclose(const wgpu::Device& device, std::span<const wgpu::ErrorFilter> scopes, Work& work) {
+    template<class Work, class Excused>
+    void enclose(const wgpu::Device& device, std::span<const wgpu::ErrorFilter> scopes, Work& work, Excused excused) {
         if (!failure)
             failure = std::make_shared<Failure>();
         for (auto filter : scopes)
@@ -54,16 +61,17 @@ class SubmissionCheck {
         try {
             work();
         } catch (...) {
-            close(device, scopes.size());
+            close(device, scopes.size(), excused);
             throw;
         }
-        close(device, scopes.size());
+        close(device, scopes.size(), excused);
     }
-    void close(const wgpu::Device& device, std::size_t scopes) {
+    template<class Excused>
+    void close(const wgpu::Device& device, std::size_t scopes, Excused excused) {
         for (std::size_t i = 0; i < scopes; ++i)
             device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
-                [first = failure](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView why) {
-                    if ((status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError) ||
+                [first = failure, excused](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView why) {
+                    if ((status == wgpu::PopErrorScopeStatus::Success && (type == wgpu::ErrorType::NoError || excused())) ||
                         first->claimed.test_and_set())
                         return;
                     try {

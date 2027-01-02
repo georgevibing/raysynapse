@@ -131,46 +131,62 @@ struct NextTargets {
 class ScaledPicture {
   public:
     // Whether a view of this size can draw into it. It takes a quarter of the memory of the camera's images or less, but
-    // the browser can refuse that too.
+    // the browser can refuse that too. A canvas is empty after it changed its size, so a view draws before the answer. It
+    // has to submit that with excuse(), and apart from all that a later view builds on.
     bool fit(const Device& gpu, wgpu::Extent3D size, wgpu::TextureFormat format) {
-        const bool fits = image.texture && image.texture.GetWidth() == size.width && image.texture.GetHeight() == size.height &&
-                          image.texture.GetFormat() == format;
+        const bool fits = image.texture && extent.width == size.width && extent.height == size.height && made == format;
         if (fits && !grant.refused())
             return true;
         if (fits && !wait.again(true))
             return false;
         release(gpu);
+        if (made != format)
+            create(gpu, format);
+        extent = size;
         grant.ask(gpu, [&] {
             const wgpu::TextureDescriptor desc{.label = "Window at an earlier size", .usage = ATTACH,
                                                .dimension = wgpu::TextureDimension::e2D, .size = size, .format = format};
             image.texture = gpu.CreateTexture(&desc);
             image.view = image.texture.CreateView();
+            const std::array entries{bind(0, image.view), bind(1, linear)};
+            const wgpu::BindGroupDescriptor bound{
+                .layout = program.GetBindGroupLayout(0), .entryCount = entries.size(), .entries = entries.data()};
+            group = gpu.CreateBindGroup(&bound);
         });
         return true;
     }
+    [[nodiscard]] bool pending() const { return grant.pending(); }
     [[nodiscard]] bool refused() const { return grant.refused(); }
+    [[nodiscard]] std::string fault() const { return grant.fault(); }
+    // For SubmissionCheck::submit. It notes the loss, also when this has another image by then.
+    [[nodiscard]] auto excuse() const {
+        return [grant = grant, lost = lost] {
+            const bool excused = grant.pending() || grant.refused();
+            if (excused)
+                *lost = true;
+            return excused;
+        };
+    }
+    // Whether the browser threw away pictures since the last call. The histories that they wrote are not there.
+    [[nodiscard]] bool lostPictures() { return lost->exchange(false); }
     [[nodiscard]] const Image& picture() const { return image; }
     [[nodiscard]] std::uint64_t bytes() const {
-        return image.texture ? std::uint64_t(image.texture.GetWidth()) * image.texture.GetHeight() *
-                                   (image.texture.GetFormat() == OUTPUT ? 4 : 8)
-                             : 0;
+        return image.texture && !refused() ? std::uint64_t(extent.width) * extent.height * (made == OUTPUT ? 4 : 8) : 0;
+    }
+    // The next view asks for a refused one again, without the rest.
+    void retry(const Device& gpu) {
+        if (refused())
+            release(gpu);
     }
     void release(const Device& gpu) {
         gpu.retire(image.texture);
         image = {};
         group = nullptr;
         grant = {};
+        wait.retry();
     }
 
-    void show(const Device& gpu, const wgpu::CommandEncoder& encoder, const wgpu::TextureView& canvas) {
-        if (made != image.texture.GetFormat())
-            create(gpu, image.texture.GetFormat());
-        if (!group) {
-            const std::array entries{bind(0, image.view), bind(1, linear)};
-            const wgpu::BindGroupDescriptor desc{
-                .layout = program.GetBindGroupLayout(0), .entryCount = entries.size(), .entries = entries.data()};
-            group = gpu.CreateBindGroup(&desc);
-        }
+    void show(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& canvas) const {
         const auto color = attachment(canvas);
         const wgpu::RenderPassDescriptor desc{.label = "Earlier size", .colorAttachmentCount = 1, .colorAttachments = &color};
         auto pass = beginPass(encoder, desc);
@@ -182,7 +198,9 @@ class ScaledPicture {
 
   private:
     Image image;
+    wgpu::Extent3D extent{};
     Grant grant;
+    std::shared_ptr<std::atomic_bool> lost = std::make_shared<std::atomic_bool>(); // The answer may come after this is gone.
     gpu::passes::visibility::MemoryWait wait;
     wgpu::RenderPipeline program;
     wgpu::TextureFormat made = wgpu::TextureFormat::Undefined;
@@ -216,7 +234,6 @@ struct Corner { @builtin(position) at: vec4f, @location(0) uv: vec2f }
             const wgpu::SamplerDescriptor smooth{.magFilter = wgpu::FilterMode::Linear, .minFilter = wgpu::FilterMode::Linear};
             linear = gpu.CreateSampler(&smooth);
         }
-        group = nullptr;
     }
 };
 

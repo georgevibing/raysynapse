@@ -430,11 +430,13 @@ Then it refuses the window its [finer history](../../docs/lighting-motion.md). W
 
 At the end a [render target](../../docs/display.md#show-a-live-view-in-the-hud) shows the same bodies in a corner of the window. A larger picture for it is refused, first with its finer history and then without. The earlier picture has to go on, and the corner is black where there was none. A smaller target has to come at once, and the refused one after 300 views. When only the finer history is refused the target has to come without it. Look at the files that start with `target-`.
 
+Then the window gets other sizes, in one step and in 24. Two images can be refused: the small one that shows the scene of the earlier size, and those of the new size. Without the small one the window may be empty until the new size draws, and without both until the page asks again, after 300 views or for another size. No refusal may cause an error. Afterwards each frame has to look like that of the run with enough memory, with the same white glyph from the HUD. Look at the files that start with `window-`.
+
 ```sh
 node examples/kit-check/check.mjs --refused out/kit-check-web/player out/kit-check-web/bodies-player out/refused
 ```
 
-All of it takes several minutes. Add `smoke`, `pages`, `clusters`, `culling` or `bodies` for one kind of shot, or `rests` for the long runs alone.
+All of it takes several minutes. Add `smoke`, `pages`, `window`, `clusters`, `culling` or `bodies` for one kind of shot, or `rests` for the long runs alone.
 
 Any browser error fails the check. Using a refused buffer causes one. Every frame must show the models as the simpler versions do, and none may be coarser. For the growing crowd the run with enough memory must itself stay close to the detail levels in every frame. At the end `reason` must name the memory, unless the picture is the same as without the refusal. A shot that got its memory after all first cuts and draws 64 frames more, so that no colour from before is left. Only one code of difference is allowed, in at most twice as many pixels as differed between runs with enough memory. A run without a refusal follows, and has to look like the first. No size may be asked for more than twice as often as without one. At the end the device goes twice while an answer is on its way. The next frame must then fail, and nothing may wait for ever.
 

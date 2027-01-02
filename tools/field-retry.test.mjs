@@ -253,7 +253,7 @@ test('WebGPU draws the stock resolve until the window has its finer history, and
     assert.match(take, /if \(made\.window\.temporal\.bytes\)\s*historyWait\.granted\(\);\s*else\s*historyWait = \{\};/, 'Another size asks at once');
     assert.match(body('SceneStorage edit(const render::SceneEdit& change) {'), /historyWait\.retry\(\);/, 'An edit asks at once');
     // Nobody reads the one on its way once the images leave or the upscaler makes its own.
-    assert.match(body('bool settle(bool view) {'), /case Late::Step::ask:\s*dropHistory\(\);\s*try \{\s*nextWindow\.grant\.ask/, 'Three sets never need room at once');
+    assert.match(body('bool settle(bool view) {'), /case Late::Step::ask:\s*dropHistory\(\);\s*if \([^{]+\{[^{}]+\}\s*try \{\s*nextWindow\.grant\.ask/, 'Three sets never need room at once');
     assert.match(text, /if \(!slot && \(p\.camera\.window\.temporal\.bytes \|\| p\.upscales\[0\]\.policy\.missesHistory\(\)\)\) p\.dropHistory\(\);\s*struct Host final/);
   }
   check(source);
@@ -265,7 +265,7 @@ test('WebGPU draws the stock resolve until the window has its finer history, and
     ['.picture = target || !historyStarts', '.picture = true'],
     ['profile = made.shape.views;\n        dropHistory();', 'profile = made.shape.views;'],
     ['historyWait.retry();', ''],
-    ['dropHistory();\n                try', 'try'],
+    ['dropHistory();\n                \n                if (canvas', 'if (canvas'],
     ['missesHistory())) p.dropHistory();', 'missesHistory())) {}'],
   ]) {
     assert.ok(source.includes(from), from);
@@ -290,7 +290,7 @@ test('WebGPU keeps the earlier render targets until it has the images of others,
     assert.match(body('void dropTargets() {'), /for \(const auto& target : nextTargets\.set\.items\)\s*target\.destroy\(\);/, 'No frame has used them, so their memory is free at once');
     assert.match(body('void acceptTargets('), /if \(!lazyRaster && !repeatable && !next\.items\.empty\(\)\)\s*leaving\.begin\(queue\);$/, 'The next question waits for the memory of the earlier ones');
     assert.match(body('SceneStorage edit(const render::SceneEdit& change) {'), /targetWait\.retry\(\);/, 'An edit asks at once');
-    assert.match(text, /if \(!targetReason\.empty\(\)\)\s*now\.imagesReason \+= [^;]+targetReason;/);
+    assert.match(text, /add\(pagesReason\);\s*add\(targetReason\);/);
     const draws = text.slice(text.indexOf('bool Pipeline::prepareTarget('));
     assert.match(draws, /if \(target >= items\.size\(\)\) \{\s*batch\.missed\(target, impl_->targetReason\.empty\(\)\);\s*return false;/, 'A view without images');
   }
@@ -313,6 +313,41 @@ test('WebGPU keeps the earlier render targets until it has the images of others,
   }
 });
 
+test('A view that draws into a picture which the browser refuses loses the picture and not the pipeline', () => {
+  const part = file => stored(new URL(`../engine/device/webgpu/${file}`, import.meta.url)).replace(/\/\/[^\n]*/g, '');
+  function check(text, window, submission) {
+    const fit = window.slice(window.indexOf('bool fit('), window.indexOf('bool pending()', window.indexOf('bool fit(')));
+    // A group of a refused image is an error too. Outside of the Grant it reaches the page.
+    assert.match(fit, /grant\.ask\(gpu, \[&\] \{[\s\S]+CreateTexture\([\s\S]+CreateView\([\s\S]+CreateBindGroup\([^;]+;\s*\}\);\s*return true;/);
+    assert.match(window, /excuse\(\) const \{\s*return \[grant = grant, lost = lost\] \{\s*const bool excused = grant\.pending\(\) \|\| grant\.refused\(\);\s*if \(excused\)\s*\*lost = true;\s*return excused;/);
+    assert.match(submission, /if \(\(status == wgpu::PopErrorScopeStatus::Success && \(type == wgpu::ErrorType::NoError \|\| excused\(\)\)\) \|\|/, 'A lost device counts always');
+    // The small one has its memory before the large ones ask, and a refused one asks with them again.
+    assert.match(text, /if \(canvas\.width != size\.width \|\| canvas\.height != size\.height\) \{\s*earlier\.retry\(gpu\);\s*\(void\)earlierPicture\(hdrActive\);\s*\}\s*try \{\s*nextWindow\.grant\.ask/);
+    const draws = text.slice(text.indexOf('field->record(shared(), recorder);'), text.indexOf('MORE_COPIES'));
+    assert.match(draws, /^[^;]+;\s*\}\s*wgpu::CommandEncoder ahead;\s*if \(!target && output\.Get\(\) != canvasView\.Get\(\) && earlier\.pending\(\)\)\s*ahead = std::exchange\(encoder, gpu\.CreateCommandEncoder\(\)\);/, 'The scene and the field go without the picture');
+    assert.ok(draws.indexOf('ahead = ') < draws.indexOf('po::picture('));
+    assert.match(draws, /if \(ahead\) \{\s*\(field && field->lasting\(\) \? fieldSubmission : historySubmission\)\.submit\(gpu, \[&\] \{ ScenePass::submit\(ahead\); \}\);\s*historySubmission\.submit\(gpu, send, earlier\.excuse\(\)\);\s*\} else if/);
+    assert.equal([...text.matchAll(/excuse\(\)/g)].length, 1, 'Every other submission counts');
+    assert.match(text, /if \(impl_->earlier\.lostPictures\(\)\)\s*reset\(\);\s*if \(impl_->settle\(view\)\)/, 'The next view reads no history of a lost one');
+  }
+  const files = [source, part('next-window.hpp'), part('submission-check.hpp')];
+  check(...files);
+  for (const [at, from, to] of [
+    [0, 'earlier.retry(gpu);', ''],
+    [0, '(void)earlierPicture(hdrActive);', ''],
+    [0, ' && earlier.pending())', ' && false)'],
+    [0, 'send, earlier.excuse()', 'send'],
+    [0, '[&] { ScenePass::submit(ahead); });', '[&] { ScenePass::submit(ahead); }, earlier.excuse());'],
+    [0, 'lostPictures())\n        reset();', 'lostPictures())\n        ;'],
+    [1, '            group = gpu.CreateBindGroup(&bound);\n        });', '        });\n        group = gpu.CreateBindGroup(&bound);'],
+    [1, '*lost = true;', ';'],
+    [2, 'status == wgpu::PopErrorScopeStatus::Success && (type == wgpu::ErrorType::NoError || excused())', 'excused() || (status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError)'],
+  ]) {
+    assert.ok(files[at].includes(from), from);
+    assert.throws(() => check(...files.map((text, i) => i === at ? text.replace(from, to) : text)), from);
+  }
+});
+
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
   const shared = file => stored(new URL('../engine/device/passes/' + file, import.meta.url));
   // after() can end the walk behind a step, and the view then hands over what it has.
@@ -326,7 +361,7 @@ test('WebGPU publishes only encoded gas and fog on the accepted prefix or full s
   const scene = [...record.matchAll(/\b(passes::submitted|queue\.Submit|submittedScene|sendUnseen|lastPass->draw|ScenePass::submit)\s*\(/g)]
     .map(match => match[1]);
   assert.deepEqual(scene.slice(0, 3), ['passes::submitted', 'queue.Submit', 'submittedScene']);
-  assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene', 'passes::submitted']);
+  assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene', 'ScenePass::submit', 'passes::submitted']);
   assert.equal(scene.filter(step => step === 'submittedScene').length, 2);
   assert.match(record, /\.gas = gasWork, \.mist = fogWork,/);
   const frame = shared('frame-steps.hpp');
@@ -337,7 +372,7 @@ test('WebGPU publishes only encoded gas and fog on the accepted prefix or full s
 // The owner of a field publishes its state and the snapshot together. Its own test covers a plan that another one replaced.
 test('WebGPU records the field after the last wait and publishes it once, after full submission', () => {
   const full = calls.slice(calls.lastIndexOf('sendUnseen') + 1);
-  assert.deepEqual(full, ['field->record', 'ScenePass::submit', 'passes::submitted(0, mapping']);
+  assert.deepEqual(full, ['field->record', 'ScenePass::submit', 'ScenePass::submit', 'passes::submitted(0, mapping']);
   // The errors of that submission belong to the field when it leaves something behind. The effects start the copies back first.
   const watched = text => /if \(field && field->lasting\(\)\)\s*fieldSubmission\.submit\(gpu, send\);[\s\S]+passes::submitted\(0, [^;]*\beffectContext, [^;]*\bfield\);/.test(text);
   assert.ok(watched(record), 'Watch the submission of a field');

@@ -82,6 +82,16 @@ With this and the repair of the sky all 47 picture sets were drawn again on an R
 
 **Open.** A resize, another view profile or an edit while the answer for the targets is on its way, and another set in the same frame as an empty one, are covered by reading and source tests, not by a run. On Vulkan and Direct3D 12 a target asks once for its finer history and keeps the stock resolve after a refusal. With `Quality::upscale` a refused set of targets holds the window's last picture until the game asks for another one.
 
+## Go on when a browser refuses the picture of the earlier size
+
+2 January 2027. Rendering. After a resize in a browser the scene of the earlier size draws into a small image until the images of the new size are granted. The frame that asked for this image used it at once. When the browser refused it, the whole submission of the view failed, and every later draw threw `WebGPU rejected a view update`. In Chromium on an RTX 4090 the first draw after the resize passed and the next 19 threw.
+
+The small image now asks before the large ones, together with its bind group. Until the answer the commands that need it go in a submission of their own, after those of the scene. A failure of that one costs the picture and the histories that it would have written, and the next view starts them again. The window is empty until the new size or the small image is granted, and `imagesReason` says so.
+
+The [kit check](../examples/kit-check/README.md) plays nine runs with `check.mjs --refused`, at 1920 x 1080 and 1600 x 900. The small image alone refused leaves 1 empty frame, and the large ones alone refused leave none. With both refused the window stays empty until another size or 300 views later. Without the repair seven of the nine runs fail, and the two without a refusal pass. In a run of 42 frames with three granted resizes every frame is the same as before the repair, compared by the mean colours of 8 x 8 blocks at 960 x 540.
+
+**Open.** The refusal comes from the check and not from a full card. An HDR canvas, upscaling, and a host pass over the window during a refused resize are covered by reading and source tests alone. The images of bloom, focus, outlines and soft skin still have no answer. The check refused one of focus by hand, and the pipeline ended as the [guide](graphics-failures.md#limits) says.
+
 ## Keep the open sky after a view that was never sent
 
 1 January 2027. Rendering. A view can stop before it reaches the graphics card, for example when a pass of the game throws. Each of the three APIs had its own rule for the sky then. Vulkan forgot the clouds, and a browser made every map again. The [shared sky](../engine/device/passes/open-sky.hpp) now keeps a copy of its work and goes on from the frame before, on all three. It also clears an image again when the list that cleared it was lost.

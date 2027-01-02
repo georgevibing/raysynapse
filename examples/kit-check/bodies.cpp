@@ -545,6 +545,8 @@ struct Cost {
     bool rays = false; // For the shadows.
     bool baked = false; // Quality::bakedLight, as in Look::baked.
     glm::uvec2 feed{}; // A render target of this size shows the same view in a corner of the window. See refused.mjs.
+    glm::uvec2 window{WIDE, HIGH};
+    std::shared_ptr<render::GlyphSheet> white; // Of this pipeline. Its pixels go to the graphics card once.
 
     Cost(fs::path programs, fs::path floor, fs::path town, int many, float away) : shaders(std::move(programs)), plate(std::move(floor)), world(std::move(town)), count(many), distance(away) {}
     void spawn(const fs::path& body) {
@@ -590,7 +592,7 @@ struct Cost {
         gpu::clusters::Worth::from = draws == Draws::clusters ? 0 : usual;
         pipeline = nullptr;
         spawn(body);
-        drawn = 0;
+        drawn = 0, window = {WIDE, HIGH}, white = nullptr;
         place->detail(draws == Draws::triangles ? 0.f : 1.f);
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         q.temporalScale = gpu::TemporalScale::native;
@@ -625,8 +627,8 @@ struct Cost {
         const float street = world.empty() ? 0 : STREET;
         const glm::vec3 eye(0, 1.7f, street + distance), aim(0, .9f, street - .5f * float((count - 1) / 6));
         const glm::vec3 ahead = glm::mat3(glm::rotate(glm::mat4(1), turned, {0, 1, 0})) * glm::normalize(aim - eye);
-        render::ViewInput view{.camera = {eye, ahead, distance > 10 ? .5f : 1.1f, float(WIDE) / HIGH, .05f, 200},
-                               .width = WIDE, .height = HIGH, .time = float(drawn) / 60, .sampling = render::Sampling::temporal};
+        render::ViewInput view{.camera = {eye, ahead, distance > 10 ? .5f : 1.1f, float(window.x) / float(window.y), .05f, 200},
+                               .width = window.x, .height = window.y, .time = float(drawn) / 60, .sampling = render::Sampling::temporal};
         view.cut = drawn++ == 0;
         const auto policy = place->policy();
         const auto& scene = place->scene();
@@ -658,6 +660,20 @@ struct Cost {
         if (size.x)
             hud.target(0, {64, 64, 480, 270});
         pipeline->setHud(hud);
+    }
+    // Another size of the window, with a white glyph in its upper right part.
+    void resize(glm::uvec2 size) {
+        window = size;
+        if (!white) {
+            white = std::make_shared<render::GlyphSheet>();
+            white->size = render::GlyphSheet::minSize;
+            white->coverage.assign(std::size_t(white->size) * white->size, 255);
+        }
+        const render::GlyphQuad mark{glm::vec4(.9f, .1f, .05f, .1f) * glm::vec4(size, size), {0, 0, 1, 1}};
+        gpu::Hud hud;
+        hud.glyphs(white, {&mark, 1}, {});
+        pipeline->setHud(hud);
+        pipeline->resize(size.x, size.y);
     }
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();
@@ -728,6 +744,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE int costTarget(int width, int height) try {
     return 0;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE double costTargetBytes() { return double(cost->pipeline->targetStorage(0)); }
+// Another size of the window, and the size at which its scene draws. See refused.mjs.
+extern "C" EMSCRIPTEN_KEEPALIVE int costResize(int width, int height) try {
+    cost->resize({width, height});
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int costWidth() { return int(cost->pipeline->output().width); }
 // How the last view was resolved, the bytes of its finer history and how many frames it goes on from.
 extern "C" EMSCRIPTEN_KEEPALIVE const char* costTemporal() {
     const auto state = cost->pipeline->temporalState();

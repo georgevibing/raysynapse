@@ -65,10 +65,11 @@ struct OutputState {
     float displayPeak = 0;  // Nits the display reported, zero if it reported none.
     std::string reason;     // Why HDR was requested and not used. Empty otherwise.
     // The size the scene is drawn at before it is shown, in pixels. A browser says a frame or two after a resize whether
-    // it has the memory. Until then, and after a refusal, the window shows the scene of the earlier size, scaled.
+    // it has the memory. Until then, and after a refusal, the window shows the scene of the earlier size, scaled. Without
+    // memory for that picture too it is empty.
     unsigned width = 0, height = 0;
     // Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an earlier size or
-    // with the render targets of an earlier setTargets. Empty otherwise.
+    // with the render targets of an earlier setTargets, or why its window is empty. Empty otherwise.
     std::string imagesReason;
 };
 

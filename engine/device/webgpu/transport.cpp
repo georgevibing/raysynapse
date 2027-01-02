@@ -1167,7 +1167,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     passes::visibility::LateImages<webgpu::WindowShape> lateImages;
     webgpu::ScaledPicture earlier; // The scene of the earlier size, for a canvas that has the new one.
     webgpu::SubmissionCheck windowImages; // Those that are used at once: the first ones, and with Config::repeatable.
-    std::string imagesReason;
+    std::string imagesReason, pictureReason;
     bool windowDrew = false;
 
     [[nodiscard]] webgpu::WindowShape shape() const { return {size.width, size.height, profile}; }
@@ -1228,6 +1228,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Late::Step::ask:
                 // It is for the images in use, and would need room beside these.
                 dropHistory();
+                // The small picture needs room first, or the window is empty until the others are there.
+                if (canvas.width != size.width || canvas.height != size.height) {
+                    earlier.retry(gpu);
+                    (void)earlierPicture(hdrActive);
+                }
                 try {
                     nextWindow.grant.ask(gpu, [&] { makeNext(true); });
                 } catch (const std::exception& error) {
@@ -1290,7 +1295,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto& next = nextWindow;
         webgpu::explain(imagesReason, next.fault.empty() ? next.grant.fault() : next.fault,
                         next.sized ? "a window of " + pixels(next.shape.width, next.shape.height) : "another view profile",
-                        next.sized ? "It shows the scene at " + pixels(size.width, size.height) : "The earlier one stays");
+                        !next.sized         ? "The earlier one stays"
+                        : earlier.refused() ? "It stays empty"
+                                            : "It shows the scene at " + pixels(size.width, size.height));
     }
 
     // `history` also makes what the first frame of the window would otherwise ask for by itself.
@@ -1489,7 +1496,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
 
     // The attachment for the window while its canvas has another size than the scene. Null when the browser refuses even that.
     const Image* earlierPicture(bool hdr) {
-        return earlier.fit(gpu, size, hdr ? HDR : OUTPUT) ? &earlier.picture() : nullptr;
+        if (earlier.fit(gpu, size, hdr ? HDR : OUTPUT))
+            return &earlier.picture();
+        webgpu::explain(pictureReason, earlier.fault(),
+                        "the scene of " + std::to_string(size.width) + " x " + std::to_string(size.height) + " in a window of another size",
+                        "The window stays empty");
+        return nullptr;
     }
 
     // Actual held payload, including partially built candidates. Views may also
@@ -2854,6 +2866,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             webgpu::EffectContext::Recorder recorder(encoder);
             field->record(shared(), recorder);
         }
+        // The browser can still refuse the picture of the earlier size, and with it every command of a submission that
+        // needs it. What later views build on then goes ahead in one of its own.
+        wgpu::CommandEncoder ahead;
+        if (!target && output.Get() != canvasView.Get() && earlier.pending())
+            ahead = std::exchange(encoder, gpu.CreateCommandEncoder());
         const auto finished = linear ? linearTarget : output; // Where the scene is resolved.
         const auto constants = [&](unsigned turn) { return EffectContext::Source{.buffer = images.frames[turn]}; };
         const auto detail = [&](unsigned turn) { return EffectContext::Source{.buffer = (images.temporal.bytes ? images.temporal.fields : noDetail)[turn]}; };
@@ -2865,7 +2882,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         // The quads and panels of the game have the size of the canvas.
         const auto reach = [&] {
             if (canvasView && output.Get() != canvasView.Get()) {
-                earlier.show(gpu, encoder, canvasView);
+                earlier.show(encoder, canvasView);
                 output = canvasView;
             }
         };
@@ -2951,7 +2968,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
         };
-        if (field && field->lasting())
+        if (ahead) {
+            (field && field->lasting() ? fieldSubmission : historySubmission).submit(gpu, [&] { ScenePass::submit(ahead); });
+            historySubmission.submit(gpu, send, earlier.excuse());
+        } else if (field && field->lasting())
             fieldSubmission.submit(gpu, send);
         else
             // Every full submission publishes a new history, including
@@ -3000,14 +3020,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     static std::optional<std::uint64_t> headroom() noexcept { return std::nullopt; } // A browser does not tell.
     OutputState outputState() const {
         auto now = state;
+        const auto add = [&](const std::string& reason) {
+            if (!reason.empty())
+                now.imagesReason += (now.imagesReason.empty() ? "" : ". ") + reason;
+        };
         if (lateImages.refused())
-            now.imagesReason = imagesReason;
+            add(imagesReason);
         if (earlier.refused())
-            now.imagesReason += ". There is no memory for this picture either, so the window stays empty";
+            add(pictureReason);
         if (latePages.refused())
-            now.imagesReason += (now.imagesReason.empty() ? "" : ". ") + pagesReason;
-        if (!targetReason.empty())
-            now.imagesReason += (now.imagesReason.empty() ? "" : ". ") + targetReason;
+            add(pagesReason);
+        add(targetReason);
         return now;
     }
     static bool traces() { return false; }
@@ -3365,6 +3388,8 @@ void Pipeline::settleWindow(bool view) {
     // The views of one frame keep their images. A call that asks for others is legal at any time.
     if (batch || preparing)
         return;
+    if (impl_->earlier.lostPictures())
+        reset(); // They were to write the histories.
     if (impl_->settle(view))
         acceptWindow();
     if (view && impl_->settlePages(askedPageSize))
