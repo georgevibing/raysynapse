@@ -127,7 +127,7 @@ struct Geometry {
     void lightViews(UINT count, bool varying);
     Resource numbers; // 0, 1, 2 and so on: which object each copy of a draw is. Room for more than there are.
     D3D12_VERTEX_BUFFER_VIEW numbersView{};
-    static constexpr UINT NUMBERS = 3; // The slot that camera programs read them from.
+    static constexpr UINT NUMBERS = 3; // The slot that the programs of the scene read them from.
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
     std::vector<Resource> textures;

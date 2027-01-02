@@ -84,7 +84,7 @@ struct ForwardAdapter {
         checkExtent(config.width, config.height);
         createPrograms();
         if (config.gpuCulling)
-            counted = d3d12::indirect(*context.gpu.Get(), *root.Get(), DRAW);
+            createCounted();
         bound = render::bindMaterials(scene);
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bound);
@@ -107,6 +107,15 @@ struct ForwardAdapter {
             target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
             programs[2 + side] = build(context, desc);
         }
+    }
+
+    void createCounted() {
+        std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments{};
+        arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+        arguments[0].Constant = {DRAW, 0, 1};
+        arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+        const D3D12_COMMAND_SIGNATURE_DESC command{sizeof(cull::RootIndexed), UINT(arguments.size()), arguments.data(), 0};
+        d3d12::check(context.gpu->CreateCommandSignature(&command, root.Get(), IID_PPV_ARGS(&counted)), "Create culled draw signature");
     }
 
     [[nodiscard]] EffectContext effects() { return EffectContext(context, shaderDirectory); }
@@ -310,7 +319,7 @@ struct ForwardAdapter {
         list.SetGraphicsRootConstantBufferView(FRAME, frame);
         list.SetGraphicsRootShaderResourceView(INSTANCES, frame + sizeof(view.uniforms));
         geometry.bind(list);
-        DrawSources sources{.object = DRAW, .materials = MATERIAL, .slot = geometry.NUMBERS, .triangles = geometry.ibv, .numbers = geometry.numbersView};
+        DrawSources sources{.object = DRAW, .materials = MATERIAL, .slot = geometry.NUMBERS, .triangles = geometry.ibv, .numbers = geometry.numbersView, .named = true};
         if (arguments)
             sources.tested = {counted.Get(), arguments->resource.Get(), sizeof(cull::RootIndexed)};
         Carried nothing;

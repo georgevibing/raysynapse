@@ -8,6 +8,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - **Rebuild your player and its shaders together.** Some shaders read more from the program than before, skinning on Direct3D 12 among them. An old program with the new shader folder can stop the graphics card. A build or a package made as [the guide says](docs/distribution.md) always has the matching pair.
 - Most effects are one source for Direct3D 12, Vulkan and WebGPU now. The public calls stay. Headers inside `device/d3d12`, `device/vulkan` and `device/webgpu` that only the renderer used are no longer installed. A host that included `webgpu/field-copies.hpp` sets `FieldFrame::copy` and calls [`Pipeline::pollField`](docs/fields.md) instead.
+- On Direct3D 12 `vertex()` in `mesh.slang` takes the number of the object and no longer adds the constant of the draw. If a vertex shader of your own calls it and sets that constant, pass `command.id + instanceID`. With `instanceID` alone every object draws in the place of the first.
 - On Direct3D 12 [`ParticleBatch`](docs/particle-batch.md) is part of `engine::device`. Link that library if you used the header alone. An unresolved symbol of the class means that it is missing. New collision rules and moving poses go to the graphics card with the next `run`.
 - On Vulkan [virtual geometry](docs/virtual-geometry.md), [rain and snow](docs/rain-and-snow.md) and [debug shapes](docs/debug-draw.md) no longer make a view wait for all other views. A [pixel shader of your own](docs/fields.md) no longer does either, and it takes 16-bit images with several levels.
 - On Vulkan a crowd that can grow keeps room for more [skinned characters](docs/skinning.md), as on Direct3D 12 and WebGPU. A new one joins without a wait for earlier frames. This takes up to twice the memory of the skinning buffers.
@@ -48,7 +49,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Some helpers of the renderer moved. The body of `webgpu/bend.hpp` is in `engine::device` now, so link that library if you used the header alone. `environmentMean` and `environmentLobes` stand in `fog-environment.hpp`, `checkHud` has other arguments, and `HudPass` is no longer in an installed header.
 - [Picking](docs/gameplay.md#pick-actors) a triangle of a large mesh takes less than half of the processor time.
 - In a browser, materials with the same maps share one bind group. A scene with hundreds of materials and few pictures needs less processor time in every pass.
-- A crowd of characters needs less processor time. Shadows and the depth that goes ahead of the light draw the objects of one material together, and Direct3D 12 and Vulkan send them with one call where the graphics card can. The picture is the same.
+- A crowd of characters needs less processor time. Shadows and the depth that goes ahead of the light draw the objects of one material together, and Vulkan sends them with one call where the graphics card can. The picture is the same.
 
 ### Fixed
 

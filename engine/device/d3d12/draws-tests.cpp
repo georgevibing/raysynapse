@@ -6,7 +6,6 @@
 #include "../tests/passes/draw-lists.hpp"
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <iostream>
 
 // Counts the commands of SceneRecorder without a graphics card, and refuses a draw whose state does not fit.
@@ -23,6 +22,7 @@ const d3d12::DrawSources views{.constants = 4, .object = 0, .materials = 1, .bes
 
 bool layers = false; // The last material shows its clusters.
 bool dressed = false; // Something stands beside the maps.
+bool named = false;   // As in the forward renderer.
 d3d12::DrawWords asked; // By the pass.
 
 struct Commands {
@@ -32,7 +32,6 @@ struct Commands {
     UINT64 state = 0, table = 0, beside = 0, indices = triangles, objects = numbers;
     unsigned object = ~0u, commands = 0;
     d3d12::DrawWords now{};
-    std::span<const std::byte> memory{}; // Of joined draws.
     std::vector<unsigned> drawn{};
 
     void SetPipelineState(ID3D12PipelineState* next) { state = reinterpret_cast<UINT64>(next), ++calls.programs; }
@@ -54,30 +53,18 @@ struct Commands {
     }
     void IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW* view) { indices = view->BufferLocation, ++calls.indices; }
     void DrawIndexedInstanced(UINT count, UINT copies, UINT first, INT vertex, UINT base) {
+        require(objects == numbers || objects == expected, "A draw has no numbers");
+        if (!named)
+            object = objects == numbers ? base : plan.list.at(base);
         ready(object, false);
-        require(count == 300 && first % 300 == 0 && !vertex, "Other triangles");
+        const auto& own = lists.scene.draws.at(object);
+        require(count == own.indexCount && first == own.firstIndex && !vertex, "The triangles of another object");
         require(objects == numbers ? base == object : objects == expected && plan.list.at(base) >= object && base + copies <= plan.list.size(),
                 "A draw takes the wrong numbers");
-        drawn.push_back(object);
+        drawn.push_back(std::exchange(object, ~0u));
         ++calls.draws;
     }
-    void joined(UINT many, UINT64 offset) {
-        for (UINT i = 0; i < many; ++i, offset += sizeof(cull::RootIndexed)) {
-            require(offset + sizeof(cull::RootIndexed) <= memory.size(), "A command outside of the memory of the frame");
-            cull::RootIndexed command{};
-            std::memcpy(&command, memory.data() + offset, sizeof(command));
-            ready(command.id, false);
-            require(command.draw.indexCount == 300 && command.draw.firstIndex == 300 * command.id && !command.draw.baseVertex, "Other triangles");
-            require(objects == numbers && command.draw.firstInstance == command.id && command.draw.instances == 1,
-                    "A joined draw takes the wrong numbers");
-            drawn.push_back(command.id);
-        }
-        object = ~0u; // Such a call leaves no number behind.
-        ++calls.indirect;
-    }
     void ExecuteIndirect(ID3D12CommandSignature* by, UINT many, ID3D12Resource*, UINT64 offset, ID3D12Resource*, UINT64) {
-        if (by == signature(4))
-            return joined(many, offset);
         const bool tests = by == views.tested.signature;
         if (tests) {
             for (unsigned i = 0; i < many; ++i)
@@ -114,24 +101,20 @@ rhi::Surface<d3d12::SceneRecorder<Commands>> surface(unsigned material, bool gat
 test::Calls count(test::DrawLists& lists, std::span<const unsigned> ids, bool tests, bool collects) {
     Commands list{lists};
     d3d12::Carried carried;
-    d3d12::SceneRecorder to(list, views, carried);
+    auto from = views;
+    from.named = named;
+    d3d12::SceneRecorder to(list, from, carried);
     lists.record(to, ids, surface, tests, collects);
     list.done();
     return list.calls;
 }
 
-// The calls for a crowd with memory for `room` joined draws, and each of its objects drawn once.
-test::Calls crowd(unsigned robots, bool grouped, std::size_t room) {
+// The calls for a crowd, and each of its objects drawn once.
+test::Calls crowd(unsigned robots, bool grouped) {
     test::DrawLists lists(robots);
-    std::vector<std::byte> memory(room * sizeof(cull::RootIndexed));
-    rhi::DrawMemory<cull::RootIndexed> commands(memory);
-    auto from = views;
-    from.joined = {signature(4), nullptr, sizeof(cull::RootIndexed)};
-    from.room = &commands;
     Commands list{lists};
-    list.memory = memory;
     d3d12::Carried carried;
-    d3d12::SceneRecorder to(list, from, carried);
+    d3d12::SceneRecorder to(list, views, carried);
     passes::DrawOrder order;
     lists.record(to, grouped ? order.group(lists.all, lists.scene.draws, lists.scene) : std::span<const unsigned>(lists.all), surface);
     list.done();
@@ -141,15 +124,11 @@ test::Calls crowd(unsigned robots, bool grouped, std::size_t room) {
 }
 void crowds() {
     for (const unsigned robots : {1u, 7u, 127u}) {
-        const test::Calls each{.programs = 8 * robots, .tables = 13 * robots, .constants = 17 * robots, .draws = 17 * robots};
-        const test::Calls joined{.programs = 3, .tables = 5, .indirect = 5};
-        require(crowd(robots, false, 0) == each, "Without memory each draw is a call of its own");
-        require(crowd(robots, false, 17 * robots) == each, "A few draws that follow each other stay calls of their own");
-        require(crowd(robots, true, 17 * robots) == (robots == 1 ? each : joined), "A crowd takes one call for each of its materials");
+        const test::Calls each{.programs = 8 * robots, .tables = 13 * robots, .draws = 17 * robots};
+        const test::Calls once{.programs = 3, .tables = 5, .draws = 17 * robots};
+        require(crowd(robots, false) == each, "In the order of the scene each part of a robot binds its own");
+        require(crowd(robots, true) == (robots == 1 ? each : once), "A crowd in groups binds each material once");
     }
-    require(crowd(7, true, 20) == test::Calls{.programs = 3, .tables = 5, .constants = 99, .draws = 99, .indirect = 1},
-            "What finds no place draws by itself");
-    require(crowd(7, true, 7) == test::Calls{.programs = 3, .tables = 5, .constants = 119, .draws = 119}, "Memory for a few draws joins none");
 }
 
 // A list that knows what the programs of the scene find. Another root signature leaves no argument, and another heap no table.
@@ -249,11 +228,14 @@ int main() try {
     bindings();
     crowds();
     test::DrawLists lists;
+    require(count(lists, lists.all, false, false) == test::Calls{.programs = 2, .tables = 3, .draws = 5}, "Direct draws");
+    named = true;
     require(count(lists, lists.all, false, false) == test::Calls{.programs = 2, .tables = 3, .constants = 5, .draws = 5},
-            "Direct draws");
+            "The forward renderer says the number of each object");
+    named = false;
     lists.test(hidden::FIRST, 0b0100'0101);
     require(count(lists, lists.all, true, false) ==
-                test::Calls{.programs = 2, .tables = 3, .numbers = 2, .constants = 2, .draws = 2},
+                test::Calls{.programs = 2, .tables = 3, .numbers = 2, .draws = 2},
             "The first round of the object test");
     lists.plan.enter(hidden::SECOND);
     require(count(lists, lists.all, true, false) == test::Calls{.programs = 2, .tables = 3, .numbers = 2, .indirect = 3},
@@ -270,15 +252,15 @@ int main() try {
     require(marks.calls.indirect == 2 && marks.calls.programs == 1 && marks.calls.tables == 1, "Two lists of one pass bind once");
     lists.test(hidden::BOTH, 0b0100'0101);
     require(count(lists, lists.all, true, false) ==
-                test::Calls{.programs = 2, .tables = 3, .numbers = 4, .constants = 1, .draws = 1, .indirect = 3},
+                test::Calls{.programs = 2, .tables = 3, .numbers = 4, .draws = 1, .indirect = 3},
             "Both rounds at once");
     lists.test(hidden::NONE, 0);
     lists.collect(clusters::Current::Rounds::both);
     require(count(lists, lists.with(), false, true) ==
-                test::Calls{.programs = 4, .tables = 5, .indices = 2, .constants = 5, .draws = 5, .indirect = 4},
+                test::Calls{.programs = 4, .tables = 5, .indices = 2, .draws = 5, .indirect = 4},
             "Clusters");
     // Config::gpuCulling: the commands bring the number of their object, so they are longer, and nothing binds numbers.
-    struct Named {
+    struct Culled {
         unsigned calls = 0, draws = 0, binds = 0;
         void SetPipelineState(ID3D12PipelineState*) { ++binds; }
         void SetGraphicsRootDescriptorTable(UINT, D3D12_GPU_DESCRIPTOR_HANDLE) { ++binds; }
@@ -291,18 +273,18 @@ int main() try {
             require(by == signature(3) && offset == sizeof(cull::RootIndexed) * draws, "A command was left out or drawn twice");
             draws += many, ++calls;
         }
-    } named;
+    } sent;
     cull::Plan ahead;
     require(ahead.build(lists.scene.draws, lists.all, true, lists.scene.draws.size()) && ahead.runs.size() > 1, "A list to cull");
     auto from = views;
     from.tested = {signature(3), nullptr, sizeof(cull::RootIndexed)};
     d3d12::Carried nothing;
-    d3d12::SceneRecorder culled(named, from, nothing);
+    d3d12::SceneRecorder culled(sent, from, nothing);
     passes::record(culled, ahead, [](unsigned material, bool, auto& surface) { surface = {{program(100 + material)}, {{200 + material}}}; });
-    require(named.draws == ahead.commands.size() && named.calls == ahead.runs.size() && named.binds == 2 * ahead.runs.size(),
+    require(sent.draws == ahead.commands.size() && sent.calls == ahead.runs.size() && sent.binds == 2 * ahead.runs.size(),
             "One call for all commands of a material");
     layers = true;
-    require(count(lists, lists.with(), false, true).constants == 6, "Clusters that show themselves say so once");
+    require(count(lists, lists.with(), false, true).constants == 1, "Clusters that show themselves say so once");
     // A depth pass and the shading behind it: terrain between surfaces that find something else beside their maps.
     dressed = true;
     Commands view{lists, lists.plan, {}, 0, 0, test::DrawLists::beside(0)}; // The pass binds that with the root signature.
@@ -316,9 +298,9 @@ int main() try {
         view.done();
         return view.calls;
     };
-    require(pass({}) == test::Calls{.programs = 4, .tables = 5, .beside = 3, .indices = 4, .constants = 6, .draws = 5, .indirect = 4},
+    require(pass({}) == test::Calls{.programs = 4, .tables = 5, .beside = 3, .indices = 4, .constants = 1, .draws = 5, .indirect = 4},
             "Terrain between other surfaces");
-    require(pass({1, 1}).constants == 7, "The words of a pass go in one call, and those of the clusters beside them");
+    require(pass({1, 1}).constants == 2, "The words of a pass go in one call, and those of the clusters beside them");
     std::cout << "Direct3D 12 scene draws: calls and state\n";
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

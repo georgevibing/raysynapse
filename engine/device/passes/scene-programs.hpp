@@ -73,7 +73,7 @@ struct State {
     bool each = false; // Shades every sample by itself. An API can also find that in the program.
     std::array<Target, 4> colours{};
     unsigned targets = 0;
-    // Vertex streams beside the mesh, in this order. None with Corners::clusters.
+    // Vertex streams beside the mesh, in this order. None with Corners::clusters. Direct3D 12 always binds the numbers.
     bool numbers = false, baked = false, widths = false;
     bool emits = false; // A blended surface: its emission does not fade with its alpha.
     bool operator==(const State&) const = default;

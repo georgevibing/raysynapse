@@ -1,9 +1,7 @@
 #include "pipeline.hpp"
-#include "../cull.hpp"
 #include "../../render/profile.hpp"
 #include "../../render/scene.hpp"
 #include "cache.hpp"
-#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -370,17 +368,6 @@ ComPtr<ID3D12CommandSignature> indirect(ID3D12Device& device, D3D12_INDIRECT_ARG
     const D3D12_COMMAND_SIGNATURE_DESC desc{stride, 1, &what, 0};
     ComPtr<ID3D12CommandSignature> made;
     check(device.CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&made)), "Create an indirect call");
-    return made;
-}
-
-ComPtr<ID3D12CommandSignature> indirect(ID3D12Device& device, ID3D12RootSignature& root, UINT parameter) {
-    std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments{};
-    arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
-    arguments[0].Constant = {parameter, 0, 1};
-    arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
-    const D3D12_COMMAND_SIGNATURE_DESC desc{sizeof(cull::RootIndexed), UINT(arguments.size()), arguments.data(), 0};
-    ComPtr<ID3D12CommandSignature> made;
-    check(device.CreateCommandSignature(&desc, &root, IID_PPV_ARGS(&made)), "Create an indirect draw");
     return made;
 }
 

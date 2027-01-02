@@ -12,7 +12,7 @@ Varying vsPage(uint index:SV_VertexID) {
     uint id,key;
     Input v=clusterCorner(index,id,key);
 #else
-Varying vsPage(Input v,uint id:SV_InstanceID) {
+Varying vsPage(Input v,uint id:OBJECT_NUMBER) {
 #endif
     Varying o=vertex(v,id,pageVP.matrix);
     // Deformation stores previous position in the vertex colour and packs the colour.
@@ -23,7 +23,7 @@ Varying vsPage(Input v,uint id:SV_InstanceID) {
 #ifdef SOLID_PAGE
 // Keep the caster transform and precise clip calculation identical to vsPage.
 // With no coverage test only position crosses the rasterizer.
-float4 vsSolidPage(Input v,uint id:SV_InstanceID) : SV_Position {
+float4 vsSolidPage(Input v,uint id:OBJECT_NUMBER) : SV_Position {
     return vertex(v,id,pageVP.matrix).clip;
 }
 #endif

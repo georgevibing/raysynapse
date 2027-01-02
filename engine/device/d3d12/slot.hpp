@@ -1,7 +1,6 @@
 #pragma once
 #include "display.hpp"
 #include "geometry.hpp"
-#include "../cull.hpp"
 #include "../transport.hpp"
 #include <algorithm>
 #include <bit>
@@ -19,12 +18,10 @@ struct Slot {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<List> list;
     Resource upload;
-    Resource draws; // The commands of joined draws, see stageDraws().
     UINT64 serial = 0;
 
     Slot() = default;
     ~Slot() {
-        drawsMapping.reset();
         uploadMapping.reset();
         deformationMapping.reset();
     }
@@ -36,17 +33,12 @@ struct Slot {
           allocator(std::move(other.allocator)),
           list(std::move(other.list)),
           upload(std::move(other.upload)),
-          draws(std::move(other.draws)),
           serial(std::exchange(other.serial, 0)),
           deformationMapping(std::move(other.deformationMapping)),
-          uploadMapping(std::move(other.uploadMapping)),
-          drawsMapping(std::move(other.drawsMapping)),
-          drawsMemory(std::exchange(other.drawsMemory, {})),
-          drawsAsked(std::exchange(other.drawsAsked, 0)) {}
+          uploadMapping(std::move(other.uploadMapping)) {}
     Slot& operator=(Slot&& other) noexcept {
         if (this == &other)
             return *this;
-        drawsMapping.reset();
         uploadMapping.reset();
         deformationMapping.reset();
         deformation = std::move(other.deformation);
@@ -54,13 +46,9 @@ struct Slot {
         allocator = std::move(other.allocator);
         list = std::move(other.list);
         upload = std::move(other.upload);
-        draws = std::move(other.draws);
         serial = std::exchange(other.serial, 0);
         deformationMapping = std::move(other.deformationMapping);
         uploadMapping = std::move(other.uploadMapping);
-        drawsMapping = std::move(other.drawsMapping);
-        drawsMemory = std::exchange(other.drawsMemory, {});
-        drawsAsked = std::exchange(other.drawsAsked, 0);
         return *this;
     }
 
@@ -88,23 +76,6 @@ struct Slot {
         const auto ranges = skin.ranges();
         stageVertices(context, skin, ranges);
         return ranges;
-    }
-
-    // Memory for so many commands of joined draws, or less where there is none for all. Waits for the submission that read it
-    // last. Before begin(), so that a refusal costs no frame.
-    std::span<std::byte> stageDraws(Context& context, std::size_t commands) {
-        context.wait(serial);
-        if (commands <= drawsAsked)
-            return drawsMemory;
-        drawsAsked = std::bit_ceil(commands);
-        const UINT64 bytes = drawsAsked * sizeof(cull::RootIndexed);
-        if (auto next = context.tryBuffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Joined draws")) {
-            auto mapped = std::make_unique<Mapping>(*next.Get());
-            drawsMemory = {mapped->data(), std::size_t(bytes)};
-            drawsMapping = std::move(mapped); // The old one unmaps while its buffer is still there.
-            draws = std::move(next);
-        }
-        return drawsMemory;
     }
 
     template <class Block>
@@ -163,9 +134,6 @@ struct Slot {
     // Declared after deformation and upload so mappings unmap before resources release.
     std::unique_ptr<Mapping> deformationMapping;
     std::unique_ptr<Mapping> uploadMapping;
-    std::unique_ptr<Mapping> drawsMapping;
-    std::span<std::byte> drawsMemory;
-    std::size_t drawsAsked = 0; // Also where there was no memory, so that not every frame asks again.
 };
 inline void capture(Context& context, Display& display, bool rendered, const std::filesystem::path& path,
                     float paperWhite = 0) {

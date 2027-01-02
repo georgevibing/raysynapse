@@ -9,7 +9,11 @@ struct Uniforms {
 [[vk::binding(0,0)]] ConstantBuffer<Uniforms> frame : register(b0);
 
 Varying vsMain(Input v, uint instanceID: SV_InstanceID) {
+#ifdef WEB
     return vertex(v,instanceID,frame.vp);
+#else
+    return vertex(v,command.id+instanceID,frame.vp);
+#endif
 }
 
 // A parallel projection keeps clip W independent of position, so the world

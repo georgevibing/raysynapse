@@ -45,6 +45,7 @@
   "engine/device/d3d12/device.cpp": {
     "ForwardAdapter::abandon": "Reset*2",
     "ForwardAdapter::blacken": "ClearRenderTargetView",
+    "ForwardAdapter::createCounted": "CreateCommandSignature",
     "ForwardAdapter::open": "Reset*2",
     "ForwardAdapter::pass": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootShaderResourceView SetGraphicsRootSignature",
     "ForwardAdapter::replace": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
@@ -71,8 +72,8 @@
     "SceneBindings::apply": "SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView",
     "SceneBindings::bind": "SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootSignature",
     "SceneRecorder::bind": "IASetIndexBuffer IASetVertexBuffers",
-    "SceneRecorder::direct": "DrawIndexedInstanced SetGraphicsRoot32BitConstant",
-    "SceneRecorder::flush": "ExecuteIndirect*2",
+    "SceneRecorder::draw": "DrawIndexedInstanced SetGraphicsRoot32BitConstant",
+    "SceneRecorder::flush": "ExecuteIndirect",
     "SceneRecorder::gathered": "ExecuteIndirect",
     "SceneRecorder::point": "SetGraphicsRootDescriptorTable",
     "SceneRecorder::program": "SetGraphicsRoot32BitConstants SetPipelineState"
@@ -153,7 +154,7 @@
     "create": "Reset",
     "environment": "CheckInterfaceSupport GetDesc1 SetPrivateData",
     "identify": "SetPrivateData",
-    "indirect": "CreateCommandSignature*2",
+    "indirect": "CreateCommandSignature",
     "make": "CreateComputePipelineState CreateGraphicsPipelineState",
     "save": "GetBufferPointer GetBufferSize GetCachedBlob",
     "signature": "CreateRootSignature D3D12SerializeRootSignature GetBufferPointer*3 GetBufferSize*2"

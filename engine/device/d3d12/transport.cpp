@@ -193,7 +193,6 @@ struct SceneRoot {
     UINT occlusionField = 0; // Of ambient occlusion.
     UINT clusterRoot = 0;    // Quality::virtualGeometry: what is drawn, the pool and the tree, for its vertex programs.
     UINT pictures = 0;       // Of Quality::hostPictures.
-    ComPtr<ID3D12CommandSignature> joined; // Draws that each set the number of their object first.
 
     // The registers stand in passes/scene-table.hpp. Those of the maps of a material, the rays and the clusters are of this
     // API alone. With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2: the scene colour
@@ -257,7 +256,6 @@ struct SceneRoot {
                 samplers.push_back(sampler(row.slot, lit ? rhi::Filter::anisotropic : rhi::Filter::linear, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
         });
         mesh = signature(gpu, made, samplers);
-        joined = indirect(gpu, *mesh.Get(), DRAW);
     }
 };
 
@@ -2145,7 +2143,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             picks.begin(shared(), *packet.store, farthest, {outputSlot, packet.picked, frame.vp, pixels, samples, reverse, hides.seen, 0, hides.looks});
         else if (feed)
             picks.feed(shared(), *feed, outputSlot);
-        rhi::DrawMemory<cull::RootIndexed> joinedDraws(slot.stageDraws(context, pageWork.draws() + passes::solidPasses * packet.opaque.size()));
         const bool upscaleForeground = fsr && widths;
         const auto foreground = [&] {
             return passes::temporal::Feedback::foreground(frame, viewWidth, viewHeight,
@@ -2199,8 +2196,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         d3d12::DrawSources drawSources{.constants = FRAME, .object = DRAW, .materials = MATERIAL, .beside = MAPS, .slot = d3d12::Geometry::NUMBERS,
                                        .triangles = geometry.ibv, .numbers = geometry.numbersView};
-        drawSources.joined = {states.joined.Get(), slot.draws.Get(), sizeof(cull::RootIndexed)};
-        drawSources.room = &joinedDraws;
         if (culling) {
             const auto [listed, objects, commands] = hiding.drawn(shared(), outputSlot);
             const UINT size = 4 * packet.hidden.places();

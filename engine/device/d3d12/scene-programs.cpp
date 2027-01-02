@@ -8,8 +8,8 @@ namespace engine::gpu::d3d12 {
 namespace pr = passes::programs;
 using pr::Look;
 namespace {
-// Vertex streams of a camera program: the scene, thin widths in slot 1, baked light in slot 2, the number of
-// each object in slot 3. Sky and lamps use their own views in slots 4 and 5.
+// Vertex streams of a program: the scene, thin widths in slot 1, baked light in slot 2, the number of each object in
+// slot 3, because SV_InstanceID does not say which copy is the first. Sky and lamps use their own views in slots 4 and 5.
 std::vector<D3D12_INPUT_ELEMENT_DESC> streams(const D3D12_INPUT_LAYOUT_DESC& scene, bool widths, bool bakedLight) {
     std::vector<D3D12_INPUT_ELEMENT_DESC> out(scene.pInputElementDescs, scene.pInputElementDescs + scene.NumElements);
     const auto add = [&](UINT id, DXGI_FORMAT format, UINT slot, UINT offset) {
@@ -72,7 +72,7 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC describe(ID3D12RootSignature& mesh, const pr:
     auto desc = graphics(&mesh, vertex, pixel ? pixel->code() : D3D12_SHADER_BYTECODE{}, both);
     if (program.version.corners != pr::Corners::list) {
         desc.InputLayout = {};
-    } else if (state.numbers) {
+    } else {
         inputs = streams(desc.InputLayout, state.widths, state.baked);
         desc.InputLayout = {inputs.data(), UINT(inputs.size())};
     }

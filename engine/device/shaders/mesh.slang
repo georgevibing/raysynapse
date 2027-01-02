@@ -108,7 +108,7 @@ bool lobeHair(Instance a) { return (asuint(a.normal.w.w)&0x8000u)!=0u && (asuint
 
 #ifndef WEB
 struct Draw {
-    uint id;
+    uint id;      // Set by the forward renderer alone. Others read a vertex stream.
     uint cutDone; // Not zero where a depth draw has cut the holes. See alphaCut.
     uint points;  // Not zero where the light points stand for this surface. See fieldPoints.
 };
@@ -269,12 +269,15 @@ Varying vertexOf(Input v,uint object,Transform vp) {
     return o;
 }
 Varying vertex(Input v,uint instanceID,Transform vp) {
-#if defined(WEB) || defined(CLUSTERS)
     return vertexOf(v,instanceID,vp);
-#else
-    return vertexOf(v,command.id+instanceID,vp);
-#endif
 }
+// The number of the object, for a program that has no stream of numbers on Vulkan and in a browser. Direct3D 12 always has
+// the stream, because SV_InstanceID starts at zero in each draw there.
+#ifdef WEB
+#define OBJECT_NUMBER SV_InstanceID
+#else
+#define OBJECT_NUMBER TEXCOORD6
+#endif
 
 struct Surface {
     float4 base;

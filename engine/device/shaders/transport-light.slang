@@ -5,7 +5,7 @@ float3 keyLight(Instance a) {
     return key;
 }
 
-Varying vsLight(Input v,uint id:SV_InstanceID) {
+Varying vsLight(Input v,uint id:OBJECT_NUMBER) {
     return vertex(v,id,frame.sun);
 }
 
